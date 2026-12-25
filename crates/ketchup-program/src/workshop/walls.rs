@@ -24,10 +24,12 @@ type Point = [f64; 2];
 // not a tolerance: a sampling place.
 const OPEN_END: f64 = 0.02;
 /// Where a hole meets a recess, how far a wall beside the place may lean along
-/// the recess's side and still be a wall: more, and the gap only opens out.
+/// the recess's side and still be a wall: more, and the gap only opens out,
+/// unless a rounded corner lies between.
 // not a tolerance: about 6 degrees.
 const LEAN: f64 = 0.1;
-/// The cosine of the greatest turn over which a side carries that opening on.
+/// The cosine of the greatest turn over which a side carries that opening on,
+/// and the lean past a rounded corner that turned no further.
 // not a tolerance: about 45 degrees, more than between the pieces of an arc.
 const CARRIES_ON: f64 = 0.7;
 
@@ -186,12 +188,19 @@ fn past_contact(outline: &Rings, sides: Sides) -> Vec<(Gap, bool)> {
                 next.and_then(|next| nearest[next])
                     .is_some_and(|gap| gap.0 < wall)
             };
-            // On a rounded corner the wall is where the side runs level.
-            let levels =
-                |next: Option<usize>| next.is_some_and(|next| leans[next] < leans[side] - ROUNDING);
-            apart[side] = ![(next[0], next[1]), (next[1], next[0])]
-                .into_iter()
-                .any(|(back, on)| opens(back) && (leans[side] > LEAN || levels(on)));
+            let steeper = |a: usize, b: usize| leans[a] > leans[b] + ROUNDING;
+            // Past a rounded corner the gap opens ever slower, up to the side
+            // that runs on from it: the wall is there, as at a sharp corner
+            // (review run 1736). Out of a round opening it opens ever faster.
+            let turned = |back: Option<usize>| back.is_some_and(|back| steeper(back, side));
+            let levels = |on: Option<usize>| on.is_some_and(|on| steeper(side, on));
+            apart[side] =
+                ![(next[0], next[1]), (next[1], next[0])]
+                    .into_iter()
+                    .any(|(back, on)| {
+                        let wedge = leans[side] > if turned(back) { CARRIES_ON } else { LEAN };
+                        opens(back) && (wedge || levels(on))
+                    });
         }
         first += count;
     }

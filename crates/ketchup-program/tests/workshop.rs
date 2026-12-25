@@ -1130,7 +1130,8 @@ fn a_wall_past_a_slot_the_hole_crosses_is_told_once() {
 
 /// A hole that runs into one leg of a cut can still leave a thin wall to
 /// another leg of it, past its end or beside it: the contact ended the
-/// measuring of the whole cut (review run 1735).
+/// measuring of the whole cut (review run 1735). So it did to a leg that leans
+/// away behind a rounded corner (review run 1736).
 #[test]
 fn a_wall_to_another_leg_of_a_cut_the_hole_meets_is_told() {
     let check = |hole: &str, profile: &str| {
@@ -1149,33 +1150,64 @@ fn a_wall_to_another_leg_of_a_cut_the_hole_meets_is_told() {
     };
     let across = "'x-',at=(50,9),depth=30";
     let down = "'z+',at=(22,50),depth=18,through=True";
-    for (hole, profile) in [
+    for (hole, profile, wall) in [
         // Past the hole's end.
         (
             across,
             "[(10,40),(20,40),(20,70),(32,70),(32,40),(60,40),(60,80),(10,80)]",
+            "2 mm",
         ),
         // Beside the hole, past the leg it crosses.
         (
             across,
             "[(10,40),(20,40),(20,54.5),(60,54.5),(60,70),(10,70)]",
+            "2 mm",
         ),
         // The same with the corner between them rounded.
         (
             across,
             "round_corners([(10,40),(20,40),(20,54.5),(60,54.5),(60,70),(10,70)],1.5)",
+            "2 mm",
+        ),
+        // The leg leans away from the hole: behind a sharp corner, a rounded
+        // one, one so round that the hole meets it, and on the other side.
+        (
+            across,
+            "[(10,40),(20,40),(20,54.5),(60,60),(60,70),(10,70)]",
+            "2 mm",
+        ),
+        (
+            across,
+            "round_corners([(10,40),(20,40),(20,54.5),(60,60),(60,70),(10,70)],1.5)",
+            "2.178 mm",
+        ),
+        (
+            across,
+            "round_corners([(10,40),(20,40),(20,54.5),(60,60),(60,70),(10,70)],5)",
+            "2.594 mm",
+        ),
+        (
+            across,
+            "round_corners([(10,60),(20,60),(20,45.5),(60,40),(60,30),(10,30)],1.5)",
+            "2.178 mm",
+        ),
+        (
+            down,
+            "round_corners([(10,30),(21,30),(21,54.5),(60,60),(60,70),(10,70)],1.5)",
+            "2.191 mm",
         ),
         // Beside a hole along the cut, on the edge of its first leg.
         (
             down,
             "[(10,40),(20,40),(20,70),(26.5,70),(26.5,40),(60,40),(60,80),(10,80)]",
+            "2 mm",
         ),
     ] {
         let (found, missed) = check(hole, profile);
         assert!(
             (found.iter()).any(|issue| issue.kind == "wall_too_thin"
                 && issue.message.contains("bore")
-                && issue.message.contains("2 mm")),
+                && issue.message.contains(&format!(" {wall}"))),
             "{profile}: {found:?}"
         );
         assert_eq!(missed["wall_too_thin"], ["plate"]);
@@ -1189,6 +1221,16 @@ fn a_wall_to_another_leg_of_a_cut_the_hole_meets_is_told() {
         (across, "[(10,40),(20,40),(20,53),(10,53)]"),
         (across, "[(8,30),(18,30),(24,70),(14,70)]"),
         (down, "[(10,40),(21,40),(21,53),(10,53)]"),
+        // The same slot with its corners rounded.
+        (
+            across,
+            "round_corners([(10,40),(20,40),(20,54),(10,54)],4.9)",
+        ),
+        // Past the corner the cut only opens out.
+        (
+            across,
+            "round_corners([(10,40),(20,40),(20,54.5),(40,94),(10,94)],1.5)",
+        ),
         // It runs through the side of a round opening.
         (
             across,
