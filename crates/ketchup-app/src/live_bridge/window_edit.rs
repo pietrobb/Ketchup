@@ -10,6 +10,7 @@ use super::*;
 use crate::app::hole::HoleSpec;
 use crate::{EditContext, GroupId, InstancePath, ObjectSet, PickedObject};
 use ketchup_interaction::{Ray, Vec3};
+use ketchup_model::document::DefinitionId;
 
 /// How an edit confirmed while an earlier one ran is picked again on the
 /// document that one left, whose faces belong to the earlier edit.
@@ -41,11 +42,29 @@ struct QueuedCopy {
     note: String,
 }
 
+/// What the status line says once a running edit is published.
+pub(crate) struct Committed {
+    digest_key: &'static str,
+    /// The shape the edit changes: every copy made from it changes with it.
+    definition_id: Option<DefinitionId>,
+}
+
+/// The one shape `program` changes, when it is an edit of a shape and not of places.
+fn edited_shape(program: &AssistantCadEditProgram) -> Option<DefinitionId> {
+    match program.operations[..] {
+        [
+            AssistantCadEditOperation::DrillHoles { definition_id, .. }
+            | AssistantCadEditOperation::DraftFaces { definition_id, .. },
+        ] => Some(DefinitionId(definition_id)),
+        _ => None,
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct WindowEdits {
     /// Confirmed and not started yet, oldest first: four quick holes are four.
     queued: VecDeque<QueuedEdit>,
-    run: Option<WindowRequest<&'static str>>,
+    run: Option<WindowRequest<Committed>>,
     /// What the running edit copies, and the document it started from.
     copying: Option<(QueuedCopy, Snapshot)>,
     /// The document the running edit started from.
@@ -154,6 +173,10 @@ impl KetchupApp {
                 };
                 program.operations = vec![operation];
             }
+            let committed = Committed {
+                digest_key: committed_digest_key,
+                definition_id: edited_shape(&program),
+            };
             let request = ApplyAndVerifyRequest {
                 expected: Some(if follows { current } else { expected }),
                 selection: None,
@@ -163,22 +186,17 @@ impl KetchupApp {
                 save: None,
                 strict: false,
             };
-            let run = WindowRequest::start(
-                self,
-                context,
-                committed_digest_key,
-                |runner, app, queued| {
-                    runner.start_queued_apply_and_verify(
-                        app,
-                        context,
-                        queued.id,
-                        queued.reply,
-                        queued.cancelled,
-                        request,
-                        false,
-                    );
-                },
-            );
+            let run = WindowRequest::start(self, context, committed, |runner, app, queued| {
+                runner.start_queued_apply_and_verify(
+                    app,
+                    context,
+                    queued.id,
+                    queued.reply,
+                    queued.cancelled,
+                    request,
+                    false,
+                );
+            });
             self.live.edits.run = Some(run);
         }
         let Some(run) = self.live.edits.run.take() else {
@@ -189,7 +207,7 @@ impl KetchupApp {
                 self.live.edits.run = Some(run);
                 return;
             }
-            Polled::Answered(key, Ok(_)) => {
+            Polled::Answered(committed, Ok(_)) => {
                 let edits = &mut self.live.edits;
                 if edits.chain.last() != Some(&edits.running_from) {
                     edits.chain = vec![edits.running_from];
@@ -199,7 +217,11 @@ impl KetchupApp {
                 let note = copying.map_or_else(String::new, |(copy, before)| {
                     self.select_copies(copy, &before)
                 });
-                self.catalog.text(key) + &note
+                self.digest = self.catalog.text(committed.digest_key) + &note;
+                if let Some(definition_id) = committed.definition_id {
+                    self.note_changed_copies_of(definition_id);
+                }
+                std::mem::take(&mut self.digest)
             }
             Polled::Answered(_, Err(refusal)) if refusal["code"] == "request_cancelled" => {
                 self.catalog.text("digest-cancelled")

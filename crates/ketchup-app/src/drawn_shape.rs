@@ -87,6 +87,16 @@ pub(super) struct DrawnShapePreview {
     edit: DrawnShapeEdit,
 }
 
+impl DrawnShapePreview {
+    /// The part whose shape it changes, unless a program line does it.
+    pub(super) fn changed_definition(&self) -> Option<DefinitionId> {
+        match self.edit.change {
+            DrawnShapeChange::Definition { definition_id, .. } => Some(definition_id),
+            DrawnShapeChange::Program { .. } => None,
+        }
+    }
+}
+
 /// One edge of the drawn loop in world coordinates; `arc` holds the centre
 /// and the direction as drawn, `controls` the inner points of a cubic.
 #[derive(Clone, Copy)]
@@ -1145,6 +1155,9 @@ impl KetchupApp {
                 ("part", edit.part),
             ]),
         );
+        if let DrawnShapeChange::Definition { definition_id, .. } = edit.change {
+            self.note_changed_copies_of(definition_id);
+        }
         Some(true)
     }
 }

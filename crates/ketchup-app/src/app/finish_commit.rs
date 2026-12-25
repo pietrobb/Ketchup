@@ -72,6 +72,7 @@ impl KetchupApp {
                 format_height(f64::from_bits(preview.plan.amount_mm_bits)),
             )]),
         );
+        self.note_changed_copies_of(preview.plan.source.definition_id);
         true
     }
 }

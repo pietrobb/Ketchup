@@ -16,6 +16,15 @@ pub(crate) struct HoleSpec {
     pub thread: Option<AssistantHoleThread>,
 }
 
+/// The exact face a tool was clicked on.
+pub(super) struct ClickedFace {
+    pub(super) reference: TopologicalElementRef,
+    /// The part it is a face of.
+    pub(super) path: InstancePath,
+    /// Where it was hit, in the part's coordinates.
+    point_local_mm: [f64; 3],
+}
+
 /// Each length is read like every value of the window, so `M8 1 cm` and
 /// `6 mm; 12` work: a thread size ends at the first space or separator and the
 /// rest is its depth; a diameter and depth are separated by `;`, `x` or `:`, or
@@ -97,6 +106,10 @@ impl KetchupApp {
             self.digest = self.catalog.text("digest-hole-face-required");
             return false;
         };
+        let clicked = self.face_on_ray(ray, at);
+        if clicked.is_some_and(|clicked| self.refuse_face_out_of_reach(&clicked.path)) {
+            return false;
+        }
         self.queue_window_edit(
             operation,
             "digest-hole-created",
@@ -114,7 +127,11 @@ impl KetchupApp {
         at: Option<Vec3>,
         spec: &HoleSpec,
     ) -> Option<AssistantCadEditOperation> {
-        let (reference, point_local_mm) = self.face_on_ray(ray, at)?;
+        let ClickedFace {
+            reference,
+            point_local_mm,
+            ..
+        } = self.face_on_ray(ray, at)?;
         Some(AssistantCadEditOperation::DrillHoles {
             definition_id: reference.definition_id.0,
             name: self.catalog.text("model-hole-feature"),
@@ -128,17 +145,26 @@ impl KetchupApp {
         })
     }
 
-    /// The exact face nearest along the view ray that the section keeps, and
-    /// the hit point in its part's coordinates.
-    pub(super) fn face_at_screen(
-        &self,
-        pointer: Pos2,
-        rect: Rect,
-    ) -> Option<(TopologicalElementRef, [f64; 3])> {
+    /// Refuses a face tool on the part at `path` when it lies in a closed component or
+    /// outside what is open: the digest says what to open or leave.
+    pub(super) fn refuse_face_out_of_reach(&mut self, path: &InstancePath) -> bool {
+        if self.occurrence_in_active_context(path) {
+            return false;
+        }
+        self.digest = self.catalog.text(if self.part_is_reached(path) {
+            "error-part-inside-component"
+        } else {
+            "error-part-outside-context"
+        });
+        true
+    }
+
+    /// The exact face nearest along the view ray that the section keeps.
+    pub(super) fn face_at_screen(&self, pointer: Pos2, rect: Rect) -> Option<ClickedFace> {
         self.face_on_ray(self.view_ray(pointer, rect)?, None)
     }
 
-    fn face_on_ray(&self, ray: Ray, at: Option<Vec3>) -> Option<(TopologicalElementRef, [f64; 3])> {
+    fn face_on_ray(&self, ray: Ray, at: Option<Vec3>) -> Option<ClickedFace> {
         let snapshot = self.document.current();
         let topology_results = self.topology_results_for_snapshot(&snapshot)?;
         let hit = ExactInteractionProjection::from_snapshot(&snapshot, topology_results)
@@ -161,10 +187,11 @@ impl KetchupApp {
             dot(*at - hit.position_mm, hit.outward_normal).abs() <= DEFAULT_LINEAR_TOLERANCE_MM
         };
         let point = at.filter(in_face).unwrap_or(hit.position_mm);
-        Some((
-            face.reference,
-            to_local.transform_point([point.x, point.y, point.z]),
-        ))
+        Some(ClickedFace {
+            reference: face.reference,
+            path: hit.instance_path,
+            point_local_mm: to_local.transform_point([point.x, point.y, point.z]),
+        })
     }
 }
 

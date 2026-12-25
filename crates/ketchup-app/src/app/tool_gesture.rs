@@ -626,15 +626,15 @@ impl KetchupApp {
         // A shape on a part whose exact solid is still being evaluated parks
         // the value below for the frame that publishes the solid, as a drag
         // does: waiting here froze the window for the whole evaluation.
-        if self.start_preview_for(planning) && self.confirm_push_pull_preview() {
-            self.digest = self.catalog.format(
-                "digest-exact-value-applied",
-                &BTreeMap::from([(
-                    "value",
-                    parse_distance_mm(&self.value_box.input, self.window.decimal)
-                        .map_or_else(String::new, format_signed_mm),
-                )]),
-            );
+        let started = self.start_preview_for(planning);
+        let changed = self.push_pull_changed_shape();
+        if started && self.confirm_push_pull_preview() {
+            if let Some(distance) = parse_distance_mm(&self.value_box.input, self.window.decimal) {
+                self.digest = self.exact_value_digest(distance);
+            }
+            if let Some(definition_id) = changed {
+                self.note_changed_copies_of(definition_id);
+            }
             return true;
         }
         if self.face_offset_failed() {

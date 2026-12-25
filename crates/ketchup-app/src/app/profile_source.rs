@@ -137,7 +137,7 @@ impl KetchupApp {
         self.status_key = match snapshot.scene_query().into_iter().find(named) {
             Some(item) if !item.visible => "error-push-pull-hidden",
             Some(_) if !self.selection.edit_context.is_empty() => "error-push-pull-outside-context",
-            Some(_) => "error-push-pull-inside-component",
+            Some(_) => "error-part-inside-component",
             // Used up.
             None => "error-push-pull-selection-required",
         };

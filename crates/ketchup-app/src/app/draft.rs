@@ -5,6 +5,7 @@
 //! exactly keep their usual color.
 
 use super::commands::parse_angle_degrees;
+use super::hole::ClickedFace;
 use crate::*;
 use ketchup_application::draft_analysis::{DraftClass, DraftQuery};
 
@@ -29,11 +30,20 @@ impl KetchupApp {
             self.digest = self.catalog.text("digest-draft-invalid-angle");
             return false;
         };
+        let neutral = self.face_at_screen(pointer, rect);
+        if let Some(clicked) = &neutral
+            && self.refuse_face_out_of_reach(&clicked.path)
+        {
+            return false;
+        }
         let Some(faces) = self.selected_face_references() else {
             self.digest = self.catalog.text("digest-draft-faces-required");
             return false;
         };
-        let Some((neutral, _)) = self.face_at_screen(pointer, rect) else {
+        let Some(ClickedFace {
+            reference: neutral, ..
+        }) = neutral
+        else {
             self.digest = self.catalog.text("digest-draft-neutral-required");
             return false;
         };

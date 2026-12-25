@@ -59,16 +59,12 @@ impl KetchupApp {
     /// How many copies of the open component the document has: an edit inside it shows in
     /// all of them.
     fn open_component_copies(&self, snapshot: &Snapshot) -> usize {
-        let Some(EditContext::Definition { definition_id, .. }) =
-            self.selection.edit_context.last()
-        else {
-            return 0;
-        };
-        snapshot
-            .scene_query()
-            .iter()
-            .filter(|part| part.definition_id == *definition_id)
-            .count()
+        match self.selection.edit_context.last() {
+            Some(EditContext::Definition { definition_id, .. }) => {
+                copies_of(snapshot, *definition_id)
+            }
+            _ => 0,
+        }
     }
 
     fn plan_local_edit(&self, edit: LocalEdit) -> Result<Vec<CanonicalCommand>, LocalRefusal> {
@@ -162,7 +158,17 @@ impl KetchupApp {
     /// Adds to the digest of a Move or Rotate inside an open component how many copies of
     /// the component changed with it.
     pub(crate) fn note_changed_copies(&mut self) {
-        let copies = self.open_component_copies(&self.document.current());
+        if let Some(EditContext::Definition { definition_id, .. }) =
+            self.selection.edit_context.last()
+        {
+            self.note_changed_copies_of(*definition_id);
+        }
+    }
+
+    /// Adds to the digest of an edit of the shape `definition_id` how many copies changed
+    /// with it, when there are more than one.
+    pub(crate) fn note_changed_copies_of(&mut self, definition_id: DefinitionId) {
+        let copies = copies_of(&self.document.current(), definition_id);
         if copies > 1 {
             let note = self.catalog.format(
                 "digest-local-copies-follow",
@@ -171,4 +177,13 @@ impl KetchupApp {
             self.digest = format!("{} · {note}", self.digest);
         }
     }
+}
+
+/// How many parts and components of the document are made from `definition_id`.
+fn copies_of(snapshot: &Snapshot, definition_id: DefinitionId) -> usize {
+    let scene = snapshot.scene_query();
+    let made = scene
+        .iter()
+        .filter(|part| part.definition_id == definition_id);
+    made.count()
 }

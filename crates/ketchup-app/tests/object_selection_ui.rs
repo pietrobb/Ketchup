@@ -568,7 +568,7 @@ fn parts_of_an_open_component_move_recolour_and_delete_in_every_copy() {
     let after = [side(20), side(21)].map(|board| scene.place(&board));
     let way = |index: usize| after[index][1] - before[index][1];
     assert!(way(0) > 40.0 && (way(0) - way(1)).abs() < 1e-6, "{after:?}");
-    let follow = "copies of the component that changed: 2";
+    let follow = "copies that changed: 2";
     assert!(
         scene.app().action_digest().contains(follow),
         "{}",
@@ -610,7 +610,7 @@ fn push_pull_of_a_closed_component_says_to_open_it() {
             scene.click(&part, Modifiers::NONE);
             scene.type_text("5");
             scene.press_key(Key::Enter);
-            let reason = scene.catalog().text("error-push-pull-inside-component");
+            let reason = scene.catalog().text("error-part-inside-component");
             assert_eq!(scene.app().action_digest(), reason);
         }
         assert_eq!(scene.app().canonical_digest(), before);
@@ -619,5 +619,53 @@ fn push_pull_of_a_closed_component_says_to_open_it() {
         scene.type_text("5");
         scene.press_key(Key::Enter);
         assert_ne!(scene.app().canonical_digest(), before);
+    }
+}
+
+/// Hole and Draft follow the same rule as Push/Pull, and an edit of a shape that other
+/// parts share says how many of them changed.
+#[test]
+fn hole_and_draft_of_a_closed_component_say_to_open_it() {
+    let mut scene = Scene::new(true);
+    let before = scene.app().canonical_digest();
+    for (command, value) in [(AppCommand::Hole, "6"), (AppCommand::Draft, "5")] {
+        scene.click_menu_command("menu-model", command);
+        scene.type_text(value);
+        scene.click(&side(20), Modifiers::NONE);
+        let reason = scene.catalog().text("error-part-inside-component");
+        assert_eq!(scene.app().action_digest(), reason);
+        scene.key(Key::Escape, Modifiers::NONE);
+    }
+    assert_eq!(scene.app().canonical_digest(), before);
+
+    scene.open(&side(20));
+    scene.click_menu_command("menu-model", AppCommand::Hole);
+    scene.type_text("6");
+    // A part outside the open component names the way out.
+    scene.click(&root(14), Modifiers::NONE);
+    let outside = scene.catalog().text("error-part-outside-context");
+    assert_eq!(scene.app().action_digest(), outside);
+    assert_eq!(scene.app().canonical_digest(), before);
+    scene.click(&side(20), Modifiers::NONE);
+    assert!(scene.wait_until(|shell| {
+        shell.step();
+        shell.app().canonical_digest() != before
+    }));
+    let digest = scene.app().action_digest().to_owned();
+    // Five boards by themselves and two in each cabinet are one shape.
+    assert!(digest.ends_with("copies that changed: 9"), "{digest}");
+}
+
+/// Push/Pull of a face says the same, typed or dragged.
+#[test]
+fn push_pull_of_a_shared_shape_says_how_many_copies_changed() {
+    for exact_faces in [false, true] {
+        let mut scene = Scene::new(exact_faces);
+        scene.key(Key::P, Modifiers::NONE);
+        scene.click(&root(14), Modifiers::NONE);
+        scene.type_text("5");
+        scene.press_key(Key::Enter);
+        let digest = scene.app().action_digest().to_owned();
+        assert!(digest.ends_with("copies that changed: 9"), "{digest}");
     }
 }

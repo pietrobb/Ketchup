@@ -1912,13 +1912,11 @@ impl KetchupApp {
         {
             return self.confirm_face_offset_preview();
         }
-        if !self.has_preview() {
+        let preview = self.tool_preview.get::<EphemeralBoxPreview>().cloned();
+        let Some(preview) = preview.filter(|_| self.has_preview()) else {
             self.tool_preview.close::<EphemeralBoxPreview>();
             self.push_pull.smart_proposal = None;
             self.status_key = "error-preview-stale";
-            return false;
-        }
-        let Some(preview) = self.tool_preview.get::<EphemeralBoxPreview>().cloned() else {
             return false;
         };
         let Some((plan, batch, proposal)) = self.derive_push_pull_preview_plan(
@@ -1996,6 +1994,7 @@ impl KetchupApp {
                     ("height", format_height(committed_extent)),
                 ]),
             );
+            self.note_changed_copies_of(preview.plan.source.target.definition_id);
         }
         true
     }

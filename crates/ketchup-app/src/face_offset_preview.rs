@@ -114,6 +114,24 @@ impl KetchupApp {
         );
     }
 
+    /// The status line of a Push/Pull of `distance_mm` that is committed.
+    pub(super) fn exact_value_digest(&self, distance_mm: f64) -> String {
+        self.catalog.format(
+            "digest-exact-value-applied",
+            &BTreeMap::from([("value", format_signed_mm(distance_mm))]),
+        )
+    }
+
+    /// The shape the open Push/Pull preview changes, for a part no program line owns.
+    pub(super) fn push_pull_changed_shape(&self) -> Option<DefinitionId> {
+        if let Some(preview) = self.tool_preview.get::<EphemeralBoxPreview>() {
+            return Some(preview.plan.source.target.definition_id);
+        }
+        self.tool_preview
+            .get::<drawn_shape::DrawnShapePreview>()?
+            .changed_definition()
+    }
+
     fn face_offset_evaluation_is_current(&self) -> bool {
         self.push_pull
             .face_offset_evaluation
@@ -195,6 +213,7 @@ impl KetchupApp {
             return false;
         };
         let target = preview.plan.source.target.clone();
+        let definition_id = target.definition_id;
         let distance_mm = f64::from_bits(preview.plan.distance_mm_bits);
         let face = self
             .selected_planar_face(&target)
@@ -251,6 +270,8 @@ impl KetchupApp {
         }
         self.render.plan = None;
         self.status_key = "status-ready";
+        self.digest = self.exact_value_digest(distance_mm);
+        self.note_changed_copies_of(definition_id);
         true
     }
 
