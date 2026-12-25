@@ -75,7 +75,9 @@ impl KetchupApp {
                 )
         }) {
             let part = OutlinerOccurrence::of(item);
-            self.show_part_row(ui, &part, part.name.clone(), None);
+            crate::app::outliner::list_row(ui, &part.instance_path, |ui| {
+                self.show_part_row(ui, &part, part.name.clone(), None);
+            });
         }
     }
 

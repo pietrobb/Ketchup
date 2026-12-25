@@ -2,8 +2,34 @@
 
 use crate::*;
 
+#[cfg(test)]
+#[path = "outliner_tests.rs"]
+mod tests;
+
 /// How much further right each level of nested groups starts, in points.
 const OUTLINER_INDENT: f32 = 14.0;
+
+/// Draws a row of a long list only where the list shows it: a row out of view takes the space
+/// it had when it was last drawn at this width. A screen reader reads the rows out of view
+/// too, so with one all are drawn.
+pub(crate) fn list_row(
+    ui: &mut egui::Ui,
+    row: impl std::hash::Hash,
+    draw: impl FnOnce(&mut egui::Ui),
+) {
+    let id = ui.id().with(row);
+    let width = ui.available_width();
+    let drawn = ui.data(|data| data.get_temp::<(f32, Vec2)>(id));
+    if let Some((_, size)) = drawn.filter(|(at, _)| *at == width)
+        && !ui.is_rect_visible(Rect::from_min_size(ui.cursor().min, size))
+        && (ui.ctx()).viewport(|viewport| viewport.this_pass.accesskit_state.is_none())
+    {
+        ui.allocate_space(size);
+        return;
+    }
+    let size = ui.scope(draw).response.rect.size();
+    ui.data_mut(|data| data.insert_temp(id, (width, size)));
+}
 
 impl OutlinerOccurrence {
     pub(crate) fn of(item: &SceneOccurrence) -> Self {
@@ -36,68 +62,15 @@ impl KetchupApp {
                         return;
                     }
                     for group in groups {
-                        let label = self.catalog.format(
-                            "outliner-group",
-                            &BTreeMap::from([
-                                ("name", group.name),
-                                ("count", group.member_count.to_string()),
-                            ]),
-                        );
-                        let object = PickedObject::Group(group.id);
-                        let selected = self.object_is_selected(&object);
-                        let row = ui.horizontal(|ui| {
-                            ui.add_space(f32::from(group.depth) * OUTLINER_INDENT);
-                            ui.selectable_label(selected, label)
-                        });
-                        if row.inner.double_clicked() {
-                            self.enter_group_context(group.id);
-                        } else if row.inner.clicked() {
-                            let additive = ui.input(|input| input.modifiers.shift);
-                            self.select_object(object, additive);
-                        }
+                        list_row(ui, ("group", group.id), |ui| self.show_group_row(ui, group));
                     }
                     if !entries.is_empty() {
                         ui.separator();
                     }
-                    for mut definition in entries {
-                        if definition.occurrences.len() == 1 {
-                            let occurrence = definition.occurrences.remove(0);
-                            let default_name = format!("{} #1", definition.name);
-                            let name = if occurrence.name == default_name {
-                                definition.name
-                            } else {
-                                occurrence.name.clone()
-                            };
-                            self.show_part_row(
-                                ui,
-                                &occurrence,
-                                name,
-                                Some(definition.specification),
-                            );
-                        } else {
-                            let count = definition.occurrences.len();
-                            let heading = self.catalog.format(
-                                "outliner-component",
-                                &BTreeMap::from([
-                                    ("name", definition.name),
-                                    ("count", count.to_string()),
-                                    ("dimensions", definition.specification),
-                                ]),
-                            );
-                            let definition_id = definition.id;
-                            let response = egui::CollapsingHeader::new(heading)
-                                .id_salt(definition_id.0)
-                                .show(ui, |ui| {
-                                    for occurrence in definition.occurrences {
-                                        let name = occurrence.name.clone();
-                                        self.show_part_row(ui, &occurrence, name, None);
-                                    }
-                                });
-                            if response.header_response.clicked() {
-                                let additive = ui.input(|input| input.modifiers.shift);
-                                self.select_definition(definition_id, additive);
-                            }
-                        }
+                    for definition in entries {
+                        list_row(ui, ("component", definition.id), |ui| {
+                            self.show_definition_rows(ui, definition);
+                        });
                         ui.add_space(2.0);
                     }
                 });
@@ -107,6 +80,66 @@ impl KetchupApp {
         }
         self.show_pocket_properties(ui);
         self.show_classification_dimensions(ui);
+    }
+
+    fn show_group_row(&mut self, ui: &mut egui::Ui, group: OutlinerGroup) {
+        let label = self.catalog.format(
+            "outliner-group",
+            &BTreeMap::from([
+                ("name", group.name),
+                ("count", group.member_count.to_string()),
+            ]),
+        );
+        let object = PickedObject::Group(group.id);
+        let selected = self.object_is_selected(&object);
+        let row = ui.horizontal(|ui| {
+            ui.add_space(f32::from(group.depth) * OUTLINER_INDENT);
+            ui.selectable_label(selected, label)
+        });
+        if row.inner.double_clicked() {
+            self.enter_group_context(group.id);
+        } else if row.inner.clicked() {
+            let additive = ui.input(|input| input.modifiers.shift);
+            self.select_object(object, additive);
+        }
+    }
+
+    /// The row of a part that is the only one of its kind, else a heading over the copies.
+    fn show_definition_rows(&mut self, ui: &mut egui::Ui, mut definition: OutlinerDefinition) {
+        if definition.occurrences.len() == 1 {
+            let occurrence = definition.occurrences.remove(0);
+            let default_name = format!("{} #1", definition.name);
+            let name = if occurrence.name == default_name {
+                definition.name
+            } else {
+                occurrence.name.clone()
+            };
+            self.show_part_row(ui, &occurrence, name, Some(definition.specification));
+            return;
+        }
+        let count = definition.occurrences.len();
+        let heading = self.catalog.format(
+            "outliner-component",
+            &BTreeMap::from([
+                ("name", definition.name),
+                ("count", count.to_string()),
+                ("dimensions", definition.specification),
+            ]),
+        );
+        let definition_id = definition.id;
+        let response = egui::CollapsingHeader::new(heading)
+            .id_salt(definition_id.0)
+            .show(ui, |ui| {
+                for occurrence in definition.occurrences {
+                    list_row(ui, &occurrence.instance_path, |ui| {
+                        self.show_part_row(ui, &occurrence, occurrence.name.clone(), None);
+                    });
+                }
+            });
+        if response.header_response.clicked() {
+            let additive = ui.input(|input| input.modifiers.shift);
+            self.select_definition(definition_id, additive);
+        }
     }
 
     /// The row of one part or component: its eye, then `name`, its size when it is the only
