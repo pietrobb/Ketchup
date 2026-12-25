@@ -11,6 +11,12 @@ use std::time::Duration;
 /// slow runner never stops the checks: these tests check what the checks find,
 /// and a stopped check (`checks_unverified`) is tested in `program_isolation`.
 fn checked(source: String) -> (ketchup_program::Report, serde_json::Value) {
+    let (report, exact) = checked_by(source, false);
+    (report, exact.expect("declared clearance must be measured"))
+}
+
+/// Checked as an edit is, or with `all` as an explicit validation.
+fn checked_by(source: String, all: bool) -> (ketchup_program::Report, Option<serde_json::Value>) {
     let deadline =
         ketchup_application::program_isolation::CheckDeadline::after(Duration::from_secs(600));
     let mut session = DocumentSession::new(SessionSettings::default());
@@ -27,7 +33,12 @@ fn checked(source: String) -> (ketchup_program::Report, serde_json::Value) {
         )
         .unwrap();
     let mut report = applied.report;
-    let exact = verify_rule_program_exact(
+    let verify = if all {
+        verify_rule_program_all
+    } else {
+        verify_rule_program_exact
+    };
+    let exact = verify(
         &applied.snapshot,
         &applied.model,
         &mut report,
@@ -35,8 +46,7 @@ fn checked(source: String) -> (ketchup_program::Report, serde_json::Value) {
         None,
         deadline,
         Arc::new(AtomicBool::new(false)),
-    )
-    .expect("declared clearance must be measured");
+    );
     (report, exact)
 }
 
@@ -536,4 +546,50 @@ fn a_reach_condition_ends_a_cut_part_where_its_solid_ends() {
         .map(|issue| &issue.message)
         .collect();
     assert_eq!(stated, Vec::<&String>::new());
+}
+
+/// Review run 1755: a joint with `max_gap` between shaped parts passed when the
+/// exact check proved the solids apart without measuring how far.
+#[test]
+fn a_joint_across_a_gap_is_judged_on_the_finished_solids() {
+    let _turn = crate::integration_support::file_turn();
+    let post = |height: f64| format!("post = box('post', (60, 60, {height}), grounded = True)\n");
+    let trimmed = post(800.0) + "trim(post, (0, 0, 700), (0, 0, 1))\n";
+    let slanted = post(800.0) + "trim(post, (0, 0, 800), (1, 0, 1))\n";
+    let drilled = post(800.0) + "hole(post, 'z+', at = (30, 30), diameter = 8, depth = 20)\n";
+    // The beam above the post, and what the joint has to say: `None` when it
+    // holds the parts together.
+    for (name, post, z, apart) in [
+        ("trimmed", &trimmed, 802.0, Some("102 mm apart")),
+        ("boxes overlap", &trimmed, 790.0, Some("90 mm apart")),
+        ("whole", &post(800.0), 802.0, None),
+        ("short", &post(700.0), 802.0, Some("102 mm apart")),
+        ("within", &trimmed, 702.0, None),
+        ("slanted within", &slanted, 802.0, None),
+        ("drilled within", &drilled, 802.0, None),
+        ("drilled", &drilled, 804.0, Some("4 mm apart")),
+    ] {
+        let source = format!(
+            "{post}beam = box('beam', (60, 60, 60), at = (0, 0, {z}))\n\
+             joint(post, beam, kind = 'fixed', max_gap = 3)\n"
+        );
+        for all in [false, true] {
+            let (report, exact) = checked_by(source.clone(), all);
+            let at = format!("{name}, all {all}: {:?} {exact:?}", report.issues);
+            if let Some(exact) = &exact {
+                assert_eq!(exact["state"], "verified", "{at}");
+            }
+            let joint: Vec<_> = (report.issues.iter())
+                .filter(|issue| issue.kind.starts_with("joint_"))
+                .collect();
+            assert_eq!(joint.len(), usize::from(apart.is_some()), "{at}");
+            if let Some(apart) = apart {
+                assert_eq!(joint[0].kind, "joint_without_contact", "{at}");
+                assert!(joint[0].message.contains(apart), "{at}");
+            }
+            // A beam the joint does not reach is not held up by it either.
+            let floats = (report.issues.iter()).any(|issue| issue.kind == "floating_part");
+            assert_eq!(floats, apart.is_some(), "{at}");
+        }
+    }
 }

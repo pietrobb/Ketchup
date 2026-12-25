@@ -98,7 +98,11 @@ pub fn apply_exact_pairs(
     for issue in &mut issues {
         if issue.kind == COLLISION_UNVERIFIED
             || (!complete
-                && issue.kind == ketchup_program::expect::EXPECTATION_UNVERIFIED
+                && [
+                    ketchup_program::expect::EXPECTATION_UNVERIFIED,
+                    ketchup_program::JOINT_UNVERIFIED,
+                ]
+                .contains(&issue.kind)
                 && issue.hint == ketchup_program::expect::MEASURE_THE_SOLIDS)
         {
             issue.hint =

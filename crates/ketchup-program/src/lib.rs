@@ -104,8 +104,8 @@ pub use relations::{
     OverlapStatus, RELATIONS_TRUNCATED, Relation, RelationKind, relations, relations_with,
 };
 pub use validate::{
-    CHECKS_UNVERIFIED, COLLISION_UNVERIFIED, HOLE_UNVERIFIED, Issue, REPORT_TRUNCATED, Severity,
-    validate, validate_with,
+    CHECKS_UNVERIFIED, COLLISION_UNVERIFIED, HOLE_UNVERIFIED, Issue, JOINT_UNVERIFIED,
+    REPORT_TRUNCATED, Severity, validate, validate_with,
 };
 
 use serde::{Deserialize, Serialize};

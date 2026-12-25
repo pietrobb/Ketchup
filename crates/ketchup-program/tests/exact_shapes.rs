@@ -99,6 +99,82 @@ fn a_joint_to_a_part_the_exact_check_skipped_as_apart_is_without_contact() {
     assert_eq!(joint.parts, ["seat", "door"]);
 }
 
+/// Review run 1755: a joint the boxes reach across but the solids perhaps do
+/// not is unverified until they are measured, and then judged by the distance.
+#[test]
+fn a_joint_the_boxes_do_not_settle_is_unverified_until_it_is_measured() {
+    let post = "post = box('post', (60, 60, 800), grounded = True)\n";
+    let trimmed = format!("{post}trim(post, (0, 0, 700), (0, 0, 1))\n");
+    let drilled = format!("{post}hole(post, 'z+', at = (30, 30), diameter = 8, depth = 20)\n");
+    let joined = |post: &str, z: f64, max_gap: f64| {
+        checked(&format!(
+            "{post}beam = box('beam', (60, 60, 60), at = (0, 0, {z}), grounded = True)\n\
+             joint(post, beam, kind = 'fixed', max_gap = {max_gap})\n"
+        ))
+    };
+    let joint_kinds = |report: &Report| {
+        let mut found = kinds(report);
+        found.retain(|kind| kind.starts_with("joint_"));
+        found.into_iter().map(str::to_owned).collect::<Vec<_>>()
+    };
+    for (post, z, max_gap, said) in [
+        (&trimmed, 802.0, 3.0, &["joint_unverified"][..]),
+        (&trimmed, 800.0, 0.0, &["joint_unverified"]),
+        (&trimmed, 804.0, 3.0, &["joint_without_contact"]),
+        (&drilled, 802.0, 3.0, &[]),
+        (&drilled, 800.0, 0.0, &[]),
+        (&post.to_owned(), 802.0, 3.0, &[]),
+    ] {
+        let (evaluated, report) = joined(post, z, max_gap);
+        let at = format!("{post} {z} {max_gap}: {:#?}", report.issues);
+        assert_eq!(joint_kinds(&report), said, "{at}");
+        // Only what the boxes leave open is asked of the exact solids.
+        let asked = ketchup_program::exact::distance_pairs(&evaluated.model);
+        let open = max_gap > 0.0 && said == ["joint_unverified"];
+        assert_eq!(!asked.is_empty(), open, "{asked:?} {at}");
+    }
+    let (evaluated, unmeasured) = joined(&trimmed, 802.0, 3.0);
+    for (distance_mm, said) in [
+        (None, &["joint_unverified"][..]),
+        (Some(102.0), &["joint_without_contact"]),
+        (Some(2.0), &[]),
+    ] {
+        let mut exact = ExactShapes::default();
+        let pair = ExactPair {
+            distance_mm,
+            ..ExactPair::default()
+        };
+        exact.insert("post", "beam", pair);
+        let mut report = unmeasured.clone();
+        report.apply_refined(ketchup_program::refine(&evaluated.model, &exact));
+        assert_eq!(joint_kinds(&report), said, "{distance_mm:?}");
+    }
+}
+
+/// Boxes turned to each other are as far apart as their nearest edges, not as
+/// the one axis that separates them: here 3 mm along x and along z.
+#[test]
+fn a_joint_between_turned_boxes_takes_their_distance() {
+    for (max_gap, apart) in [(3.5, true), (4.3, false)] {
+        let (_, report) = checked(&format!(
+            "a = box('a', (100, 100, 100), grounded = True)\n\
+             b = box('b', (100, 100, 100), at = (103, 50, 103), grounded = True)\n\
+             rotate(b, axis = (0, 0, 1), angle = -45)\n\
+             joint(a, b, kind = 'fixed', max_gap = {max_gap})\n"
+        ));
+        let said: Vec<_> = (report.issues.iter())
+            .filter(|issue| issue.kind.starts_with("joint_"))
+            .map(|issue| (issue.kind, issue.message.contains("4.243 mm apart")))
+            .collect();
+        let expected: &[_] = if apart {
+            &[("joint_without_contact", true)]
+        } else {
+            &[]
+        };
+        assert_eq!(said, expected, "{:#?}", report.issues);
+    }
+}
+
 #[test]
 fn an_exact_gap_at_the_corner_leaves_the_round_seat_floating() {
     let (evaluated, mut report) = checked(&seat_on_leg(120.0));

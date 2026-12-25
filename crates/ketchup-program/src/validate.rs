@@ -1,13 +1,16 @@
 //! Generic checks over an evaluated model. They report issues; they never
 //! reject the model. Production export decides whether issues block.
 
+use crate::certain_overlap::{certain_overlap_mm3, facing_mm2};
 use crate::connectivity::{join, root};
 use crate::contact::ContactFaces;
-use crate::exact::ExactShapes;
+use crate::exact::{ExactShapes, box_is_solid};
+use crate::expect::MEASURE_THE_SOLIDS;
 use crate::faces::FaceKind;
 use crate::frame::{self, Obb};
 use crate::model::{
-    Part, ProgramBooleanKind, ProgramModel, ProgramPartBody, ProgramProfileSegment,
+    Part, ProgramBooleanKind, ProgramModel, ProgramOperation, ProgramPartBody,
+    ProgramProfileSegment,
 };
 use crate::near_pairs::near_pairs;
 use crate::workshop::{Exceptions, Miss};
@@ -153,9 +156,17 @@ pub(crate) fn overlap(a: &Part, b: &Part) -> Option<([f64; 3], [f64; 3])> {
 }
 
 /// Smallest distance between two boxes (0 when they touch or overlap).
-fn gap(a: &Part, b: &Part) -> f64 {
+pub(crate) fn gap(a: &Part, b: &Part) -> f64 {
     let Some((b_min, b_max)) = in_frame_of(a, b) else {
-        return a.obb().separation(&b.obb()).max(0.0);
+        let (a, b) = (a.obb(), b.obb());
+        let separation = a.separation(&b).max(0.0);
+        // The separation is along one axis: past the contact fit two corners
+        // may be further apart than it says.
+        return if separation > CONTACT_FIT_MM {
+            a.distance(&b)
+        } else {
+            separation
+        };
     };
     let (a_min, a_max) = a.local_bounds();
     (0..3)
@@ -887,6 +898,24 @@ pub const HOLE_UNVERIFIED: &str = "hole_unverified";
 /// Less than that is left behind a blind hole.
 pub(crate) const HOLE_WALL_TOO_THIN: &str = "hole_wall_too_thin";
 
+/// A joint whose parts' solids were not measured, and whose boxes do not tell
+/// whether it reaches from one to the other.
+pub const JOINT_UNVERIFIED: &str = "joint_unverified";
+
+/// Whether the solids of `a` and `b` are known to be as far apart as their
+/// boxes, or to overlap, without measuring them.
+pub(crate) fn boxes_settle(a: &Part, b: &Part) -> bool {
+    box_is_solid(a) && box_is_solid(b)
+        || facing_mm2(a, b).is_some()
+        || certain_overlap_mm3(a, b).is_some()
+}
+
+/// Whether the faces of `part` bound its finished solid: they follow its body
+/// and its holes.
+fn only_drilled(part: &Part) -> bool {
+    (part.operations.iter()).all(|operation| matches!(operation, ProgramOperation::Hole(_)))
+}
+
 fn joints<'a>(
     model: &'a ProgramModel,
     exact: &ExactShapes,
@@ -901,8 +930,9 @@ fn joints<'a>(
         if a.unread_import().is_some() || b.unread_import().is_some() {
             continue;
         }
+        let answer = exact.decides(a, b);
         // `None`: apart by an unknown clearance above the contact tolerance.
-        let apart = match exact.decides(a, b) {
+        let apart = match answer {
             Some(pair) => match pair.gap_mm() {
                 Some(gap) => (gap > joint.max_gap_mm + CONTACT_FIT_MM).then_some(Some(gap)),
                 // Solids are no closer than their boxes, so the boxes' gap is
@@ -924,33 +954,57 @@ fn joints<'a>(
             }
         };
         let why = match apart {
-            Some(apart) => {
-                if apart.is_none() && joint.max_gap_mm > CONTACT_FIT_MM {
-                    continue;
-                }
-                apart.map_or("their solids do not touch".to_owned(), |gap| {
-                    format!("they are {} mm apart", round(gap))
-                })
+            Some(Some(gap)) => Some(format!("they are {} mm apart", round(gap))),
+            Some(None) if joint.max_gap_mm <= CONTACT_FIT_MM => {
+                Some("their solids do not touch".to_owned())
             }
             // Boxes within the gap that share no face (R1126ac P3: two cubes
             // meeting at an edge passed as joined).
-            None if meet_without_face(a, b) => "they meet only at an edge or a corner".to_owned(),
-            None => continue,
+            None if meet_without_face(a, b) => {
+                Some("they meet only at an edge or a corner".to_owned())
+            }
+            // The boxes are within the gap, the solids perhaps not (review run
+            // 1755: a post trimmed 100 mm short of its mate passed as joined).
+            Some(None) if !boxes_settle(a, b) => None,
+            None if answer.is_none()
+                && !boxes_settle(a, b)
+                && !(only_drilled(a) && only_drilled(b) && faces.contact(a, b).is_some()) =>
+            {
+                None
+            }
+            _ => continue,
+        };
+        let (severity, kind, message, hint) = match why {
+            Some(why) => (
+                Severity::Error,
+                "joint_without_contact",
+                format!(
+                    "joint {} connects {} and {}, but {why} (allowed gap {} mm)",
+                    joint.name, a.name, b.name, joint.max_gap_mm
+                ),
+                "Move the parts face to face or remove the joint.",
+            ),
+            None => (
+                Severity::Warning,
+                JOINT_UNVERIFIED,
+                format!(
+                    "joint {} connects {} and {}, but how far apart their solids are was not measured (allowed gap {} mm)",
+                    joint.name, a.name, b.name, joint.max_gap_mm
+                ),
+                MEASURE_THE_SOLIDS,
+            ),
         };
         issues.push(Issue {
             source_lines: Vec::new(),
-            severity: Severity::Error,
-            kind: "joint_without_contact",
+            severity,
+            kind,
             parts: joint.parts.to_vec(),
-            message: format!(
-                "joint {} connects {} and {}, but {why} (allowed gap {} mm)",
-                joint.name, a.name, b.name, joint.max_gap_mm
-            ),
+            message,
             where_mm: Some((
                 std::array::from_fn(|i| a.world_bounds().0[i].min(b.world_bounds().0[i])),
                 std::array::from_fn(|i| a.world_bounds().1[i].max(b.world_bounds().1[i])),
             )),
-            hint: "Move the parts face to face or remove the joint.".to_owned(),
+            hint: hint.to_owned(),
         });
     }
 }
@@ -1084,11 +1138,13 @@ fn support<'a>(
         };
         let (part, other) = (&model.parts[left], &model.parts[right]);
         let reach = joint.max_gap_mm + CONTACT_FIT_MM;
-        if gap(part, other) <= reach
-            && exact
-                .decides(part, other)
-                .is_none_or(|pair| pair.gap_mm().is_some_and(|gap| gap <= reach))
-        {
+        // Solids known only to be apart are as far apart as their boxes where
+        // those settle it: a drilled door across its reveal.
+        let reaches = |pair: crate::exact::ExactPair| match pair.gap_mm() {
+            Some(gap) => gap <= reach,
+            None => joint.max_gap_mm > CONTACT_FIT_MM && boxes_settle(part, other),
+        };
+        if gap(part, other) <= reach && exact.decides(part, other).is_none_or(reaches) {
             join(&mut groups, left, right);
         }
     }

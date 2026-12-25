@@ -235,12 +235,29 @@ pub fn measured_pairs(model: &ProgramModel) -> BTreeSet<(String, String)> {
         .collect()
 }
 
-/// Every pair whose distance only the native solids give: the declared ones and
-/// those whose boxes almost touch.
+/// The pairs a joint connects across a gap within its reach by their boxes
+/// alone: only the exact solids tell whether it reaches (review run 1755).
+fn jointed_pairs(model: &ProgramModel) -> impl Iterator<Item = (String, String)> {
+    model.joints.iter().filter_map(|joint| {
+        let [a, b] = &joint.parts;
+        let (a, b) = model.part(a).zip(model.part(b))?;
+        let measurable = |part: &Part| part.is_solid() && part.unread_import().is_none();
+        (joint.max_gap_mm > CONTACT_FIT_MM
+            && measurable(a)
+            && measurable(b)
+            && validate::gap(a, b) <= joint.max_gap_mm + CONTACT_FIT_MM
+            && !validate::boxes_settle(a, b))
+        .then(|| key(&a.name, &b.name))
+    })
+}
+
+/// Every pair whose distance only the native solids give: the declared ones,
+/// those joined across a gap and those whose boxes almost touch.
 #[must_use]
 pub fn distance_pairs(model: &ProgramModel) -> BTreeSet<(String, String)> {
     let mut pairs = measured_pairs(model);
     if !model.parts.iter().all(box_is_solid) {
+        pairs.extend(jointed_pairs(model));
         pairs.extend(crate::near_gap::pairs_to_measure(model));
     }
     pairs

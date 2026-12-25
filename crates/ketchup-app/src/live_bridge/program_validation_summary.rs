@@ -221,7 +221,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
             "scope": "program_parts_and_requested_exact_pairs"
         },
         "joints_and_holes": {
-            "state": if report.checks_pending() { "pending" } else if has(ketchup_program::HOLE_UNVERIFIED) { "incomplete" } else { "checked" },
+            "state": if report.checks_pending() { "pending" } else if has(ketchup_program::HOLE_UNVERIFIED) || has(ketchup_program::JOINT_UNVERIFIED) { "incomplete" } else { "checked" },
             "method": "declared_geometry_rules",
             "joints": model.joints.len(), "holes": holes,
             "scope": "declared_joints_and_machining_only",
@@ -256,6 +256,26 @@ mod tests {
         assert_eq!(judged(trim, 12.0), ["passed", "checked"]);
         let shell = "shell(p,thickness=5,open=['z-'])";
         assert_eq!(judged(shell, 12.0), ["incomplete", "incomplete"]);
+    }
+
+    /// Review run 1755: a joint whose parts' solids were not measured is not
+    /// among the checked ones.
+    #[test]
+    fn a_joint_the_solids_were_not_measured_for_is_not_called_checked() {
+        let judged = |cut: &str| {
+            let source = format!(
+                "post=box('post',(60,60,800),grounded=True)\n{cut}\nbeam=box('beam',(60,60,60),at=(0,0,802),grounded=True)\njoint(post,beam,kind='fixed',max_gap=3)\n"
+            );
+            let (evaluated, report) =
+                ketchup_program::run("joint.star", &source, &BTreeMap::new()).unwrap();
+            let exact = json!({"state":"verified"});
+            let said = summary(&report, &evaluated.model, Some(&exact));
+            [&said["state"], &said["joints_and_holes"]["state"]]
+                .map(|v| v.as_str().unwrap().to_owned())
+        };
+        assert_eq!(judged(""), ["passed", "checked"]);
+        let trim = "trim(post,(0,0,700),(0,0,1))";
+        assert_eq!(judged(trim), ["incomplete", "incomplete"]);
     }
 
     #[test]

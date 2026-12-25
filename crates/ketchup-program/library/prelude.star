@@ -993,7 +993,8 @@ def boss(part, face, profile, height, name = "boss"):
 #     instead counts what one connection is bought as when no rating counts it (connector()
 #     passes its rating's, so a connector refused for its members keeps its nails). The parts
 #     must touch, or stay within max_gap mm (a door on hinges across its
-#     reveal: joint(door, side, kind="hinge", max_gap=3)).
+#     reveal: joint(door, side, kind="hinge", max_gap=3)), as finished solids:
+#     joint_unverified means that was not measured, never a pass.
 #     bearing=True: the joint carries a's weight into b (a hanger, a joist hanger,
 #     a dovetail): the load path counts it as a support at the fasteners (or the
 #     contact). Without it a joint only holds a part in place and carries nothing.
