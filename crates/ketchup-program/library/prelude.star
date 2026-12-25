@@ -66,7 +66,8 @@ def sheet_feature_control_frame(name, sheet, view, line, characteristic, toleran
 #     program stopped naming once no part uses it. Hiding a tag never detaches the program.
 #   alternatives(["concept", "construction"]) declares tags that represent the same thing
 #     in different detail: parts carrying different ones of them may overlap without a
-#     collision. Show one at a time with saved views; see buildup() in topic buildup.
+#     collision and do not block each other's motion. Show one at a time with saved
+#     views; see buildup() in topic buildup.
 #   production(tags=["construction", "windows"]) names the parts that are made: the cut
 #     list, hardware, machining, material takeoff (window, CSV/XLSX, report) and the
 #     machine files (BTLx, woodWOP, fabrication CSV) count only parts carrying one of
@@ -2604,8 +2605,9 @@ def slot_profile(name, designation, length, section = None, section_source = Non
 #     "swing" names a joint(a, b, kind="motion", name="swing", motion=...);
 #     start/end in its unit (mm or degrees), by default its limits. The moving
 #     parts keep `clearance` mm (met within 0.01 mm) to every other part, shown or
-#     hidden: hiding a layer never frees a door; a part that is not really there
-#     (a concept volume) goes to ignore=.
+#     hidden: hiding a layer never frees a door. Another version of the moving part
+#     by alternatives() and tags is not checked and is listed in
+#     alternatives_not_checked; any other part that is not really there goes to ignore=.
 #     clearance=0 lets a slide touch what it runs on but hit nothing. ignore= parts or
 #     groups that touch the moving ones by design (hinges, runners); list the
 #     whole hardware, it is then not checked at all. Copies of the motion in
@@ -4028,6 +4030,7 @@ def snow_load(sk, pitch, exposure = 1.0, thermal = 1.0):
 # MCP program(action="validate",validators=["tool_access"]) reports validation.tool_access.
 # A tool=True solid is never added to the physical model/BOM. Use unions for composite envelopes.
 # Include drill chucks or driver housings, not just a point, axis or cutting tip.
+# With alternatives(), tag the envelope like the parts it works on, or their concept body blocks it.
 # Positive clearance is required throughout the approach including the working pose.
 # Cutting/engagement, flexible cables, hand reach and simultaneous part motion are NOT assessed.
 # Missing envelope or path, unsupported geometry and exhausted exact work remain incomplete.

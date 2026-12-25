@@ -1,7 +1,7 @@
 //! Bind a declared program motion to canonical solids and full instance paths.
 use super::*;
 use ketchup_model::document::Transform;
-use ketchup_program::{ProgramModel, motion::ProgramMotion};
+use ketchup_program::{ProgramModel, model::Part, motion::ProgramMotion};
 
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -15,7 +15,7 @@ pub(super) struct MotionBody {
     pub(super) occurrence: SceneOccurrence,
     body_id: BodyId,
     /// The program part the body belongs to; none for geometry drawn by hand.
-    name: Option<String>,
+    pub(super) name: Option<String>,
     pub(super) graph: ExactBRepGraph,
     /// Convex pieces around the body where it stands.
     enclosure: Option<Vec<pieces::Piece>>,
@@ -38,6 +38,36 @@ pub(super) struct MotionRules<'a> {
     pub(super) absent: &'a BTreeSet<String>,
     pub(super) allow_contact: bool,
     pub(super) clearance_mm: f64,
+}
+
+/// Pairs of which only one part is made (`alternatives()`): not checked, as no
+/// collision is reported between them, but named in the result.
+#[derive(Default)]
+pub(super) struct AlternativePairs(BTreeSet<[String; 2]>);
+
+impl AlternativePairs {
+    /// Whether the two are such a pair, which is then noted.
+    pub(super) fn skip(
+        &mut self,
+        model: &ProgramModel,
+        moving: Option<&Part>,
+        obstacle: Option<&Part>,
+    ) -> bool {
+        let (Some(moving), Some(obstacle)) = (moving, obstacle) else {
+            return false;
+        };
+        let skip = model.are_alternatives(moving, obstacle);
+        if skip {
+            (self.0).insert([moving.name.clone(), obstacle.name.clone()]);
+        }
+        skip
+    }
+
+    pub(super) fn report(self, report: &mut Value) {
+        report["alternatives_not_checked_total"] = json!(self.0.len());
+        report["alternatives_not_checked"] =
+            json!(self.0.iter().take(REPORTED_PAIRS).collect::<Vec<_>>());
+    }
 }
 
 fn selection<'a>(
@@ -232,6 +262,7 @@ pub(super) fn verify_motion_in_scene(
         "requested_interval": [request.from, request.to], "pairs": [], "not_evaluated": [],
         "scope": "moving_solids_against_stationary_solids",
         "assumptions": ["Parts of the program count shown or hidden; hidden_outside_program names hidden geometry that was left out.",
+            "Of two parts of alternatives() only one is made: alternatives_not_checked names such pairs.",
             "Other joints stay at their current positions; this is not simultaneous motion.",
             "Internal pairs of the rigid moving set are checked by static validation, not this motion check."]});
     let (motion, moving, inverse) = match selection(model, request) {
@@ -257,6 +288,9 @@ pub(super) fn verify_motion_in_scene(
     if movers.is_empty() {
         unavailable.push(json!({"reason": "no_moving_solids"}));
     }
+    let parts = model.parts_by_name();
+    let part = |body: &MotionBody| parts.get(body.name.as_deref()?).copied();
+    let mut alternatives = AlternativePairs::default();
     let mut pairs = Vec::new();
     let mut failed = false;
     let mut measured = 0;
@@ -266,6 +300,9 @@ pub(super) fn verify_motion_in_scene(
         let zero_transform = inverse.compose(left.occurrence.transform);
         let mover = planes::enclosure(&left.graph, zero_transform);
         for right in &obstacles {
+            if alternatives.skip(model, part(left), part(right)) {
+                continue;
+            }
             if measured >= MAX_PROGRAM_CHECK_PAIRS
                 || started.elapsed() >= timeout
                 || cancelled.load(Ordering::Acquire)
@@ -318,6 +355,7 @@ pub(super) fn verify_motion_in_scene(
     });
     report["complete"] = json!(complete);
     summarize_pairs(&mut report, pairs);
+    alternatives.report(&mut report);
     report["not_evaluated"] = json!(unavailable);
     report
 }

@@ -30,7 +30,7 @@ pub(super) fn catalog() -> Value {
         }),
         json!({
             "id":"motion", "kind":"program_motion",
-            "checks":"Continuous native clearance over a named joint's translation or rotation interval, to every other part of the program, shown or hidden.",
+            "checks":"Continuous native clearance over a named joint's translation or rotation interval, to every other part of the program, shown or hidden, except its alternatives().",
             "required_inputs":["A named motion joint in the program.", "motion.name, motion.from and motion.to within declared limits: mm for slide, degrees for rotation."],
             "run":{"tool":"program", "arguments":{"action":"validate", "motion":{"name":"travel", "from":0, "to":100}}},
             "example_arguments":true,
@@ -39,7 +39,7 @@ pub(super) fn catalog() -> Value {
         }),
         json!({
             "id":"assembly_path", "kind":"program",
-            "checks":"Declared insertion paths in source order against previously installed parts, shown or hidden.",
+            "checks":"Declared insertion paths in source order against previously installed parts, shown or hidden, except their alternatives().",
             "required_inputs":["Named motion joints and assembly_step declarations in intended source order.", "Each inserted rigid part/group appears once; end equals modeled position; motion reference is already installed."],
             "run":{"tool":"program", "arguments":{"action":"validate", "validators":["assembly_path"]}},
             "result_path":"result.validation.assembly_path", "requires_program":true,
@@ -47,7 +47,7 @@ pub(super) fn catalog() -> Value {
         }),
         json!({
             "id":"tool_access", "kind":"program",
-            "checks":"Clearance of the entire declared auxiliary tool/holder envelope along its approach, to every part of the program, shown or hidden.",
+            "checks":"Clearance of the entire declared auxiliary tool/holder envelope along its approach, to every part of the program, shown or hidden, except alternatives() of the tags the envelope carries.",
             "required_inputs":["An auxiliary tool=True solid and tool_access declaration with envelope, motion and start.", "World-space axis/pivot; end=0 is the modeled working pose."],
             "run":{"tool":"program", "arguments":{"action":"validate", "validators":["tool_access"]}},
             "result_path":"result.validation.tool_access", "requires_program":true,

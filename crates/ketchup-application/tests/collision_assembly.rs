@@ -1,7 +1,7 @@
 use ketchup_application::{
     DocumentSession, SaveOptions, SessionSettings, verify_rule_program_assembly,
 };
-use ketchup_model::document::RuleProgramSource;
+use ketchup_model::document::{CanonicalCommand, CommandBatch, RuleProgramSource};
 use std::{
     collections::BTreeMap,
     sync::{Arc, atomic::AtomicBool},
@@ -117,6 +117,43 @@ fn rigid_group_checks_every_member_against_preinstalled_parts() {
         report["steps"][0]["pairs"][0]["obstacle"]["name"],
         "blocker"
     );
+}
+
+/// Review runs 1747 and 1749: an insertion goes through the concept version of
+/// the part, not through a real part, shown or hidden.
+#[test]
+fn an_insertion_is_blocked_by_a_hidden_part_but_not_by_its_own_alternative() {
+    let _turn = crate::integration_support::file_turn();
+    let source = "a=box('base',(2,2,2),at=(-100,0,0))\nb=box('insert',(2,2,2),at=(20,0,0),tags=['construction'])\nbox('concept',(4,2,2),at=(18,0,0),tags=['concept'])\nalternatives(['concept','construction'])\njoint(a,b,kind='motion',name='insert',motion=slide((1,0,0),-20,0))\nassembly_step('insert',start=-20,end=0)\n";
+    let stop = "box('stop',(2,2,2),at=(10,0,0),tags=['site'])\n";
+    for (stop, expected) in [("", "passed"), (stop, "failed")] {
+        let mut session = DocumentSession::default();
+        apply(&mut session, &format!("{source}{stop}"));
+        for hide in [false, true] {
+            if hide {
+                let commands = (session.snapshot().tags())
+                    .filter(|tag| tag.name() != "construction")
+                    .map(|tag| CanonicalCommand::SetTagVisibility {
+                        id: tag.id(),
+                        visible: false,
+                    })
+                    .collect();
+                let proposal = session.plan_commands(CommandBatch::new(commands)).unwrap();
+                session.apply_proposal(&proposal).unwrap();
+            }
+            let report = check(&session);
+            assert_eq!(report["state"], expected, "hidden {hide}: {report}");
+            let step = &report["steps"][0];
+            assert_eq!(
+                step["alternatives_not_checked"],
+                serde_json::json!([["insert", "concept"]]),
+                "{report}"
+            );
+            if expected == "failed" {
+                assert_eq!(step["pairs"][0]["obstacle"]["name"], "stop", "{report}");
+            }
+        }
+    }
 }
 
 #[test]

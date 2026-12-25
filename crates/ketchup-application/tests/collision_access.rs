@@ -174,6 +174,43 @@ fn cancelled_access_is_not_success() {
     assert_eq!(report["state"], "incomplete");
 }
 
+/// Review run 1749: a tool for the detailed part does not work on its concept
+/// version; an untagged part still stands in its way.
+#[test]
+fn a_tool_tagged_as_one_alternative_is_not_blocked_by_the_other() {
+    let _turn = crate::integration_support::file_turn();
+    let concept = "box('concept',(20,20,20),at=(-10,-10,-4),tags=['concept'])\nalternatives(['concept','construction'])\n";
+    let tagged = SOURCE.replace("tool=True)", "tool=True,tags=['construction'])");
+    let lip = "box('lip',(2,4,2),at=(1,-2,14))";
+    for (source, blocking) in [
+        (format!("{tagged}{concept}"), None),
+        (format!("{tagged}{concept}{lip}"), Some("lip")),
+        (format!("{SOURCE}{concept}"), Some("concept")),
+    ] {
+        let mut session = DocumentSession::default();
+        apply(&mut session, &source);
+        let report = check(&session);
+        let expected = if blocking.is_some() {
+            "failed"
+        } else {
+            "passed"
+        };
+        assert_eq!(report["state"], expected, "{report}");
+        let check = &report["checks"][0];
+        let failed: Vec<_> = (check["pairs"].as_array().unwrap().iter())
+            .filter(|pair| pair["state"] == "failed")
+            .map(|pair| pair["obstacle"]["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(failed, Vec::from_iter(blocking), "{report}");
+        let skipped = if blocking == Some("concept") {
+            serde_json::json!([])
+        } else {
+            serde_json::json!([["holder", "concept"]])
+        };
+        assert_eq!(check["alternatives_not_checked"], skipped, "{report}");
+    }
+}
+
 /// Review run 1747: hiding the layer of what is in the way cleared the way.
 #[test]
 fn a_hidden_part_still_stands_in_the_way_of_the_tool() {

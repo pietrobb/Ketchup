@@ -72,9 +72,16 @@ fn check_access(
         return report;
     };
     report["working_transform"] = json!(tool.occurrence.transform.matrix());
+    let parts = model.parts_by_name();
+    let tool_part = (access.envelope.as_deref()).and_then(|name| model.tool(name));
+    let mut alternatives = motion_program::AlternativePairs::default();
     let mut pairs = Vec::new();
     let mut reasons = scene.unavailable.clone();
     for obstacle in &scene.bodies {
+        let part = (obstacle.name.as_deref()).and_then(|name| parts.get(name).copied());
+        if alternatives.skip(model, tool_part, part) {
+            continue;
+        }
         if pairs.len() >= MAX_PROGRAM_CHECK_PAIRS
             || started.elapsed() >= timeout
             || cancelled.load(Ordering::Acquire)
@@ -119,6 +126,7 @@ fn check_access(
     report["complete"] = json!(complete);
     report["not_evaluated"] = json!(reasons);
     motion_program::summarize_pairs(&mut report, pairs);
+    alternatives.report(&mut report);
     report
 }
 
@@ -136,6 +144,7 @@ pub fn verify_rule_program_tool_access(
     let mut report = json!({"state": "incomplete", "complete": false, "checks": [], "not_evaluated": [],
         "scope": "declared_auxiliary_volumes_against_stationary_solids",
         "assumptions": ["Parts of the program count shown or hidden; hidden_outside_program names hidden geometry that was left out.",
+            "Of two parts of alternatives() only one is made: a tool tagged as one of them is not checked against the other, and alternatives_not_checked names such pairs.",
             "Envelope geometry is at its working pose; motion axis and pivot use program-world coordinates.",
             "Positive clearance is required throughout the approach including both endpoints; cutting and engagement are not evaluated.",
             "Include the complete relevant tool and holder in the envelope. Other parts stay at their current poses."]});

@@ -1,8 +1,8 @@
 //! `expect_motion()`: a program's own condition on a motion, settled on the
 //! exact solids with every check of the program.
 use ketchup_application::{
-    DocumentSession, SaveOptions, SessionSettings, program_isolation::CheckDeadline,
-    verify_rule_program_exact,
+    DocumentSession, ProgramMotionCheck, SaveOptions, SessionSettings,
+    program_isolation::CheckDeadline, verify_rule_program_exact, verify_rule_program_motion,
 };
 use ketchup_model::document::{
     CanonicalCommand, CommandBatch, OccurrenceId, RuleProgramSource, Transform,
@@ -252,6 +252,80 @@ fn a_hidden_member_of_a_moving_group_is_checked_with_it() {
         assert_eq!(issues.len(), 1, "shown {visible}: {issues:?} {motions}");
         assert_eq!(issues[0].kind, "motion_blocked");
         assert_eq!(issues[0].parts, ["handle", "stop"], "{motions}");
+    }
+}
+
+/// Review run 1749: the door was blocked by its own concept version, although
+/// `alternatives()` says that only one of the two is made.
+#[test]
+fn a_door_is_not_blocked_by_its_own_concept_version_but_still_by_a_post() {
+    let _turn = crate::integration_support::file_turn();
+    let door = DOOR.replace(
+        "at=(0,-18-gap,0))\nhinge",
+        "at=(0,-18-gap,0),tags=['construction'])\nhinge",
+    );
+    assert_ne!(door, DOOR);
+    let concept = "box('door concept',(600,18,700),at=(0,-18-gap,0),tags=['concept'])\nalternatives(['concept','construction'])\n";
+    let post = "box('post',(50,50,700),at=(300,-420,0),grounded=True)\n";
+    for blocked in [false, true] {
+        let post = if blocked { post } else { "" };
+        let mut session = DocumentSession::new(SessionSettings::default());
+        session
+            .apply_rule_program(program(format!("{door}{concept}{TWO_MM}{post}")), false)
+            .unwrap();
+        for visible in [true, false] {
+            show_layer(&mut session, "concept", visible);
+            let (issues, motions) = checked(&session);
+            let at = format!("post {blocked}, concept shown {visible}: {issues:?} {motions}");
+            let parts: Vec<_> = issues.iter().map(|issue| issue.parts.clone()).collect();
+            let expected = if blocked {
+                vec![["door", "post"]]
+            } else {
+                vec![]
+            };
+            assert_eq!(parts, expected, "{at}");
+            let state = if blocked { "failed" } else { "passed" };
+            assert_eq!(motions[0]["state"], state, "{at}");
+            assert_eq!(
+                motions[0]["alternatives_not_checked"],
+                serde_json::json!([["door", "door concept"]]),
+                "{at}"
+            );
+            // The one-off check of the same motion has no ignore=, so the hinge
+            // and the side it touches fail it; the concept version must not.
+            let held = session.rule_program().unwrap();
+            let (evaluated, report) =
+                ketchup_program::run(&held.file_name, &held.source, &held.overrides).unwrap();
+            assert!(
+                report.issues.iter().all(|issue| issue.kind != "collision"),
+                "{:?}",
+                report.issues
+            );
+            let once = verify_rule_program_motion(
+                &session.snapshot(),
+                &evaluated.model,
+                &ProgramMotionCheck {
+                    name: "swing".into(),
+                    from: -110.,
+                    to: 0.,
+                },
+                None,
+                Duration::from_secs(600),
+                Arc::new(AtomicBool::new(false)),
+            );
+            let pairs = once["pairs"].as_array().unwrap();
+            assert!(!pairs.is_empty(), "{once}");
+            assert!(
+                pairs
+                    .iter()
+                    .all(|pair| pair["obstacle"]["name"] != "door concept"),
+                "{once}"
+            );
+            assert_eq!(
+                once["alternatives_not_checked"], motions[0]["alternatives_not_checked"],
+                "{once}"
+            );
+        }
     }
 }
 
