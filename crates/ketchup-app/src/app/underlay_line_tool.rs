@@ -7,7 +7,7 @@
 use crate::app::underlay_edit::{FindRegions, UnderlayEditError};
 use crate::*;
 use ketchup_model::underlay::UnderlayId;
-use ketchup_model::underlay::line_edit::LineEdit;
+use ketchup_model::underlay::line_edit::{LineEdit, is_straight_line};
 use ketchup_model::underlay::objects::Affine;
 
 impl KetchupApp {
@@ -73,8 +73,11 @@ impl KetchupApp {
                     &lines,
                     self.cached_object_tree(u, &lines),
                 );
-                for run in index.own_polylines(object) {
-                    draw(u, run, self.palette().accent);
+                // A block is picked whole and draws nothing itself.
+                for own in index.below(object) {
+                    for run in index.own_polylines(own) {
+                        draw(u, run, self.palette().accent);
+                    }
                 }
             }
         }
@@ -134,7 +137,7 @@ impl KetchupApp {
     }
 
     /// How many objects the drawing of `id` has as drawn now, those taken out too.
-    fn underlay_object_count(&self, id: UnderlayId) -> u32 {
+    pub(super) fn underlay_object_count(&self, id: UnderlayId) -> u32 {
         (self.document.current().underlay(id))
             .and_then(|underlay| self.cached_underlay_lines(underlay))
             .map_or(0, |lines| {
@@ -182,12 +185,26 @@ impl KetchupApp {
                 "digest-underlay-line-extended",
             ),
             _ => {
+                // Said now, not after the side was clicked too (R1223og-UL-8).
+                if !self.is_underlay_line(underlay, object) {
+                    self.digest = self.catalog.text("digest-underlay-offset-not-a-line");
+                    return;
+                }
                 self.gesture.underlay_offset = Some((underlay, object));
                 self.status_key = "status-underlay-offset-side";
                 return;
             }
         };
         self.apply_underlay_line_edit(underlay, object, edit, done);
+    }
+
+    /// Whether object `object` of `underlay` is a straight line.
+    fn is_underlay_line(&self, underlay: UnderlayId, object: u32) -> bool {
+        let snapshot = self.document.current();
+        (snapshot.underlay(underlay)).is_some_and(|found| {
+            self.cached_underlay_lines(found)
+                .is_some_and(|lines| is_straight_line(&lines, &found.edits, object))
+        })
     }
 
     /// The offset of the picked line to the side of `pointer`: as far as typed, else

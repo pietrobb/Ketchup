@@ -415,7 +415,8 @@ impl<'a> ObjectIndex<'a> {
     }
 
     /// `id` and every object below it.
-    fn below(&self, id: u32) -> Vec<u32> {
+    #[must_use]
+    pub fn below(&self, id: u32) -> Vec<u32> {
         let mut all = vec![id];
         let mut next = 0;
         while let Some(current) = all.get(next).copied() {

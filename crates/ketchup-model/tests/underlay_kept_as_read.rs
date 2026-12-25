@@ -35,7 +35,7 @@ use ketchup_model::underlay::{UnderlayId, UnderlayLines, plan_underlay, weights}
 const IDENTITY: [[f64; 3]; 2] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
 
 /// A drawing in the unit `insunits` (group 70) of `blocks` and `entities`.
-fn drawing(insunits: u32, blocks: &str, entities: &str) -> String {
+pub(super) fn drawing(insunits: u32, blocks: &str, entities: &str) -> String {
     format!(
         "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1018\n9\n$HANDSEED\n5\n1000\n\
          9\n$INSUNITS\n70\n{insunits}\n0\nENDSEC\n0\nSECTION\n2\nBLOCKS\n{blocks}0\nENDSEC\n\
@@ -43,14 +43,14 @@ fn drawing(insunits: u32, blocks: &str, entities: &str) -> String {
     )
 }
 
-struct Read {
-    lines: UnderlayLines,
-    document: DocumentStore,
-    id: UnderlayId,
+pub(super) struct Read {
+    pub(super) lines: UnderlayLines,
+    pub(super) document: DocumentStore,
+    pub(super) id: UnderlayId,
 }
 
 impl Read {
-    fn of(source: &str) -> Self {
+    pub(super) fn of(source: &str) -> Self {
         let read = read_dxf_underlay(source.as_bytes(), DxfImportOptions::new(None)).unwrap();
         let mut document = DocumentStore::new();
         let (batch, id) = plan_underlay(
@@ -72,25 +72,25 @@ impl Read {
     }
 
     /// The file `source`, which it was read from, written with its edits and read again.
-    fn written(&self, source: &str) -> Self {
+    pub(super) fn written(&self, source: &str) -> Self {
         let options = DxfImportOptions::new(None);
         let written = write_edited_dxf(source.as_bytes(), options, &self.lines, &self.edits());
         Self::of(std::str::from_utf8(&written.unwrap().dxf).unwrap())
     }
 
-    fn edits(&self) -> UnderlayEdits {
+    pub(super) fn edits(&self) -> UnderlayEdits {
         (self.document.current().underlay(self.id).unwrap())
             .edits
             .clone()
     }
 
     /// The lines as drawn now.
-    fn drawn(&self) -> UnderlayLines {
+    pub(super) fn drawn(&self) -> UnderlayLines {
         let underlay = self.document.current().underlay(self.id).unwrap().clone();
         self.lines.clone().edited(&underlay.edits, &underlay.layers)
     }
 
-    fn object(&self, handle: u64) -> u32 {
+    pub(super) fn object(&self, handle: u64) -> u32 {
         let at = (self.lines.objects().objects.iter())
             .position(|object| object.parent.is_none() && object.handle == handle)
             .unwrap();
@@ -98,7 +98,7 @@ impl Read {
     }
 
     /// Applies what `plan` makes of the document and its lines, one Undo step.
-    fn edit(
+    pub(super) fn edit(
         &mut self,
         plan: impl FnOnce(&Self, &UnderlayLines) -> Result<CommandBatch, UnderlayObjectError>,
     ) {
@@ -109,7 +109,7 @@ impl Read {
     }
 
     /// The points of the lines object `id` draws now, rounded to a micrometre.
-    fn runs(&self, id: u32) -> Vec<Vec<[f64; 2]>> {
+    pub(super) fn runs(&self, id: u32) -> Vec<Vec<[f64; 2]>> {
         let lines = self.drawn();
         let runs = ObjectIndex::new(&lines).own_polylines(id);
         runs.into_iter()
@@ -118,12 +118,12 @@ impl Read {
     }
 }
 
-fn rounded(value: f64) -> f64 {
+pub(super) fn rounded(value: f64) -> f64 {
     // `+ 0.0` leaves no negative zero.
     (value * 1e3).round() / 1e3 + 0.0
 }
 
-fn line(handle: u32, layer: &str, [a, b, c, d]: [f64; 4]) -> String {
+pub(super) fn line(handle: u32, layer: &str, [a, b, c, d]: [f64; 4]) -> String {
     format!(
         "0\nLINE\n5\n{handle:X}\n100\nAcDbEntity\n8\n{layer}\n100\nAcDbLine\n10\n{a}\n20\n{b}\n11\n{c}\n21\n{d}\n"
     )

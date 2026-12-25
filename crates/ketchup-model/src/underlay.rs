@@ -12,6 +12,7 @@
 //! drawing — its objects say ([`objects::UnderlayObjects`]).
 
 pub mod angular_dimension;
+pub mod arc_edit;
 pub mod by_layer;
 pub mod colors;
 pub mod dimension;

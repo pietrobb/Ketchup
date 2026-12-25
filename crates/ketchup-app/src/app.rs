@@ -198,6 +198,10 @@ mod underlay_angular_dimension_tool;
 #[cfg(test)]
 #[path = "app/underlay_angular_dimension_tool_tests.rs"]
 mod underlay_angular_dimension_tool_tests;
+mod underlay_arc_grips;
+#[cfg(test)]
+#[path = "app/underlay_arc_grips_tests.rs"]
+mod underlay_arc_grips_tests;
 mod underlay_brush;
 #[cfg(test)]
 #[path = "app/underlay_brush_tests.rs"]

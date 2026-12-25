@@ -3,18 +3,19 @@
 //! offset are copies of it: a line of the drawing keeps all it has but its ends (review
 //! 2026-10-29 CD-61). Each is one batch, so one Undo step.
 
+use super::arc_edit::plan_arc_end;
 use super::drawn::{AddedObject, DrawnShape, stretch, then};
 use super::edits::{UnderlayEdits, UnderlayObjectError, current_read, top_level, with_edits};
 use super::hatch_pattern::HatchPattern;
 use super::object_query::ObjectIndex;
 use super::objects::{ObjectDetail, UnderlayObject};
 use super::rehatch::follow_boundaries;
+use super::trim::line_crossings;
 use super::{Underlay, UnderlayId, UnderlayLines, UnderlayPlanError};
 use crate::document::{CommandBatch, Snapshot};
 use crate::tolerance::ROUNDING;
 use ketchup_geometry::linalg::{cross2 as cross, dot2, sub2 as sub};
 use std::collections::BTreeSet;
-use std::ops::Range;
 
 /// What becomes of a straight line of a drawing.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -31,7 +32,7 @@ pub enum LineEdit {
         side_mm: [f64; 2],
     },
     /// Its end nearer `end_mm` goes to `to_mm`, the other stays: the drag of an end grip
-    /// (Peťo 2026-12-08, bod 5).
+    /// (Peťo 2026-12-08, bod 5). An end of an arc turns about its centre toward `to_mm`.
     MoveEnd { end_mm: [f64; 2], to_mm: [f64; 2] },
     /// The corner of a polyline drawn in Kečup nearest `corner_mm` goes to `to_mm`, the
     /// others stay: the drag of a corner grip (bod 5).
@@ -78,23 +79,14 @@ pub fn plan_underlay_line_edit(
     if let LineEdit::MoveCorner { .. } | LineEdit::MoveSide { .. } = edit {
         return move_corners(underlay, lines, &index, object, object_id, edit, known);
     }
-    let [a, b] = match index.own_polylines(object_id).as_slice() {
-        [[a, b]] => [*a, *b],
-        _ => return Err(UnderlayObjectError::NotALine(object_id)),
-    };
-    let mut edits = underlay.edits.clone();
-    // What the line is now: drawn, or a copy of a line of the drawing as read.
-    let current = match object.added_by {
-        Some(added_by) => edits
-            .added
-            .get(super::index(added_by))
-            .cloned()
-            .ok_or(UnderlayObjectError::NotFound(object_id))?,
-        None => current_read(&edits, object_id),
-    };
-    if current.copy_of().is_some() && !STRETCHED_KINDS.contains(&object.kind.name()) {
-        return Err(UnderlayObjectError::NotALine(object_id));
+    if let LineEdit::MoveEnd { end_mm, to_mm } = edit
+        && let Some(arc) = lines.arc(&underlay.edits, object_id)
+    {
+        return plan_arc_end(underlay, lines, &index, object_id, &arc, [end_mm, to_mm]);
     }
+    let mut edits = underlay.edits.clone();
+    let ([a, b], current) = straight_line(&edits, &index, object, object_id)
+        .ok_or(UnderlayObjectError::NotALine(object_id))?;
     // The line with the ends `ends`: a read one keeps all it has but its ends.
     let line = |ends: [[f64; 2]; 2]| match &current {
         AddedObject::Drawn { layer, .. } => Ok(AddedObject::Drawn {
@@ -131,7 +123,7 @@ pub fn plan_underlay_line_edit(
     match edit {
         LineEdit::Trim { pick_mm } => {
             let picked = along(a, b, pick_mm);
-            let crossings = crossings(lines, &cutters(snapshot, underlay, lines, object_id), a, b);
+            let crossings = line_crossings(snapshot, underlay, lines, &index, object_id, [a, b]);
             let before = crossings
                 .iter()
                 .copied()
@@ -158,7 +150,7 @@ pub fn plan_underlay_line_edit(
             edits.added.extend(second);
         }
         LineEdit::Extend { pick_mm } => {
-            let crossings = crossings(lines, &cutters(snapshot, underlay, lines, object_id), a, b);
+            let crossings = line_crossings(snapshot, underlay, lines, &index, object_id, [a, b]);
             let from_end = along(a, b, pick_mm) >= 0.5;
             let reached = if from_end {
                 crossings
@@ -210,6 +202,34 @@ pub fn plan_underlay_line_edit(
         }
     }
     Ok(with_edits(underlay, edits))
+}
+
+/// The ends of the straight line `object`, of id `id`, as it is drawn now with `edits`, and
+/// what it is: drawn, or a copy of a line of the drawing as read. `None` for any other
+/// object.
+fn straight_line(
+    edits: &UnderlayEdits,
+    index: &ObjectIndex<'_>,
+    object: &UnderlayObject,
+    id: u32,
+) -> Option<([[f64; 2]; 2], AddedObject)> {
+    let [[a, b]] = index.own_polylines(id)[..] else {
+        return None;
+    };
+    let current = match object.added_by {
+        Some(added_by) => edits.added.get(super::index(added_by))?.clone(),
+        None => current_read(edits, id),
+    };
+    (current.copy_of().is_none() || STRETCHED_KINDS.contains(&object.kind.name()))
+        .then_some(([*a, *b], current))
+}
+
+/// Whether object `id` of `lines`, those of a drawing drawn with `edits`, is a straight line,
+/// which an edit of a line ([`plan_underlay_line_edit`]) takes.
+#[must_use]
+pub fn is_straight_line(lines: &UnderlayLines, edits: &UnderlayEdits, id: u32) -> bool {
+    top_level(&lines.objects().objects, id)
+        .is_ok_and(|object| straight_line(edits, &ObjectIndex::new(lines), object, id).is_some())
 }
 
 /// Moves a corner or a side of the polyline `object`, of id `object_id`: one drawn in
@@ -357,15 +377,9 @@ fn along(a: [f64; 2], b: [f64; 2], point: [f64; 2]) -> f64 {
     dot2(sub(point, a), direction) / dot2(direction, direction)
 }
 
-/// For each layer of `lines`, `None` when the user hides it, else the runs of its points
-/// that cut nothing: those of `own`, and those of hatches, fills and dimensions and of what
-/// they place (review 2026-10-29 CD-65).
-fn cutters(
-    snapshot: &Snapshot,
-    underlay: &Underlay,
-    lines: &UnderlayLines,
-    own: u32,
-) -> Vec<Option<Vec<Range<usize>>>> {
+/// Which objects of `lines` cut nothing: hatches, fills and dimensions and what they place
+/// (review 2026-10-29 CD-65).
+pub(super) fn uncutting(lines: &UnderlayLines) -> Vec<bool> {
     let objects = &lines.objects().objects;
     let mut uncutting = vec![false; objects.len()];
     for (index, object) in objects.iter().enumerate() {
@@ -378,67 +392,5 @@ fn cutters(
             .is_some_and(|parent| uncutting[super::index(parent)]);
         uncutting[index] = annotation || placed_by_one;
     }
-    let mut cutters = (0..lines.layers().len())
-        .map(|layer| {
-            let shown = underlay
-                .layers
-                .get(layer)
-                .is_none_or(|layer| snapshot.tag(layer.tag).is_none_or(|tag| tag.visible()));
-            shown.then(Vec::new)
-        })
-        .collect::<Vec<_>>();
-    let own = super::index(own);
-    for (index, object) in objects.iter().enumerate() {
-        if !uncutting[index] && index != own {
-            continue;
-        }
-        for part in &object.parts {
-            if let Some(Some(skipped)) = cutters.get_mut(super::index(part.layer)) {
-                skipped.push(super::index(part.points.start)..super::index(part.points.end));
-            }
-        }
-    }
-    cutters
-}
-
-/// Where along the endless line through a and b (0 at a, 1 at b) a straight piece of the
-/// drawing's lines crosses or touches it, of the pieces `cutters` lets cut.
-fn crossings(
-    lines: &UnderlayLines,
-    cutters: &[Option<Vec<Range<usize>>>],
-    a: [f64; 2],
-    b: [f64; 2],
-) -> Vec<f64> {
-    let direction = sub(b, a);
-    let mut found = Vec::new();
-    for (layer, skipped) in lines.layers().iter().zip(cutters) {
-        let Some(skipped) = skipped else {
-            continue;
-        };
-        let points = layer.points_mm();
-        let mut start = 0;
-        for &end in layer.polyline_ends() {
-            for piece in start..end.saturating_sub(1) {
-                if skipped
-                    .iter()
-                    .any(|range| range.start <= piece && piece + 1 < range.end)
-                {
-                    continue;
-                }
-                let [c, d] = [points[piece], points[piece + 1]];
-                let span = sub(d, c);
-                let denominator = cross(direction, span);
-                if denominator.abs() <= f64::EPSILON * (direction[0].abs() + direction[1].abs()) {
-                    continue;
-                }
-                let to_c = sub(c, a);
-                let on_piece = cross(to_c, direction) / denominator;
-                if (-END..=1.0 + END).contains(&on_piece) {
-                    found.push(cross(to_c, span) / denominator);
-                }
-            }
-            start = end;
-        }
-    }
-    found
+    uncutting
 }

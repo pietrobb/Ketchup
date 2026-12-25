@@ -1,7 +1,10 @@
 //! A trim is the open interval between the two crossings around the pick.
 //! Each piece spans one parameter unit, including a clockwise or counterclockwise arc.
 use super::drawn::{AddedObject, DrawnShape, stretch, then};
-use super::edits::{IDENTITY, UnderlayObjectError as Error, current_read, top_level, with_edits};
+use super::edits::{
+    IDENTITY, UnderlayEdits, UnderlayObjectError as Error, current_read, top_level, with_edits,
+};
+use super::line_edit::uncutting;
 use super::object_query::ObjectIndex;
 use super::{Underlay, UnderlayId, UnderlayLines};
 use crate::document::{CommandBatch, Snapshot};
@@ -22,16 +25,16 @@ fn angle(p: Point) -> f64 {
 }
 
 #[derive(Clone, Copy)]
-struct Arc {
-    c: Point,
-    r: f64,
-    start: f64,
-    span: f64,
+pub(super) struct Arc {
+    pub(super) c: Point,
+    pub(super) r: f64,
+    pub(super) start: f64,
+    pub(super) span: f64,
 }
 impl Arc {
     // Imported circular entities are stored as sampled runs, not as centres.
     // Reject a non-circular run rather than turning a projected ellipse into a circle.
-    fn fit(points: &[Point], circle: bool) -> Option<Self> {
+    pub(super) fn fit(points: &[Point], circle: bool) -> Option<Self> {
         if points.len() < 3 {
             return None;
         }
@@ -119,11 +122,19 @@ impl Piece {
             Self::Line(a, d) => at(a, d, t),
         }
     }
+    /// Where along this piece `other` crosses or touches it.
     fn intersections(self, other: Self, mut emit: impl FnMut(f64)) {
-        let mut accept = |p| {
-            let (t, v) = (self.parameter(p), other.parameter(p));
-            if (-EPS..=1. + EPS).contains(&t) && (-EPS..=1. + EPS).contains(&v) {
+        self.whole_intersections(other, |t| {
+            if (-EPS..=1. + EPS).contains(&t) {
                 emit(t.clamp(0., 1.));
+            }
+        });
+    }
+    /// The same along the whole line or circle this piece lies on.
+    fn whole_intersections(self, other: Self, mut emit: impl FnMut(f64)) {
+        let mut accept = |p| {
+            if (-EPS..=1. + EPS).contains(&other.parameter(p)) {
+                emit(self.parameter(p));
             }
         };
         let (base, dir, half) = match (self, other) {
@@ -170,7 +181,7 @@ struct Curve {
 impl Curve {
     fn from(index: &ObjectIndex<'_>, lines: &UnderlayLines, u: &Underlay, id: u32) -> Option<Self> {
         let o = index.object(id)?;
-        if o.parent.is_some() || o.removed {
+        if o.removed {
             return None;
         }
         let runs = index.own_polylines(id);
@@ -248,6 +259,25 @@ impl Curve {
             }
             _ => None,
         }
+    }
+    /// What cuts of object `id`: its lines and arcs, or the chords it is drawn by where they
+    /// are neither, as an ellipse, a spline and a block scaled aslant.
+    fn cutting(
+        index: &ObjectIndex<'_>,
+        lines: &UnderlayLines,
+        u: &Underlay,
+        id: u32,
+    ) -> Vec<Piece> {
+        Self::from(index, lines, u, id).map_or_else(
+            || {
+                let mut pieces = Vec::new();
+                for run in index.own_polylines(id) {
+                    Self::straight(&mut pieces, run);
+                }
+                pieces
+            },
+            |curve| curve.pieces,
+        )
     }
     fn straight(pieces: &mut Vec<Piece>, points: &[Point]) {
         pieces.extend(points.windows(2).filter_map(|pair| {
@@ -331,6 +361,81 @@ fn meet(a: [Point; 2], b: [Point; 2]) -> bool {
     (0..2).all(|axis| a[0][axis] <= b[1][axis] && b[0][axis] <= a[1][axis])
 }
 
+/// What cuts `object` where a line is trimmed or extended to (R1223og-UL-9): each shown
+/// object but itself and hatches, fills and dimensions, those a block places too, of
+/// `boundaries` when any are chosen, a block by any of its lines.
+struct Cutters<'a> {
+    snapshot: &'a Snapshot,
+    u: &'a Underlay,
+    lines: &'a UnderlayLines,
+    index: &'a ObjectIndex<'a>,
+    object: u32,
+    boundaries: &'a BTreeSet<(UnderlayId, u32)>,
+}
+impl Cutters<'_> {
+    /// Hands `visit` the pieces of each whose box is `near`.
+    fn each(&self, near: impl Fn([Point; 2]) -> bool, mut visit: impl FnMut(&[Piece])) {
+        let uncutting = uncutting(self.lines);
+        for (id, o) in (0_u32..).zip(&self.lines.objects().objects) {
+            let chosen = || {
+                let top = self.index.top_level_of(id);
+                self.boundaries.is_empty() || self.boundaries.contains(&(self.u.id, top))
+            };
+            let hidden = || {
+                o.parts.iter().any(|p| {
+                    (self.u.layers.get(super::objects::index(p.layer)))
+                        .and_then(|l| self.snapshot.tag(l.tag))
+                        .is_some_and(|t| !t.visible())
+                })
+            };
+            if id == self.object
+                || uncutting[super::objects::index(id)]
+                || !extent(self.index, id).is_some_and(&near)
+                || !chosen()
+                || hidden()
+            {
+                continue;
+            }
+            visit(&Curve::cutting(self.index, self.lines, self.u, id));
+        }
+    }
+}
+
+/// Where along the endless line through `a` and `b` (0 at a, 1 at b), the straight line
+/// `object`, the shown lines of the drawing cross or touch it.
+pub(super) fn line_crossings(
+    snapshot: &Snapshot,
+    u: &Underlay,
+    lines: &UnderlayLines,
+    index: &ObjectIndex<'_>,
+    object: u32,
+    [a, b]: [Point; 2],
+) -> Vec<f64> {
+    let line = Piece::Line(a, sub(b, a));
+    // A box all on one side of the line is not crossed by it.
+    let near = |[low, high]: [Point; 2]| {
+        let sides = [low, [high[0], low[1]], high, [low[0], high[1]]]
+            .map(|corner| cross(sub(b, a), sub(corner, a)));
+        sides.iter().any(|side| *side <= 0.) && sides.iter().any(|side| *side >= 0.)
+    };
+    let mut found = Vec::new();
+    let all = BTreeSet::new();
+    let cutters = Cutters {
+        snapshot,
+        u,
+        lines,
+        index,
+        object,
+        boundaries: &all,
+    };
+    cutters.each(near, |pieces| {
+        for piece in pieces {
+            line.whole_intersections(*piece, |t| found.push(t));
+        }
+    });
+    found
+}
+
 /// What a click at `pick` on `object` of `lines`, the lines of `u` as `index` indexes them,
 /// trims away: its piece between the lines crossing it on both sides, of `boundaries` or,
 /// with none chosen, of all shown.
@@ -343,7 +448,10 @@ pub fn trim_span(
     pick: Point,
     boundaries: &BTreeSet<(UnderlayId, u32)>,
 ) -> Result<Trim, Error> {
-    let curve = Curve::from(index, lines, u, object).ok_or(Error::NotALine(object))?;
+    let curve = (index.object(object))
+        .filter(|own| own.parent.is_none())
+        .and_then(|_| Curve::from(index, lines, u, object))
+        .ok_or(Error::NotALine(object))?;
     let extent = extent(index, object).ok_or(Error::NotALine(object))?;
     let end = f64::from(
         u32::try_from(curve.pieces.len())
@@ -358,25 +466,19 @@ pub fn trim_span(
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .ok_or(Error::NotALine(object))?;
     let mut hits = Vec::new();
-    for (id, o) in (0_u32..).zip(&lines.objects().objects) {
-        // A line whose bounds are off those of the one trimmed does not cross it.
-        if id == object
-            || !self::extent(index, id).is_some_and(|own| meet(own, extent))
-            || (!boundaries.is_empty() && !boundaries.contains(&(u.id, id)))
-            || o.parts.iter().any(|p| {
-                u.layers
-                    .get(super::objects::index(p.layer))
-                    .and_then(|l| snapshot.tag(l.tag))
-                    .is_some_and(|t| !t.visible())
-            })
-        {
-            continue;
-        }
-        let Some(cutter) = Curve::from(index, lines, u, id) else {
-            continue;
-        };
+    // A line whose bounds are off those of the one trimmed does not cross it.
+    let near = |own| meet(own, extent);
+    let cutters = Cutters {
+        snapshot,
+        u,
+        lines,
+        index,
+        object,
+        boundaries,
+    };
+    cutters.each(near, |cutter| {
         for (j, &p) in (0_u32..).zip(&curve.pieces) {
-            for &q in &cutter.pieces {
+            for &q in cutter {
                 p.intersections(q, |t| {
                     let t = t + f64::from(j);
                     if curve.closed {
@@ -387,7 +489,7 @@ pub fn trim_span(
                 });
             }
         }
-    }
+    });
     hits.sort_by(f64::total_cmp);
     hits.dedup_by(|a, b| (*a - *b).abs() < EPS);
     if hits.is_empty()
@@ -498,6 +600,24 @@ pub fn plan_trim(
             return Ok(with_edits(u, edits));
         }
     }
+    Ok(with_edits(
+        u,
+        replace_with_drawn(u, lines, &index, object, trim.kept)?,
+    ))
+}
+
+/// The edits of `u` with `object` taken out and `shapes` drawn in its place, on its layer, in
+/// its color, weight and linetype and in its groups: the last objects of the drawing.
+pub(super) fn replace_with_drawn(
+    u: &Underlay,
+    lines: &UnderlayLines,
+    index: &ObjectIndex<'_>,
+    object: u32,
+    shapes: Vec<DrawnShape>,
+) -> Result<UnderlayEdits, Error> {
+    let objects = lines.objects();
+    let old = top_level(&objects.objects, object)?;
+    let mut edits = u.edits.clone();
     let layer = objects.layer_name(old).to_owned();
     let standard = super::linetypes::standard_linetypes();
     let known = u
@@ -506,7 +626,7 @@ pub fn plan_trim(
         .iter()
         .map(|(k, v)| (k.as_str(), v))
         .chain(standard.iter().map(|(k, v)| (*k, v)));
-    let style = super::drawn_style::drawn_style(lines, &u.edits, &index, object, known)
+    let style = super::drawn_style::drawn_style(lines, &u.edits, index, object, known)
         .ok_or(Error::NotALine(object))?;
     // The pieces of a shape drawn in Kečup are drawn with what it was given, as it is; those
     // of a curve read are new shapes that need what it was read with.
@@ -551,7 +671,7 @@ pub fn plan_trim(
             .or_insert_with(|| def.clone());
     }
     edits.removed_objects.insert(object);
-    for (i, shape) in trim.kept.into_iter().enumerate() {
+    for (i, shape) in shapes.into_iter().enumerate() {
         let next = u32::try_from(objects.objects.len() + i)
             .map_err(|_out_of_range: std::num::TryFromIntError| Error::InvalidShape(i))?;
         edits.added.push(AddedObject::Drawn {
@@ -573,5 +693,5 @@ pub fn plan_trim(
             }
         }
     }
-    Ok(with_edits(u, edits))
+    Ok(edits)
 }
