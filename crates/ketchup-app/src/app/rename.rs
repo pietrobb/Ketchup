@@ -1,5 +1,6 @@
 //! Renaming the one selected part, component or group.
 
+use crate::app::dialog_keys::dialog_text_field;
 use crate::transform_operation::ObjectSet;
 use crate::*;
 use ketchup_application::program_group_name::rename_group_in_program;
@@ -17,7 +18,6 @@ pub(crate) struct PendingOccurrenceRename {
     source_objects: ObjectSet,
     source: Named,
     pub(crate) name: String,
-    shown: bool,
 }
 
 impl KetchupApp {
@@ -60,14 +60,17 @@ impl KetchupApp {
             source_objects: self.selected_objects(),
             source,
             name,
-            shown: false,
         });
     }
 
-    /// What `pending` renames and its new name, while the selection and the document are as
+    /// What `pending` renames and its new `name`, while the selection and the document are as
     /// they were when the dialog was opened.
-    fn occurrence_rename(&self, pending: &PendingOccurrenceRename) -> Option<(Named, String)> {
-        let name = pending.name.trim();
+    fn occurrence_rename(
+        &self,
+        pending: &PendingOccurrenceRename,
+        name: &str,
+    ) -> Option<(Named, String)> {
+        let name = name.trim();
         (self.renamed_object() == Some(pending.source)
             && self.selected_objects() == pending.source_objects
             && self.document.current().revision_id() == pending.source_revision
@@ -80,7 +83,7 @@ impl KetchupApp {
         let Some(pending) = self.modal.get::<PendingOccurrenceRename>().cloned() else {
             return false;
         };
-        let Some((named, name)) = self.occurrence_rename(&pending) else {
+        let Some((named, name)) = self.occurrence_rename(&pending, &pending.name) else {
             return false;
         };
         let renamed = match named {
@@ -138,21 +141,16 @@ impl KetchupApp {
             .collapsible(false)
             .resizable(false)
             .show(context, |ui| {
-                let input_label = self.catalog.text("dialog-rename-occurrence-name");
-                ui.label(&input_label);
-                let input = ui.add(egui::TextEdit::singleline(&mut pending.name));
-                input.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, &input_label)
+                let label = self.catalog.text("dialog-rename-occurrence-name");
+                let mut name = std::mem::take(&mut pending.name);
+                let entered = dialog_text_field(ui, &label, &mut name, true, |name| {
+                    self.occurrence_rename(&pending, name).is_some()
                 });
-                if !std::mem::replace(&mut pending.shown, true) {
-                    input.request_focus();
-                }
-                let entered =
-                    input.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+                pending.name = name;
                 ui.separator();
                 ui.horizontal(|ui| {
                     let confirm = ui.add_enabled(
-                        self.occurrence_rename(&pending).is_some(),
+                        self.occurrence_rename(&pending, &pending.name).is_some(),
                         egui::Button::new(self.catalog.text("dialog-rename-occurrence-confirm")),
                     );
                     rename = confirm.clicked() || (entered && confirm.enabled());

@@ -1075,7 +1075,8 @@ const OPTIONAL_FIELDS: &[&str] = &[
     "document/entities.rs: section",
     "document/entities.rs: source_placement", // Format 121.
     "document/entities.rs: up",
-    "document/entities.rs: weight", // Format 119.
+    "document/entities.rs: viewport", // Format 137.
+    "document/entities.rs: weight",   // Format 119.
     "document/revision.rs: variants",
     "drawing.rs: generated_hole_callout", // Format 113.
     "exact_brep_graph.rs: chamfer_edge_sides",
@@ -1368,6 +1369,46 @@ fn a_dimension_set_off_upright_needs_format_135_and_reopens_as_saved() {
         assert_eq!(u16::from_le_bytes([bytes[10], bytes[11]]), format);
         let reopened = persistence::load(&bytes).unwrap().snapshot();
         assert_eq!(reopened.annotations(), annotations);
+        assert_eq!(
+            reopened.canonical_digest(),
+            document.current().canonical_digest()
+        );
+    }
+}
+
+/// A Kečup that writes 136 would drop the window a view was saved in, and show the view moved
+/// off the model in another one, so such a document saves as 137 and reopens as saved; a view
+/// of an older file keeps the format it had.
+#[test]
+fn a_view_that_knows_its_window_needs_format_137_and_reopens_as_saved() {
+    use ketchup_model::document::{SavedCamera, SavedView, SavedViewId};
+    for (viewport, format) in [(None, 103), (Some([1200.0, 700.0]), 137)] {
+        let view = SavedView {
+            id: SavedViewId(1),
+            name: "Front".to_owned(),
+            camera: SavedCamera {
+                parallel: true,
+                yaw_rad: 0.0,
+                pitch_rad: -1.5,
+                target_z_mm: 10.0,
+                zoom: 2.0,
+                pan: [30.0, -40.0],
+                viewport,
+            },
+            style: BTreeSet::new(),
+            hidden_tags: BTreeSet::new(),
+            section: None,
+        };
+        let mut document = DocumentStore::new();
+        document
+            .apply_batch(&CommandBatch::new(vec![CanonicalCommand::UpsertSavedView(
+                view.clone(),
+            )]))
+            .unwrap();
+        let bytes = persistence::save(&document.current());
+        assert_eq!(u16::from_le_bytes([bytes[10], bytes[11]]), format);
+        let reopened = persistence::load(&bytes).unwrap().snapshot();
+        assert_eq!(reopened.saved_view(SavedViewId(1)), Some(&view));
         assert_eq!(
             reopened.canonical_digest(),
             document.current().canonical_digest()

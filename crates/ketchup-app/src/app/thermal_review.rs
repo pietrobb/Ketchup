@@ -89,7 +89,7 @@ impl KetchupApp {
         let mut run = false;
         let mut cancel = false;
         egui::Window::new(self.catalog.text("thermal-review-title"))
-            .id(egui::Id::new("steady-thermal-review"))
+            .id(egui::Id::new(crate::app::dialog_keys::THERMAL))
             .open(&mut open)
             .collapsible(false)
             .resizable(true)
@@ -176,7 +176,7 @@ impl KetchupApp {
                     {
                         run = true;
                     }
-                    if ui.button(self.catalog.text("dialog-cancel")).clicked() {
+                    if ui.button(self.catalog.text("action-cancel")).clicked() {
                         cancel = true;
                     }
                 });

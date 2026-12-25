@@ -2392,12 +2392,36 @@ pub struct SavedCamera {
     pub pitch_rad: f64,
     pub target_z_mm: f64,
     pub zoom: f64,
-    /// Screen-space pan in points.
+    /// Screen-space pan in points of the window the view was saved in.
     pub pan: [f64; 2],
+    /// Width and height of that window in points, which the pan and the zoom are of; `None`
+    /// in a view an older Kečup saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub viewport: Option<[f64; 2]>,
 }
 
 impl SavedCamera {
-    pub(crate) fn is_finite(&self) -> bool {
+    /// The same view in a window of `size` points: the whole frame that was saved is in it,
+    /// its centre in the centre. A view that does not know its window stays as it is.
+    #[must_use]
+    pub fn in_viewport(&self, size: [f64; 2]) -> Self {
+        let Some(saved) = self.viewport else {
+            return *self;
+        };
+        let scale = (size[0] / saved[0]).min(size[1] / saved[1]);
+        // The zoom is a share of the shorter side of the window, the pan is in its points.
+        let zoom = scale * (saved[0].min(saved[1]) / size[0].min(size[1]));
+        Self {
+            zoom: self.zoom * zoom,
+            pan: self.pan.map(|points| points * scale),
+            viewport: Some(size),
+            ..*self
+        }
+    }
+
+    /// Whether every number is one a window can show.
+    #[must_use]
+    pub fn is_finite(&self) -> bool {
         [
             self.yaw_rad,
             self.pitch_rad,
@@ -2409,6 +2433,7 @@ impl SavedCamera {
         .iter()
         .all(|value| value.is_finite())
             && self.zoom > 0.0
+            && (self.viewport.iter().flatten()).all(|side| side.is_finite() && *side > 0.0)
     }
 }
 

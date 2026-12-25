@@ -718,6 +718,7 @@ selection-source-hint = Sorok megjelenítése a programban
 selection-size-w = Sz
 selection-size-d = Mé
 selection-size-h = Ma
+selection-card-empty = Nincs kijelölve semmi. Kattints egy alkatrészre a nézetben vagy a listában.
 selection-measures-title = Kijelölés
 selection-measures-parts = Kijelölt alkatrészek: { $count }
 selection-measures-size = Méret X × Y × Z: { $size } mm
@@ -736,6 +737,12 @@ selection-mass-unknown = Tömeg: nem határozható meg
 selection-mass-centre = Tömegközéppont: X { $x }, Y { $y }, Z { $z } mm
 selection-mass-inertia = Fő tehetetlenségi nyomatékok: { $moments } kg·m²
 selection-mass-missing = Tömeg nélkül: { $name } – { $reason }
+selection-mass-hidden = az alkatrész rejtett; jelenítsd meg a méréséhez
+selection-mass-no-solid = a teste még nincs kiszámítva
+selection-mass-imported = az importált testnek nincs mért tömege
+selection-mass-not-closed = a teste nem zárt
+selection-mass-no-material = az alkatrésznek nincs anyaga
+selection-mass-no-density = az anyaga sűrűsége nem ismert
 selection-mass-more-missing = …és még { $count ->
         [one] { $count } alkatrész
        *[other] { $count } alkatrész
@@ -766,6 +773,7 @@ view-projection-parallel = Párhuzamos
 menu-file = Fájl
 menu-edit = Szerkesztés
 menu-view = Nézet
+menu-display = Megjelenítés
 menu-draw = Rajzolás
 menu-tools = Eszközök
 menu-model = Modell
@@ -786,6 +794,11 @@ plugins-published = A bővítmény egy visszavonási lépésként módosította 
 plugins-unchanged = A bővítmény a modell módosítása nélkül fejeződött be.
 command-search = Parancskeresés
 command-search-placeholder = Parancsok keresése…
+search-words-push-pull = extrudálás, kihúzás, vastagítás
+search-words-delete = radír, eltávolítás, kitörlés
+search-words-measure = mérőszalag, vonalzó, távolság, hossz
+search-words-ungroup = csoport felbontása, szétszedés, csoportbontás
+search-words-section = metszet, vágás, szelet
 command-search-empty = Nincs megfelelő parancs
 command-unavailable-nothing-to-undo = Most nem érhető el: nincs mit visszavonni.
 command-unavailable-nothing-to-redo = Most nem érhető el: nincs mit újra végrehajtani.
@@ -795,8 +808,33 @@ command-unavailable-zoom-limit = Most nem érhető el: a nagyítás elérte a ha
 command-unavailable-nothing-hidden = Most nem érhető el: semmi sincs elrejtve.
 command-unavailable-already-shaded = Most nem érhető el: a nézet már árnyékolt.
 command-unavailable-nothing-unused = Most nem érhető el: semmi sincs használaton kívül.
-command-unavailable-two-solids = Most nem érhető el: előbb válassz ki két tömör testet.
-command-unavailable-selection = Most nem érhető el: előbb válaszd ki, amin a parancs dolgozik.
+command-unavailable-two-solids = Most nem érhető el: a modellben legalább két pontos test kell.
+command-unavailable-pick-object = Most nem érhető el: előbb jelölj ki egy alkatrészt, csoportot vagy komponenst.
+command-unavailable-pick-two-objects = Most nem érhető el: előbb jelölj ki legalább két alkatrészt, csoportot vagy komponenst.
+command-unavailable-pick-one-object = Most nem érhető el: előbb jelölj ki egyetlen alkatrészt, csoportot vagy komponenst.
+command-unavailable-pick-one-part = Most nem érhető el: előbb jelölj ki egyetlen alkatrészt.
+command-unavailable-pick-same-parts = Most nem érhető el: előbb jelölj ki egy alkatrészt vagy ugyanannak az alkatrésznek több másolatát.
+command-unavailable-pick-mesh = Most nem érhető el: előbb jelölj ki egy hálóként importált alkatrészt.
+command-unavailable-pick-face = Most nem érhető el: előbb kattints a megnyitandó lapokra, mind egy testen legyen. Az importált hálónak nincsenek ilyen lapjai.
+command-unavailable-pick-edges = Most nem érhető el: előbb kattints a módosítandó élekre, mind egy testen legyen. Az importált hálónak nincsenek ilyen élei.
+command-unavailable-pick-outline = Most nem érhető el: előbb jelölj ki egy, a rajzeszközökkel rajzolt zárt körvonalat.
+command-unavailable-pick-hidden = Most nem érhető el: előbb jelölj ki egy elrejtett alkatrészt a „Csoportok és komponensek” listában.
+command-unavailable-pick-drawing = Most nem érhető el: előbb kattints arra a rajzra, amelyikre gondolsz.
+command-unavailable-pick-drawing-objects = Most nem érhető el: előbb jelölj ki a rajzon olyan objektumokat, amelyeknek legalább két mérhető pontjuk van.
+command-unavailable-draw-dimension = Most nem érhető el: előbb rajzolj egy méretet a rajzba, vagy jelölj ki ott egyet.
+command-unavailable-no-drawing = Most nem érhető el: a dokumentumban nincs rajz, amelyen dolgozni lehetne.
+command-unavailable-no-other-copy = Most nem érhető el: a kijelölt alkatrésznek nem látszik másik másolata.
+command-unavailable-no-other-component = Most nem érhető el: a dokumentumban nincs másik komponens, amely a helyére kerülhetne.
+command-unavailable-no-layer = Most nem érhető el: a dokumentumban még nincs réteg; előbb adj hozzá egyet a Rétegek listában.
+command-unavailable-grounded = Most nem érhető el: a kijelölt alkatrész már padlóra van állítva.
+command-unavailable-not-grounded = Most nem érhető el: a kijelölt alkatrész nincs padlóra állítva.
+command-unavailable-already-hidden = Most nem érhető el: a kijelölt alkatrészek már el vannak rejtve.
+command-unavailable-no-other-visible = Most nem érhető el: más alkatrész nem látszik.
+command-unavailable-nothing-here = Most nem érhető el: itt nincs mit kijelölni.
+command-unavailable-all-selected = Most nem érhető el: itt már minden ki van jelölve.
+command-unavailable-nothing-selected = Most nem érhető el: semmi sincs kijelölve.
+command-unavailable-nothing-refused = Most nem érhető el: egyetlen rajzmódosítás sem lett elutasítva.
+command-unavailable-mesh-converting = Most nem érhető el: éppen egy háló átalakítása folyik; előbb fejezd be vagy szakítsd meg.
 command-unavailable-not-an-outline = Most nem érhető el: a parancs egy, a rajzeszközökkel rajzolt zárt körvonalon dolgozik, nem alkatrészen.
 command-unavailable-open-outline = Most nem érhető el: a kijelölt körvonal nyitott; rajzold meg úgy, hogy ott érjen véget, ahol kezdődik.
 command-unavailable-spline-outline = Most nem érhető el: a kijelölt körvonal egyetlen spline-ként van tárolva, mint a régebbi fájlokban; rajzold meg újra a Spline eszközzel.
@@ -1611,7 +1649,6 @@ key-f8 = F8
 key-home = Home
 key-space = Szóköz
 tool-tooltip = { $tool } — { $shortcut }
-tool-tooltip-unavailable = { $tool } — { $shortcut }. Most nem elérhető: előbb jelöld ki, amin az eszköz dolgozik.
 tool-icon-select = Kijelölés
 context-edit = Csoport / komponens szerkesztése
 context-create-group = Csoport létrehozása
@@ -1755,7 +1792,6 @@ error-print-window = Az ablak nyomtatása ide sikertelen: { $path }: { $reason }
 file-filter-linetypes = AutoCAD vonaltípusok (*.lin)
 context-close-context = Csoport / komponens bezárása
 tooltip-delete = Kijelölés törlése
-tooltip-delete-unavailable = Kijelölés törlése. Nincs kijelölve törölhető elem.
 hint-select = Kattints egy objektum kijelöléséhez. Balról jobbra húzva csak a kék ablakba teljesen beleeső objektumok jelölődnek ki; jobbról balra húzva a zöld ablak az érintett objektumokat is kijelöli. A Shift hozzáad a kijelöléshez. Jobb gombbal húzva mozgathatod a nézetet, középső gombbal húzva körbeforgathatsz, a görgővel nagyíthatsz.
 hint-select-flat = Kattints egy objektum kijelöléséhez. Balról jobbra húzva csak a kék ablakba teljesen beleeső objektumok jelölődnek ki; jobbról balra húzva a zöld ablak az érintett objektumokat is kijelöli. A Shift hozzáad a kijelöléshez. Jobb gombbal húzva mozgathatod a rajzot, középső gombbal húzva körbeforgathatsz, a görgővel nagyíthatsz.
 hint-line = Kattints a kezdő- és a végpontra. A nyílbillentyűk rögzítik az irányt: → piros X, ← zöld Y, ↑ kék Z, ↓ feloldja. Írd be a pontos hosszt, egy eltolást, például 300;400, vagy egy hosszt és szöget, például 1000<45, és nyomj Entert; egy síkbeli láncot az első pontjára kattintva zárhatsz le.
@@ -1890,6 +1926,26 @@ digest-selected-all = Kijelöltél { $count ->
         [one] { $count } előfordulást
        *[other] { $count } előfordulást
     }
+digest-window-left-drawing = { $count ->
+        [one] 1 rajzobjektum kimaradt
+       *[other] { $count } rajzobjektum kimaradt
+    }; a kijelöléséhez kapcsold be a „Rajzolás a rajzba” eszközt
+digest-window-left-parts = { $count ->
+        [one] 1 alkatrész kimaradt
+       *[other] { $count } alkatrész kimaradt
+    }; a kijelöléséhez kapcsold ki a „Rajzolás a rajzba” eszközt
+digest-window-left-parts-group = { $count ->
+        [one] 1 alkatrész kimaradt
+       *[other] { $count } alkatrész kimaradt
+    }; a kijelöléséhez zárd be Esc-kel a rajz megnyitott csoportját
+digest-window-left-parts-brush = { $count ->
+        [one] 1 alkatrész kimaradt
+       *[other] { $count } alkatrész kimaradt
+    }; a kijelöléséhez fejezd be az ecsetet Esc-kel
+digest-window-left-other-kind = { $count ->
+        [one] 1 objektum kimaradt
+       *[other] { $count } objektum kimaradt
+    }; a Shift alkatrészhez csak alkatrészt, rajzobjektumhoz csak rajzobjektumot ad hozzá
 digest-inverted-selection = Kijelölés megfordítva · { $count ->
         [one] { $count } előfordulás
        *[other] { $count } előfordulás
@@ -2138,8 +2194,19 @@ digest-push-pull-nothing-to-repeat = A dupla kattintás az utolsó Tolás/Húzá
 digest-push-pull-exact-failed = Tolás/húzás: a pontos kiértékelés sikertelen, a dokumentum változatlan: { $reason }
 digest-exact-refused = Nincs alkalmazva: { $reason }
 error-exact-out-of-time = a pontos számítás nem készült el időben; írd be újra az értéket, vagy adj meg másikat, és nyomj Entert
-hint-exact-outline = Lehet, hogy a körvonal keresztezi önmagát; rajzold meg kereszteződés nélkül.
-hint-exact-revolve = A tengely nem haladhat át a körvonalon; tedd a körvonal mellé vagy az éle mentén.
+error-exact-outline = a körvonalból nem lesz test, lehet, hogy keresztezi önmagát; rajzold meg kereszteződés nélkül
+error-exact-revolve = a körvonal nem forgatható meg e tengely körül; a tengelyt a körvonal mellé vagy az éle mentén helyezd el, ne rajta keresztül
+error-exact-offset = ennél a távolságnál a körvonalból talán semmi sem marad; írj be kisebbet
+error-exact-sweep = a körvonal nem húzható végig ezen az útvonalon; lehet, hogy egy kanyar túl szűk a szélességéhez
+error-exact-loft = ezekből a körvonalakból nem lesz összefüggő test; rajzold őket hasonlóbbra és azonos állásúra
+error-exact-round = ezek az élek ezzel a sugárral nem kerekíthetők le; írj be kisebbet, vagy jelölj ki más éleket
+error-exact-round-largest = ez a sugár nem fér el a kijelölt éleken; a legnagyobb, amely elfér: { $largest } mm
+error-exact-chamfer = ezek az élek ezzel a távolsággal nem törhetők le; írj be kisebbet, vagy jelölj ki más éleket
+error-exact-chamfer-largest = ez a távolság nem fér el a kijelölt éleken; a legnagyobb, amely elfér: { $largest } mm
+error-exact-shell = ilyen vastag falak nem férnek el az alkatrészben; írj be kisebb falvastagságot
+error-exact-face = a lap nem tolható el ennyire; írj be másik távolságot
+error-exact-other = ez az alak nem hozható létre; írj be másik értéket
+error-exact-no-result = a pontos számítás nem adott eredményt; próbáld újra, és ha megismétlődik, indítsd újra a Kečupot
 digest-move-start-missed = A mozgatásnak előfordulásról kell indulnia — az aktuális kijelölés megmaradt
 digest-rotate-live = Forgatás { $angle }°-kal a(z) { $axis } körül · csak az előfordulás transzformációja
 digest-rotate-copy-live = Forgatva másolás { $angle }°-kal a(z) { $axis } körül · megosztott definíció
@@ -2492,7 +2559,7 @@ axis-name-per-axis = tengelyenként
 value-label-thickness = VASTAGSÁG (MM)
 value-label-radius-distance = SUGÁR / TÁVOLSÁG (MM)
 value-label-distance = TÁVOLSÁG (MM)
-value-placeholder = írj be pontos értéket
+value-placeholder = pontos érték
 value-length-preview = = { $value } mm
 value-move-axis-preview = = { $value } mm ({ $direction })
 value-comma-not-decimal = A vessző itt nem tizedesjel: írj 12.5-öt, és az értékeket ;-vel, x-szel vagy :-tal válaszd el (80;60)
@@ -2502,11 +2569,14 @@ outliner-group = ▸ { $name }    { $count ->
         [one] { $count } elem
        *[other] { $count } elem
     }
-outliner-object = { $visibility }  { $name }    { $dimensions } mm
-outliner-object-grouped = { $visibility }  { $name }    { $dimensions } mm    · Csoport: { $group }
+outliner-object = { $name }    { $dimensions } mm
+outliner-object-grouped = { $name }    { $dimensions } mm    · Csoport: { $group }
 outliner-component = { $name }    { $count }×    { $dimensions } mm
-outliner-instance = { $visibility }  { $name }
-outliner-instance-grouped = { $visibility }  { $name }    · Csoport: { $group }
+outliner-instance = { $name }
+outliner-instance-grouped = { $name }    · Csoport: { $group }
+outliner-hide-part = { $name } elrejtése
+outliner-show-part = { $name } megjelenítése
+digest-part-hidden-by-layer = { $name } továbbra is rejtett, mert a(z) „{ $layer }” réteg ki van kapcsolva; kapcsold be a réteget
 visibility-shown = látható
 visibility-hidden = rejtett
 tags-visibility = { $total ->

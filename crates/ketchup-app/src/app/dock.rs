@@ -1,6 +1,6 @@
-//! The right dock: the selection on top, then one page at a time — layers
-//! and structure, the program, checks, views and AI — side by side as tabs,
-//! so each page gets the dock's full height instead of a stack of sections.
+//! The right dock: one page at a time — layers and structure, the program,
+//! checks, views and AI — side by side as tabs instead of a stack of sections,
+//! and what is selected below them, whichever is open.
 
 use crate::program_evaluation::Lookup;
 use crate::selection_measures_ui::SelectionMeasures;
@@ -50,6 +50,10 @@ impl DockTab {
 }
 
 const TAB_HEIGHT: f32 = 50.0;
+/// What is selected has room for the card of a part and its colour; less in a low
+/// window.
+const SELECTED_HEIGHT: f32 = 285.0;
+const SELECTED_LEAST_HEIGHT: f32 = 60.0;
 /// The tabs share the dock's width equally.
 const TAB_SHARE: f32 = 1.0 / 5.0;
 const _: () = assert!(
@@ -93,11 +97,7 @@ impl KetchupApp {
     }
 
     pub(crate) fn show_right_dock(&mut self, ui: &mut egui::Ui) {
-        self.show_selection_card(ui);
-        self.show_underlay_properties_card(ui);
-        self.show_underlay_text_card(ui);
-        self.show_underlay_dimension_card(ui);
-        self.show_underlay_hatch_card(ui);
+        self.show_selected(ui);
         self.show_dock_tabs(ui);
         ui.add_space(8.0);
         let tab = self.dock_tab();
@@ -106,44 +106,72 @@ impl KetchupApp {
             self.show_program_tab(ui);
             return;
         }
-        dock_scroll_area().show(ui, |ui| {
-            self.show_tool_options(ui);
-            match tab {
-                DockTab::Layers => {
-                    self.show_layers_section(ui);
-                    self.show_occurrence_color_editor(ui);
-                    self.show_outliner(ui);
-                }
-                DockTab::Program => {
-                    if !self.manual_cad_tools_visible() {
-                        ui.weak(self.catalog.text("dock-program-none"));
-                    }
-                    self.show_parameter_editor(ui);
-                    self.show_manual_cad_tools(ui);
-                }
-                DockTab::Checks => self.show_validator_content(ui),
-                DockTab::Views => {
-                    self.saved_views_ui(ui);
-                    self.section_ui(ui);
-                    ui.separator();
-                    self.show_viewer_notes(ui);
-                    self.show_viewer_dimensions(ui);
-                    self.show_received_comments(ui);
-                }
-                DockTab::Ai => self.show_connect_ai(ui),
+        dock_scroll_area().show(ui, |ui| match tab {
+            DockTab::Layers => {
+                self.show_layers_section(ui);
+                self.show_outliner(ui);
             }
+            DockTab::Program => {
+                if !self.manual_cad_tools_visible() {
+                    ui.weak(self.catalog.text("dock-program-none"));
+                }
+                self.show_parameter_editor(ui);
+                self.show_manual_cad_tools(ui);
+            }
+            DockTab::Checks => self.show_validator_content(ui),
+            DockTab::Views => {
+                self.saved_views_ui(ui);
+                self.section_ui(ui);
+                ui.separator();
+                self.show_viewer_notes(ui);
+                self.show_viewer_dimensions(ui);
+                self.show_received_comments(ui);
+            }
+            DockTab::Ai => self.show_connect_ai(ui),
         });
     }
 
-    /// Options of the tool in hand; whichever page is open.
-    pub(crate) fn show_tool_options(&mut self, ui: &mut egui::Ui) {
-        self.show_face_workflow_ui(ui);
-        self.show_helix_tool(ui);
+    /// Below the pages, whichever is open: the options of the tool in hand and everything
+    /// about what is selected. Always there and as tall as the user drags it, so a list above
+    /// stands still when a click selects (review 2026-12-23 SE-2). What is picked in a drawing,
+    /// which no row of a list picks, has its own height: its cards are longer, with the button
+    /// that applies them at the end.
+    fn show_selected(&mut self, ui: &mut egui::Ui) {
+        let height = ui.available_height();
+        let (id, default_height) = if self.selection.underlay_objects().is_empty() {
+            ("dock-selection", (height * 0.35).min(SELECTED_HEIGHT))
+        } else {
+            ("dock-selection-drawing", height * 0.7)
+        };
+        egui::TopBottomPanel::bottom(id)
+            .resizable(true)
+            .default_height(default_height)
+            .height_range(SELECTED_LEAST_HEIGHT..=(height * 0.8).max(SELECTED_LEAST_HEIGHT))
+            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 6)))
+            .show_inside(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("dock-selection-scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        self.show_face_workflow_ui(ui);
+                        self.show_helix_tool(ui);
+                        let top = ui.cursor().top();
+                        self.show_selection_card(ui);
+                        self.show_underlay_properties_card(ui);
+                        self.show_underlay_text_card(ui);
+                        self.show_underlay_dimension_card(ui);
+                        self.show_underlay_hatch_card(ui);
+                        self.show_occurrence_color_editor(ui);
+                        if ui.cursor().top() <= top {
+                            ui.weak(self.catalog.text("selection-card-empty"));
+                        }
+                    });
+            });
     }
 
-    /// The selected part: its name, layers, where the program builds it and
-    /// its size, its position to type over, then its volume and mass. Nothing when nothing
-    /// measurable is selected, so the tabs stay at the top.
+    /// The selected part: its name, layers, where the program builds it and its size, its
+    /// position to type over, then its volume and mass. Nothing when nothing measurable is
+    /// selected.
     fn show_selection_card(&mut self, ui: &mut egui::Ui) {
         let Some(measures) = self.selection_measures() else {
             return;

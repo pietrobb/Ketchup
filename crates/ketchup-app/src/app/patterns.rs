@@ -1,6 +1,7 @@
 //! Linear, rectangular and circular patterns of the selected parts, components and groups.
 
 use super::copy_selection::moved_box;
+use super::dialog_keys::dialog_text_field;
 use crate::length_input::DecimalSeparator;
 use crate::*;
 use ketchup_application::copies::{CopyRoots, CopySource};
@@ -312,7 +313,15 @@ impl PatternForm {
         spec.is_valid().then_some(spec)
     }
 
-    fn show(&mut self, ui: &mut egui::Ui, catalog: &LocaleCatalog, decimal: DecimalSeparator) {
+    /// The fields of the pattern, the first number taking the keyboard; whether Enter was
+    /// pressed in one of them. It `closes` the dialog once the copies are shown.
+    fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        catalog: &LocaleCatalog,
+        decimal: DecimalSeparator,
+        closes: bool,
+    ) -> bool {
         let key = self.key();
         let axis_row = |ui: &mut egui::Ui, axis: &mut Axis, name: &str| {
             ui.label(catalog.text(&format!("{key}-{name}")));
@@ -323,13 +332,11 @@ impl PatternForm {
                 }
             });
         };
-        let value = |ui: &mut egui::Ui, text: &mut String, name: &str| {
+        let (mut first, mut entered) = (true, false);
+        let mut value = |ui: &mut egui::Ui, text: &mut String, name: &str| {
             let label = catalog.text(&format!("{key}-{name}"));
-            ui.label(&label);
-            let input = ui.add(egui::TextEdit::singleline(text));
-            input.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, &label)
-            });
+            let first = std::mem::take(&mut first);
+            entered |= dialog_text_field(ui, &label, text, first, |_| closes);
             show_value_refusal(ui, catalog, text, decimal);
         };
         match self {
@@ -368,6 +375,7 @@ impl PatternForm {
                 value(ui, count, "count");
             }
         }
+        entered
     }
 }
 
@@ -736,7 +744,7 @@ impl KetchupApp {
             .collapsible(false)
             .resizable(false)
             .show(context, |ui| {
-                form.show(ui, &self.catalog, decimal);
+                let entered = form.show(ui, &self.catalog, decimal, preview_is_current);
                 let fits = self.show_pattern_copy_limit(ui, form.places(decimal), part_count);
                 let ready = binding_is_current && fits && form.spec(decimal).is_some();
                 ui.separator();
@@ -749,6 +757,10 @@ impl KetchupApp {
                     confirm = button(preview_is_current, "confirm");
                     cancel = button(true, "cancel");
                 });
+                // Enter shows the copies, and Enter again makes the ones shown.
+                let shown = preview_is_current && form == open.form;
+                confirm |= entered && shown;
+                preview |= entered && !shown && ready;
             });
         if let Some(open) = self.modal.get_mut::<PendingPattern>()
             && open.form != form

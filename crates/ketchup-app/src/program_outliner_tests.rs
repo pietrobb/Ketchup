@@ -275,7 +275,7 @@ fn continued_shared_member_is_named_and_selected_in_the_outliner() {
     let label = |name: &str| {
         app.catalog.format(
             "outliner-instance",
-            &BTreeMap::from([("name", name.to_owned()), ("visibility", "◉".to_owned())]),
+            &BTreeMap::from([("name", name.to_owned())]),
         )
     };
     let old_label = label("a");

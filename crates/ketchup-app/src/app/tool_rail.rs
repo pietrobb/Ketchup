@@ -80,11 +80,11 @@ impl KetchupApp {
             );
             self.paint_rail_button(ui, &response, AppCommand::Delete, enabled, false);
             name_widget(&response, enabled, &self.command_label(AppCommand::Delete));
-            if response
-                .on_hover_text(self.catalog.text("tooltip-delete"))
-                .on_disabled_hover_text(self.catalog.text("tooltip-delete-unavailable"))
-                .clicked()
-            {
+            let tooltip = self.catalog.text("tooltip-delete");
+            if !enabled {
+                let why = self.unavailable_tooltip(&tooltip, AppCommand::Delete);
+                response.on_disabled_hover_text(why);
+            } else if response.on_hover_text(tooltip).clicked() {
                 self.dispatch_command(AppCommand::Delete);
             }
         });
@@ -110,19 +110,10 @@ impl KetchupApp {
             ("tool", label.clone()),
             ("shortcut", keymap::shortcut_text(&self.catalog, spec.id)),
         ]);
-        // A selected outline that Offset does not take says why.
-        let unavailable = Some(id)
-            .filter(|id| *id == AppCommand::PlanarOffset)
-            .and_then(|_| self.profile_unavailable_key())
-            .map_or_else(
-                || self.catalog.format("tool-tooltip-unavailable", &arguments),
-                |key| self.catalog.text(key),
-            );
-        if response
-            .on_hover_text(self.catalog.format("tool-tooltip", &arguments))
-            .on_disabled_hover_text(unavailable)
-            .clicked()
-        {
+        let tooltip = self.catalog.format("tool-tooltip", &arguments);
+        if !enabled {
+            response.on_disabled_hover_text(self.unavailable_tooltip(&tooltip, id));
+        } else if response.on_hover_text(tooltip).clicked() {
             self.dispatch_command(id);
         }
     }

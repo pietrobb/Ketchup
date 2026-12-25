@@ -1,7 +1,21 @@
-//! A right drag pans the viewport in both parallel and perspective views.
+//! A right drag pans the viewport in both parallel and perspective views; Orbit turns it.
 
 use crate::*;
 use ketchup_model::tolerance::STRAIGHT_VIEW_ANGLE_RAD;
+
+/// The angle `pitch` turned by `turn`, kept between -PI, the view from below, and 0, the one
+/// from above. A view an older Kečup saved past them only turns back towards the nearer one,
+/// so that no orbit begins with a jump.
+fn orbited_pitch(pitch: f32, turn: f32) -> f32 {
+    use std::f32::consts::{FRAC_PI_2, PI, TAU};
+    let (below, above) = if pitch > FRAC_PI_2 {
+        (PI, TAU)
+    } else {
+        (-PI, 0.0)
+    };
+    let pitch = (pitch + turn).clamp(below.min(pitch), above.max(pitch));
+    if pitch >= PI { pitch - TAU } else { pitch }
+}
 
 impl KetchupApp {
     pub(crate) fn camera_view_state(&self) -> CameraViewState {
@@ -72,6 +86,11 @@ impl KetchupApp {
         } else {
             self.active_tool.hint_key()
         }
+    }
+
+    pub(crate) fn orbit(&mut self, pointer_delta: Vec2) {
+        self.camera.yaw += pointer_delta.x * 0.006;
+        self.camera.pitch = orbited_pitch(self.camera.pitch, pointer_delta.y * 0.006);
     }
 
     pub(super) fn right_drag(&mut self, ui: &egui::Ui, pointer_delta: Vec2) {

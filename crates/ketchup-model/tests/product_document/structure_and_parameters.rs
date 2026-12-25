@@ -2692,6 +2692,7 @@ fn saved_views_persist_follow_tag_deletion_and_keep_the_program() {
             target_z_mm: 1200.0,
             zoom: 1.5,
             pan: [10.0, -5.0],
+            viewport: None,
         },
         style: ["xray".to_owned()].into(),
         hidden_tags: [ROOF, WALLS].into(),

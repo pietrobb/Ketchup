@@ -398,6 +398,9 @@ fn the_grip_stays_under_the_pointer_in_a_strong_perspective() {
             shell.set_primary_button(to, Modifiers::NONE, false);
             shell.settle();
             assert!((factors[0] - away).abs() < 0.01, "{what}");
+            // The eye steps back from the larger part once it is there.
+            shell.set_primary_button(to, Modifiers::NONE, false);
+            shell.settle();
             assert_exact_bounds(&mut shell, bounds);
         }
     }

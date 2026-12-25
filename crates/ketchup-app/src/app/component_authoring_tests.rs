@@ -138,7 +138,7 @@ fn make_component_says_why_it_cannot_run_on_the_selection() {
         snapshot.occurrence(id).unwrap().name().to_owned()
     };
     app.clear_selection();
-    refused(&mut app, "command-unavailable-selection", &[]);
+    refused(&mut app, "command-unavailable-pick-two-objects", &[]);
     app.select_from_outliner(InstancePath::root(LOOSE), false);
     refused(&mut app, "component-refused-one-part", &[]);
     app.selection.occurrences = [LEFT, LOOSE].map(InstancePath::root).into();

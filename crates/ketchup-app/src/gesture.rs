@@ -16,6 +16,7 @@ use crate::app::copy_selection::Copied;
 use crate::app::flat_face::ShapePlane;
 use crate::app::underlay_dimension_tool::DimensionChain;
 use crate::app::underlay_grips::UnderlayGripDrag;
+use crate::selection_state::SelectionState;
 use crate::slot::slot_variants;
 use ketchup_model::underlay::UnderlayId;
 
@@ -236,11 +237,32 @@ pub(crate) struct MoveProfileTarget {
     pub(crate) world_y_axis: Vec3,
 }
 
-#[derive(Clone, Copy)]
+/// A selection window, from an empty place or from the solid pressed at its start.
+#[derive(Clone)]
 pub(crate) struct SelectionWindowDrag {
     pub(crate) start: Pos2,
     pub(crate) cursor: Pos2,
     pub(crate) additive: bool,
+    /// What the press picked under the pointer; none on an empty place.
+    pub(crate) pressed: Option<PressedSelection>,
+}
+
+/// A press picks at once, as a click does; a window drawn on from it chooses anew.
+#[derive(Clone)]
+pub(crate) struct PressedSelection {
+    /// The document both selections are of.
+    pub(crate) revision: u64,
+    /// The selection before the press; while the window is drawn, the one the press made.
+    pub(crate) other: SelectionState,
+    pub(crate) window_drawn: bool,
+}
+
+impl SelectionWindowDrag {
+    /// Whether it is longer than the way a hand shakes during a click, as egui counts it: a
+    /// movement is a click or a window, never both.
+    pub(crate) fn is_drawn(&self) -> bool {
+        self.start.distance(self.cursor) > eframe::egui::InputOptions::default().max_click_dist
+    }
 }
 
 #[derive(Clone)]

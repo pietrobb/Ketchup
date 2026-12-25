@@ -264,7 +264,6 @@ impl KetchupApp {
         let viewport = ui.available_height();
         dock_scroll_area().show(ui, |ui| {
             let top = ui.min_rect().top();
-            self.show_tool_options(ui);
             self.show_program_source(ui, top + viewport);
             self.show_variants_section(ui);
             self.show_parameter_editor(ui);

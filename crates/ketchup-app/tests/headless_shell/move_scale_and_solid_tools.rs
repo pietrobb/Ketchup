@@ -536,11 +536,7 @@ fn reselecting_after_numeric_move_starts_a_new_history_step() {
             .to_owned();
         shell.catalog().format(
             "outliner-object",
-            &BTreeMap::from([
-                ("name", name),
-                ("dimensions", "100 × 60 × 20".to_owned()),
-                ("visibility", "◉".to_owned()),
-            ]),
+            &BTreeMap::from([("name", name), ("dimensions", "100 × 60 × 20".to_owned())]),
         )
     };
     let first_row = row_label(&shell, OccurrenceId(1));
@@ -589,11 +585,7 @@ fn reselecting_after_numeric_rotate_starts_a_new_history_step() {
             .to_owned();
         shell.catalog().format(
             "outliner-object",
-            &BTreeMap::from([
-                ("name", name),
-                ("dimensions", "100 × 60 × 20".to_owned()),
-                ("visibility", "◉".to_owned()),
-            ]),
+            &BTreeMap::from([("name", name), ("dimensions", "100 × 60 × 20".to_owned())]),
         )
     };
     let first_row = row_label(&shell, OccurrenceId(1));

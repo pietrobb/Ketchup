@@ -170,6 +170,7 @@ impl KetchupApp {
             target_z_mm: desktop.target_z_mm,
             zoom: desktop.points_per_mm * 420.0 / viewport[0].min(viewport[1]),
             pan: desktop.pan,
+            viewport: None,
         });
         let (wireframe, edges) = match entry.comment.view.style {
             view::DisplayStyle::Shaded => (false, false),

@@ -187,14 +187,64 @@ fn distant_part_wheel_and_middle_double_click_keep_a_surface_in_view() {
 }
 
 #[test]
-fn orbit_passes_both_poles_without_a_pitch_limit() {
+fn orbit_stops_at_the_views_from_above_and_from_below() {
     let mut app = KetchupApp::new();
+    for (drag, looks) in [(4000.0, -1.0), (-4000.0, 1.0), (4000.0, -1.0)] {
+        for _ in 0..40 {
+            app.orbit(Vec2::new(3.0, drag / 40.0));
+            // Never upside down: up in the model never points down on the screen.
+            assert!(app.camera_basis().1.z > -1.0e-6, "{}", app.camera.pitch);
+        }
+        assert!((app.camera_basis().2.z - looks).abs() < 1.0e-6);
+    }
+}
 
-    app.orbit(Vec2::new(0.0, 400.0));
-    assert!(app.camera.pitch > 1.2);
+#[test]
+fn a_view_from_below_turns_by_what_is_dragged() {
+    let turned = |app: &mut KetchupApp| {
+        let before = app.camera_basis().2;
+        assert!((before.z - 1.0).abs() < 1.0e-6, "{before:?}");
+        app.orbit(Vec2::new(0.0, 10.0));
+        let after = app.camera_basis().2;
+        let cosine = before.x * after.x + before.y * after.y + before.z * after.z;
+        assert!((cosine.acos() - 0.06).abs() < 1.0e-3, "{after:?}");
+    };
+    let mut app = KetchupApp::new();
+    app.dispatch_command(AppCommand::ViewBottom);
+    let saved = app.saved_camera();
+    turned(&mut app);
+    // A scene of an older file looks from below at the other end of the turn.
+    for pitch in [-std::f32::consts::PI, std::f32::consts::PI] {
+        app.set_saved_camera(&ketchup_model::document::SavedCamera {
+            pitch_rad: f64::from(pitch),
+            ..saved
+        });
+        turned(&mut app);
+    }
+}
 
-    app.orbit(Vec2::new(0.0, -800.0));
-    assert!(app.camera.pitch < -1.2);
+/// An older Kečup orbited past the view from above, and scenes were saved there (review
+/// 2026-12-23). The first point of an orbit turned such a view by as much as it was past.
+#[test]
+fn an_orbit_of_a_view_past_the_top_does_not_jump() {
+    let mut app = KetchupApp::new();
+    let saved = app.saved_camera();
+    let looks = |app: &KetchupApp| app.camera_basis().2;
+    for (pitch, drag) in [(0.3, -1.0), (0.3, 1.0), (2.8, 1.0), (2.8, -1.0)] {
+        app.set_saved_camera(&ketchup_model::document::SavedCamera {
+            pitch_rad: pitch,
+            ..saved
+        });
+        for _ in 0..400 {
+            let before = looks(&app);
+            app.orbit(Vec2::new(0.0, drag));
+            let turned = dot(before, looks(&app)).min(1.0).acos();
+            assert!(turned < 0.0065, "{pitch} by {drag}: {turned}");
+        }
+        // Dragged on, it comes to the views Orbit keeps to; dragged back, it stays.
+        let back = (pitch < 1.5) == (drag > 0.0);
+        assert_eq!(app.camera_basis().1.z < 0.0, back, "{pitch} by {drag}");
+    }
 }
 
 #[test]
@@ -838,6 +888,7 @@ fn selection_motion(path: &std::path::Path, v: [f64; 6], expected: Option<usize>
             start: window.min,
             cursor: window.max,
             additive: false,
+            pressed: None,
         },
         rect,
     );
@@ -961,6 +1012,7 @@ fn directional_selection_window_contains_left_to_right_and_crosses_right_to_left
             start: first.left_top() - Vec2::splat(2.0),
             cursor: first.right_bottom() + Vec2::splat(2.0),
             additive: false,
+            pressed: None,
         },
         viewport,
     );
@@ -969,6 +1021,7 @@ fn directional_selection_window_contains_left_to_right_and_crosses_right_to_left
             start: first.union(second).left_top() - Vec2::splat(2.0),
             cursor: first.union(second).right_bottom() + Vec2::splat(2.0),
             additive: true,
+            pressed: None,
         },
         viewport,
     );
@@ -984,6 +1037,7 @@ fn directional_selection_window_contains_left_to_right_and_crosses_right_to_left
         start: viewport.left_top(),
         cursor: viewport.center(),
         additive: false,
+        pressed: None,
     });
     app.cancel_preview();
     assert!(app.gesture.drag.get::<SelectionWindowDrag>().is_none());

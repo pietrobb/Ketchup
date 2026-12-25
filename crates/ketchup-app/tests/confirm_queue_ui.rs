@@ -325,7 +325,7 @@ fn a_solid_tool_given_up_is_named() {
         "{}",
         held.shell.app().action_digest()
     );
-    held.shell.click_row("◉  Box-1    100 × 60 × 20 mm");
+    held.shell.click_row("Box-1    100 × 60 × 20 mm");
     held.answer();
     let name = held.shell.app().command_label(AppCommand::SolidUnion);
     let digest = held.shell.app().action_digest();

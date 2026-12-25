@@ -448,12 +448,7 @@ impl KetchupApp {
             AppCommand::Deselect => {
                 self.clear_selection();
             }
-            AppCommand::SelectAll => match self.underlay_to_select_all() {
-                Some(id) => self.select_all_underlay_objects(id),
-                None => {
-                    self.select_all();
-                }
-            },
+            AppCommand::SelectAll => self.select_all_worked_on(),
             AppCommand::InvertSelection => {
                 self.invert_selection();
             }
@@ -527,7 +522,7 @@ impl KetchupApp {
             AppCommand::HomeView => self.home_view(),
             AppCommand::ViewIso => self.look_isometric(),
             AppCommand::ViewTop => self.look_from(0.0, 0.0, "view-top"),
-            AppCommand::ViewBottom => self.look_from(0.0, std::f32::consts::PI, "view-bottom"),
+            AppCommand::ViewBottom => self.look_from(0.0, -std::f32::consts::PI, "view-bottom"),
             AppCommand::ViewFront => {
                 self.look_from(0.0, -std::f32::consts::FRAC_PI_2, "view-front");
             }
@@ -549,6 +544,7 @@ impl KetchupApp {
             AppCommand::View(flag) => self.toggle_view(flag),
             AppCommand::ViewShaded => self.restore_shaded(),
             AppCommand::ViewProjection => self.toggle_projection_mode(),
+            AppCommand::Section => self.toggle_section(),
             AppCommand::ZoomFit => self.zoom_fit(),
             AppCommand::ZoomSelection => self.zoom_selection(),
             AppCommand::CenterSelection => self.center_selection(),
@@ -752,11 +748,10 @@ impl KetchupApp {
         let label = self.catalog.text(spec.label_key);
         let shortcut = keymap::shortcut_text(&self.catalog, id);
         let enabled = self.command_enabled(id);
-        if ui
-            .add_enabled(enabled, egui::Button::new(label))
-            .on_hover_text(shortcut)
-            .clicked()
-        {
+        let response = ui.add_enabled(enabled, egui::Button::new(label));
+        if !enabled {
+            response.on_disabled_hover_text(self.command_unavailable_reason(id));
+        } else if response.on_hover_text(shortcut).clicked() {
             self.dispatch_command(id);
         }
     }
@@ -777,8 +772,24 @@ impl KetchupApp {
             ]),
         );
         let enabled = self.command_enabled(id);
-        let response = ui.add_enabled(enabled, egui::Button::new(label));
-        name_widget(&response, enabled, &self.catalog.text(spec.label_key));
+        let button = egui::Button::new(label);
+        let name = self.catalog.text(spec.label_key);
+        // A switch shows whether it is on.
+        let on = match id {
+            AppCommand::View(flag) => Some(self.view.contains(flag)),
+            AppCommand::Section => Some(self.section().is_some()),
+            _ => None,
+        };
+        let response = if let Some(on) = on {
+            let response = ui.add_enabled(enabled, button.selected(on));
+            let button = egui::WidgetType::Button;
+            response.widget_info(|| egui::WidgetInfo::selected(button, enabled, on, name.clone()));
+            response
+        } else {
+            let response = ui.add_enabled(enabled, button);
+            name_widget(&response, enabled, &name);
+            response
+        };
         if !enabled {
             response.on_disabled_hover_text(self.command_unavailable_reason(id));
         } else if response.clicked() {
@@ -787,118 +798,8 @@ impl KetchupApp {
         }
     }
 
-    /// Why a disabled command cannot run now, in the user's words.
-    pub(crate) fn command_unavailable_reason(&self, id: AppCommand) -> String {
-        // What an open component holds is edited in its definition, and these commands
-        // work on the parts of the document.
-        let changes_membership = match id {
-            AppCommand::Paste => self.clipboard.local.is_some(),
-            AppCommand::Copy
-            | AppCommand::Cut
-            | AppCommand::Duplicate
-            | AppCommand::Delete
-            | AppCommand::Group
-            | AppCommand::Ungroup
-            | AppCommand::AssignTag
-            | AppCommand::GroundOccurrence
-            | AppCommand::Mirror
-            | AppCommand::LinearPattern
-            | AppCommand::RectangularPattern
-            | AppCommand::CircularPattern
-            | AppCommand::Hide
-            | AppCommand::HideOthers => !self.selected_instance_paths().is_empty(),
-            _ => false,
-        };
-        if changes_membership && !self.component_is_closed() {
-            return self.catalog.text("command-unavailable-open-component");
-        }
-        let reason = |refusal: Option<Rejection>| {
-            refusal.map_or_else(String::new, |refusal| refusal.reason_text().to_owned())
-        };
-        let key = match id {
-            AppCommand::MakeComponent => {
-                return reason(self.make_component_source_plan().err());
-            }
-            AppCommand::Undo => "command-unavailable-nothing-to-undo",
-            AppCommand::Redo => "command-unavailable-nothing-to-redo",
-            AppCommand::Paste => "command-unavailable-nothing-to-paste",
-            AppCommand::PreviousView => "command-unavailable-no-previous-view",
-            AppCommand::ZoomIn | AppCommand::ZoomOut => "command-unavailable-zoom-limit",
-            AppCommand::UnhideAll | AppCommand::View(ViewFlag::HiddenObjects) => {
-                "command-unavailable-nothing-hidden"
-            }
-            AppCommand::ViewShaded => "command-unavailable-already-shaded",
-            AppCommand::PurgeUnused => "command-unavailable-nothing-unused",
-            AppCommand::SolidSubtract
-            | AppCommand::SolidTrim
-            | AppCommand::SolidUnion
-            | AppCommand::SolidIntersect
-            | AppCommand::SolidSplit => "command-unavailable-two-solids",
-            AppCommand::PlanarOffset | AppCommand::Revolve => self
-                .profile_unavailable_key()
-                .unwrap_or("command-unavailable-selection"),
-            AppCommand::Group => return reason(Some(self.group_refusal())),
-            AppCommand::Cut => return reason(self.cut_source().err()),
-            AppCommand::Delete => return reason(self.delete_source().err()),
-            AppCommand::Ungroup => "command-unavailable-explode",
-            AppCommand::AlignOccurrences => "command-unavailable-align",
-            AppCommand::DistributeOccurrences => "command-unavailable-distribute",
-            AppCommand::Copy
-            | AppCommand::Duplicate
-            | AppCommand::Mirror
-            | AppCommand::LinearPattern
-            | AppCommand::RectangularPattern
-            | AppCommand::CircularPattern => return reason(self.selected_copy_source().err()),
-            _ => "command-unavailable-selection",
-        };
-        self.catalog.text(key)
-    }
-
-    /// Commands whose name in the shown language or in English matches
-    /// `query`, ignoring case and diacritics; names that start with it first.
-    pub fn command_search_matches(&self, query: &str) -> Vec<(AppCommand, String, bool)> {
-        static ENGLISH: std::sync::LazyLock<LocaleCatalog> =
-            std::sync::LazyLock::new(LocaleCatalog::english);
-        let query = fold_for_search(query.trim());
-        if query.is_empty() {
-            return Vec::new();
-        }
-        let mut ranked = CommandRegistry::COMMANDS
-            .iter()
-            .filter(|spec| spec.implemented && spec.id != AppCommand::CommandSearch)
-            .filter_map(|spec| {
-                let label = self.catalog.text(spec.label_key);
-                let rank = [
-                    fold_for_search(&label),
-                    fold_for_search(&ENGLISH.text(spec.label_key)),
-                ]
-                .iter()
-                .filter_map(|name| {
-                    if name.starts_with(&query) {
-                        Some(0)
-                    } else if name
-                        .split(|c: char| !c.is_alphanumeric())
-                        .any(|word| word.starts_with(&query))
-                    {
-                        Some(1)
-                    } else {
-                        name.contains(&query).then_some(2)
-                    }
-                })
-                .min()?;
-                Some((rank, spec.id, label))
-            })
-            .collect::<Vec<_>>();
-        ranked.sort_by_key(|(rank, ..)| *rank);
-        ranked
-            .into_iter()
-            .take(MAX_COMMAND_SEARCH_RESULTS)
-            .map(|(_, id, label)| (id, label, self.command_enabled(id)))
-            .collect()
-    }
-
     /// The command search: Ctrl+K focuses it, arrows move the highlight,
-    /// Enter runs it, Escape clears. Each row shows its shortcut, and a
+    /// Enter runs it, Escape clears (`escape_closes_dialog`). Each row shows its shortcut, and a
     /// command that cannot run now says why.
     pub(crate) fn show_command_search(&mut self, ui: &mut egui::Ui) {
         let label = self.catalog.text("command-search");
@@ -922,17 +823,16 @@ impl KetchupApp {
         }
         let matches = self.command_search_matches(&query);
         let typing = response.has_focus() || response.lost_focus();
-        let (down, up, enter, escape) = if typing {
+        let (down, up, enter) = if typing {
             ui.input_mut(|input| {
                 (
                     input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
                     input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
                     input.key_pressed(egui::Key::Enter),
-                    input.key_pressed(egui::Key::Escape),
                 )
             })
         } else {
-            (false, false, false, false)
+            (false, false, false)
         };
         let count = matches.len().max(1);
         let mut highlight = self.command_search.highlight.min(count - 1);
@@ -943,11 +843,6 @@ impl KetchupApp {
             highlight = (highlight + count - 1) % count;
         }
         self.command_search.highlight = highlight;
-        if escape {
-            self.command_search.query.clear();
-            response.surrender_focus();
-            return;
-        }
         let rows = matches
             .iter()
             .map(|(command, label, enabled)| {
@@ -1359,32 +1254,6 @@ impl KetchupApp {
         }
         ui.separator();
     }
-}
-
-const MAX_COMMAND_SEARCH_RESULTS: usize = 8;
-
-/// Lower case without diacritics, so "posun" finds "Posunúť".
-fn fold_for_search(text: &str) -> String {
-    text.to_lowercase()
-        .chars()
-        .map(|c| match c {
-            'á' | 'ä' => 'a',
-            'č' => 'c',
-            'ď' => 'd',
-            'é' | 'ě' => 'e',
-            'í' => 'i',
-            'ĺ' | 'ľ' => 'l',
-            'ň' => 'n',
-            'ó' | 'ô' | 'ö' => 'o',
-            'ŕ' | 'ř' => 'r',
-            'š' => 's',
-            'ť' => 't',
-            'ú' | 'ů' | 'ü' => 'u',
-            'ý' => 'y',
-            'ž' => 'z',
-            other => other,
-        })
-        .collect()
 }
 
 pub(crate) fn format_vector_mm(vector: Vec3) -> String {

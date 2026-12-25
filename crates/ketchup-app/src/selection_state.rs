@@ -7,7 +7,7 @@ use ketchup_model::underlay::UnderlayId;
 /// `occurrences` holds the loose objects and the parts of the selected groups, those of
 /// their subgroups included, so a reader of it sees everything that is selected. A part
 /// inside a component is selected through a path it lies in ([`Self::contains`]).
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct SelectionState {
     pub(crate) occurrences: BTreeSet<InstancePath>,
     pub(crate) primary: Option<SelectionId>,

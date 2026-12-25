@@ -29,7 +29,28 @@ pub(crate) enum StaleClientCheck {
     Done,
 }
 
+const UNVERIFIED_TITLE: &str = "unverified-ai-title";
+const STALE_TITLE: &str = "stale-ai-title";
+const FIXED_TITLE: &str = "connect-ai-title";
+/// The titles the notice can have.
+pub(crate) const STALE_AI_TITLES: [&str; 3] = [UNVERIFIED_TITLE, STALE_TITLE, FIXED_TITLE];
+
 impl KetchupApp {
+    /// Puts the notice off as its Later and Close do; false when none is open.
+    pub(crate) fn dismiss_stale_ai_clients(&mut self) -> bool {
+        let clients = &mut self.live.stale_clients;
+        let open = matches!(
+            clients,
+            StaleClientCheck::Offered(_)
+                | StaleClientCheck::Unverified(_)
+                | StaleClientCheck::Fixed(_)
+        );
+        if open {
+            *clients = StaleClientCheck::Done;
+        }
+        open
+    }
+
     pub(crate) fn show_stale_ai_clients(&mut self, context: &egui::Context) {
         if matches!(
             self.live.stale_clients,
@@ -115,7 +136,7 @@ impl KetchupApp {
         let name = row.harness.name();
         let file = row.file.clone();
         let (mut replace, mut later) = (false, false);
-        self.notice_window(context, "unverified-ai-title", |app, ui| {
+        self.notice_window(context, UNVERIFIED_TITLE, |app, ui| {
             ui.strong(name);
             if let Some(file) = file {
                 ui.monospace(file.display().to_string());
@@ -163,7 +184,7 @@ impl KetchupApp {
             return;
         }
         let (mut fix, mut later) = (false, false);
-        self.notice_window(context, "stale-ai-title", |app, ui| {
+        self.notice_window(context, STALE_TITLE, |app, ui| {
             ui.label(app.catalog.text("stale-ai-description"));
             for line in &lines {
                 ui.monospace(line);
@@ -206,7 +227,7 @@ impl KetchupApp {
             .map(|row| row.harness.name())
             .collect();
         let mut close = false;
-        self.notice_window(context, "connect-ai-title", |app, ui| {
+        self.notice_window(context, FIXED_TITLE, |app, ui| {
             if !fixed.is_empty() {
                 ui.label(app.catalog.format(
                     "stale-ai-fixed",
@@ -421,6 +442,27 @@ mod tests {
                 .query_by_label(&catalog.text("stale-ai-title"))
                 .is_none()
         );
+    }
+
+    /// Review 2026-12-23 og, SE-10: Esc closed every window over the model but this one.
+    #[test]
+    fn escape_over_the_notice_puts_it_off_as_its_button_does() {
+        let mut app = KetchupApp::new();
+        app.live.harness_rows = starting_a_deleted_kecup;
+        app.live.stale_clients = StaleClientCheck::Due;
+        let mut harness = window(app);
+        settle(&mut harness);
+        let title = harness.state().catalog.text("stale-ai-title");
+        let notice = harness.get_by_label(&title).rect().center();
+        for (pointer, open) in [(egui::pos2(800.0, 700.0), true), (notice, false)] {
+            let moved = egui::Event::PointerMoved(pointer);
+            harness.input_mut().events.push(moved);
+            harness.run_steps(FRAMES);
+            harness.key_press(egui::Key::Escape);
+            harness.run_steps(FRAMES);
+            assert_eq!(harness.query_by_label(&title).is_some(), open);
+        }
+        assert_eq!(harness.state().live.stale_clients, StaleClientCheck::Done);
     }
 
     #[test]

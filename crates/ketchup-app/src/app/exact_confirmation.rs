@@ -3,7 +3,7 @@
 //! (R1223og-PP-17). The tool keeps its preview meanwhile. Esc and Undo stop the
 //! calculation and another value or selection replaces it; what else is asked for meanwhile
 //! is done after it, see `waiting_input`.
-use super::exact_candidate::{ExactCandidate, candidate_rejection};
+use super::exact_candidate::ExactCandidate;
 use crate::program_transform::PlannedProgramEdit;
 use crate::*;
 
@@ -40,9 +40,7 @@ impl KetchupApp {
             return if answer.source == source {
                 Ok(Some(answer))
             } else {
-                Err(candidate_rejection(
-                    "the preview changed while it was evaluated",
-                ))
+                Err(self.catalog.refusal("error-preview-stale"))
             };
         }
         let calculating = |app: &Self| {

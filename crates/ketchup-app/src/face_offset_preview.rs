@@ -2,7 +2,7 @@
 //! evaluated in the background while the user drags or types, drawn as a
 //! swept guide until it arrives, and committed with its exact result.
 use super::*;
-use crate::app::exact_candidate::{ExactCandidate, candidate_failure_text};
+use crate::app::exact_candidate::ExactCandidate;
 use crate::planar_push_pull::planar_face;
 
 pub(super) struct FaceOffsetDragMesh {
@@ -47,7 +47,12 @@ impl KetchupApp {
         }
         match ExactCandidate::start(self, snapshot, preview.plan.source.target.definition_id) {
             Ok(evaluation) => self.push_pull.face_offset_evaluation = evaluation,
-            Err(error) => self.report_face_offset_failure(&error),
+            Err(error) => self.report_face_offset_failure(
+                &self
+                    .catalog
+                    .refusal("error-exact-no-result")
+                    .caused_by(error),
+            ),
         }
     }
 
@@ -97,21 +102,24 @@ impl KetchupApp {
             context.request_repaint_after(Duration::from_millis(16));
         } else if !self.face_offset_evaluation_is_current() {
             context.request_repaint();
-        } else if let Some(failure) = self
-            .push_pull
-            .face_offset_evaluation
-            .as_ref()
-            .and_then(|evaluation| evaluation.failure.clone())
-        {
-            self.report_face_offset_failure(&failure);
+        } else if let Some(refusal) = self.face_offset_refusal() {
+            self.report_face_offset_failure(&refusal);
         }
     }
 
-    fn report_face_offset_failure(&mut self, failure: &Rejection) {
+    /// Why the exact offset of the preview could not be evaluated, in the user's language.
+    fn face_offset_refusal(&self) -> Option<Rejection> {
+        let evaluation = self.push_pull.face_offset_evaluation.as_ref()?;
+        let failure = evaluation.failure.clone()?;
+        Some(self.exact_refusal(evaluation, failure))
+    }
+
+    fn report_face_offset_failure(&mut self, refusal: &Rejection) {
+        ketchup_rejection::log!("Push/Pull refused: {}", refusal.causes().join(": "));
         self.status_key = "status-preview";
         self.digest = self.catalog.format(
             "digest-push-pull-exact-failed",
-            &BTreeMap::from([("reason", candidate_failure_text(failure))]),
+            &BTreeMap::from([("reason", refusal.reason_text().to_owned())]),
         );
     }
 
@@ -202,8 +210,9 @@ impl KetchupApp {
             }
         };
         if let Some(failure) = evaluation.failure.clone() {
+            let refusal = self.exact_refusal(&evaluation, failure);
             self.push_pull.face_offset_evaluation = Some(evaluation);
-            self.report_face_offset_failure(&failure);
+            self.report_face_offset_failure(&refusal);
             return false;
         }
         let target = preview.plan.source.target.clone();

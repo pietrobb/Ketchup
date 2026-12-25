@@ -1,6 +1,7 @@
 //! Construction of the application, the per-frame entry point `ui`, theme, top bar, menu bar, status bar and About window.
 
 use super::tool_gesture::TypedMove;
+use super::view_context_menu::{bar_menu, submenu};
 use crate::*;
 
 impl KetchupApp {
@@ -189,6 +190,8 @@ impl KetchupApp {
                 orbit_anchor: None,
                 wheel_active: false,
                 viewport_rect: None,
+                saved_view_pending: None,
+                saved_view_shown: None,
                 zoom_fit_pending: false,
                 zoom_fit_pending_quiet: false,
             },
@@ -1196,8 +1199,8 @@ impl KetchupApp {
             widgets.open.bg_stroke = Stroke::NONE;
             ui.spacing_mut().item_spacing.x = 2.0;
             ui.spacing_mut().button_padding = Vec2::new(9.0, 3.0);
-            ui.menu_button(self.catalog.text("menu-file"), |ui| self.file_menu(ui));
-            ui.menu_button(self.catalog.text("menu-edit"), |ui| {
+            bar_menu(ui, self.catalog.text("menu-file"), |ui| self.file_menu(ui));
+            bar_menu(ui, self.catalog.text("menu-edit"), |ui| {
                 self.menu_command(ui, AppCommand::Undo);
                 self.menu_command(ui, AppCommand::Redo);
                 ui.separator();
@@ -1213,7 +1216,7 @@ impl KetchupApp {
                 self.menu_command(ui, AppCommand::InvertSelection);
                 self.menu_command(ui, AppCommand::Deselect);
             });
-            ui.menu_button(self.catalog.text("menu-view"), |ui| {
+            bar_menu(ui, self.catalog.text("menu-view"), |ui| {
                 self.menu_command(ui, AppCommand::PreviousView);
                 self.menu_command(ui, AppCommand::HomeView);
                 self.menu_command(ui, AppCommand::ViewIso);
@@ -1240,54 +1243,15 @@ impl KetchupApp {
                 {
                     self.remember_display_settings();
                 }
-                ui.horizontal(|ui| {
-                    self.menu_command(ui, AppCommand::ViewProjection);
-                    self.menu_command(ui, AppCommand::View(ViewFlag::Grid));
-                    self.menu_command(ui, AppCommand::View(ViewFlag::Axes));
-                    self.menu_command(ui, AppCommand::View(ViewFlag::WhiteBackground));
-                });
-                ui.horizontal(|ui| {
-                    self.menu_command(ui, AppCommand::View(ViewFlag::Shadows));
-                    self.menu_command(ui, AppCommand::View(ViewFlag::Fog));
-                    self.menu_command(ui, AppCommand::View(ViewFlag::HiddenObjects));
-                });
-                ui.horizontal(|ui| {
-                    self.menu_command(ui, AppCommand::View(ViewFlag::Xray));
-                    self.menu_command(ui, AppCommand::ViewShaded);
-                    self.menu_command(ui, AppCommand::View(ViewFlag::Wireframe));
-                });
-                ui.horizontal(|ui| {
-                    self.menu_command(ui, AppCommand::View(ViewFlag::Monochrome));
-                    self.menu_command(ui, AppCommand::View(ViewFlag::HiddenLine));
-                    self.menu_command(ui, AppCommand::View(ViewFlag::Edges));
-                });
-                ui.horizontal(|ui| {
-                    self.menu_command(ui, AppCommand::View(ViewFlag::Profiles));
-                    self.menu_command(ui, AppCommand::View(ViewFlag::DepthCue));
-                    self.menu_command(ui, AppCommand::View(ViewFlag::Endpoints));
-                });
-                ui.horizontal(|ui| {
-                    self.menu_command(ui, AppCommand::View(ViewFlag::FadeDistantEdges));
-                    self.menu_command(ui, AppCommand::View(ViewFlag::HighContrastEdges));
-                    self.menu_command(ui, AppCommand::View(ViewFlag::SelectionHalo));
-                });
-                ui.horizontal(|ui| {
-                    self.menu_command(ui, AppCommand::View(ViewFlag::Midpoints));
-                    self.menu_command(ui, AppCommand::View(ViewFlag::Extensions));
-                    self.menu_command(ui, AppCommand::View(ViewFlag::Jitter));
-                });
-                ui.horizontal(|ui| {
-                    self.menu_command(ui, AppCommand::View(ViewFlag::Dashes));
-                    self.menu_command(ui, AppCommand::View(ViewFlag::ColorByAxis));
-                    self.menu_command(ui, AppCommand::View(ViewFlag::Halos));
-                });
-                self.menu_command(ui, AppCommand::View(ViewFlag::DraftAnalysis));
+                self.menu_command(ui, AppCommand::ViewProjection);
+                self.display_submenu(ui);
+                self.menu_command(ui, AppCommand::Section);
                 self.modeled_threads_checkbox(ui);
                 ui.separator();
                 self.menu_command(ui, AppCommand::Hide);
                 self.menu_command(ui, AppCommand::Unhide);
             });
-            ui.menu_button(self.catalog.text("menu-draw"), |ui| {
+            bar_menu(ui, self.catalog.text("menu-draw"), |ui| {
                 self.menu_command(ui, AppCommand::Line);
                 self.menu_command(ui, AppCommand::Rectangle);
                 self.menu_command(ui, AppCommand::Circle);
@@ -1296,7 +1260,7 @@ impl KetchupApp {
                 self.menu_command(ui, AppCommand::Ellipse);
                 self.menu_command(ui, AppCommand::Spline);
             });
-            ui.menu_button(self.catalog.text("menu-tools"), |ui| {
+            bar_menu(ui, self.catalog.text("menu-tools"), |ui| {
                 self.menu_command(ui, AppCommand::Select);
                 self.menu_command(ui, AppCommand::PushPull);
                 self.menu_command(ui, AppCommand::Move);
@@ -1358,7 +1322,7 @@ impl KetchupApp {
                 self.menu_command(ui, AppCommand::Orbit);
                 self.menu_command(ui, AppCommand::Pan);
             });
-            ui.menu_button(self.catalog.text("menu-model"), |ui| {
+            bar_menu(ui, self.catalog.text("menu-model"), |ui| {
                 self.menu_command(ui, AppCommand::PlanarOffset);
                 self.menu_command(ui, AppCommand::Helix);
                 self.menu_command(ui, AppCommand::Sweep);
@@ -1399,7 +1363,7 @@ impl KetchupApp {
                 self.menu_command(ui, AppCommand::RenameDefinition);
                 ui.separator();
             });
-            ui.menu_button(self.catalog.text("menu-window"), |ui| {
+            bar_menu(ui, self.catalog.text("menu-window"), |ui| {
                 let mut dock_shown = !self.window.panes.dock_collapsed;
                 if ui
                     .checkbox(&mut dock_shown, self.catalog.text("dock-side-panel"))
@@ -1426,7 +1390,7 @@ impl KetchupApp {
                 ui.separator();
                 self.menu_command(ui, AppCommand::MaterialTakeoff);
                 ui.separator();
-                ui.menu_button(self.catalog.text("menu-language"), |ui| {
+                submenu(ui, self.catalog.text("menu-language"), |ui| {
                     for language in language::UiLanguage::ALL {
                         if ui
                             .radio(self.language == Some(language), language.native_name())
@@ -1438,10 +1402,10 @@ impl KetchupApp {
                     }
                 });
             });
-            ui.menu_button(self.catalog.text("menu-plugins"), |ui| {
+            bar_menu(ui, self.catalog.text("menu-plugins"), |ui| {
                 self.show_plugins_menu(ui);
             });
-            ui.menu_button(self.catalog.text("menu-help"), |ui| {
+            bar_menu(ui, self.catalog.text("menu-help"), |ui| {
                 self.menu_command(ui, AppCommand::Shortcuts);
                 self.menu_command(ui, AppCommand::About);
             });

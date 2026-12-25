@@ -718,6 +718,7 @@ selection-source-hint = Diese Zeilen im Programm anzeigen
 selection-size-w = B
 selection-size-d = T
 selection-size-h = H
+selection-card-empty = Nichts ausgewählt. Klicken Sie in der Ansicht oder in der Liste auf ein Teil.
 selection-measures-title = Auswahl
 selection-measures-parts = Ausgewählte Teile: { $count }
 selection-measures-size = Größe X × Y × Z: { $size } mm
@@ -736,6 +737,12 @@ selection-mass-unknown = Masse: kann nicht bestimmt werden
 selection-mass-centre = Schwerpunkt: X { $x }, Y { $y }, Z { $z } mm
 selection-mass-inertia = Hauptträgheitsmomente: { $moments } kg·m²
 selection-mass-missing = Ohne Masse: { $name } – { $reason }
+selection-mass-hidden = das Teil ist ausgeblendet; blenden Sie es ein, um es zu wiegen
+selection-mass-no-solid = sein Körper ist noch nicht berechnet
+selection-mass-imported = ein importierter Körper wird nicht gewogen
+selection-mass-not-closed = sein Körper ist nicht geschlossen
+selection-mass-no-material = das Teil hat kein Material
+selection-mass-no-density = die Dichte seines Materials ist nicht bekannt
 selection-mass-more-missing = …und { $count ->
         [one] { $count } weiteres Teil
        *[other] { $count } weitere Teile
@@ -766,6 +773,7 @@ view-projection-parallel = Parallel
 menu-file = Datei
 menu-edit = Bearbeiten
 menu-view = Ansicht
+menu-display = Darstellung
 menu-draw = Zeichnen
 menu-tools = Werkzeuge
 menu-model = Modell
@@ -786,6 +794,11 @@ plugins-published = Das Plugin hat das Modell in einem Rückgängig-Schritt geä
 plugins-unchanged = Das Plugin wurde beendet, ohne das Modell zu ändern.
 command-search = Befehlssuche
 command-search-placeholder = Befehle suchen…
+search-words-push-pull = extrudieren, ziehen, herausziehen, aufdicken
+search-words-delete = radieren, Radiergummi, entfernen
+search-words-measure = Maßband, Lineal, Abstand, Länge
+search-words-ungroup = Gruppierung aufheben, Gruppe trennen, zerlegen
+search-words-section = Schnitt, schneiden, Querschnitt
 command-search-empty = Kein passender Befehl
 command-unavailable-nothing-to-undo = Jetzt nicht verfügbar: Es gibt nichts rückgängig zu machen.
 command-unavailable-nothing-to-redo = Jetzt nicht verfügbar: Es gibt nichts zu wiederholen.
@@ -795,8 +808,33 @@ command-unavailable-zoom-limit = Jetzt nicht verfügbar: Der Zoom ist an seiner 
 command-unavailable-nothing-hidden = Jetzt nicht verfügbar: Nichts ist ausgeblendet.
 command-unavailable-already-shaded = Jetzt nicht verfügbar: Die Ansicht ist bereits schattiert.
 command-unavailable-nothing-unused = Jetzt nicht verfügbar: Nichts ist unbenutzt.
-command-unavailable-two-solids = Jetzt nicht verfügbar: Wählen Sie zuerst zwei Körper.
-command-unavailable-selection = Jetzt nicht verfügbar: Wählen Sie zuerst aus, worauf der Befehl wirkt.
+command-unavailable-two-solids = Jetzt nicht verfügbar: Das Modell braucht mindestens zwei exakte Körper.
+command-unavailable-pick-object = Jetzt nicht verfügbar: Wählen Sie zuerst ein Teil, eine Gruppe oder eine Komponente.
+command-unavailable-pick-two-objects = Jetzt nicht verfügbar: Wählen Sie zuerst mindestens zwei Teile, Gruppen oder Komponenten.
+command-unavailable-pick-one-object = Jetzt nicht verfügbar: Wählen Sie zuerst ein einzelnes Teil, eine Gruppe oder eine Komponente.
+command-unavailable-pick-one-part = Jetzt nicht verfügbar: Wählen Sie zuerst ein einzelnes Teil.
+command-unavailable-pick-same-parts = Jetzt nicht verfügbar: Wählen Sie zuerst ein Teil oder mehrere Kopien desselben Teils.
+command-unavailable-pick-mesh = Jetzt nicht verfügbar: Wählen Sie zuerst ein Teil, das als Netz importiert wurde.
+command-unavailable-pick-face = Jetzt nicht verfügbar: Klicken Sie zuerst die Flächen an, die offen sein sollen, alle an einem Körper. Ein importiertes Netz hat keine solchen Flächen.
+command-unavailable-pick-edges = Jetzt nicht verfügbar: Klicken Sie zuerst die Kanten an, die geändert werden sollen, alle an einem Körper. Ein importiertes Netz hat keine solchen Kanten.
+command-unavailable-pick-outline = Jetzt nicht verfügbar: Wählen Sie zuerst einen geschlossenen Umriss aus den Zeichenwerkzeugen.
+command-unavailable-pick-hidden = Jetzt nicht verfügbar: Wählen Sie zuerst ein ausgeblendetes Teil in der Liste „Gruppen und Komponenten“.
+command-unavailable-pick-drawing = Jetzt nicht verfügbar: Klicken Sie zuerst die gemeinte Zeichnung an.
+command-unavailable-pick-drawing-objects = Jetzt nicht verfügbar: Wählen Sie zuerst Objekte einer Zeichnung, die mindestens zwei Messpunkte haben.
+command-unavailable-draw-dimension = Jetzt nicht verfügbar: Zeichnen Sie zuerst ein Maß in die Zeichnung oder wählen Sie dort eines.
+command-unavailable-no-drawing = Jetzt nicht verfügbar: Das Dokument hat keine Zeichnung zum Bearbeiten.
+command-unavailable-no-other-copy = Jetzt nicht verfügbar: Es wird keine weitere Kopie des ausgewählten Teils angezeigt.
+command-unavailable-no-other-component = Jetzt nicht verfügbar: Das Dokument hat keine andere Komponente, die an seine Stelle treten könnte.
+command-unavailable-no-layer = Jetzt nicht verfügbar: Das Dokument hat noch keine Ebene; fügen Sie zuerst eine in der Liste Ebenen hinzu.
+command-unavailable-grounded = Jetzt nicht verfügbar: Das ausgewählte Teil ist bereits fixiert.
+command-unavailable-not-grounded = Jetzt nicht verfügbar: Das ausgewählte Teil ist nicht fixiert.
+command-unavailable-already-hidden = Jetzt nicht verfügbar: Die ausgewählten Teile sind bereits ausgeblendet.
+command-unavailable-no-other-visible = Jetzt nicht verfügbar: Es wird kein anderes Teil angezeigt.
+command-unavailable-nothing-here = Jetzt nicht verfügbar: Hier gibt es nichts auszuwählen.
+command-unavailable-all-selected = Jetzt nicht verfügbar: Hier ist bereits alles ausgewählt.
+command-unavailable-nothing-selected = Jetzt nicht verfügbar: Nichts ist ausgewählt.
+command-unavailable-nothing-refused = Jetzt nicht verfügbar: Es wurde keine Änderung einer Zeichnung abgelehnt.
+command-unavailable-mesh-converting = Jetzt nicht verfügbar: Ein Netz wird gerade umgewandelt; schließen Sie das zuerst ab oder brechen Sie es ab.
 command-unavailable-not-an-outline = Jetzt nicht verfügbar: Der Befehl wirkt auf einen geschlossenen Umriss aus den Zeichenwerkzeugen, nicht auf ein Teil.
 command-unavailable-open-outline = Jetzt nicht verfügbar: Der ausgewählte Umriss ist offen; zeichnen Sie ihn so, dass er dort endet, wo er beginnt.
 command-unavailable-spline-outline = Jetzt nicht verfügbar: Der ausgewählte Umriss ist wie in älteren Dateien als ein einziger Spline gespeichert; zeichnen Sie ihn mit dem Werkzeug Spline neu.
@@ -1611,7 +1649,6 @@ key-f8 = F8
 key-home = Pos1
 key-space = Leertaste
 tool-tooltip = { $tool } — { $shortcut }
-tool-tooltip-unavailable = { $tool } — { $shortcut }. Jetzt nicht verfügbar: Wählen Sie zuerst aus, worauf das Werkzeug wirkt.
 tool-icon-select = Auswählen
 context-edit = Gruppe / Komponente bearbeiten
 context-create-group = Gruppe erstellen
@@ -1755,8 +1792,7 @@ error-print-window = Drucken des Fensters nach { $path } fehlgeschlagen: { $reas
 file-filter-linetypes = AutoCAD-Linientypen (*.lin)
 context-close-context = Gruppe / Komponente schließen
 tooltip-delete = Auswahl löschen
-tooltip-delete-unavailable = Auswahl löschen. Nichts Löschbares ist ausgewählt.
-hint-select = Klicken Sie, um ein Objekt auszuwählen. Ziehen Sie von links nach rechts, um nur ganze Objekte im blauen Fenster auszuwählen; ziehen Sie von rechts nach links, und das grüne Fenster wählt auch berührte Objekte aus. Umschalt fügt zur Auswahl hinzu. Mit mittlerer oder rechter Maustaste ziehen zum Orbiten, Mausrad zum Zoomen.
+hint-select = Klicken Sie, um ein Objekt auszuwählen. Ziehen Sie von links nach rechts, um nur ganze Objekte im blauen Fenster auszuwählen; ziehen Sie von rechts nach links, und das grüne Fenster wählt auch berührte Objekte aus. Umschalt fügt zur Auswahl hinzu. Mit rechter Maustaste ziehen verschiebt die Ansicht, mit mittlerer Maustaste ziehen zum Orbiten, Mausrad zum Zoomen.
 hint-select-flat = Klicken Sie, um ein Objekt auszuwählen. Ziehen Sie von links nach rechts, um nur ganze Objekte im blauen Fenster auszuwählen; ziehen Sie von rechts nach links, und das grüne Fenster wählt auch berührte Objekte aus. Umschalt fügt zur Auswahl hinzu. Mit rechter Maustaste ziehen verschiebt die Zeichnung, mit mittlerer Maustaste ziehen zum Orbiten, Mausrad zum Zoomen.
 hint-line = Klicken Sie auf Start- und Endpunkt. Pfeiltasten sperren die Richtung: → rot X, ← grün Y, ↑ blau Z, ↓ hebt sie auf. Geben Sie die genaue Länge, einen Versatz wie 300;400 oder eine Länge mit Winkel wie 1000<45 ein und drücken Sie Enter; schließen Sie eine koplanare Kette mit einem Klick auf ihren ersten Punkt.
 hint-rectangle = Klicken Sie auf die erste Ecke, dann auf die gegenüberliegende. Oder geben Sie „3000;2000“ + Enter für ein exaktes Rechteck ein.
@@ -1890,6 +1926,26 @@ digest-selected-all = { $count ->
         [one] { $count } Vorkommen
        *[other] { $count } Vorkommen
     } ausgewählt
+digest-window-left-drawing = { $count ->
+        [one] 1 Zeichnungsobjekt wurde ausgelassen; um es auszuwählen
+       *[other] { $count } Zeichnungsobjekte wurden ausgelassen; um sie auszuwählen
+    }, schalten Sie „In die Zeichnung zeichnen“ ein
+digest-window-left-parts = { $count ->
+        [one] 1 Teil wurde ausgelassen; um es auszuwählen
+       *[other] { $count } Teile wurden ausgelassen; um sie auszuwählen
+    }, schalten Sie „In die Zeichnung zeichnen“ aus
+digest-window-left-parts-group = { $count ->
+        [one] 1 Teil wurde ausgelassen; um es auszuwählen
+       *[other] { $count } Teile wurden ausgelassen; um sie auszuwählen
+    }, schließen Sie die geöffnete Gruppe der Zeichnung mit Esc
+digest-window-left-parts-brush = { $count ->
+        [one] 1 Teil wurde ausgelassen; um es auszuwählen
+       *[other] { $count } Teile wurden ausgelassen; um sie auszuwählen
+    }, beenden Sie den Pinsel mit Esc
+digest-window-left-other-kind = { $count ->
+        [one] 1 Objekt wurde ausgelassen
+       *[other] { $count } Objekte wurden ausgelassen
+    }; Umschalt fügt Teile nur zu Teilen und Zeichnungsobjekte nur zu Zeichnungsobjekten hinzu
 digest-inverted-selection = Auswahl umgekehrt · { $count ->
         [one] { $count } Vorkommen
        *[other] { $count } Vorkommen
@@ -2138,8 +2194,19 @@ digest-push-pull-nothing-to-repeat = Ein Doppelklick wiederholt das letzte Drüc
 digest-push-pull-exact-failed = Drücken/Ziehen: Die exakte Auswertung ist fehlgeschlagen, Dokument unverändert: { $reason }
 digest-exact-refused = Nicht angewendet: { $reason }
 error-exact-out-of-time = die exakte Berechnung wurde nicht rechtzeitig fertig; geben Sie den Wert erneut oder einen anderen ein und drücken Sie Enter
-hint-exact-outline = Der Umriss kreuzt sich möglicherweise selbst; zeichnen Sie ihn ohne Kreuzungen.
-hint-exact-revolve = Die Achse darf nicht durch den Umriss verlaufen; legen Sie sie neben den Umriss oder entlang seiner Kante.
+error-exact-outline = aus dem Umriss entsteht kein Körper, vielleicht kreuzt er sich selbst; zeichnen Sie ihn ohne Kreuzungen
+error-exact-revolve = der Umriss lässt sich nicht um diese Achse drehen; legen Sie die Achse neben den Umriss oder entlang seiner Kante, nicht durch ihn hindurch
+error-exact-offset = bei diesem Abstand bleibt vom Umriss möglicherweise nichts übrig; geben Sie einen kleineren ein
+error-exact-sweep = der Umriss lässt sich nicht entlang dieses Pfads ziehen; vielleicht ist eine Biegung für seine Breite zu eng
+error-exact-loft = diese Umrisse lassen sich nicht zu einem Körper verbinden; zeichnen Sie sie ähnlicher und gleich ausgerichtet
+error-exact-round = diese Kanten lassen sich mit diesem Radius nicht abrunden; geben Sie einen kleineren ein oder wählen Sie andere Kanten
+error-exact-round-largest = dieser Radius passt nicht auf die gewählten Kanten; der größte passende ist { $largest } mm
+error-exact-chamfer = diese Kanten lassen sich um diesen Abstand nicht abfasen; geben Sie einen kleineren ein oder wählen Sie andere Kanten
+error-exact-chamfer-largest = dieser Abstand passt nicht auf die gewählten Kanten; der größte passende ist { $largest } mm
+error-exact-shell = so dicke Wände passen nicht in das Teil; geben Sie eine kleinere Wandstärke ein
+error-exact-face = die Fläche lässt sich nicht so weit verschieben; geben Sie einen anderen Abstand ein
+error-exact-other = diese Form lässt sich nicht erzeugen; geben Sie einen anderen Wert ein
+error-exact-no-result = die exakte Berechnung lieferte kein Ergebnis; versuchen Sie es erneut, und wenn es wieder passiert, starten Sie Kečup neu
 digest-move-start-missed = Verschieben muss auf einem Vorkommen beginnen — die aktuelle Auswahl wurde beibehalten
 digest-rotate-live = Drehen { $angle }° um { $axis } · nur Transformation des Vorkommens
 digest-rotate-copy-live = Gedrehte Kopie { $angle }° um { $axis } · gemeinsame Definition
@@ -2492,7 +2559,7 @@ axis-name-per-axis = pro Achse
 value-label-thickness = STÄRKE (MM)
 value-label-radius-distance = RADIUS / ABSTAND (MM)
 value-label-distance = ABSTAND (MM)
-value-placeholder = genauen Wert eingeben
+value-placeholder = genauer Wert
 value-length-preview = = { $value } mm
 value-move-axis-preview = = { $value } mm ({ $direction })
 value-comma-not-decimal = Ein Komma ist hier kein Dezimaltrennzeichen: Schreiben Sie 12.5 und trennen Sie Werte mit ; x oder : (80;60)
@@ -2502,11 +2569,14 @@ outliner-group = ▸ { $name }    { $count ->
         [one] { $count } Mitglied
        *[other] { $count } Mitglieder
     }
-outliner-object = { $visibility }  { $name }    { $dimensions } mm
-outliner-object-grouped = { $visibility }  { $name }    { $dimensions } mm    · Gruppe { $group }
+outliner-object = { $name }    { $dimensions } mm
+outliner-object-grouped = { $name }    { $dimensions } mm    · Gruppe { $group }
 outliner-component = { $name }    { $count }×    { $dimensions } mm
-outliner-instance = { $visibility }  { $name }
-outliner-instance-grouped = { $visibility }  { $name }    · Gruppe { $group }
+outliner-instance = { $name }
+outliner-instance-grouped = { $name }    · Gruppe { $group }
+outliner-hide-part = { $name } ausblenden
+outliner-show-part = { $name } einblenden
+digest-part-hidden-by-layer = { $name } bleibt ausgeblendet, weil die Ebene „{ $layer }“ ausgeschaltet ist; schalten Sie die Ebene ein
 visibility-shown = eingeblendet
 visibility-hidden = ausgeblendet
 tags-visibility = { $hidden } ausgeblendet von { $total ->

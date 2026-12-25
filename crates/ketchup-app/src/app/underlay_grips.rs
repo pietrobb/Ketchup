@@ -414,8 +414,17 @@ impl KetchupApp {
 
     /// Takes the selection window or the grip Select drags along to `pointer`.
     pub(crate) fn follow_select_drag(&mut self, pointer: Pos2) {
+        let revision = self.document_revision();
         if let Some(drag) = self.gesture.drag.get_mut::<SelectionWindowDrag>() {
             drag.cursor = pointer;
+            let drawn = drag.is_drawn();
+            if let Some(pressed) = &mut drag.pressed
+                && pressed.window_drawn != drawn
+                && pressed.revision == revision
+            {
+                pressed.window_drawn = drawn;
+                std::mem::swap(&mut self.selection, &mut pressed.other);
+            }
         } else if let Some(drag) = self.gesture.drag.get_mut::<UnderlayGripDrag>() {
             drag.cursor = pointer;
         }

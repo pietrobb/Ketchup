@@ -77,10 +77,10 @@ FROZEN_MODULES = {
     "crates/ketchup-model/src/import/dxf.rs": 4337,
     # Past FREEZE_AT_LINES when the check began to require it (review 2026-11-08 TST-253);
     # live_bridge.rs and exact_worker.rs are the ones that review found growing.
-    "crates/ketchup-app/src/app/drawing.rs": 2766,
-    "crates/ketchup-app/src/app/structure.rs": 1278,
+    "crates/ketchup-app/src/app/drawing.rs": 2759,
+    "crates/ketchup-app/src/app/structure.rs": 1237,
     "crates/ketchup-app/src/app/transform.rs": 2668,
-    "crates/ketchup-app/src/app/viewport.rs": 4157,
+    "crates/ketchup-app/src/app/viewport.rs": 4040,
     "crates/ketchup-app/src/assembly_ui.rs": 3166,
     "crates/ketchup-app/src/feature_history_ui.rs": 3257,
     "crates/ketchup-app/src/live_bridge.rs": 3113,
@@ -510,7 +510,7 @@ CASTS_AND_ALLOWS = {
     # %APPDATA% names them), so 19 -> 20. `#[cfg_attr(…, allow(…))]` counted too (review
     # 2026-11-21 ac P3): ten on items used on some platforms only, so 20 -> 30.
     "ketchup-app allows": 30,
-    "ketchup-app casts": 170,
+    "ketchup-app casts": 168,
     # One `#[expect(` on the CAM review's export (review 2026-11-20 ac P3), so 9 -> 10.
     "ketchup-application allows": 10,
     "ketchup-application casts": 24,

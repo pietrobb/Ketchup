@@ -185,7 +185,7 @@ fn along(segment: &ProfileSegment) -> Vec<[f64; 2]> {
 /// Area and world bounds of the one drawn outline that is no solid yet.
 pub(crate) fn drawn_outline(shell: &Shell) -> (f64, Bounds, OccurrenceId) {
     let [outline] = drawn_outlines(shell)[..] else {
-        panic!("one drawn outline")
+        panic!("one drawn outline: {}", shell.app().action_digest())
     };
     outline
 }

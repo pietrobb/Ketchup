@@ -120,7 +120,7 @@ impl KetchupApp {
                 ]),
             ),
             Ok(_) | Err(GroupRefusal::Selection) => {
-                self.catalog.refusal("command-unavailable-selection")
+                self.catalog.refusal("command-unavailable-pick-two-objects")
             }
         }
     }

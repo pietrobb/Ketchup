@@ -326,6 +326,10 @@ impl SheetPreviewState {
     pub(crate) fn cancel_drag(&mut self) -> bool {
         self.dragging.take().is_some()
     }
+
+    pub(crate) const fn drags(&self) -> bool {
+        self.dragging.is_some()
+    }
 }
 
 impl KetchupApp {

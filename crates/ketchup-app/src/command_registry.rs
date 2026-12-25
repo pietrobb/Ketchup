@@ -3,7 +3,7 @@
 use crate::*;
 
 impl CommandRegistry {
-    pub(crate) const COMMANDS: [CommandSpec; 168] = [
+    pub(crate) const COMMANDS: [CommandSpec; 169] = [
         CommandSpec {
             id: AppCommand::New,
             label_key: "file-new",
@@ -937,6 +937,12 @@ impl CommandRegistry {
         CommandSpec {
             id: AppCommand::ViewProjection,
             label_key: "view-projection",
+            tool: None,
+            implemented: true,
+        },
+        CommandSpec {
+            id: AppCommand::Section,
+            label_key: "section-open",
             tool: None,
             implemented: true,
         },

@@ -1837,13 +1837,19 @@ fn clicking_the_viewport_selects_the_occurrence() {
 #[test]
 fn viewport_snap_hysteresis_acquires_retains_and_releases_an_endpoint() {
     let mut shell = Shell::new();
+    // The snap points are gathered anew in the background when an exact body
+    // arrives, so none may arrive between two movements.
+    hold_exact_bodies_back(&mut shell);
     let endpoint = shell
         .app()
         .viewport_position(Vec3::new(0.0, 0.0, 20.0))
         .unwrap();
 
-    shell.move_pointer(endpoint + eframe::egui::Vec2::new(7.0, 0.0));
-    assert_eq!(shell.app().hovered_snap_kind(), Some(SnapKind::Endpoint));
+    let acquired = shell.wait_until(|shell| {
+        shell.move_pointer(endpoint + eframe::egui::Vec2::new(7.0, 0.0));
+        shell.app().hovered_snap_kind() == Some(SnapKind::Endpoint)
+    });
+    assert!(acquired, "the corner is found within the acquire radius");
     shell.move_pointer(endpoint + eframe::egui::Vec2::new(10.0, 0.0));
     assert_eq!(
         shell.app().hovered_snap_kind(),
@@ -2485,7 +2491,6 @@ fn move_rejects_an_outliner_selection_change_during_the_gesture() {
         &BTreeMap::from([
             ("name", second_name),
             ("dimensions", "100 × 60 × 20".to_owned()),
-            ("visibility", "◉".to_owned()),
         ]),
     );
     assert!(shell.app().transform_gesture_active());
@@ -2554,7 +2559,6 @@ fn rotate_rejects_an_outliner_selection_change_during_the_gesture() {
         &BTreeMap::from([
             ("name", second_name),
             ("dimensions", "100 × 60 × 20".to_owned()),
-            ("visibility", "◉".to_owned()),
         ]),
     );
     shell.click_row(&second_row);

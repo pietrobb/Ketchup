@@ -196,7 +196,7 @@ fn select_board(shell: &mut Shell, id: OccurrenceId, opened: bool) {
         select(shell, &[id]);
     } else {
         shell.click_row("Board    3×    20 × 60 × 40 mm");
-        shell.click_row(&format!("◉  Board {}    · Group Inner", id.0));
+        shell.click_row(&format!("Board {}    · Group Inner", id.0));
         assert!(shell.app().occurrence_is_selected(id));
         assert_eq!(shell.app().selected_occurrence_count(), 1);
     }

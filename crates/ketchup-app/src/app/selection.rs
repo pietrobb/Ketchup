@@ -199,113 +199,63 @@ impl KetchupApp {
         )
     }
 
-    pub(crate) fn selection_window_projected_mesh(
+    /// The surface of a definition placed by `transform`: its exact solid, its mesh, or the
+    /// box that stands for it.
+    fn selection_window_mesh(
         &self,
         snapshot: &Snapshot,
         definition_id: DefinitionId,
         transform: Transform,
         packages: &[Arc<ExactBodyPackage>],
-        viewport: Rect,
-    ) -> Option<(Vec<Pos2>, Vec<[usize; 3]>)> {
-        let mut exact_vertices = Vec::new();
-        let mut exact_triangles = Vec::new();
+    ) -> Option<(Vec<Vec3>, Vec<[usize; 3]>)> {
+        let placed = |[x, y, z]: [f64; 3]| transform_model_point(transform, Vec3::new(x, y, z));
+        let corners = |triangle: &[u32; 3]| triangle.map(|index| index as usize);
+        let mut vertices = Vec::new();
+        let mut triangles = Vec::new();
         for package in packages {
-            let offset = exact_vertices.len();
-            exact_vertices.extend(package.vertices().iter().map(|vertex| {
-                transform_model_point(
-                    transform,
-                    Vec3::new(
-                        vertex.position_mm[0],
-                        vertex.position_mm[1],
-                        vertex.position_mm[2],
-                    ),
-                )
-            }));
-            exact_triangles.extend(
-                package
-                    .triangles()
-                    .iter()
-                    .map(|triangle| triangle.vertex_indices.map(|index| offset + index as usize)),
+            let offset = vertices.len();
+            vertices.extend((package.vertices().iter()).map(|vertex| placed(vertex.position_mm)));
+            triangles.extend(
+                (package.triangles().iter())
+                    .map(|triangle| corners(&triangle.vertex_indices).map(|index| offset + index)),
             );
         }
-        if !exact_vertices.is_empty() && !exact_triangles.is_empty() {
+        if !vertices.is_empty() && !triangles.is_empty() {
+            return Some((vertices, triangles));
+        }
+        let mesh = snapshot.definition(definition_id).and_then(|definition| {
+            definition.feature_ids().iter().find_map(|feature_id| {
+                match snapshot.feature(*feature_id)?.kind() {
+                    FeatureKind::MeshBody(mesh) => Some(mesh),
+                    _ => None,
+                }
+            })
+        });
+        if let Some(mesh) = mesh {
             return Some((
-                exact_vertices
-                    .into_iter()
-                    .map(|point| self.project(point, viewport))
-                    .collect(),
-                exact_triangles,
+                mesh.vertices_mm.iter().copied().map(placed).collect(),
+                mesh.triangles.iter().map(corners).collect(),
             ));
         }
-
-        if let Some(definition) = snapshot.definition(definition_id)
-            && let Some(mesh) =
-                definition.feature_ids().iter().find_map(|feature_id| {
-                    match snapshot.feature(*feature_id)?.kind() {
-                        FeatureKind::MeshBody(mesh) => Some(mesh),
-                        _ => None,
-                    }
-                })
-        {
-            return Some((
-                mesh.vertices_mm
-                    .iter()
-                    .map(|vertex| {
-                        self.project(
-                            transform_model_point(
-                                transform,
-                                Vec3::new(vertex[0], vertex[1], vertex[2]),
-                            ),
-                            viewport,
-                        )
-                    })
-                    .collect(),
-                mesh.triangles
-                    .iter()
-                    .map(|triangle| triangle.map(|index| index as usize))
-                    .collect(),
-            ));
-        }
-
         if let Some((vertices, triangles)) =
             renderer::canonical_definition_fallback_mesh(snapshot, definition_id)
         {
             return Some((
-                vertices
-                    .into_iter()
-                    .map(|vertex| {
-                        self.project(
-                            transform_model_point(
-                                transform,
-                                Vec3::new(vertex[0], vertex[1], vertex[2]),
-                            ),
-                            viewport,
-                        )
-                    })
-                    .collect(),
-                triangles
-                    .into_iter()
-                    .map(|triangle| triangle.map(|index| index as usize))
-                    .collect(),
+                vertices.into_iter().map(placed).collect(),
+                triangles.iter().map(corners).collect(),
             ));
         }
-
         let [minimum, maximum] =
             self.definition_local_bounds(snapshot, definition_id, None, true)?;
         let size = maximum - minimum;
         let vertices = box_corners(size.x, size.y, size.z)
-            .into_iter()
-            .map(|corner| {
-                self.project(transform_model_point(transform, corner + minimum), viewport)
-            })
-            .collect();
+            .map(|corner| transform_model_point(transform, corner + minimum))
+            .to_vec();
         let triangles = box_faces()
             .into_iter()
             .flat_map(|face| {
-                [
-                    [face.corners[0], face.corners[1], face.corners[2]],
-                    [face.corners[0], face.corners[2], face.corners[3]],
-                ]
+                let [a, b, c, d] = face.corners;
+                [[a, b, c], [a, c, d]]
             })
             .collect();
         Some((vertices, triangles))
@@ -336,7 +286,8 @@ impl KetchupApp {
         let exact = &projection.exact;
         let projector = self.screen_projector(viewport);
         let reach = self.pick_reach(&snapshot);
-        // `None` for a part with nothing to catch, such as the component around parts.
+        // `None` for a part with nothing to catch, such as the component around parts or a
+        // part the section hides.
         let caught = |occurrence: &SceneOccurrence| {
             let packages = exact.render_packages(occurrence.definition_id);
             // A partial overlap (or a box crossing the eye plane) still needs the mesh.
@@ -345,7 +296,9 @@ impl KetchupApp {
                 let size = max - min;
                 let corners = box_corners(size.x, size.y, size.z)
                     .map(|p| transform_model_point(occurrence.transform, min + p));
-                if let Some(bounds) = projector.hull_bounds(&corners) {
+                if corners.iter().all(|corner| self.section_keeps(*corner))
+                    && let Some(bounds) = projector.hull_bounds(&corners)
+                {
                     if !window.intersects(bounds) {
                         return Some(false);
                     }
@@ -354,13 +307,16 @@ impl KetchupApp {
                     }
                 }
             }
-            let (projected, triangles) = self.selection_window_projected_mesh(
+            let (vertices, triangles) = self.selection_window_mesh(
                 &snapshot,
                 occurrence.definition_id,
                 occurrence.transform,
                 packages,
-                viewport,
             )?;
+            let (vertices, triangles) = self.section_mesh(vertices, triangles)?;
+            let projected = (vertices.into_iter())
+                .map(|point| self.project(point, viewport))
+                .collect::<Vec<_>>();
             if projected.is_empty() {
                 return None;
             }
@@ -403,7 +359,11 @@ impl KetchupApp {
     }
 
     pub(crate) fn complete_selection_window(&mut self, drag: SelectionWindowDrag, viewport: Rect) {
-        if drag.start.distance(drag.cursor) < 4.0 {
+        if !drag.is_drawn() {
+            if drag.pressed.is_some() {
+                // The press picked already what lay under it.
+                return;
+            }
             // A click on a text or inside a hatch of a drawing, where no line is.
             if let Some((underlay, object)) = self.underlay_object_at_screen(drag.start, viewport) {
                 self.pick_underlay_object_id(underlay, object, drag.additive);
@@ -414,23 +374,74 @@ impl KetchupApp {
             }
             return;
         }
-        // Objects of a drawing the window catches are picked as a click picks them, unless
-        // Shift adds to parts already selected (Peťo 2026-12-08, bod 4).
-        let adds_to_parts = drag.additive && !self.selection.occurrences.is_empty();
-        if !adds_to_parts
-            && let Some((underlay, objects)) =
-                self.underlay_objects_in_window(drag.start, drag.cursor, viewport)
-        {
+        let drawing = self.underlay_objects_in_window(drag.start, drag.cursor, viewport);
+        let parts = self.selection_window_objects(drag.start, drag.cursor, viewport);
+        let lines = drawing.as_ref().map_or(0, |(_, objects)| objects.len());
+        let (takes_drawing, reason) = self.window_takes_drawing(drag.additive, lines, parts.len());
+        let left_out = if takes_drawing { parts.len() } else { lines };
+        // Shift over parts alone adds nothing to what is picked in a drawing.
+        let none = || Some((self.selected_underlay()?, Vec::new()));
+        if takes_drawing && let Some((underlay, objects)) = drawing.or_else(none) {
             self.end_transform_correction();
             self.pick_underlay_objects(underlay, &objects, drag.additive);
-            return;
+        } else {
+            self.select_objects(parts, drag.additive);
+            self.digest = self.catalog.format(
+                "digest-selected-all",
+                &BTreeMap::from([("count", self.selection_count().to_string())]),
+            );
         }
-        let objects = self.selection_window_objects(drag.start, drag.cursor, viewport);
-        self.select_objects(objects, drag.additive);
-        self.digest = self.catalog.format(
-            "digest-selected-all",
-            &BTreeMap::from([("count", self.selection_count().to_string())]),
-        );
+        if left_out > 0 {
+            let count = BTreeMap::from([("count", left_out.to_string())]);
+            let left_out = self.catalog.format(reason, &count);
+            self.digest = format!("{} · {left_out}", self.digest);
+        }
+    }
+
+    /// Whether a window that caught `lines` objects of a drawing and `parts` parts, groups
+    /// and components takes those of the drawing, and the text that says why the others were
+    /// left out. Shift adds to what is selected its own kind; otherwise parts go first, unless
+    /// the user works in the drawing (review 2026-12-23 SE-7).
+    fn window_takes_drawing(
+        &self,
+        additive: bool,
+        lines: usize,
+        parts: usize,
+    ) -> (bool, &'static str) {
+        let brush = self.selection.underlay_brush().is_some() || self.gesture.brush_awaits_source;
+        if !brush && additive && !self.selection.occurrences.is_empty() {
+            return (false, "digest-window-left-other-kind");
+        }
+        if !brush && additive && !self.selection.underlay_objects().is_empty() {
+            return (true, "digest-window-left-other-kind");
+        }
+        // What keeps the user in the drawing, and how to leave it.
+        let in_drawing = if brush {
+            Some("digest-window-left-parts-brush")
+        } else if self.selection.open_underlay_group().is_some() {
+            Some("digest-window-left-parts-group")
+        } else {
+            (self.gesture.underlay_draw.is_some()).then_some("digest-window-left-parts")
+        };
+        match in_drawing {
+            Some(reason) if lines > 0 => (true, reason),
+            _ => (lines > 0 && parts == 0, "digest-window-left-drawing"),
+        }
+    }
+
+    /// Esc while a window is drawn, or before the press it began with is let go: the
+    /// selection is again what it was.
+    pub(crate) fn drop_selection_window(&mut self) -> bool {
+        let Some(drag) = self.gesture.drag.remove::<SelectionWindowDrag>() else {
+            return false;
+        };
+        if let Some(pressed) = drag.pressed
+            && !pressed.window_drawn
+            && pressed.revision == self.document_revision()
+        {
+            self.selection = pressed.other;
+        }
+        true
     }
 
     pub(crate) fn apply_select_all_instances_source_plan(
@@ -861,7 +872,7 @@ impl KetchupApp {
                 .is_some_and(|part| self.lies_in_open(&snapshot, &InstancePath::root(part.id())))
         };
         if parts.ids.is_empty() || !parts.ids.iter().all(reached) {
-            return Err(self.catalog.refusal("command-unavailable-selection"));
+            return Err(self.catalog.refusal("command-unavailable-pick-object"));
         }
         // A collection and a mate are taken apart by hand first; joints go with the parts.
         let kept = snapshot.collections().any(|collection| {
@@ -1101,7 +1112,7 @@ impl KetchupApp {
     }
 
     pub(crate) fn cancel_or_deselect(&mut self, typing_value: bool) {
-        if self.drawings.preview.cancel_drag() {
+        if self.drawings.preview.cancel_drag() || self.drop_selection_window() {
             self.digest = self.catalog.text("digest-cancelled");
             return;
         }
