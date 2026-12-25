@@ -104,7 +104,7 @@ impl KetchupApp {
     }
 
     /// Ungroup (Ctrl+Shift+G): of a group of the drawing an object picked is in, else of the
-    /// selected group of parts.
+    /// selected groups and components.
     pub(crate) fn ungroup_command(&mut self) {
         if self.picked_underlay_objects_grouped() {
             self.ungroup_picked_underlay_objects();

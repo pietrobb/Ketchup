@@ -1,6 +1,6 @@
 //! Explode undoes Make component: the parts stand and look as before, in groups again, and
 //! a component whose explosion would lose something is refused by name.
-use ketchup_application::explode::{ExplodePlan, plan_explode};
+use ketchup_application::explode::{ExplodePlan, plan_explode, plan_explode_all};
 use ketchup_application::unused_definitions::unused_definitions;
 use ketchup_model::document::*;
 use ketchup_model::drawing::{DrawingSheet, DrawingSheetId, DrawingSource};
@@ -520,4 +520,32 @@ fn an_explosion_that_would_lose_something_is_refused_and_says_what_to_do() {
     pose(&mut document, front, at(0.0, 50.0, 0.0));
     refused(&document, HOLDER, "canonical.part_pose_override", "Front");
     assert!(plan_explode(&document.current(), component, None, None).is_ok());
+}
+
+/// Every copy at once: the definition they share goes with the last, and no two new parts
+/// or groups get one number.
+#[test]
+fn all_copies_of_a_component_explode_in_one_step() {
+    let (mut document, original, definition) = with_component();
+    const COPY: OccurrenceId = OccurrenceId(90);
+    apply(
+        &mut document,
+        vec![part(COPY, definition, "Cabinet 2", -400.0)],
+    );
+    let before = seen(&document.current());
+
+    let ids = BTreeSet::from([original, COPY]);
+    let plans = plan_explode_all(&document.current(), &ids).unwrap();
+    let commands = plans.iter().flat_map(|plan| plan.commands.clone());
+    apply(&mut document, commands.collect());
+
+    let snapshot = document.current();
+    assert_eq!(seen(&snapshot), before);
+    assert!(snapshot.definition(definition).is_none());
+    let cabinets = plans.iter().map(|plan| {
+        let cabinet = snapshot.group(plan.group_id).unwrap();
+        (cabinet.name(), cabinet.parent())
+    });
+    let cabinets = cabinets.collect::<Vec<_>>();
+    assert_eq!(cabinets, [("Cabinet", Some(KITCHEN)), ("Cabinet 2", None)]);
 }

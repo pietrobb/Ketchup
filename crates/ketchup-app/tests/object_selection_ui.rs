@@ -17,36 +17,36 @@ use ketchup_model::{
 };
 use std::collections::BTreeSet;
 
-const BOARD: DefinitionId = DefinitionId(1);
-const CABINET: DefinitionId = DefinitionId(2);
-const OUTER: GroupId = GroupId(1);
-const INNER: GroupId = GroupId(2);
-const LOGICAL: GroupId = GroupId(3);
-const HOLDER: GroupId = GroupId(4);
+pub(crate) const BOARD: DefinitionId = DefinitionId(1);
+pub(crate) const CABINET: DefinitionId = DefinitionId(2);
+pub(crate) const OUTER: GroupId = GroupId(1);
+pub(crate) const INNER: GroupId = GroupId(2);
+pub(crate) const LOGICAL: GroupId = GroupId(3);
+pub(crate) const HOLDER: GroupId = GroupId(4);
 /// The height of a board, which is 20 by 40 mm in plan.
-const HEIGHT: f64 = 30.0;
+pub(crate) const HEIGHT: f64 = 30.0;
 
-fn root(id: u64) -> InstancePath {
+pub(crate) fn root(id: u64) -> InstancePath {
     InstancePath::root(OccurrenceId(id))
 }
 
 /// The board of the cabinet `id` that stands loose in it.
-fn side(id: u64) -> InstancePath {
+pub(crate) fn side(id: u64) -> InstancePath {
     root(id).with_step(InstancePathStep::Occurrence(LocalOccurrenceId(1)))
 }
 
 /// The board of the cabinet `id` that stands in its group of doors.
-fn door(id: u64) -> InstancePath {
+pub(crate) fn door(id: u64) -> InstancePath {
     root(id)
         .with_step(InstancePathStep::Group(LocalGroupId(5)))
         .with_step(InstancePathStep::Occurrence(LocalOccurrenceId(2)))
 }
 
-fn shifted(x: f64, y: f64) -> Transform {
+pub(crate) fn shifted(x: f64, y: f64) -> Transform {
     Transform::from_translation(x, y, 0.0).unwrap()
 }
 
-fn part(
+pub(crate) fn part(
     id: u64,
     definition_id: DefinitionId,
     at: [f64; 2],
@@ -138,8 +138,8 @@ fn scene() -> Vec<CanonicalCommand> {
     ]
 }
 
-struct Scene {
-    shell: Shell,
+pub(crate) struct Scene {
+    pub(crate) shell: Shell,
     _directory: tempfile::TempDir,
 }
 
@@ -157,9 +157,17 @@ impl std::ops::DerefMut for Scene {
 }
 
 impl Scene {
-    fn new(exact_faces: bool) -> Self {
+    pub(crate) fn new(exact_faces: bool) -> Self {
+        Self::with(exact_faces, Vec::new())
+    }
+
+    /// The scene after `more`.
+    pub(crate) fn with(exact_faces: bool, more: Vec<CanonicalCommand>) -> Self {
         let mut store = DocumentStore::default();
         store.apply_batch(&CommandBatch::new(scene())).unwrap();
+        if !more.is_empty() {
+            store.apply_batch(&CommandBatch::new(more)).unwrap();
+        }
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("objects.ketchup");
         persistence::save_atomic(&path, &store.current()).unwrap();
@@ -179,18 +187,18 @@ impl Scene {
         }
     }
 
-    fn snapshot(&self) -> Snapshot {
+    pub(crate) fn snapshot(&self) -> Snapshot {
         self.app().document_snapshot()
     }
 
     /// The middle of the top of the board at `path`.
-    fn top(&self, path: &InstancePath) -> Pos2 {
+    pub(crate) fn top(&self, path: &InstancePath) -> Pos2 {
         let placed = self.snapshot().resolve_instance_path(path).unwrap();
         let m = *placed.world_transform.matrix();
         self.point(m[3] + 10.0, m[7] + 20.0)
     }
 
-    fn point(&self, x: f64, y: f64) -> Pos2 {
+    pub(crate) fn point(&self, x: f64, y: f64) -> Pos2 {
         let at = self
             .app()
             .viewport_position(Vec3::new(x, y, HEIGHT))
@@ -202,50 +210,50 @@ impl Scene {
         at
     }
 
-    fn click(&mut self, path: &InstancePath, held: Modifiers) {
+    pub(crate) fn click(&mut self, path: &InstancePath, held: Modifiers) {
         let at = self.top(path);
         self.click_at_with(at, held);
     }
 
-    fn open(&mut self, path: &InstancePath) {
+    pub(crate) fn open(&mut self, path: &InstancePath) {
         let at = self.top(path);
         self.double_click_at(at);
     }
 
     /// The names of the open groups and components, from the outside in.
-    fn open_path(&self) -> String {
+    pub(crate) fn open_path(&self) -> String {
         self.app().edit_context_names().join(" › ")
     }
 
-    fn groups(&self) -> Vec<GroupId> {
+    pub(crate) fn groups(&self) -> Vec<GroupId> {
         self.app().selected_groups().into_iter().collect()
     }
 
-    fn selected(&self) -> BTreeSet<InstancePath> {
+    pub(crate) fn selected(&self) -> BTreeSet<InstancePath> {
         self.app().selected_paths()
     }
 
     /// Where the board at `path` stands.
-    fn place(&self, path: &InstancePath) -> [f64; 2] {
+    pub(crate) fn place(&self, path: &InstancePath) -> [f64; 2] {
         let placed = self.snapshot().resolve_instance_path(path).unwrap();
         let m = *placed.world_transform.matrix();
         [m[3], m[7]]
     }
 
-    fn color(&self, path: &InstancePath) -> Option<[u8; 3]> {
+    pub(crate) fn color(&self, path: &InstancePath) -> Option<[u8; 3]> {
         (self.snapshot().scene_query().into_iter())
             .find(|part| part.instance_path == *path)
             .unwrap()
             .color
     }
 
-    fn visible(&self, path: &InstancePath) -> bool {
+    pub(crate) fn visible(&self, path: &InstancePath) -> bool {
         (self.snapshot().scene_query().into_iter())
             .any(|part| part.instance_path == *path && part.visible)
     }
 }
 
-fn paths<const N: usize>(ids: [u64; N]) -> BTreeSet<InstancePath> {
+pub(crate) fn paths<const N: usize>(ids: [u64; N]) -> BTreeSet<InstancePath> {
     ids.into_iter().map(root).collect()
 }
 

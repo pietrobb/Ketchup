@@ -795,6 +795,7 @@ command-unavailable-mixed-outline = Jetzt nicht verfügbar: Versetzen lassen sic
 command-unavailable-open-component = In einer geöffneten Komponente nicht verfügbar: Verschieben, Drehen, Löschen und Farbe wirken auf ihre Teile und ändern jede Kopie. Verlasse sie für alles andere mit Esc und arbeite mit der ganzen Komponente.
 command-unavailable-whole-group = Für eine ganze Gruppe nicht verfügbar: Öffne sie mit einem Doppelklick und wähle ihre Teile.
 command-unavailable-group-parents = Jetzt nicht verfügbar: Die ausgewählten Objekte liegen in verschiedenen Gruppen. Öffne die Gruppe, die sie enthält, und wähle sie dort, oder löse die Gruppen zuerst auf.
+command-unavailable-explode = Jetzt nicht verfügbar: Wähle eine Gruppe oder eine Komponente. Ein einzelnes Teil lässt sich nicht weiter auflösen.
 menu-command = { $label }    { $shortcut }
 file-new = Neues Modell
 file-open = Öffnen…
@@ -1905,6 +1906,7 @@ digest-made-component = Komponente „{ $name }“ bereit · { $count ->
        *[other] { $count } gemeinsame Vorkommen
     }
 digest-exploded-component = Komponente „{ $name }“ ist jetzt eine Gruppe, ihre Teile stehen, wo sie standen · Teile: { $count } · 1 Rückgängig-Schritt
+digest-exploded-objects = Aufgelöst: Gruppen { $groups }, Komponenten { $components } · alles steht, wo es stand · 1 Rückgängig-Schritt
 component-refused-open-component = In einer geöffneten Komponente nicht möglich. Verlassen Sie sie zuerst mit Esc
 component-refused-open-group = Diese Gruppe ist geöffnet. Verlassen Sie sie mit Esc und wählen Sie sie dann aus
 component-refused-hidden = Die Teile sind ausgeblendet. Blenden Sie sie zuerst ein, damit zu sehen ist, woraus die Komponente besteht

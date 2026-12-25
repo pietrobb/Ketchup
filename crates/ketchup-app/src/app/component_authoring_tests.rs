@@ -83,10 +83,11 @@ fn a_component_explodes_into_a_selected_group_with_its_parts_where_they_stood() 
     let id = *app.selected_occurrence_ids().first().unwrap();
     let steps = app.undo_step_count();
 
-    let group = app.explode_component(id).unwrap();
+    app.select_from_outliner(InstancePath::root(id), false);
+    assert!(app.ungroup_selected());
 
     assert_eq!(parts(&app), before);
-    assert_eq!(app.selection.single_group(), Some(group));
+    let group = app.selection.single_group().unwrap();
     assert_eq!(app.selection_count(), 2);
     assert_eq!(app.undo_step_count(), steps + 1);
     let name = app
@@ -159,21 +160,20 @@ fn explode_says_why_a_part_stays_whole() {
         let snapshot = app.document.current();
         snapshot.occurrence(id).unwrap().name().to_owned()
     };
-    let refusal = app.explode_component(LOOSE).unwrap_err();
-    assert_eq!(
-        refusal.reason_text(),
-        app.catalog.format(
-            "component-refused-single-part",
-            &BTreeMap::from([("part", name(&app, LOOSE))]),
-        )
-    );
+    app.select_from_outliner(InstancePath::root(LOOSE), false);
+    let reason = app.catalog.text("command-unavailable-explode");
+    assert!(!app.command_enabled(AppCommand::Ungroup));
+    assert_eq!(app.command_unavailable_reason(AppCommand::Ungroup), reason);
+    assert!(!app.ungroup_selected());
+    assert_eq!(app.action_digest(), reason);
 
     apply(&mut app, collect(vec![component]));
     let before = app.canonical_digest();
-    let refusal = app.explode_component(component).unwrap_err();
+    app.select_from_outliner(InstancePath::root(component), false);
+    assert!(!app.ungroup_selected());
     let part = name(&app, component);
     assert_eq!(
-        refusal.reason_text(),
+        app.action_digest(),
         app.catalog.format(
             "component-held-collection",
             &BTreeMap::from([("part", part), ("holder", "Order 7".to_owned())]),
@@ -208,7 +208,9 @@ fn a_component_a_program_made_explodes_as_ungroup_does_and_detaches_the_program(
         .unwrap()
         .id();
 
-    let group = app.explode_component(second).unwrap();
+    app.select_from_outliner(InstancePath::root(second), false);
+    assert!(app.ungroup_selected());
+    let group = app.selection.single_group().unwrap();
 
     assert_eq!(parts(&app), before);
     let snapshot = app.document.current();

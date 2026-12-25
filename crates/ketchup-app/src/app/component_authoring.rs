@@ -2,7 +2,7 @@
 //! of its parts again. A command that cannot run says why, and names the part in the way.
 
 use crate::*;
-use ketchup_application::explode::{ExplodePlan, plan_explode};
+use ketchup_application::explode::{ExplodePlan, plan_explode_all};
 use ketchup_model::document::{HeldPart, PartHolder};
 use std::error::Error;
 
@@ -68,7 +68,7 @@ impl KetchupApp {
 
     /// The parts of a component are what all its copies share, so what is grouped or taken
     /// apart among them is not decided from the scene.
-    fn refuse_in_open_component(&self) -> Result<(), Rejection> {
+    pub(super) fn refuse_in_open_component(&self) -> Result<(), Rejection> {
         match self.selection.edit_context.last() {
             Some(EditContext::Definition { .. }) => {
                 Err(self.catalog.refusal("component-refused-open-component"))
@@ -174,40 +174,13 @@ impl KetchupApp {
         made.is_ok()
     }
 
-    /// What Explode would do with the component `id`, or why it cannot, in the user's words.
-    pub(crate) fn component_explode_plan(
+    /// What Explode does with the components `ids`, or why it cannot, in the user's words.
+    pub(crate) fn component_explode_plans(
         &self,
-        id: OccurrenceId,
-    ) -> Result<ExplodePlan, Rejection> {
-        self.refuse_in_open_component()?;
-        plan_explode(&self.document.current(), id, None, None)
+        ids: &BTreeSet<OccurrenceId>,
+    ) -> Result<Vec<ExplodePlan>, Rejection> {
+        plan_explode_all(&self.document.current(), ids)
             .map_err(|refusal| self.component_refusal(refusal))
-    }
-
-    /// Turns the component `id` into a group of its parts, each where it stood, in one Undo
-    /// step. The group is selected and returned.
-    ///
-    /// # Errors
-    /// Why it stays a component; the text is in the user's language.
-    pub fn explode_component(&mut self, id: OccurrenceId) -> Result<GroupId, Rejection> {
-        let ExplodePlan {
-            group_id,
-            occurrence_ids,
-            commands,
-        } = self.component_explode_plan(id)?;
-        self.apply_batch_with_work_recovery(&CommandBatch::new(commands))
-            .map_err(|error| failed("component.explode", error))?;
-        self.selection.clear();
-        self.select_group(group_id);
-        let snapshot = self.document.current();
-        let name = snapshot
-            .group(group_id)
-            .map_or_else(|| group_id.0.to_string(), |group| group.name().to_owned());
-        self.digest = self.catalog.format(
-            "digest-exploded-component",
-            &BTreeMap::from([("name", name), ("count", occurrence_ids.len().to_string())]),
-        );
-        Ok(group_id)
     }
 
     /// `refusal` of the shared plans with its reason in the user's language.

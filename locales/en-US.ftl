@@ -795,6 +795,7 @@ command-unavailable-mixed-outline = Not available now: Offset takes polygons, ci
 command-unavailable-open-component = Not available inside an opened component: Move, Rotate, Delete and Colour work on its parts and change every copy. For anything else, leave it with Esc and work on the whole component.
 command-unavailable-whole-group = Not available for a whole group: open the group with a double-click and select its parts.
 command-unavailable-group-parents = Not available now: the selected objects lie in different groups. Open the group that holds them and select there, or ungroup first.
+command-unavailable-explode = Not available now: select a group or a component. A single part has nothing to be exploded into.
 menu-command = { $label }    { $shortcut }
 file-new = New model
 file-open = Open…
@@ -1905,6 +1906,7 @@ digest-made-component = Component “{ $name }” ready · { $count ->
        *[other] { $count } shared occurrences
     }
 digest-exploded-component = Component “{ $name }” is a group now, its parts stand where they stood · parts: { $count } · 1 undo step
+digest-exploded-objects = Exploded: groups { $groups }, components { $components } · everything stands where it stood · 1 undo step
 component-refused-open-component = Not possible inside an opened component. Leave it with Esc first
 component-refused-open-group = This group is open. Leave it with Esc and select it
 component-refused-hidden = The parts are hidden. Show them first, so that you see what the component is made of

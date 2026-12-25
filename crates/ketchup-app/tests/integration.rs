@@ -15,6 +15,7 @@ mod connect_ai_e2e;
 mod drawing_planes_ui;
 mod drawing_tools_ui;
 mod exact_house_xray;
+mod explode_ui;
 mod face_workflow_ui;
 mod feature_history_ui;
 mod feature_history_ui_verifier;

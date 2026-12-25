@@ -795,6 +795,7 @@ command-unavailable-mixed-outline = Most nem érhető el: sokszög, kör, ellips
 command-unavailable-open-component = Megnyitott komponensen belül nem érhető el: a részein az Áthelyezés, a Forgatás, a Törlés és a Szín működik, és minden másolatot módosít. Bármi máshoz lépj ki az Esc billentyűvel, és az egész komponenssel dolgozz.
 command-unavailable-whole-group = Egész csoportra nem érhető el: nyisd meg dupla kattintással, és jelöld ki a részeit.
 command-unavailable-group-parents = Most nem érhető el: a kijelölt objektumok különböző csoportokban vannak. Nyisd meg az őket tartalmazó csoportot, és ott jelöld ki őket, vagy előbb bontsd fel a csoportokat.
+command-unavailable-explode = Most nem érhető el: jelölj ki egy csoportot vagy egy komponenst. Egyetlen alkatrészt nincs mire szétbontani.
 menu-command = { $label }    { $shortcut }
 file-new = Új modell
 file-open = Megnyitás…
@@ -1905,6 +1906,7 @@ digest-made-component = A(z) „{ $name }” komponens kész · { $count ->
        *[other] { $count } megosztott előfordulás
     }
 digest-exploded-component = A(z) „{ $name }” komponens mostantól csoport, az alkatrészei a helyükön maradtak · alkatrészek: { $count } · 1 visszavonási lépés
+digest-exploded-objects = Szétbontva: { $groups } csoport, { $components } komponens · minden a helyén maradt · 1 visszavonási lépés
 component-refused-open-component = Megnyitott komponensben ez nem lehetséges. Előbb lépj ki belőle az Esc billentyűvel
 component-refused-open-group = Ez a csoport meg van nyitva. Lépj ki belőle az Esc billentyűvel, majd jelöld ki
 component-refused-hidden = Az alkatrészek rejtettek. Előbb jelenítsd meg őket, hogy látszódjon, miből lesz a komponens

@@ -165,10 +165,7 @@ impl KetchupApp {
                     self.group_selection_source_plan().is_some()
                         || self.underlay_grouping_source().is_some()
                 }
-                AppCommand::Ungroup => {
-                    self.ungroup_selection_source_plan().is_some()
-                        || self.picked_underlay_objects_grouped()
-                }
+                AppCommand::Ungroup => self.can_ungroup() || self.picked_underlay_objects_grouped(),
                 AppCommand::MakeComponent => self.make_component_source_plan().is_ok(),
                 AppCommand::MakeUnique => self.make_unique_source_plan().is_some(),
                 AppCommand::ConvertSelectedMeshToExact => {
@@ -827,6 +824,7 @@ impl KetchupApp {
                 .unwrap_or("command-unavailable-selection"),
             AppCommand::Group => self.group_unavailable_key(),
             AppCommand::Cut => return reason(self.cut_source().err()),
+            AppCommand::Ungroup => "command-unavailable-explode",
             AppCommand::Copy
             | AppCommand::Duplicate
             | AppCommand::Mirror

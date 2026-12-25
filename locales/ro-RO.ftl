@@ -799,6 +799,7 @@ command-unavailable-mixed-outline = Indisponibil acum: se pot decala poligoane, 
 command-unavailable-open-component = Indisponibil în interiorul unei componente deschise: pe piesele ei funcționează Mutare, Rotire, Ștergere și Culoare și schimbă fiecare copie. Pentru orice altceva, ieși cu Esc și lucrează cu toată componenta.
 command-unavailable-whole-group = Indisponibil pentru un grup întreg: deschide-l cu dublu clic și selectează piesele lui.
 command-unavailable-group-parents = Indisponibil acum: obiectele selectate se află în grupuri diferite. Deschide grupul care le conține și selectează-le acolo sau desfă mai întâi grupurile.
+command-unavailable-explode = Indisponibil acum: selectează un grup sau o componentă. O singură piesă nu are în ce să fie descompusă.
 menu-command = { $label }    { $shortcut }
 file-new = Model nou
 file-open = Deschide…
@@ -1924,6 +1925,7 @@ digest-made-component = Componenta „{ $name }” este gata · { $count ->
        *[other] { $count } de instanțe partajate
     }
 digest-exploded-component = Componenta „{ $name }” este acum un grup, piesele ei au rămas la locul lor · piese: { $count } · 1 pas de anulare
+digest-exploded-objects = Descompuse: grupuri { $groups }, componente { $components } · totul a rămas la locul lui · 1 pas de anulare
 component-refused-open-component = Nu este posibil într-o componentă deschisă. Ieșiți mai întâi din ea cu Esc
 component-refused-open-group = Acest grup este deschis. Ieșiți din el cu Esc, apoi selectați-l
 component-refused-hidden = Piesele sunt ascunse. Afișați-le mai întâi, ca să se vadă din ce va fi făcută componenta

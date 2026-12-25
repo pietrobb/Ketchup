@@ -795,6 +795,7 @@ command-unavailable-mixed-outline = Teraz nedostupné: odsadiť sa dá mnohouhol
 command-unavailable-open-component = Vnútri otvoreného komponentu nedostupné: s jeho dielmi fungujú Posun, Otočenie, Zmazanie a Farba a menia každú kópiu. Na čokoľvek iné ho opusti klávesom Esc a pracuj s celým komponentom.
 command-unavailable-whole-group = Pre celú skupinu nedostupné: otvor ju dvojklikom a vyber jej diely.
 command-unavailable-group-parents = Teraz nedostupné: vybrané objekty ležia v rôznych skupinách. Otvor skupinu, ktorá ich obsahuje, a vyber ich tam, alebo skupiny najprv rozlož.
+command-unavailable-explode = Teraz nedostupné: vyber skupinu alebo komponent. Jediný diel sa nemá na čo rozložiť.
 menu-command = { $label }    { $shortcut }
 file-new = Nový model
 file-open = Otvoriť…
@@ -1895,6 +1896,7 @@ digest-ungrouped = Skupina rozložená na { $count ->
     } bez posunu · 1 krok späť
 digest-made-component = Komponent „{ $name }“ je pripravený · zdieľaných výskytov: { $count }
 digest-exploded-component = Z komponentu „{ $name }“ je skupina, diely stoja tam, kde stáli · dielov: { $count } · 1 krok späť
+digest-exploded-objects = Rozložené skupiny: { $groups }, komponenty: { $components } · všetko stojí tam, kde stálo · 1 krok späť
 component-refused-open-component = V otvorenom komponente sa to nedá. Najprv ho opustite klávesom Esc
 component-refused-open-group = Táto skupina je otvorená. Opustite ju klávesom Esc a potom ju vyberte
 component-refused-hidden = Diely sú skryté. Najprv ich zobrazte, aby bolo vidieť, z čoho komponent bude

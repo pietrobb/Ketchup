@@ -8,7 +8,7 @@ use ketchup_model::document::{
     PartHolder, Snapshot,
 };
 use ketchup_rejection::{Rejection, RejectionPhase};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The batch that explodes one component; applied whole it is one Undo step.
 #[derive(Clone, Debug, PartialEq)]
@@ -37,6 +37,51 @@ pub fn plan_explode(
     id: OccurrenceId,
     first_group: Option<GroupId>,
     first_occurrence: Option<OccurrenceId>,
+) -> Result<ExplodePlan, Rejection> {
+    let gone = BTreeSet::from([id]);
+    plan_one(snapshot, id, first_group, first_occurrence, &gone)
+}
+
+/// Plans exploding every component of `ids` in one batch, a plan for each in their order.
+/// A definition goes with the last of them made from it.
+///
+/// # Errors
+/// As [`plan_explode`], for the first of `ids` that cannot be exploded.
+pub fn plan_explode_all(
+    snapshot: &Snapshot,
+    ids: &BTreeSet<OccurrenceId>,
+) -> Result<Vec<ExplodePlan>, Rejection> {
+    let mut gone = BTreeSet::new();
+    let mut last = snapshot
+        .groups()
+        .map(|group| group.id().0)
+        .chain(snapshot.occurrences().map(|part| part.id().0))
+        .max();
+    let mut plans = Vec::with_capacity(ids.len());
+    for id in ids {
+        gone.insert(*id);
+        let group = following(last)?;
+        let first = OccurrenceId(following(Some(group))?);
+        let plan = plan_one(snapshot, *id, Some(GroupId(group)), Some(first), &gone)?;
+        last = (plan.commands.iter())
+            .filter_map(|command| match command {
+                CanonicalCommand::CreateGroup { id, .. } => Some(id.0),
+                CanonicalCommand::CreateOccurrence { id, .. } => Some(id.0),
+                _ => None,
+            })
+            .max();
+        plans.push(plan);
+    }
+    Ok(plans)
+}
+
+/// [`plan_explode`] of `id` in a batch that takes the components `gone` away, `id` with them.
+fn plan_one(
+    snapshot: &Snapshot,
+    id: OccurrenceId,
+    first_group: Option<GroupId>,
+    first_occurrence: Option<OccurrenceId>,
+    gone: &BTreeSet<OccurrenceId>,
 ) -> Result<ExplodePlan, Rejection> {
     let component = snapshot.occurrence(id).ok_or_else(|| {
         refused(
@@ -86,7 +131,7 @@ pub fn plan_explode(
         create_part(snapshot, component, part, *new_id, parent, &mut commands)?;
     }
     commands.push(CanonicalCommand::DeleteOccurrence { id });
-    if definition_ends_with(snapshot, component) {
+    if definition_ends(snapshot, component, gone) {
         commands.push(CanonicalCommand::DeleteDefinition {
             id: component.definition_id(),
         });
@@ -310,12 +355,17 @@ fn path_of(snapshot: &Snapshot, component: &Occurrence, part: &LocalOccurrence) 
         })
 }
 
-/// Whether nothing else is made from the definition of `component` or shows it on a sheet.
-fn definition_ends_with(snapshot: &Snapshot, component: &Occurrence) -> bool {
+/// Whether without the components `gone` nothing is made from the definition of `component`
+/// or shows it on a sheet.
+fn definition_ends(
+    snapshot: &Snapshot,
+    component: &Occurrence,
+    gone: &BTreeSet<OccurrenceId>,
+) -> bool {
     let id = component.definition_id();
     let placed = snapshot
         .occurrences()
-        .any(|part| part.definition_id() == id && part.id() != component.id());
+        .any(|part| part.definition_id() == id && !gone.contains(&part.id()));
     let nested = snapshot
         .local_occurrences()
         .any(|part| part.definition_id() == id);

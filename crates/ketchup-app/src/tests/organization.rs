@@ -226,7 +226,7 @@ fn group_and_ungroup_fail_closed_for_exact_incomplete_and_stale_selection() {
 }
 
 #[test]
-fn group_and_ungroup_plans_are_revision_bound_exact_and_clipboard_preserving() {
+fn group_plan_is_revision_bound_and_group_and_ungroup_keep_the_clipboard() {
     let mut app = KetchupApp::new();
     assert!(app.create_box());
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
@@ -262,33 +262,6 @@ fn group_and_ungroup_plans_are_revision_bound_exact_and_clipboard_preserving() {
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     app.select_from_outliner(InstancePath::root(OccurrenceId(2)), true);
     assert!(app.group_selected());
-    let group_id = app.selection.single_group().unwrap();
-    let ungroup_plan = app.ungroup_selection_source_plan().unwrap();
-    assert_eq!(ungroup_plan.source_revision, app.document_revision());
-    assert_eq!(ungroup_plan.group_ids, BTreeSet::from([group_id]));
-    assert_eq!(ungroup_plan.occurrence_count, 2);
-
-    let mut tampered_ungroup_plan = ungroup_plan.clone();
-    tampered_ungroup_plan.commands.pop();
-    let grouped_digest = app.canonical_digest();
-    let grouped_undo_steps = app.undo_step_count();
-    let grouped_action_digest = app.action_digest().to_owned();
-    assert!(!app.apply_ungroup_selection_source_plan(tampered_ungroup_plan));
-    assert_eq!(app.canonical_digest(), grouped_digest);
-    assert_eq!(app.undo_step_count(), grouped_undo_steps);
-    assert_eq!(app.action_digest(), grouped_action_digest);
-    assert_eq!(app.clipboard.copied_parts(), clipboard);
-
-    app.selection
-        .edit_context
-        .push(EditContext::Group(group_id));
-    assert!(!app.apply_ungroup_selection_source_plan(ungroup_plan));
-    assert_eq!(app.canonical_digest(), grouped_digest);
-    assert_eq!(app.undo_step_count(), grouped_undo_steps);
-    assert_eq!(app.action_digest(), grouped_action_digest);
-    assert_eq!(app.clipboard.copied_parts(), clipboard);
-    app.selection.edit_context.clear();
-
     assert!(app.ungroup_selected());
     assert_eq!(app.group_count(), 0);
     assert_eq!(app.selected_occurrence_count(), 2);

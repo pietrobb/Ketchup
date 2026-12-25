@@ -1361,17 +1361,6 @@ struct GroupSelectionSourcePlan {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct UngroupSelectionSourcePlan {
-    source_revision: u64,
-    group_ids: BTreeSet<GroupId>,
-    occurrence_ids: BTreeSet<OccurrenceId>,
-    occurrence_count: usize,
-    child_groups: BTreeSet<GroupId>,
-    edit_context: Vec<EditContext>,
-    commands: Vec<CanonicalCommand>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
 struct MakeComponentSourcePlan {
     source_revision: u64,
     group_id: GroupId,
