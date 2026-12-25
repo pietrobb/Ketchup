@@ -1,5 +1,6 @@
 //! Drawing tools and profiles, previews of feature tools (revolve, sweep, loft, offset, finish, cut).
 
+use super::new_outline::ShapeRefusal;
 use crate::*;
 
 impl KetchupApp {
@@ -1525,92 +1526,6 @@ impl KetchupApp {
         true
     }
 
-    /// Adds one drawn profile, standing in the model at `world`, as a part of
-    /// its own in the opened group, and selects it, as one Undo step.
-    pub(crate) fn create_segment_profile_at(
-        &mut self,
-        world: Transform,
-        segments: Vec<ProfileSegment>,
-        closed: bool,
-        default_name_key: &str,
-        profile_name_key: &str,
-    ) -> bool {
-        if self.sketch_source_is_stale() {
-            return false;
-        }
-        let Some((parent, transform)) = self.placed_in_open_group(world) else {
-            self.digest = self.catalog.text("error-preview-stale");
-            return false;
-        };
-        let snapshot = self.document.current();
-        let Some(definition_id) = snapshot
-            .definitions()
-            .map(|definition| definition.id().0)
-            .max()
-            .unwrap_or(0)
-            .checked_add(1)
-            .map(DefinitionId)
-        else {
-            return false;
-        };
-        let Some(profile_id) = snapshot
-            .features()
-            .map(|feature| feature.id().0)
-            .max()
-            .unwrap_or(0)
-            .checked_add(1)
-            .map(FeatureId)
-        else {
-            return false;
-        };
-        let Some(occurrence_id) = snapshot
-            .occurrences()
-            .map(|occurrence| occurrence.id().0)
-            .max()
-            .unwrap_or(0)
-            .checked_add(1)
-            .map(OccurrenceId)
-        else {
-            return false;
-        };
-        let name = self.catalog.format(
-            default_name_key,
-            &BTreeMap::from([("number", definition_id.0.to_string())]),
-        );
-        let occurrence_name = self.catalog.format(
-            "model-default-occurrence",
-            &BTreeMap::from([("name", name.clone())]),
-        );
-        let batch = CommandBatch::new(vec![
-            CanonicalCommand::CreateDefinition {
-                id: definition_id,
-                name,
-            },
-            CanonicalCommand::CreateFeature {
-                id: profile_id,
-                definition_id,
-                name: self.catalog.text(profile_name_key),
-                kind: FeatureKind::Profile { segments, closed },
-            },
-            CanonicalCommand::CreateOccurrence {
-                id: occurrence_id,
-                definition_id,
-                name: occurrence_name,
-                transform,
-                parent,
-                tags: Default::default(),
-                visible: true,
-            },
-        ]);
-        if !self.apply_drawing_batch(&batch) {
-            return false;
-        }
-        self.clear_ephemeral_edit_state();
-        self.push_pull.distance_input.clear();
-        self.select_drawn_profile(definition_id, occurrence_id);
-        true
-    }
-
     pub(crate) fn create_profile_at(&mut self, origin_mm: Vec3, points_mm: Vec<[f64; 2]>) -> bool {
         let transform = match Transform::from_translation(origin_mm.x, origin_mm.y, origin_mm.z) {
             Ok(transform) => transform,
@@ -2160,16 +2075,14 @@ impl KetchupApp {
                 end.z - origin.z,
             ));
             if close_distance.is_finite() && close_distance <= 0.1 {
-                return self.gesture.sketch.chain_points.len() >= 3 && self.close_line_chain();
+                return self.close_line_chain();
             }
         }
 
         let length_mm = length(end - start);
-        if !length_mm.is_finite() || length_mm <= 0.01 {
-            return false;
-        }
-        let Some((transform, points)) = line_geometry::planar_points(&[start, end], None) else {
-            return false;
+        let line = line_geometry::planar_points(&[start, end], None);
+        let Some((transform, points)) = line.filter(|_| length_mm > limits::MIN_LENGTH_MM) else {
+            return self.refuse_shape(ShapeRefusal::TooSmall);
         };
         let created = self.create_segment_profile_at(
             transform,
@@ -2202,156 +2115,6 @@ impl KetchupApp {
         created
     }
 
-    pub(crate) fn close_line_chain(&mut self) -> bool {
-        if self.sketch_source_is_stale() {
-            return false;
-        }
-        let sketch = &self.gesture.sketch;
-        let drawn = line_geometry::planar_points(&sketch.chain_points, sketch.plane);
-        let Some((world, points)) = drawn else {
-            return false;
-        };
-        let Some((parent, transform)) = self.placed_in_open_group(world) else {
-            self.digest = self.catalog.text("error-preview-stale");
-            return false;
-        };
-        let mut twice_area = 0.0;
-        for edge in points.windows(2) {
-            twice_area += edge[0].x * edge[1].y - edge[1].x * edge[0].y;
-        }
-        if let Some(last) = points.last() {
-            twice_area += last.x * points[0].y - points[0].x * last.y;
-        }
-        if !twice_area.is_finite() || twice_area.abs() <= APPROXIMATION {
-            return false;
-        }
-
-        let mut segments = points
-            .as_slice()
-            .windows(2)
-            .map(|edge| ProfileSegment::Line {
-                start_mm: [edge[0].x, edge[0].y],
-                end_mm: [edge[1].x, edge[1].y],
-            })
-            .collect::<Vec<_>>();
-        let last = *points.last().expect("validated line chain");
-        segments.push(ProfileSegment::Line {
-            start_mm: [last.x, last.y],
-            end_mm: [0.0, 0.0],
-        });
-
-        let snapshot = self.document.current();
-        if self
-            .gesture
-            .sketch
-            .chain_items
-            .iter()
-            .any(|(definition_id, occurrence_id)| {
-                snapshot
-                    .occurrence(*occurrence_id)
-                    .is_none_or(|occurrence| occurrence.definition_id() != *definition_id)
-            })
-        {
-            return false;
-        }
-        let Some(definition_id) = snapshot
-            .definitions()
-            .map(|definition| definition.id().0)
-            .max()
-            .unwrap_or(0)
-            .checked_add(1)
-            .map(DefinitionId)
-        else {
-            return false;
-        };
-        let Some(profile_id) = snapshot
-            .features()
-            .map(|feature| feature.id().0)
-            .max()
-            .unwrap_or(0)
-            .checked_add(1)
-            .map(FeatureId)
-        else {
-            return false;
-        };
-        let Some(occurrence_id) = snapshot
-            .occurrences()
-            .map(|occurrence| occurrence.id().0)
-            .max()
-            .unwrap_or(0)
-            .checked_add(1)
-            .map(OccurrenceId)
-        else {
-            return false;
-        };
-        let name = self.catalog.format(
-            "model-default-line",
-            &BTreeMap::from([("number", definition_id.0.to_string())]),
-        );
-        let occurrence_name = self.catalog.format(
-            "model-default-occurrence",
-            &BTreeMap::from([("name", name.clone())]),
-        );
-        let mut commands = self
-            .gesture
-            .sketch
-            .chain_items
-            .iter()
-            .map(|(_, occurrence_id)| CanonicalCommand::DeleteOccurrence { id: *occurrence_id })
-            .collect::<Vec<_>>();
-        commands.extend(
-            self.gesture
-                .sketch
-                .chain_items
-                .iter()
-                .map(|(definition_id, _)| CanonicalCommand::DeleteDefinition {
-                    id: *definition_id,
-                }),
-        );
-        commands.extend([
-            CanonicalCommand::CreateDefinition {
-                id: definition_id,
-                name,
-            },
-            CanonicalCommand::CreateFeature {
-                id: profile_id,
-                definition_id,
-                name: self.catalog.text("model-line-profile"),
-                kind: FeatureKind::Profile {
-                    segments,
-                    closed: true,
-                },
-            },
-            CanonicalCommand::CreateOccurrence {
-                id: occurrence_id,
-                definition_id,
-                name: occurrence_name,
-                transform,
-                parent,
-                tags: Default::default(),
-                visible: true,
-            },
-        ]);
-        if !self.apply_drawing_batch(&CommandBatch::new(commands)) {
-            return false;
-        }
-        let segment_count = self.gesture.sketch.chain_points.len();
-        self.clear_ephemeral_edit_state();
-        self.gesture.sketch.start = None;
-        self.gesture.sketch.cursor = None;
-        self.gesture.sketch.chain_origin = None;
-        self.gesture.sketch.chain_points.clear();
-        self.gesture.sketch.chain_items.clear();
-        self.value_box.input.clear();
-        self.select_drawn_profile(definition_id, occurrence_id);
-        self.status_key = "status-line-closed";
-        self.digest = self.catalog.format(
-            "digest-line-closed",
-            &BTreeMap::from([("count", segment_count.to_string())]),
-        );
-        true
-    }
-
     pub(crate) fn complete_circle_sketch(&mut self, center: Vec3, radial_point: Vec3) -> bool {
         let direction = radial_point - center;
         self.complete_circle(center, length(direction), direction)
@@ -2364,7 +2127,7 @@ impl KetchupApp {
         direction: Vec3,
     ) -> bool {
         if !radius_mm.is_finite() || radius_mm <= 0.01 {
-            return false;
+            return self.refuse_shape(ShapeRefusal::TooSmall);
         }
         if let Some(drawn) =
             self.finish_into_underlay(|app| app.draw_underlay_circle(center, radius_mm))
@@ -2476,6 +2239,8 @@ impl KetchupApp {
                     } else {
                         "status-ellipse-minor"
                     };
+                } else {
+                    self.refuse_shape(ShapeRefusal::TooSmall);
                 }
             }
             _ => {
@@ -2498,7 +2263,7 @@ impl KetchupApp {
             .last()
             .is_none_or(|last| length(point - *last) <= limits::MIN_LENGTH_MM)
         {
-            return false;
+            return self.refuse_shape(ShapeRefusal::TooSmall);
         }
         self.gesture.sketch.chain_points.push(point);
         self.gesture.sketch.cursor = Some(point);
@@ -2535,7 +2300,9 @@ impl KetchupApp {
             return false;
         };
         if points.len() < SPLINE_MIN_POINTS {
-            return false;
+            return self.refuse_shape(ShapeRefusal::TooFewPoints {
+                needed: SPLINE_MIN_POINTS,
+            });
         }
         let created = self.create_segment_profile_at(
             self.drawing_transform(origin),
@@ -2583,10 +2350,12 @@ impl KetchupApp {
         major_end: Vec3,
         minor_point: Vec3,
     ) -> bool {
-        self.ellipse_axes(center, major_end, minor_point)
-            .is_some_and(|(radius_x, radius_y, turn)| {
+        match self.ellipse_axes(center, major_end, minor_point) {
+            Some((radius_x, radius_y, turn)) => {
                 self.complete_ellipse(center, radius_x, radius_y, turn)
-            })
+            }
+            None => self.refuse_shape(ShapeRefusal::NoArea),
+        }
     }
 
     pub(crate) fn complete_ellipse(
@@ -2599,7 +2368,7 @@ impl KetchupApp {
         if !(radius_x_mm.is_finite() && radius_y_mm.is_finite())
             || radius_x_mm.min(radius_y_mm) <= limits::MIN_LENGTH_MM
         {
-            return false;
+            return self.refuse_shape(ShapeRefusal::TooSmall);
         }
         let created = self.create_segment_profile_at(
             self.drawing_transform(center),
@@ -2657,8 +2426,10 @@ impl KetchupApp {
         {
             return drawn;
         }
-        let Some(arc) = self.drawing_arc(start, end, bulge_point) else {
-            return false;
+        let bulge_mm = self.drawing_bulge(start, end, bulge_point).abs();
+        let arc = self.drawing_arc(start, end, bulge_point);
+        let Some(arc) = arc.filter(|_| bulge_mm > limits::MIN_LENGTH_MM) else {
+            return self.refuse_shape(ShapeRefusal::NoArea);
         };
         let local_end = [arc.end.x, arc.end.y];
         let local_center = [arc.center.x, arc.center.y];
@@ -2681,7 +2452,6 @@ impl KetchupApp {
             "model-arc-profile",
         );
         if created {
-            let bulge_mm = self.drawing_bulge(start, end, bulge_point).abs();
             self.gesture.sketch.start = None;
             self.gesture.sketch.end = None;
             self.gesture.sketch.cursor = None;

@@ -1,6 +1,7 @@
 //! The Polygon tool: a regular polygon about a centre, drawn into the model or, when
 //! the tools draw into a drawing, into that drawing.
 
+use super::new_outline::ShapeRefusal;
 use crate::*;
 
 impl KetchupApp {
@@ -58,7 +59,7 @@ impl KetchupApp {
         direction: Vec3,
     ) -> bool {
         if !radius_mm.is_finite() || radius_mm <= limits::MIN_LENGTH_MM {
-            return false;
+            return self.refuse_shape(ShapeRefusal::TooSmall);
         }
         let sides = self.gesture.sketch.polygon_sides();
         let corners = self.polygon_corners(center, radius_mm, direction);

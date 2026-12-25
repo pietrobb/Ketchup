@@ -1959,6 +1959,11 @@ digest-polygon-sides = Ďalší mnohouholník: { $sides ->
     }
 digest-polygon-invalid-sides = Mnohouholník potrebuje celý počet strán od 3 do { $max }
 digest-sketch-invalid-length = Napíšte dĺžku väčšiu ako nula, napríklad 25, 2,5 cm alebo 600+2*18
+digest-shape-too-small = Nič sa nenakreslilo: bod je na tom istom mieste ako predošlý. Kliknite ďalej od neho
+digest-shape-no-area = Nič sa nenakreslilo: všetky body ležia na jednej priamke, tvar by nemal plochu. Kliknite na bod vedľa nej
+digest-shape-crosses = Obrys sa nedá uzavrieť: križoval by sám seba. Stlačte Esc a nakreslite ho znova bez kríženia
+digest-shape-not-flat = Obrys sa nedá uzavrieť: jeho body neležia v jednej rovine. Stlačte Esc a nakreslite ho znova so všetkými bodmi v jednej rovine
+digest-shape-too-few-points = Uzavretý tvar potrebuje aspoň toľkoto bodov: { $count }. Pred uzavretím kliknite ďalšie body
 digest-rectangle-invalid-size = Napíšte šírku a hĺbku ako dve dĺžky väčšie ako nula, napríklad 80;60 alebo 8 cm x 6 cm
 digest-exact-ellipse = Presná elipsa s poloosami { $radius_x } × { $radius_y } mm — potom použite Tlačiť/ťahať · 1 krok späť
 digest-exact-spline = Presný uzavretý spline cez { $count ->

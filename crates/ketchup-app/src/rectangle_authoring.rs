@@ -3,6 +3,7 @@
 //! extrudes it the same way. Only inside an opened component, whose geometry
 //! has no placement of its own, an upright one is a sketch on a workplane.
 use super::*;
+use crate::app::new_outline::ShapeRefusal;
 use crate::transform_operation::resolved;
 use ketchup_geometry::sketch::{
     SketchConstraint, SketchConstraintId, SketchConstraintKind, SketchEntity, SketchEntityId,
@@ -28,7 +29,11 @@ impl KetchupApp {
         let size = |from: f64, to: f64| ((to - from).abs() * steps_per_mm).round() / steps_per_mm;
         let (width, depth) = (size(a.x, c.x), size(a.y, c.y));
         if !(width > limits::MIN_LENGTH_MM && depth > limits::MIN_LENGTH_MM) {
-            return false;
+            return self.refuse_shape(if width.max(depth) > limits::MIN_LENGTH_MM {
+                ShapeRefusal::NoArea
+            } else {
+                ShapeRefusal::TooSmall
+            });
         }
         let ground = WorkplaneFrame::principal(PrincipalPlane::Xy);
         let upright = frame.normal != ground.normal;
@@ -40,17 +45,18 @@ impl KetchupApp {
                 definition_id,
                 instance_path,
             }) => {
-                let batch = self.component_rectangle_batch(
+                let Some(batch) = self.component_rectangle_batch(
                     definition_id,
                     &instance_path,
                     frame,
                     [[a.x, a.y], [c.x, c.y]],
-                );
-                let created = batch.is_some_and(|batch| self.commit_batch(&batch));
+                ) else {
+                    self.digest = self.catalog.text("error-preview-stale");
+                    return false;
+                };
+                let created = self.commit_batch(&batch);
                 if created {
                     self.clear_ephemeral_edit_state();
-                } else {
-                    self.digest = self.catalog.text("error-preview-stale");
                 }
                 created
             }

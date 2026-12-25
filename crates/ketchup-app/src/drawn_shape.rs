@@ -7,6 +7,7 @@
 //! copy of a component changes, while pulling out leaves a part of its own.
 //! The drawn shape is used up in the same Undo step.
 use super::*;
+use crate::app::new_outline::ShapeRefusal;
 use crate::program_evaluation::Lookup;
 use ketchup_geometry::linalg::{dot, dot2};
 use ketchup_model::document::{Occurrence, RuleProgramSource};
@@ -605,14 +606,25 @@ impl KetchupApp {
     /// is used up by the Push/Pull that writes it into the program.
     pub(super) fn apply_drawing_batch(&mut self, batch: &CommandBatch) -> bool {
         let program = self.document.current_rule_program().cloned();
-        self.complete_mutation_with_work_recovery(|document| {
+        let applied = self.complete_mutation_with_work_recovery(|document| {
             document.apply_batch(batch)?;
             if let Some(program) = program {
                 document.bind_rule_program(program)?;
             }
             Ok::<(), CanonicalError>(())
-        })
-        .is_ok()
+        });
+        match applied {
+            Ok(()) => true,
+            // The window already says that the recovery copy could not be written.
+            Err(WorkRecoveryMutationError::Recovery(_)) => false,
+            Err(WorkRecoveryMutationError::Mutation(CanonicalError::InvalidProfile)) => {
+                self.refuse_shape(ShapeRefusal::Crosses)
+            }
+            Err(refused) => {
+                self.digest = failed("drawing.shape", refused).reason_text().to_owned();
+                false
+            }
+        }
     }
 
     /// The edit a Push/Pull of `distance_mm` on the drawn shape `selection`
