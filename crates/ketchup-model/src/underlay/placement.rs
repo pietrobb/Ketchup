@@ -9,7 +9,7 @@ use ketchup_geometry::linalg::{cross2, dot2};
 use super::drawn::AddedObject;
 use super::{Underlay, UnderlayId};
 use crate::document::{CanonicalCommand, CanonicalError, CommandBatch, Snapshot, Transform};
-use crate::tolerance::{MAX_COORDINATE_MM, PICK_MATCH_MM, UNDERLAY_MAX_SCALE};
+use crate::tolerance::{APPROXIMATION, MAX_COORDINATE_MM, PICK_MATCH_MM, UNDERLAY_MAX_SCALE};
 
 pub(super) fn is_identity(placement: &Transform) -> bool {
     *placement == Transform::identity()
@@ -115,11 +115,32 @@ impl Underlay {
         };
         let ratio = placed.scale() / self.scale();
         for added in &mut placed.edits.added {
-            if !matches!(added, AddedObject::Redimensioned { .. }) {
+            if added.is_number() {
                 added.count_times(ratio);
             }
         }
         placed
+    }
+
+    /// Makes the dimensions and levels drawn in Kečup, which count the lines, count the
+    /// model where the drawing is placed with a scale, and answers how many show another
+    /// number then: for a document of a Kečup that drew them so.
+    pub(crate) fn count_drawn_numbers_in_the_model(&mut self) -> usize {
+        let scale = self.scale();
+        let mut changed = 0;
+        for added in self.edits.added.iter_mut().filter(|own| own.is_number()) {
+            let was = added.number();
+            added.count_times(scale);
+            changed += usize::from(added.number() != was);
+        }
+        changed
+    }
+
+    /// Whether dimensions or levels drawn in Kečup lie in it while it is placed with a
+    /// scale: those count the model, those of a document from before format 136 the lines.
+    pub(crate) fn has_numbers_to_scale(&self) -> bool {
+        (self.scale() - 1.0).abs() > APPROXIMATION
+            && self.edits.added.iter().any(AddedObject::is_number)
     }
 
     /// The map of the plane from its lines to the document.

@@ -83,7 +83,8 @@ pub(super) const SNAPSHOT_FORMAT: u16 = 136;
 pub(super) const OLDEST_WRITTEN_FORMAT: u16 = 103;
 
 /// 136 with a dimension of an underlay's drawing whose value is written in its drawing's own form, which
-/// a Kečup that writes 135 would write in millimetres, else
+/// a Kečup that writes 135 would write in millimetres, or with one drawn in a drawing placed with a
+/// scale, which counts the model from 136 on and counted the lines before, else
 /// 135 with a dimension set off along a way of its own, which a Kečup that writes 134 would drop, else
 /// 134 with a spring between two parts or a ground contact, which a Kečup that writes 133 would drop, else
 /// 133 with every text of an underlay's drawing set in one font, or a dimension's text given
@@ -211,7 +212,11 @@ fn format_of(product: &ProductModel) -> u16 {
             }
         )
     };
-    if (product.underlays.values()).any(|underlay| styled(&underlay.edits, valued)) {
+    // An older reader draws a plain number in a drawing placed with a scale too, but takes
+    // it for one that counts the lines when it is placed anew.
+    if (product.underlays.values())
+        .any(|underlay| styled(&underlay.edits, valued) || underlay.has_numbers_to_scale())
+    {
         SNAPSHOT_FORMAT
     } else if product.annotations.iter().any(set_off) {
         135

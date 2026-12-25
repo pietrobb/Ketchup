@@ -46,6 +46,7 @@ pub(crate) mod sheet_metal_v1;
 pub(crate) mod snapshot_codec;
 mod snapshot_encoding;
 mod staged;
+mod underlays_read;
 
 pub use legacy::LegacyError;
 pub use payload_error::{PayloadError, PayloadLocation, PayloadSection};
@@ -322,6 +323,10 @@ pub enum LoadNotice {
     /// The underlay `name` held what the document no longer takes, e.g. a placement
     /// out of range from before its bounds; `reason` says what was put back.
     UnderlayReset { name: String, reason: String },
+    /// `count` dimensions and elevation marks drawn into the underlay `name`, which is
+    /// placed with a scale, showed the size of its lines as an earlier Kečup drew them, and
+    /// show that of the model now.
+    UnderlayNumbersOfModel { name: String, count: usize },
 }
 
 impl LoadAudit {
@@ -2749,23 +2754,7 @@ fn load_document(
     if schema < 100 {
         snapshot_codec::rename_format_99_role_categories(&mut product);
     }
-    let notices = product
-        .underlays
-        .values_mut()
-        .filter_map(|underlay| {
-            let mut repaired = crate::underlay::Underlay::clone(underlay);
-            let reset = repaired.reset_what_the_document_cannot_hold();
-            if reset.is_empty() {
-                return None;
-            }
-            let name = repaired.name.clone();
-            *underlay = Arc::new(repaired);
-            Some(LoadNotice::UnderlayReset {
-                name,
-                reason: reset.join("; "),
-            })
-        })
-        .collect::<Vec<_>>();
+    let (notices, legacy_digest) = underlays_read::settle(schema, &mut product, legacy_digest);
 
     let override_health = product
         .overrides

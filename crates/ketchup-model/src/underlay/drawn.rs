@@ -118,6 +118,21 @@ impl AddedObject {
         }
     }
 
+    /// Whether it is a dimension of a length or an elevation mark drawn in Kečup.
+    pub(super) fn is_number(&self) -> bool {
+        self.number().is_some()
+    }
+
+    /// What a dimension of a length or an elevation mark drawn in Kečup shows.
+    pub(super) fn number(&self) -> Option<String> {
+        match self {
+            Self::Dimension { dimension, .. } => Some(dimension.text()),
+            Self::Radial { dimension, .. } => Some(dimension.text()),
+            Self::Elevation { mark, .. } => Some(mark.text()),
+            _ => None,
+        }
+    }
+
     /// Makes one that shows a length or level count its lines `ratio` times more: where a
     /// millimetre of them is so much more of the model, its number is of the model still
     /// (R1223og-AN-6).

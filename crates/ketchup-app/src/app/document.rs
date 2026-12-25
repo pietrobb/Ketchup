@@ -429,6 +429,10 @@ impl KetchupApp {
                                 "digest-opened-underlay-reset",
                                 vec![("underlay", name), ("reason", reason)],
                             ),
+                            LoadNotice::UnderlayNumbersOfModel { name, count } => (
+                                "digest-opened-underlay-numbers",
+                                vec![("underlay", name), ("count", count.to_string())],
+                            ),
                             LoadNotice::WorkRecoveryUnusable { reason } => match &set_aside {
                                 Some(Ok(moved)) => (
                                     "digest-opened-work-recovery-set-aside",

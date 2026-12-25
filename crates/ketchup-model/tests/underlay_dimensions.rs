@@ -3,10 +3,11 @@
 
 use std::collections::BTreeMap;
 
-use ketchup_model::document::DocumentStore;
+use ketchup_model::document::{DocumentStore, Snapshot};
 use ketchup_model::graph::sha256_bytes;
 use ketchup_model::import::{DxfImportOptions, read_dxf_underlay, write_edited_dxf};
-use ketchup_model::persistence;
+use ketchup_model::persistence::{self, LoadNotice};
+use ketchup_model::testing::save_container_with_document_entry;
 use ketchup_model::underlay::dimension::{
     DimensionGrip, DimensionMark, DimensionStyle, DimensionTextPlace, LinearDimension,
     plan_underlay_dimension, plan_underlay_dimension_edit,
@@ -17,6 +18,7 @@ use ketchup_model::underlay::elevation_mark::{
     ElevationGrip, ElevationMark, plan_underlay_elevation_mark,
 };
 use ketchup_model::underlay::objects::ObjectDetail;
+use ketchup_model::underlay::placement::plan_underlay_fit;
 use ketchup_model::underlay::read_dimension::ReadDimension as Redrawn;
 use ketchup_model::underlay::retext::TextFont;
 use ketchup_model::underlay::text::{TextHorizontal, TextVertical};
@@ -869,6 +871,79 @@ fn what_is_drawn_to_the_scale_of_a_sheet_is_live_once_written_and_read() {
         let raised = high.with_grip_at(ElevationGrip::Point, [0.0, 3650.0 / scale]);
         assert_eq!(raised.text(), "+3,650", "{scale}");
     }
+}
+
+/// Kečup 0.6.7 showed the length of the lines in a drawing placed with a scale: its
+/// document opens with the length of the model, says so, and one saved since is as saved.
+#[test]
+fn numbers_an_older_version_drew_to_scale_are_those_of_the_model_once_opened() {
+    let (read, layers, _) = read_dimension_of(DIMENSIONED_2000);
+    let (mut document, id) = document_of(&read, &layers);
+    let dimension = |length: f64, style: DimensionStyle| {
+        LinearDimension::new([0.0, 0.0], [length, 0.0], [0.0, -10.0], 0.0, style)
+    };
+    let place = |document: &mut DocumentStore, scale: f64| {
+        let to = [[0.0, 0.0], [100.0 * scale, 0.0]];
+        let (batch, _) = plan_underlay_fit(
+            &document.current(),
+            id,
+            [[0.0, 0.0], [100.0, 0.0]],
+            to,
+            true,
+        )
+        .unwrap();
+        document.apply_batch(&batch).unwrap();
+    };
+    place(&mut document, 50.0);
+    // As it was drawn then, with a number of its own beside it and a level.
+    let style = DimensionStyle::for_scale(1.0);
+    let mut named = dimension(30.0, style);
+    named.text_override = "wall".into();
+    for new in [dimension(20.0, style), named] {
+        let batch = plan_underlay_dimension(&document.current(), id, "dims", new).unwrap();
+        document.apply_batch(&batch).unwrap();
+    }
+    let mark = ElevationMark::beside([0.0, 60.0], [0.0; 2], 0.0, style);
+    let batch = plan_underlay_elevation_mark(&document.current(), id, "dims", mark).unwrap();
+    document.apply_batch(&batch).unwrap();
+
+    let mut container = persistence::ContainerData::default();
+    container.insert_blob(read.encode()).unwrap();
+    let opened = |format: Option<u16>| {
+        let mut saved = persistence::save(&document.current());
+        if let Some(format) = format {
+            saved[10..12].copy_from_slice(&format.to_le_bytes());
+        }
+        let bytes = save_container_with_document_entry(saved, &container);
+        persistence::load(&bytes).unwrap()
+    };
+    let shown = |snapshot: &Snapshot| {
+        (snapshot.underlay(id).unwrap().edits.added.iter())
+            .map(|added| match added {
+                AddedObject::Dimension { dimension, .. } => dimension.text(),
+                AddedObject::Elevation { mark, .. } => mark.text(),
+                _ => panic!("{added:?}"),
+            })
+            .collect::<Vec<_>>()
+    };
+    let old = opened(Some(130));
+    assert_eq!(shown(&old.snapshot()), ["1000", "wall", "+3,000"]);
+    assert!(
+        matches!(
+            &old.audit().notices[..],
+            [LoadNotice::UnderlayNumbersOfModel { count: 2, .. }]
+        ),
+        "{:?}",
+        old.audit().notices
+    );
+    // What was recorded of the file as its writer had it still holds.
+    assert_eq!(
+        old.audit().source_canonical_digest,
+        document.current().canonical_digest()
+    );
+    let new = opened(None);
+    assert_eq!(shown(&new.snapshot()), shown(&document.current()));
+    assert!(new.audit().notices.is_empty());
 }
 
 /// Checks the dimension 40 made 4200 long and the new one of 2600 as read again.
