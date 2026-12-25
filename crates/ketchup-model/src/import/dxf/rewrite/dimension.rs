@@ -185,8 +185,9 @@ impl Drawing<'_> {
             // Read as the letters of an MTEXT.
             self.push_pair(&mut out, 1, &self.mtext(&text_override));
         }
-        if let Some(style) = style.or_else(|| self.dimension_style()) {
-            self.push_pair(&mut out, 3, &style);
+        let named = style.or_else(|| self.dimension_style());
+        if let Some(style) = &named {
+            self.push_pair(&mut out, 3, style);
         }
         match dimension {
             Measured::Linear(dimension) => {
@@ -234,7 +235,7 @@ impl Drawing<'_> {
             Measured::Radial(dimension) => (&dimension.style, false),
             Measured::Elevation(mark) => (&mark.style, false),
         };
-        self.dimension_override(&mut out, style, angle, frame);
+        self.dimension_override(&mut out, style, named.as_deref(), angle, frame);
         Ok(out)
     }
 

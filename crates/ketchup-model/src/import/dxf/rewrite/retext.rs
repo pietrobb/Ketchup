@@ -654,7 +654,11 @@ impl Drawing<'_> {
 
     /// The records named one of `names` among the pairs `within`, each by its first pair and
     /// the one past its last.
-    fn records_named(&self, within: Range<usize>, names: &[&[u8]]) -> Vec<(usize, usize)> {
+    pub(super) fn records_named(
+        &self,
+        within: Range<usize>,
+        names: &[&[u8]],
+    ) -> Vec<(usize, usize)> {
         let starts = (within.clone())
             .filter(|&index| self.pairs[index].code == 0)
             .collect::<Vec<_>>();

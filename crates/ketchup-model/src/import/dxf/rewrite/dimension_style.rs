@@ -6,12 +6,15 @@
 //! length of the model in a drawing placed with a scale (R1223og-AN-6).
 
 use super::linetypes::TableRecords;
+use super::retext::style_of;
 use super::{Drawing, Frame, number, take_handle};
 use crate::underlay::dimension::{DimensionMark, DimensionStyle, DimensionTextPlace};
 use crate::underlay::drawn::AddedObject;
 use crate::underlay::edits::UnderlayEdits;
 use crate::underlay::leader::Leader;
 use crate::underlay::read_dimension::ReadDimension;
+use crate::underlay::retext::TextEdit;
+use crate::underlay::text::UnderlayText;
 
 /// The application the overrides of a dimension style belong to.
 pub(super) const ACAD: &[u8] = b"ACAD";
@@ -23,19 +26,22 @@ enum Variable {
     Text(&'static [u8]),
     /// The handle of no block: of an arrow, the filled one every CAD draws without a block.
     NoBlock,
+    /// The handle of a record of the drawing.
+    Handle(Vec<u8>),
 }
 
 impl Drawing<'_> {
     /// The extended data that has a dimension drawn in `style`, one of an angle or a length,
-    /// read as Kečup draws it, at the end of its entity `out`.
+    /// read as Kečup draws it, at the end of its entity `out` of the dimension style `named`.
     pub(super) fn dimension_override(
         &self,
         out: &mut Vec<u8>,
         style: &DimensionStyle,
+        named: Option<&[u8]>,
         angle: bool,
         frame: &Frame,
     ) {
-        use Variable::{NoBlock, Real, Text, Whole};
+        use Variable::{Handle, NoBlock, Real, Text, Whole};
         let length = |value: f64| Real(value / frame.mm_per_unit);
         let decimals = Whole(i16::from(style.decimals));
         let zeros = |trimmed: i16| Whole(if style.value.trims_zeros { trimmed } else { 0 });
@@ -64,6 +70,9 @@ impl Drawing<'_> {
             (72, Whole(0)),
             (73, Whole(0)),
             (74, Whole(0)),
+            // DIMSE1 and DIMSE2: both extension lines.
+            (75, Whole(0)),
+            (76, Whole(0)),
             (77, Whole(place)),
             // DIMZIN: zeros at the end left out (8), or written.
             (78, zeros(8)),
@@ -85,6 +94,12 @@ impl Drawing<'_> {
             let separator = if style.value.point { b'.' } else { b',' };
             variables.push((277, Whole(2)));
             variables.push((278, Whole(i16::from(separator))));
+            // DIMSD1 and DIMSD2: the dimension line whole.
+            variables.extend([281, 282].map(|half| (half, Whole(0))));
+            // DIMTXSTY: a text style of a fixed height would set its own in place of DIMTXT.
+            if let Some(handle) = self.text_style_of(style, named) {
+                variables.push((340, Handle(handle)));
+            }
             // DIMBLK, DIMBLK1 and DIMBLK2: the arrow drawn here, not a block the drawing's
             // style names, by its handle since DXF 2000 and by its name before.
             variables.extend([342, 343, 344].map(|arrow| (arrow, NoBlock)));
@@ -97,7 +112,54 @@ impl Drawing<'_> {
         } else {
             variables.extend([5, 6, 7].map(|arrow| (arrow, Text(b""))));
         }
+        if self.utf8 {
+            // DIMFXLON, of DXF 2007: extension lines from the points measured, not of one
+            // length.
+            variables.push((290, Whole(0)));
+        }
         self.style_override(out, &variables);
+    }
+
+    /// The handle of the text style a dimension of the dimension style `named`, drawn in
+    /// `style`, is to be written in: that of the font given it, or where the text style
+    /// `named` has fixes a height, STANDARD or the first of the drawing that fixes none;
+    /// `None` where the one of `named` will do.
+    fn text_style_of(&self, style: &DimensionStyle, named: Option<&[u8]>) -> Option<Vec<u8>> {
+        let mut text = UnderlayText::new(String::new(), [0.0; 2], style.text_height_mm);
+        text.face = style.face();
+        let given = style_of(&TextEdit::of(&text)).map(|(name, _)| name);
+        let tables = 0..self.body_start.unwrap_or(self.pairs.len());
+        let value = |(start, end): (usize, usize), code: i32| {
+            let at = (start..end).find(|&index| self.pairs[index].code == code)?;
+            Some(self.value(at).trim_ascii())
+        };
+        let number = |record, code| {
+            let text = std::str::from_utf8(value(record, code)?).ok()?;
+            text.parse::<f64>().ok()
+        };
+        let is = |record, name: &[u8]| {
+            value(record, 2).is_some_and(|own| own.eq_ignore_ascii_case(name.trim_ascii()))
+        };
+        let styles = self.records_named(tables.clone(), &[b"STYLE"]);
+        let fixed = |record| number(record, 40).is_some_and(|height| height != 0.0);
+        let own = (self.records_named(tables, &[b"DIMSTYLE"]).into_iter())
+            .find(|record| named.is_some_and(|named| is(*record, named)))
+            .and_then(|record| value(record, 340));
+        let own = (styles.iter().copied()).find(|record| match own {
+            Some(handle) => value(*record, 5).is_some_and(|at| at.eq_ignore_ascii_case(handle)),
+            None => is(*record, b"STANDARD"),
+        });
+        let written = (styles.iter().copied())
+            .find(|record| given.is_some_and(|given| is(*record, given.as_bytes())));
+        let free = || {
+            // A record of shapes (70 bit 1) sets no text.
+            let sets_text = |record| number(record, 70).is_none_or(|flags| flags % 2.0 == 0.0);
+            (styles.iter().copied())
+                .filter(|record| sets_text(*record) && !fixed(*record))
+                .min_by_key(|record| !is(*record, b"STANDARD"))
+        };
+        let named = written.or_else(|| own.filter(|own| fixed(*own)).and_then(|_| free()))?;
+        value(named, 5).map(<[u8]>::to_vec)
     }
 
     /// As [`Self::dimension_override`] of the arrow and text of `leader`.
@@ -128,6 +190,7 @@ impl Drawing<'_> {
                 Variable::Whole(value) => self.push_pair(out, 1070, value.to_string().as_bytes()),
                 Variable::Text(value) => self.push_pair(out, 1000, value),
                 Variable::NoBlock => self.push_pair(out, 1005, b"0"),
+                Variable::Handle(handle) => self.push_pair(out, 1005, handle),
             }
         }
         self.push_pair(out, 1002, b"}");

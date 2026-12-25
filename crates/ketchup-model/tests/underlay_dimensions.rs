@@ -752,6 +752,39 @@ fn overrides_of(text: &str) -> Vec<BTreeMap<String, String>> {
     found
 }
 
+/// Extension lines of one length are of DXF 2007, and the height of the text is that of the
+/// dimension only in a text style that fixes none.
+#[test]
+fn a_dimension_is_written_in_a_text_style_without_a_height_of_its_own() {
+    let style = |handle: u8, name: &str, height: &str| {
+        format!(
+            "0\nSTYLE\n5\n{handle}\n100\nAcDbSymbolTableRecord\n100\nAcDbTextStyleTableRecord\n\
+             2\n{name}\n70\n0\n40\n{height}\n41\n1\n50\n0\n71\n0\n42\n2.5\n3\ntxt\n4\n\n"
+        )
+    };
+    for (standard, handle) in [("0.0", None), ("5.0", Some("73"))] {
+        let styles = [
+            style(71, "Standard", standard),
+            style(72, "TITLES", "7"),
+            style(73, "NOTES", "0"),
+        ];
+        let table = format!(
+            "0\nTABLE\n2\nSTYLE\n5\n70\n70\n3\n{}0\nENDTAB\n0\nTABLE\n2\nDIMSTYLE\n",
+            styles.concat()
+        );
+        let source = (DIMENSIONED_2000.replace("AC1015", "AC1021")).replacen(
+            "0\nTABLE\n2\nDIMSTYLE\n",
+            &table,
+            1,
+        );
+        let (_, text, _) = written_with_dimensions(&source);
+        for written in overrides_of(&text) {
+            assert_eq!(written["290"], "0");
+            assert_eq!(written.get("340").map(String::as_str), handle, "{text}");
+        }
+    }
+}
+
 /// A dimension of a drawing in metres placed fifty times larger shows the length of the
 /// model; written, its measured length times its factor is the number it shows, so another
 /// program shows the same (R1223og-AN-6), and read again it shows it too.
@@ -1101,6 +1134,11 @@ fn a_dimension_edited_and_one_drawn_are_written_to_a_dxf_2000_with_their_blocks_
         assert!((real("44") - style.extension_beyond_mm).abs() < 1e-9);
         assert!((real("147") - style.text_gap_mm).abs() < 1e-9);
         assert_eq!((real("40"), real("144")), (1.0, 1.0));
+        // Every line of it is drawn, whatever the drawing's style leaves out.
+        for whole in ["75", "76", "281", "282"] {
+            assert_eq!(written[whole], "0", "{whole}");
+        }
+        assert!(!written.contains_key("290") && !written.contains_key("340"));
         let stroke = match style.mark {
             // Its two ends lie 45° off, half its length each way.
             DimensionMark::Tick => style.mark_size_mm / 8.0_f64.sqrt(),
