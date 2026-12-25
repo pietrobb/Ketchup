@@ -2004,6 +2004,7 @@ fn the_plan_dxf_writes_the_decimal_separator_of_the_sheet_language() {
                     offset_mm: 500.0,
                     height_mm: 2.5,
                     across: None,
+                    anchors: None,
                 },
             }],
         }]))

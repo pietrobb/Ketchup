@@ -11,11 +11,12 @@ use crate::export_bundle::{
 };
 use crate::*;
 use ketchup_dwg::DwgError;
+use ketchup_model::annotation::follow::FollowedAnnotations;
 use ketchup_model::drawing::{
     DrawingError, DrawingSheetId, PartsListWords, project_orthographic_drawing_in,
 };
 use ketchup_model::drawing_export::{
-    DrawingExportError, DxfCurves, SheetAnnotations, export_drawing_dxf,
+    DrawingExportError, DxfCurves, SheetAnnotations, export_drawing_dxf_with, export_drawing_with,
 };
 use ketchup_model::exact_product::ExactResultRegistry;
 
@@ -103,12 +104,13 @@ pub(crate) struct ExportedDrawingSheet {
     pub(crate) sha256: String,
 }
 
-/// Drawing sheet `id` of `snapshot` as `results` project it, its parts list
+/// Drawing sheet `id` of `snapshot` with its `annotations` as `results` project it, its parts list
 /// worded in `words`, as the bytes of a `format` file; needs nothing of the
 /// window, so it can run on a thread.
 pub(crate) fn drawing_sheet_bytes(
     snapshot: &Snapshot,
     results: &ExactResultRegistry,
+    annotations: &FollowedAnnotations,
     words: &PartsListWords,
     id: DrawingSheetId,
     format: SheetFileFormat,
@@ -121,8 +123,8 @@ pub(crate) fn drawing_sheet_bytes(
     let (bytes, curves, annotations) = match format {
         SheetFileFormat::Dxf | SheetFileFormat::Dwg => {
             // DXF/DWG still avoid rendering unused SVG/PDF (review 2026-11-02 MF-125).
-            let bundle =
-                export_drawing_dxf(snapshot, &drawing).map_err(DrawingSheetExportError::Export)?;
+            let bundle = export_drawing_dxf_with(snapshot, annotations, &drawing)
+                .map_err(DrawingSheetExportError::Export)?;
             let bytes = if format == SheetFileFormat::Dwg {
                 ketchup_dwg::dxf_to_dwg(bundle.dxf()).map_err(DrawingSheetExportError::Dwg)?
             } else {
@@ -135,7 +137,7 @@ pub(crate) fn drawing_sheet_bytes(
             )
         }
         SheetFileFormat::Svg | SheetFileFormat::Pdf => {
-            let bundle = ketchup_model::drawing_export::export_drawing(snapshot, &drawing)
+            let bundle = export_drawing_with(snapshot, annotations, &drawing)
                 .map_err(DrawingSheetExportError::Export)?;
             let bytes = if format == SheetFileFormat::Pdf {
                 bundle
@@ -226,6 +228,7 @@ impl KetchupApp {
         drawing_sheet_bytes(
             &self.document.current(),
             &self.exact.results,
+            &self.followed_annotations(),
             &self.parts_list_words(),
             id,
             format,

@@ -433,6 +433,8 @@ pub(crate) struct ExactState {
     /// revision, topology contents): hover resolves the face of every body
     /// under the pointer, and each lookup checked every package's freshness.
     pub(crate) topology_by_definition: std::cell::RefCell<Option<TopologyByDefinition>>,
+    /// Where the dimensions on the model are, asked for in every frame that shows one.
+    pub(crate) followed: std::cell::RefCell<Option<crate::app::followed_dimensions::FollowedCache>>,
     /// A box face the user clicked in the viewport before that body's exact
     /// result was shown; the selection moves to the exact face once it is.
     pub(crate) clicked_box_face: Option<ketchup_interaction::SelectionId>,

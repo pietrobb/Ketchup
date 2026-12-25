@@ -65,6 +65,7 @@ pub use cutting::{CuttingPiece, CuttingSheet, CuttingStock, CuttingSummary};
 pub use details::{DETAIL_SCALES, DetailError, DetailView};
 pub use dimension_chains::{PlanChains, Side as PlanSide};
 use ketchup_model::annotation::Annotation;
+use ketchup_model::annotation::follow::FollowedAnnotations;
 pub use openings::{DrawingOpening, OpeningSchedule, ScheduleRow};
 pub use placement::{FARTHEST_PLACE_MM, Placement, ViewId, ViewPlace, ViewPlacing, ViewScale};
 pub use register::DrawingRegister;
@@ -1786,7 +1787,7 @@ pub fn default_plan_cut_z(solids: &[DrawingSolid], above_floor_mm: f64) -> Optio
         .map(|storey| storey.cut_mm)
 }
 
-fn annotation_bounds(annotations: &[Annotation]) -> Option<(Point, Point)> {
+fn annotation_bounds(annotations: &FollowedAnnotations) -> Option<(Point, Point)> {
     let mut min = [f64::INFINITY; 3];
     let mut max = [f64::NEG_INFINITY; 3];
     for point in annotations.iter().flat_map(Annotation::points) {

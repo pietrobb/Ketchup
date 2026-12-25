@@ -2522,7 +2522,7 @@ fn a_drawing_sheet_draws_the_plan_annotations_in_its_top_view() {
         exported["annotations"],
         json!({"texts": 3, "dimensions": 2, "leaders": 1, "lines": 0,
                "without_plan_view": 0, "outside_plan": 1,
-               "off_sheet": ["far"], "off_sheet_count": 1}),
+               "off_sheet": ["far"], "off_sheet_count": 1, "lost": [], "lost_count": 0}),
         "{exported}"
     );
     let sheet = entities(&written);
@@ -2683,7 +2683,8 @@ fn plan_annotations_are_drawn_only_in_a_plan_view_and_inside_it() {
     let counts = |texts: usize, without_plan_view: usize, off_sheet: &[&str]| {
         json!({"texts": texts, "dimensions": 0, "leaders": 0, "lines": 0,
                "without_plan_view": without_plan_view, "outside_plan": 0,
-               "off_sheet": off_sheet, "off_sheet_count": off_sheet.len()})
+               "off_sheet": off_sheet, "off_sheet_count": off_sheet.len(),
+               "lost": [], "lost_count": 0})
     };
 
     // The slab alone, in its own frame: the sheet has no plan to draw P1 in.

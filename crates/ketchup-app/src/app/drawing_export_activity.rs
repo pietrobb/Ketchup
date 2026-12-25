@@ -87,9 +87,17 @@ impl KetchupApp {
                 }
                 let snapshot = self.document.current();
                 let results = self.exact.results.clone();
+                let annotations = self.followed_annotations();
                 let words = self.parts_list_words();
                 Box::new(move |_| {
-                    MadeDrawing::Sheet(drawing_sheet_bytes(&snapshot, &results, &words, id, format))
+                    MadeDrawing::Sheet(drawing_sheet_bytes(
+                        &snapshot,
+                        &results,
+                        &annotations,
+                        &words,
+                        id,
+                        format,
+                    ))
                 })
             }
         };

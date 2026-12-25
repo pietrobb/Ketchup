@@ -300,6 +300,7 @@ impl KetchupApp {
                 retry_at: None,
                 status_counts: std::cell::Cell::new(None),
                 topology_by_definition: std::cell::RefCell::new(None),
+                followed: std::cell::RefCell::new(None),
                 clicked_box_face: None,
                 published_epochs: None,
             },

@@ -126,6 +126,7 @@ fn a_dimension_drawn_by_hand_keeps_the_program_and_outlives_its_next_apply() {
             offset_mm: 200.0,
             height_mm: 2.5,
             across: None,
+            anchors: None,
         },
     };
     annotations.push(by_hand.clone());

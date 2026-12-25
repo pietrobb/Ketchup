@@ -54,6 +54,54 @@ fn separate_occurrence_union_keep_tool_preserves_both_occurrence_identities() {
     assert_eq!(document.redo().unwrap().canonical_digest(), applied);
 }
 
+/// The tool a union takes in is deleted by it: a dimension that measured it says so, one of
+/// the target goes on.
+#[test]
+fn a_dimension_of_the_tool_a_union_takes_in_is_lost() {
+    use ketchup_model::annotation::anchor::{DimensionAnchors, anchor_at};
+    use ketchup_model::annotation::follow::{DimensionState, LostWhy, followed};
+    use ketchup_model::annotation::{Annotation, AnnotationMark};
+    use ketchup_model::exact_product::ExactResultRegistry;
+    let nothing = ExactResultRegistry::default();
+    let mut document = seed_separate_solid_tool_document(80.0, 0.0, 80.0);
+    let snapshot = document.current();
+    let annotations = [(301, 0.0), (302, 80.0)].map(|(id, x)| {
+        let part = InstancePath::root(OccurrenceId(id));
+        let anchor = |point| anchor_at(&snapshot, &nothing, &part, point);
+        let (from_mm, to_mm) = ([x, 0.0, 0.0], [x + 10.0, 0.0, 0.0]);
+        Annotation {
+            name: format!("of {id}"),
+            tags: Default::default(),
+            mark: AnnotationMark::Dimension {
+                from_mm,
+                to_mm,
+                offset_mm: 40.0,
+                height_mm: 2.5,
+                across: None,
+                anchors: Some(Box::new(DimensionAnchors {
+                    from: anchor(from_mm),
+                    to: anchor(to_mm),
+                })),
+            },
+        }
+    });
+    let union = separate_solid_tool_plan(BooleanOperation::Union, false);
+    document
+        .apply_batch(&CommandBatch::new(vec![
+            CanonicalCommand::SetAnnotations {
+                annotations: annotations.to_vec(),
+            },
+            CanonicalCommand::ApplySolidTool(union),
+        ]))
+        .unwrap();
+    let followed = followed(&document.current(), &nothing);
+    assert_eq!(followed.state("of 301"), Some(&DimensionState::Unchecked));
+    let Some(DimensionState::Lost(lost)) = followed.state("of 302") else {
+        panic!("{:?}", followed.state("of 302"));
+    };
+    assert_eq!(lost.why, LostWhy::PartDeleted);
+}
+
 #[test]
 fn separate_occurrence_intersect_is_canonical_exact_unique_and_persistent() {
     let mut document = seed_separate_solid_tool_document(70.0, 20.0, 30.0);

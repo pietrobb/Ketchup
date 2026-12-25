@@ -1,17 +1,29 @@
 use ketchup_manufacturing::blender_export::MeshGlbInstance;
 use ketchup_manufacturing::viewer_export::{
-    DefinitionMetadata, DesktopCameraContext, DesktopView, OccurrenceMetadata, ViewerExportData,
-    model_viewer_export, received,
+    self, DefinitionMetadata, DesktopCameraContext, DesktopView, OccurrenceMetadata, ViewerExport,
+    ViewerExportData, received,
 };
+use ketchup_model::annotation::follow::followed;
 use ketchup_model::document::{
     CanonicalCommand, CommandBatch, DefinitionId, Dimension, DocumentStore, FeatureId, FeatureKind,
     InstancePath, InstancePathStep, LocalGroupId, LocalGroupKey, LocalOccurrenceId,
-    LocalOccurrenceKey, OccurrenceId, TagId, Transform,
+    LocalOccurrenceKey, OccurrenceId, Snapshot, TagId, Transform,
 };
-use ketchup_model::exact_product::MeshExportSource;
+use ketchup_model::exact_product::{ExactResultRegistry, MeshExportSource};
 use ketchup_model::testing::box_package;
+use ketchup_rejection::Rejection;
 use ketchup_view_format as view;
 use std::collections::BTreeMap;
+
+/// The export with the document's dimensions where they are without an evaluated body.
+fn model_viewer_export(
+    snapshot: &Snapshot,
+    instances: &[MeshGlbInstance<'_>],
+    data: &ViewerExportData,
+) -> Result<ViewerExport, Rejection> {
+    let annotations = followed(snapshot, &ExactResultRegistry::default());
+    viewer_export::model_viewer_export(snapshot, &annotations, instances, data)
+}
 
 fn nested_document() -> DocumentStore {
     let mut document = DocumentStore::new();
@@ -567,6 +579,7 @@ fn invalid_authored_dimensions_and_foreign_scene_references_are_refused() {
 
 #[test]
 fn document_dimensions_of_shown_tags_follow_the_authored_ones_and_other_marks_are_reported() {
+    use ketchup_model::annotation::anchor::{DimensionAnchors, Place, PointAnchor, Side};
     use ketchup_model::annotation::{Annotation, AnnotationMark};
     let mut document = nested_document();
     let tagged = |name: &str, tag: u64, mark| Annotation {
@@ -580,6 +593,24 @@ fn document_dimensions_of_shown_tags_follow_the_authored_ones_and_other_marks_ar
         offset_mm,
         height_mm: 3.5,
         across: None,
+        anchors: None,
+    };
+    let of_a_deleted_part = |mut mark: AnnotationMark| {
+        let AnnotationMark::Dimension { anchors, .. } = &mut mark else {
+            panic!("a dimension");
+        };
+        *anchors = Some(Box::new(DimensionAnchors {
+            from: Some(PointAnchor {
+                part: None,
+                part_name: "Shelf".into(),
+                body: None,
+                local_mm: [0.0; 3],
+                sides: [Side::Free; 3],
+                place: Place::Corner,
+            }),
+            to: None,
+        }));
+        mark
     };
     let text = || AnnotationMark::Text {
         at_mm: [0.0; 3],
@@ -602,6 +633,11 @@ fn document_dimensions_of_shown_tags_follow_the_authored_ones_and_other_marks_ar
                 annotations: vec![
                     tagged("width", 1, dimension([600.0, 0.0, 0.0], -50.0)),
                     tagged("secret", 2, dimension([0.0, 0.0, 400.0], 0.0)),
+                    tagged(
+                        "shelf",
+                        1,
+                        of_a_deleted_part(dimension([450.0, 0.0, 0.0], 0.0)),
+                    ),
                     tagged("label", 1, text()),
                     tagged("hidden label", 2, text()),
                 ],
@@ -659,6 +695,13 @@ fn document_dimensions_of_shown_tags_follow_the_authored_ones_and_other_marks_ar
         "only the shown text is reported, not the hidden one: {}",
         export.loss_report
     );
+    assert!(
+        export
+            .loss_report
+            .contains("viewer_omitted_dimension=shelf: the part was deleted"),
+        "the package holds a number, so one that is not known is left out by name: {}",
+        export.loss_report
+    );
     let full = ViewerExportData {
         dimensions: vec![authored(u64::MAX)],
         ..Default::default()
@@ -687,6 +730,7 @@ fn a_saved_scene_shows_the_document_dimensions_of_the_layers_it_shows() {
             offset_mm: 0.0,
             height_mm: 3.5,
             across: None,
+            anchors: None,
         },
     };
     let saved = |id, name: &str, hidden_tags: &[u64]| {

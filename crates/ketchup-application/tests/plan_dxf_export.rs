@@ -3,10 +3,26 @@
 //! annotations as TEXT, DIMENSION and POLYLINE on the layer of their tag.
 use ketchup_application::DocumentSession;
 use ketchup_manufacturing::dxf_export::{
-    DxfProfileExportError, export_visible_plan_dxf, export_visible_profiles_dxf,
+    DxfProfileExport, DxfProfileExportError, export_visible_plan_dxf, export_visible_profiles_dxf,
 };
-use ketchup_model::document::{CanonicalCommand, CommandBatch, ProfileSegment, RuleProgramSource};
+use ketchup_model::annotation::anchor::{DimensionAnchors, anchor_at};
+use ketchup_model::annotation::follow::followed;
+use ketchup_model::annotation::{Annotation, AnnotationMark, DecimalMark};
+use ketchup_model::document::{
+    CanonicalCommand, CommandBatch, InstancePath, ProfileSegment, RuleProgramSource, Snapshot,
+    Transform,
+};
 use ketchup_model::import::{DxfImportOptions, inspect_dxf};
+
+/// The plan with the dimensions where they are without an evaluated body.
+fn plan_dxf(
+    snapshot: &Snapshot,
+    scale: f64,
+    separator: DecimalMark,
+) -> Result<DxfProfileExport, DxfProfileExportError> {
+    let annotations = followed(snapshot, &Default::default());
+    export_visible_plan_dxf(snapshot, &annotations, scale, separator)
+}
 
 fn applied(source: &str) -> (DocumentSession, serde_json::Value) {
     let mut session = DocumentSession::default();
@@ -185,12 +201,7 @@ fn an_anchor_plan_exports_one_text_per_point_and_a_measured_dimension_between_ne
     );
     assert_eq!(report["bom"]["cut_list"], serde_json::json!([]), "{report}");
 
-    let exported = export_visible_plan_dxf(
-        &snapshot,
-        50.0,
-        ketchup_model::annotation::DecimalMark::Point,
-    )
-    .unwrap();
+    let exported = plan_dxf(&snapshot, 50.0, DecimalMark::Point).unwrap();
     let entities = section(&exported.dxf, "ENTITIES");
     let of = |kind: &str| {
         entities
@@ -269,15 +280,11 @@ fn an_anchor_plan_exports_one_text_per_point_and_a_measured_dimension_between_ne
         ]))
         .unwrap();
     assert_eq!(
-        export_visible_plan_dxf(&hidden, 50.0, ketchup_model::annotation::DecimalMark::Point),
+        plan_dxf(&hidden, 50.0, DecimalMark::Point),
         Err(DxfProfileExportError::Empty)
     );
     assert_eq!(
-        export_visible_plan_dxf(
-            &snapshot,
-            0.5,
-            ketchup_model::annotation::DecimalMark::Point
-        ),
+        plan_dxf(&snapshot, 0.5, DecimalMark::Point),
         Err(DxfProfileExportError::InvalidScale)
     );
 }
@@ -285,12 +292,7 @@ fn an_anchor_plan_exports_one_text_per_point_and_a_measured_dimension_between_ne
 #[test]
 fn an_anchor_plan_written_as_dwg_keeps_its_dimensions_texts_and_tag_layer() {
     let (session, _) = applied(ANCHOR_PLAN);
-    let exported = export_visible_plan_dxf(
-        &session.snapshot(),
-        50.0,
-        ketchup_model::annotation::DecimalMark::Point,
-    )
-    .unwrap();
+    let exported = plan_dxf(&session.snapshot(), 50.0, DecimalMark::Point).unwrap();
     let dwg = ketchup_dwg::dxf_to_dwg(&exported.dxf).unwrap();
     let back = ketchup_dwg::dwg_to_dxf(&dwg, 64 << 20).unwrap();
     let entities = section(&back.dxf, "ENTITIES");
@@ -318,4 +320,91 @@ fn an_anchor_plan_written_as_dwg_keeps_its_dimensions_texts_and_tag_layer() {
         let measured = (second[0] - first[0]).hypot(second[1] - first[1]);
         assert!((measured - 5000.0).abs() <= 0.5, "{measured}");
     }
+}
+
+/// Both the DXF and its DWG write a dimension on a part as it measures now, and one of a
+/// deleted part as `?`, which no reader that measures again turns back into the old size.
+#[test]
+fn a_plan_writes_a_dimension_as_its_part_is_now_and_a_lost_one_as_a_question_mark() {
+    let (session, _) = applied(
+        "box('first', (300, 40, 5), at=(0, 0, 0))\nbox('second', (300, 40, 5), at=(700, 0, 0))\n",
+    );
+    let snapshot = session.snapshot();
+    let [first, second] = ["first", "second"].map(|name| {
+        let part = snapshot.occurrences().find(|part| part.name() == name);
+        part.unwrap().id()
+    });
+    let anchor = |id, point| {
+        let anchor = anchor_at(
+            &snapshot,
+            &Default::default(),
+            &InstancePath::root(id),
+            point,
+        );
+        assert!(anchor.is_some());
+        anchor
+    };
+    let (from_mm, to_mm) = ([300.0, 0.0, 0.0], [700.0, 0.0, 0.0]);
+    let annotations = vec![Annotation {
+        name: "gap".into(),
+        tags: Default::default(),
+        mark: AnnotationMark::Dimension {
+            from_mm,
+            to_mm,
+            offset_mm: 40.0,
+            height_mm: 2.5,
+            across: None,
+            anchors: Some(Box::new(DimensionAnchors {
+                from: anchor(first, from_mm),
+                to: anchor(second, to_mm),
+            })),
+        },
+    }];
+    let written = |last: CanonicalCommand| {
+        let changed = snapshot
+            .preview_batch(&CommandBatch::new(vec![
+                CanonicalCommand::SetAnnotations {
+                    annotations: annotations.clone(),
+                },
+                last,
+            ]))
+            .unwrap();
+        let exported = plan_dxf(&changed, 50.0, DecimalMark::Point).unwrap();
+        let dwg = ketchup_dwg::dxf_to_dwg(&exported.dxf).unwrap();
+        let back = ketchup_dwg::dwg_to_dxf(&dwg, 64 << 20).unwrap();
+        let files = [exported.dxf.clone(), back.dxf].map(|dxf| {
+            let entities = section(&dxf, "ENTITIES");
+            let dimension = entities.into_iter().find(|(kind, _)| kind == "DIMENSION");
+            let (_, pairs) = dimension.unwrap();
+            let value = pairs.iter().find(|(code, _)| *code == 1);
+            let value = value.map_or_else(String::new, |(_, value)| value.trim().to_owned());
+            let apart = number(&pairs, 14) - number(&pairs, 13);
+            let block = section(&dxf, "BLOCKS");
+            let written = block.iter().find(|(kind, _)| kind == "TEXT").unwrap();
+            (value, apart.round(), text(&written.1, 1).trim().to_owned())
+        });
+        (exported, files)
+    };
+    let (exported, files) = written(CanonicalCommand::SetOccurrenceTransform {
+        id: second,
+        transform: Transform::from_translation(925.0, 0.0, 0.0).unwrap(),
+    });
+    for (value, apart, shown) in files {
+        assert_eq!((apart, shown.as_str()), (625.0, "625"));
+        assert!(value.is_empty() || value == "<>", "{value}");
+    }
+    assert!(exported.lost_dimensions.is_empty());
+    assert!(exported.loss_report.contains("lost_dimensions=0\n"));
+
+    let (exported, files) = written(CanonicalCommand::DeleteOccurrence { id: second });
+    for (value, _, shown) in files {
+        assert_eq!((value.as_str(), shown.as_str()), ("?", "?"));
+    }
+    assert_eq!(exported.lost_dimensions, ["gap"]);
+    let line = "lost_dimensions=1\nlost_dimension=gap: the part was deleted (its second point, part second)";
+    assert!(
+        exported.loss_report.contains(line),
+        "{}",
+        exported.loss_report
+    );
 }

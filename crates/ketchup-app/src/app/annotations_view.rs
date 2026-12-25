@@ -5,11 +5,13 @@
 //! it; it stays no part, so the part selection is empty while it is picked. A click on
 //! the picked one picks what lies under it.
 
+use crate::app::followed_dimensions::dimension_summary;
 use crate::program_evaluation::Lookup;
 use crate::renderer::single_precision;
 use crate::*;
 use ketchup_manufacturing::project_drawings::annotation_marks;
-use ketchup_model::annotation::Annotation;
+use ketchup_model::annotation::follow::DimensionState;
+use ketchup_model::annotation::{Annotation, DecimalMark};
 use ketchup_model::sheet_pdf::{Anchor, Mark, SheetFont};
 
 /// Screen points for one millimetre of the page the marks are laid out on: text
@@ -99,44 +101,46 @@ impl KetchupApp {
         }
     }
 
-    /// The picked annotation for a client: its name, kind, the text it writes and
-    /// the names of its tags.
+    /// The picked annotation for a client: its name, kind, the text it writes,
+    /// the names of its tags and, of a dimension, whether it follows what it measures.
     pub(crate) fn picked_annotation_summary(&self) -> Option<serde_json::Value> {
         let name = self.picked_annotation_name()?;
         let snapshot = self.document.current();
-        let annotation = snapshot
-            .annotations()
-            .iter()
-            .find(|annotation| annotation.name == name)?;
+        let annotations = self.followed_annotations();
+        let annotation = annotations.get(name)?;
         let tags: Vec<_> = annotation
             .tags
             .iter()
             .filter_map(|tag| snapshot.tag(*tag).map(|tag| tag.name().to_owned()))
             .collect();
-        Some(serde_json::json!({
+        let mut summary = serde_json::json!({
             "name": annotation.name,
             "kind": annotation.kind(),
-            "text": annotation.text(),
+            "text": annotations.text(annotation, DecimalMark::Point),
             "tags": tags,
-        }))
+        });
+        if let Some((follows, lost)) = dimension_summary(&annotations, name) {
+            summary["follows"] = follows.into();
+            if let Some(lost) = lost {
+                summary["lost"] = lost;
+            }
+        }
+        Some(summary)
     }
 
-    fn pick_annotation(&mut self, annotation: &Annotation) {
+    /// Picks the annotation `name` and says what it is.
+    fn pick_annotation(&mut self, name: &str) -> bool {
+        let annotations = self.shown_annotations();
+        let Some(annotation) = annotations.get(name) else {
+            return false;
+        };
         self.clear_selection();
         self.picked_space = None;
         self.picked_dimension = None;
         self.picked_joint = None;
         self.picked_annotation = Some(annotation.name.clone());
-        self.digest = match annotation.text() {
-            Some(text) => self.catalog.format(
-                "digest-annotation-picked",
-                &BTreeMap::from([("name", annotation.name.clone()), ("text", text)]),
-            ),
-            None => self.catalog.format(
-                "digest-annotation-line-picked",
-                &BTreeMap::from([("name", annotation.name.clone())]),
-            ),
-        };
+        self.digest = self.picked_annotation_text(&annotations, annotation);
+        true
     }
 
     /// The names of the shown annotations under `pointer`, the last drawn first.
@@ -168,16 +172,7 @@ impl KetchupApp {
             self.picked_annotation = None;
             return false;
         };
-        let snapshot = self.document.current();
-        let Some(annotation) = snapshot
-            .annotations()
-            .iter()
-            .find(|annotation| annotation.name == name)
-        else {
-            return false;
-        };
-        self.pick_annotation(annotation);
-        true
+        self.pick_annotation(&name)
     }
 
     /// A right-click with Select picks the shown annotation on top there, or keeps the
@@ -201,17 +196,7 @@ impl KetchupApp {
         {
             return true;
         }
-        let snapshot = self.document.current();
-        let Some(annotation) = under.first().and_then(|name| {
-            snapshot
-                .annotations()
-                .iter()
-                .find(|annotation| annotation.name == *name)
-        }) else {
-            return false;
-        };
-        self.pick_annotation(annotation);
-        true
+        (under.first()).is_some_and(|name| self.pick_annotation(name))
     }
 
     /// The rows the viewport's right-click menu shows for the picked annotation.
@@ -291,27 +276,34 @@ impl KetchupApp {
         rect: Rect,
     ) -> Vec<DrawnAnnotation> {
         let snapshot = self.document.current();
-        snapshot
-            .annotations()
+        let annotations = self.shown_annotations();
+        annotations
             .iter()
             .filter(|annotation| snapshot.tags_visible(&annotation.tags))
-            .filter_map(|annotation| self.drawn_annotation(context, rect, annotation))
+            .filter_map(|annotation| {
+                let value = annotations.text(annotation, DecimalMark::Point);
+                self.drawn_annotation(context, rect, annotation, value)
+            })
             .collect()
     }
 
-    /// `annotation` as the viewport draws it this frame; `None` behind the eye.
+    /// `annotation`, a dimension with the text `value`, as the viewport draws it this frame;
+    /// `None` behind the eye.
     pub(crate) fn drawn_annotation(
         &self,
         context: &egui::Context,
         rect: Rect,
         annotation: &Annotation,
+        value: Option<String>,
     ) -> Option<DrawnAnnotation> {
         let screen = |[x, y]: [f64; 2]| {
             let [x, y, _] =
                 single_precision([x * POINTS_PER_PAPER_MM, y * POINTS_PER_PAPER_MM, 0.0]);
             Pos2::new(x, y)
         };
-        let marks = annotation_marks(annotation, |point| self.annotation_page_point(point, rect))?;
+        let marks = annotation_marks(annotation, value, |point| {
+            self.annotation_page_point(point, rect)
+        })?;
         let mut drawn = DrawnAnnotation {
             name: annotation.name.clone(),
             lines: Vec::new(),
@@ -351,16 +343,19 @@ impl KetchupApp {
     }
 
     /// Paints the shown annotations over the model, the picked one in the
-    /// selection colour.
+    /// selection colour and a dimension that measures nothing any more in that of a warning.
     pub(crate) fn paint_annotations(&self, painter: &egui::Painter, rect: Rect) {
         if self.document.current().annotations().is_empty() {
             return;
         }
         let palette = self.palette();
         let picked = self.picked_annotation_name();
+        let annotations = self.shown_annotations();
         for drawn in self.drawn_annotations(painter.ctx(), rect) {
             let color = if picked == Some(drawn.name.as_str()) {
                 palette.accent
+            } else if let Some(DimensionState::Lost(_)) = annotations.state(&drawn.name) {
+                palette.warning
             } else {
                 palette.text
             };

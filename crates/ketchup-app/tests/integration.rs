@@ -46,6 +46,7 @@ mod local_group_drawing_ui;
 mod manual_bottle_documentation;
 mod manual_workflow_ui;
 mod menus_ui;
+mod model_dimensions_follow_ui;
 mod move_one_axis_ui;
 mod move_selection_ui;
 mod nested_transform_ui;

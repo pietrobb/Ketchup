@@ -243,7 +243,14 @@ fn three_clicks_on_a_programs_part_dimension_it_and_keep_the_program() {
     assert_eq!(app.document.current_rule_program(), Some(&source));
     app.program_evaluations.get_blocking(&source).unwrap();
     assert_eq!(app.material_takeoff().unwrap().counted_parts, 1);
+    // It is kept as it was drawn and shown as long as the part is now (R1223og-SN-2).
     assert_eq!(app.document.current().annotations(), [dimension]);
+    crate::drawn_shape::tests::evaluate_exact(harness.state_mut());
+    let shown = harness.state().shown_annotations();
+    let [dimension] = &shown.iter().collect::<Vec<_>>()[..] else {
+        panic!("{shown:?}");
+    };
+    assert_eq!(dimension.text().as_deref(), Some("400"));
 
     // Undo the apply, then the dimension's own single step.
     harness.state_mut().undo();
@@ -493,7 +500,7 @@ fn the_dimension_tool_marks_the_corner_it_takes() {
         harness.step();
         settle(&mut harness);
         let app = harness.state();
-        let taken = app.model_dimension_point_at_screen(at, rect).unwrap();
+        let taken = app.model_dimension_click(at, rect).unwrap().0;
         assert!(taken.distance(corner) < 1e-6, "{away}: {taken:?}");
         assert_eq!(app.marked_point(), Some(taken), "{away}");
     }

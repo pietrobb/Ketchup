@@ -13,6 +13,7 @@ mod cam_plan;
 mod component_replacement_impact;
 mod component_replacement_impact_verifier;
 mod digest_formats;
+mod dimension_anchors;
 mod document_revisions;
 mod drawing_pens;
 mod dxf_import;

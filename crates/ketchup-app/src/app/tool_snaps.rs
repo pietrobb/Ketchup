@@ -67,11 +67,13 @@ impl KetchupApp {
 
     /// The point the mark shows and the tool takes, if it shows one.
     pub(crate) fn marked_point(&self) -> Option<Vec3> {
-        self.hover
-            .snap
-            .as_ref()
-            .filter(|snap| snap.kind != SnapKind::Face)
-            .map(|snap| snap.position_mm)
+        self.marked_snap().map(|snap| snap.position_mm)
+    }
+
+    /// The snap of [`Self::marked_point`].
+    pub(crate) fn marked_snap(&self) -> Option<&SnapResult> {
+        let snap = self.hover.snap.as_ref();
+        snap.filter(|snap| snap.kind != SnapKind::Face)
     }
 
     /// The marked point a move grabbed by `drag` goes to, none of the parts it moves or

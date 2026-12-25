@@ -2,10 +2,11 @@
 //! (Ungroup on a component) and the `structure` operation of MCP share this plan.
 
 use crate::unused_definitions::drawn_definitions;
+use ketchup_model::annotation::Annotation;
 use ketchup_model::document::{
     CanonicalCommand, CanonicalError, GroupId, HeldPart, InstancePath, InstancePathStep,
-    LocalGroupId, LocalGroupKey, LocalOccurrence, LocalOccurrenceKey, Occurrence, OccurrenceId,
-    PartHolder, Snapshot,
+    LocalGroupId, LocalGroupKey, LocalOccurrence, LocalOccurrenceId, LocalOccurrenceKey,
+    Occurrence, OccurrenceId, PartHolder, Snapshot,
 };
 use ketchup_rejection::{Rejection, RejectionPhase};
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,7 +28,7 @@ pub struct ExplodePlan {
 /// and its nested components stay components. Other copies of the component are untouched;
 /// the last one takes the definition with it. `first_group` and `first_occurrence` are the
 /// numbers to start from, for a caller that gives out numbers; without them the plan takes
-/// free ones.
+/// free ones. A dimension that follows a part of the component goes on following it.
 ///
 /// # Errors
 /// `id` is not a component, or something in the document names a part of it by its place in
@@ -39,7 +40,18 @@ pub fn plan_explode(
     first_occurrence: Option<OccurrenceId>,
 ) -> Result<ExplodePlan, Rejection> {
     let gone = BTreeSet::from([id]);
-    plan_one(snapshot, id, first_group, first_occurrence, &gone)
+    let mut moved = MovedParts::new();
+    let mut plan = plan_one(
+        snapshot,
+        id,
+        first_group,
+        first_occurrence,
+        &gone,
+        &mut moved,
+    )?;
+    plan.commands
+        .splice(0..0, carried_dimensions(snapshot, &moved));
+    Ok(plan)
 }
 
 /// Plans exploding every component of `ids` in one batch, a plan for each in their order.
@@ -52,6 +64,7 @@ pub fn plan_explode_all(
     ids: &BTreeSet<OccurrenceId>,
 ) -> Result<Vec<ExplodePlan>, Rejection> {
     let mut gone = BTreeSet::new();
+    let mut moved = MovedParts::new();
     let mut last = snapshot
         .groups()
         .map(|group| group.id().0)
@@ -62,7 +75,8 @@ pub fn plan_explode_all(
         gone.insert(*id);
         let group = following(last)?;
         let first = OccurrenceId(following(Some(group))?);
-        let plan = plan_one(snapshot, *id, Some(GroupId(group)), Some(first), &gone)?;
+        let group = Some(GroupId(group));
+        let plan = plan_one(snapshot, *id, group, Some(first), &gone, &mut moved)?;
         last = (plan.commands.iter())
             .filter_map(|command| match command {
                 CanonicalCommand::CreateGroup { id, .. } => Some(id.0),
@@ -72,16 +86,55 @@ pub fn plan_explode_all(
             .max();
         plans.push(plan);
     }
+    // Once for all of them: the list is written whole.
+    if let Some(first) = plans.first_mut() {
+        (first.commands).splice(0..0, carried_dimensions(snapshot, &moved));
+    }
     Ok(plans)
 }
 
-/// [`plan_explode`] of `id` in a batch that takes the components `gone` away, `id` with them.
+/// What each part of an exploded component is in the document.
+type MovedParts = BTreeMap<(OccurrenceId, LocalOccurrenceId), OccurrenceId>;
+
+/// Writes the dimensions that follow a part of `moved` onto what it is afterwards, before the
+/// component that held it is deleted; none when no dimension does.
+fn carried_dimensions(snapshot: &Snapshot, moved: &MovedParts) -> Option<CanonicalCommand> {
+    let mut annotations = snapshot.annotations().to_vec();
+    let mut changed = false;
+    let anchors = annotations.iter_mut().filter_map(Annotation::anchors_mut);
+    for part in anchors.flat_map(|anchors| anchors.ends_mut().filter_map(|end| end.part.as_mut())) {
+        let Some(path) = snapshot.regrouped_path(part) else {
+            continue;
+        };
+        let steps = path.steps();
+        let placed = steps
+            .iter()
+            .enumerate()
+            .find_map(|(index, step)| match step {
+                InstancePathStep::Occurrence(local) => {
+                    let id = moved.get(&(path.root_occurrence(), *local))?;
+                    Some((*id, index + 1))
+                }
+                InstancePathStep::Group(_) => None,
+            });
+        if let Some((id, deeper)) = placed {
+            let own = InstancePath::root(id);
+            *part = (steps[deeper..].iter()).fold(own, |path, step| path.with_step(*step));
+            changed = true;
+        }
+    }
+    changed.then_some(CanonicalCommand::SetAnnotations { annotations })
+}
+
+/// [`plan_explode`] of `id` in a batch that takes the components `gone` away, `id` with them,
+/// all but the dimensions; notes in `moved` what its parts are afterwards.
 fn plan_one(
     snapshot: &Snapshot,
     id: OccurrenceId,
     first_group: Option<GroupId>,
     first_occurrence: Option<OccurrenceId>,
     gone: &BTreeSet<OccurrenceId>,
+    moved: &mut MovedParts,
 ) -> Result<ExplodePlan, Rejection> {
     let component = snapshot.occurrence(id).ok_or_else(|| {
         refused(
@@ -129,6 +182,7 @@ fn plan_one(
     for (part, new_id) in parts.iter().zip(&occurrence_ids) {
         let parent = part.parent().map_or(group_id, |local| groups[&local]);
         create_part(snapshot, component, part, *new_id, parent, &mut commands)?;
+        moved.insert((id, part.key().local_id), *new_id);
     }
     commands.push(CanonicalCommand::DeleteOccurrence { id });
     if definition_ends(snapshot, component, gone) {

@@ -242,6 +242,12 @@ pub(super) fn apply(
             convert_group_to_component_model(&mut edit.product, plan)?;
         }
         CanonicalCommand::ApplySolidTool(plan) => {
+            if !plan.keep_tool {
+                let tool = plan.tool_occurrence_id;
+                part_references::release_dimensions(&mut edit.product, |_, path| {
+                    path.root_occurrence() == tool
+                });
+            }
             apply_solid_tool(&mut edit.product, plan)?;
         }
         _ => return Err(CanonicalError::CommandOutsideFamily("occurrence")),

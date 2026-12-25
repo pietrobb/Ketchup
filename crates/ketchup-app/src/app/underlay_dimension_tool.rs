@@ -141,8 +141,10 @@ impl KetchupApp {
             return;
         }
         let plane_z = self.gesture.underlay_dimension.first().map_or(0.0, |p| p.z);
-        if let Some(point) = self
-            .model_dimension_point_at_screen(pointer, rect)
+        let on_model = self.model_dimension_click(pointer, rect);
+        self.note_dimensioned_part(on_model.as_ref().and_then(|(_, part)| part.clone()));
+        if let Some(point) = on_model
+            .map(|(point, _)| point)
             .or_else(|| self.dimension_line_point_at_screen(pointer, rect))
             .or_else(|| self.viewport_point_at_screen(pointer, rect, plane_z))
         {

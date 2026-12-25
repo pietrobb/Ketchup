@@ -483,6 +483,7 @@ fn annotations() -> Vec<Annotation> {
                 offset_mm: -800.0,
                 height_mm: 2.5,
                 across: None,
+                anchors: None,
             },
         ),
         annotation(
@@ -1047,6 +1048,7 @@ fn a_drawing_standing_as_a_view_is_saved_as_format_106() {
 /// `code_page` with 110.
 const OPTIONAL_FIELDS: &[&str] = &[
     "annotation.rs: across",                   // Format 135.
+    "annotation.rs: anchors",                  // Format 138.
     "assembly_spring.rs: catalogue_reference", // Format 134, with the spring.
     "cam.rs: point_angle_deg",                 // Format 120.
     // CncPart is a generated DXF export, not part of the saved ProductModel.
@@ -1358,6 +1360,55 @@ fn a_dimension_set_off_upright_needs_format_135_and_reopens_as_saved() {
                 offset_mm: 40.0,
                 height_mm: 2.5,
                 across,
+                anchors: None,
+            },
+        }];
+        document
+            .apply_batch(&CommandBatch::new(vec![CanonicalCommand::SetAnnotations {
+                annotations: annotations.clone(),
+            }]))
+            .unwrap();
+        let bytes = persistence::save(&document.current());
+        assert_eq!(u16::from_le_bytes([bytes[10], bytes[11]]), format);
+        let reopened = persistence::load(&bytes).unwrap().snapshot();
+        assert_eq!(reopened.annotations(), annotations);
+        assert_eq!(
+            reopened.canonical_digest(),
+            document.current().canonical_digest()
+        );
+    }
+}
+
+/// A Kečup that writes 137 would drop the parts a dimension follows, so such a document saves
+/// as 138 and reopens as saved; one that follows nothing keeps the format it had.
+#[test]
+fn a_dimension_that_follows_a_part_needs_format_138_and_reopens_as_saved() {
+    use ketchup_model::annotation::anchor::{DimensionAnchors, Place, PointAnchor, Side};
+    use ketchup_model::document::{BodyId, InstancePath};
+    let corner = PointAnchor {
+        part: Some(InstancePath::root(OccurrenceId(1))),
+        part_name: "Board".to_owned(),
+        body: Some(BodyId(1)),
+        local_mm: [300.0, 0.0, 0.0],
+        sides: [Side::High, Side::Low, Side::Low],
+        place: Place::Corner,
+    };
+    let anchors = DimensionAnchors {
+        from: None,
+        to: Some(corner),
+    };
+    for (anchors, format) in [(None, 105), (Some(Box::new(anchors)), 138)] {
+        let mut document = DocumentStore::new();
+        let annotations = vec![Annotation {
+            name: "width".to_owned(),
+            tags: BTreeSet::new(),
+            mark: AnnotationMark::Dimension {
+                from_mm: [0.0; 3],
+                to_mm: [300.0, 0.0, 0.0],
+                offset_mm: 40.0,
+                height_mm: 2.5,
+                across: None,
+                anchors,
             },
         }];
         document

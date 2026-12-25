@@ -10,7 +10,8 @@ use super::layers::R12Layers;
 use super::{
     LINE_SPACING, LineStyle, PageFill, PageLine, PageText, bounds_contains, page_point, view_scale,
 };
-use crate::annotation::{Annotation, AnnotationMark, DimensionLayout, dimension_text, paper};
+use crate::annotation::follow::{FollowedAnnotations, UNKNOWN_VALUE};
+use crate::annotation::{Annotation, AnnotationMark, DecimalMark, DimensionLayout, paper};
 use crate::document::Snapshot;
 use crate::drawing::{DrawingSheet, DrawingSource, OrthographicDrawing, OrthographicViewKind};
 use crate::tolerance::MIN_DIMENSION_MM;
@@ -43,6 +44,9 @@ pub struct SheetAnnotations {
     /// Annotations that would reach past the top view's cell of the sheet,
     /// into another view or off the sheet; left out whole.
     pub off_sheet: Vec<String>,
+    /// Dimensions drawn with `?`, because what they measured is not there any more or is
+    /// not evaluated.
+    pub lost: Vec<String>,
 }
 
 /// What one annotation draws on the page, on the layer of its tag.
@@ -69,11 +73,11 @@ pub(super) struct SheetDimension {
 /// draws its parts where they lie in the plan.
 pub(super) fn draw_sheet_annotations(
     snapshot: &Snapshot,
+    annotations: &FollowedAnnotations,
     sheet: &DrawingSheet,
     drawing: &OrthographicDrawing,
 ) -> (SheetAnnotations, Vec<SheetMark>) {
-    let shown: Vec<&Annotation> = snapshot
-        .annotations()
+    let shown: Vec<&Annotation> = annotations
         .iter()
         .filter(|annotation| snapshot.tags_visible(&annotation.tags))
         .collect();
@@ -113,7 +117,8 @@ pub(super) fn draw_sheet_annotations(
                 texts: Vec::new(),
                 dimension: None,
             };
-            if !marks.draw(annotation, &at) {
+            let value = annotations.text(annotation, DecimalMark::Point);
+            if !marks.draw(annotation, value.as_deref(), &at) {
                 counts.outside_plan += 1;
                 continue;
             }
@@ -125,7 +130,14 @@ pub(super) fn draw_sheet_annotations(
             }
             match annotation.mark {
                 AnnotationMark::Text { .. } => counts.texts += 1,
-                AnnotationMark::Dimension { .. } => counts.dimensions += 1,
+                AnnotationMark::Dimension { .. } => {
+                    counts.dimensions += 1;
+                    if value.as_deref() == Some(UNKNOWN_VALUE)
+                        && !counts.lost.contains(&annotation.name)
+                    {
+                        counts.lost.push(annotation.name.clone());
+                    }
+                }
                 AnnotationMark::Leader { .. } => counts.leaders += 1,
                 AnnotationMark::Line { .. } => counts.lines += 1,
             }
@@ -151,8 +163,14 @@ struct Marks<'a> {
 }
 
 impl Marks<'_> {
-    /// `false` for a dimension that has no length in plan.
-    fn draw(&mut self, annotation: &Annotation, at: &impl Fn([f64; 3]) -> [f64; 2]) -> bool {
+    /// Draws `annotation`, a dimension with `value`; `false` for one that has no length in
+    /// plan.
+    fn draw(
+        &mut self,
+        annotation: &Annotation,
+        value: Option<&str>,
+        at: &impl Fn([f64; 3]) -> [f64; 2],
+    ) -> bool {
         match &annotation.mark {
             AnnotationMark::Text {
                 at_mm,
@@ -165,6 +183,7 @@ impl Marks<'_> {
                 offset_mm,
                 height_mm,
                 across,
+                ..
             } => {
                 let layout = DimensionLayout::new(*from_mm, *to_mm, *offset_mm, *across);
                 let [start, end] = layout.line;
@@ -176,7 +195,7 @@ impl Marks<'_> {
                 self.dimension(
                     [at(*from_mm), at(*to_mm)],
                     [at(start), at(end)],
-                    &dimension_text(layout.value_mm),
+                    value.unwrap_or(UNKNOWN_VALUE),
                     *height_mm,
                 );
             }

@@ -555,3 +555,80 @@ fn all_copies_of_a_component_explode_in_one_step() {
     let cabinets = cabinets.collect::<Vec<_>>();
     assert_eq!(cabinets, [("Cabinet", Some(KITCHEN)), ("Cabinet 2", None)]);
 }
+
+/// A dimension on a part goes with it into the component and out of it again, in one step
+/// with several components as with one, and still follows it afterwards.
+#[test]
+fn a_dimension_on_a_part_of_an_exploded_component_still_follows_it() {
+    use ketchup_model::annotation::anchor::{DimensionAnchors, anchor_at};
+    use ketchup_model::annotation::follow::{DimensionState, followed};
+    use ketchup_model::annotation::{Annotation, AnnotationMark};
+    let nothing = Default::default();
+    let mut document = kitchen();
+    let snapshot = document.current();
+    let corners = [(SIDE, [0.0, 0.0, 0.0]), (FRONT, [50.0, 30.0, 10.0])].map(|(id, local)| {
+        let path = InstancePath::root(id);
+        let place = snapshot.resolve_instance_path(&path).unwrap();
+        let world = place.world_transform.transform_point(local);
+        (world, anchor_at(&snapshot, &nothing, &path, world))
+    });
+    let [(from_mm, from), (to_mm, to)] = corners;
+    assert!(from.is_some() && to.is_some());
+    let annotations = vec![Annotation {
+        name: "across".into(),
+        tags: BTreeSet::new(),
+        mark: AnnotationMark::Dimension {
+            from_mm,
+            to_mm,
+            offset_mm: 40.0,
+            height_mm: 2.5,
+            across: None,
+            anchors: Some(Box::new(DimensionAnchors { from, to })),
+        },
+    }];
+    apply(
+        &mut document,
+        vec![CanonicalCommand::SetAnnotations { annotations }],
+    );
+    let measured = |document: &DocumentStore| {
+        let followed = followed(&document.current(), &nothing);
+        assert_eq!(followed.state("across"), Some(&DimensionState::Attached));
+        let AnnotationMark::Dimension { from_mm, to_mm, .. } = followed.get("across").unwrap().mark
+        else {
+            panic!("no dimension");
+        };
+        [from_mm, to_mm].map(|point| point.map(f64::round))
+    };
+    let drawn = measured(&document);
+    let made = document
+        .convert_group_to_component(CABINET, "Cabinet")
+        .unwrap();
+    assert_eq!(measured(&document), drawn);
+    let component = made.component_occurrence_id;
+    let copy = OccurrenceId(90);
+    apply(
+        &mut document,
+        vec![part(copy, made.component_definition_id, "Copy", 5000.0)],
+    );
+    for ids in [vec![component], vec![component, copy]] {
+        let ids: BTreeSet<_> = ids.into_iter().collect();
+        let plans = plan_explode_all(&document.current(), &ids).unwrap();
+        let side = plans[0].occurrence_ids[0];
+        let commands = plans.into_iter().flat_map(|plan| plan.commands).collect();
+        apply(&mut document, commands);
+        assert_eq!(measured(&document), drawn);
+        apply(
+            &mut document,
+            vec![CanonicalCommand::SetOccurrenceTransform {
+                id: side,
+                transform: at(0.0, 0.0, 77.0),
+            }],
+        );
+        assert_ne!(measured(&document), drawn, "it follows the part it is now");
+        document.undo().unwrap();
+        document.undo().unwrap();
+    }
+    let plan = plan_explode(&document.current(), component, None, None).unwrap();
+    apply(&mut document, plan.commands);
+    assert_eq!(measured(&document), drawn);
+}

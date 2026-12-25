@@ -5,10 +5,14 @@
 //! a part. Text height is millimetres on paper, every point is in world
 //! millimetres.
 
+pub mod anchor;
+mod bodies;
+pub mod follow;
 pub mod paper;
 
 use crate::document::TagId;
 use crate::tolerance::{APPROXIMATION, MAX_COORDINATE_MM, MIN_DIMENSION_MM, ROUNDING};
+use anchor::{DimensionAnchors, PointAnchor};
 use ketchup_geometry::linalg::{dot, sub};
 use std::collections::BTreeSet;
 use std::fmt;
@@ -54,6 +58,10 @@ pub enum AnnotationMark {
         /// one: up in a dimension drawn in an elevation (R1223og-SN-4).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         across: Option<[f64; 3]>,
+        /// The points of parts it follows; `from_mm` and `to_mm` stay as they were drawn
+        /// (R1223og-SN-2).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        anchors: Option<Box<DimensionAnchors>>,
     },
     /// An arrow at `point_mm` and a line to `text`, which starts at `at_mm`.
     Leader {
@@ -141,18 +149,40 @@ impl Annotation {
         }
     }
 
+    /// The parts a dimension follows.
+    #[must_use]
+    pub fn anchors(&self) -> Option<&DimensionAnchors> {
+        match &self.mark {
+            AnnotationMark::Dimension { anchors, .. } => anchors.as_deref(),
+            _ => None,
+        }
+    }
+
+    pub fn anchors_mut(&mut self) -> Option<&mut DimensionAnchors> {
+        match &mut self.mark {
+            AnnotationMark::Dimension { anchors, .. } => anchors.as_deref_mut(),
+            _ => None,
+        }
+    }
+
+    /// The ends of a dimension that follow a part.
+    pub fn anchored_ends(&self) -> impl Iterator<Item = &PointAnchor> {
+        self.anchors().into_iter().flat_map(DimensionAnchors::ends)
+    }
+
     fn problem(&self) -> Option<AnnotationProblem> {
         if self.name.trim().is_empty() {
             return Some(AnnotationProblem::EmptyName);
         }
         let mut points = self.points();
-        if let AnnotationMark::Dimension { offset_mm, .. } = self.mark {
-            points.push([offset_mm, 0.0, 0.0]);
+        if let AnnotationMark::Dimension { offset_mm, .. } = &self.mark {
+            points.push([*offset_mm, 0.0, 0.0]);
         }
         if points
             .iter()
             .flatten()
             .any(|value| !value.is_finite() || value.abs() > MAX_COORDINATE_MM)
+            || !self.anchored_ends().all(PointAnchor::is_storable)
         {
             return Some(AnnotationProblem::PointOutsideModel);
         }
@@ -400,6 +430,7 @@ mod tests {
                 offset_mm,
                 height_mm: 2.5,
                 across: None,
+                anchors: None,
             },
         }
     }

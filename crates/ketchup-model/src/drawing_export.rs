@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+use crate::annotation::follow::{FollowedAnnotations, followed};
 use crate::document::Snapshot;
 use crate::drawing::{
     DRAWING_SHEET_LAYOUT_SCHEMA_V2, DrawingAngularDimensionLayout, DrawingBomBalloonLayout,
@@ -8,6 +9,7 @@ use crate::drawing::{
     FEATURE_CONTROL_FRAME_TEXT_HEIGHT_MM, ORTHOGRAPHIC_LINEWORK_SCHEMA_V2, OrthographicDrawing,
     OrthographicView, ProjectedPolylineCurve, drawing_layout_digest, drawing_result_digest,
 };
+use crate::exact_product::ExactResultRegistry;
 use crate::r12_text;
 use crate::sheet_pdf::{EmbeddedText, SheetFont};
 use crate::tolerance::DEFAULT_LINEAR_TOLERANCE_MM;
@@ -232,11 +234,23 @@ impl DrawingDxfExport {
     }
 }
 
+/// [`export_drawing_with`] without evaluated bodies: a dimension that needs one to know
+/// where it is prints `?`, never what it measured before.
 pub fn export_drawing(
     snapshot: &Snapshot,
     drawing: &OrthographicDrawing,
 ) -> Result<DrawingExportBundle, DrawingExportError> {
-    let (dxf, (svg, pdf)) = export_sheet(snapshot, drawing, |lines, fills, texts| {
+    let annotations = followed(snapshot, &ExactResultRegistry::default());
+    export_drawing_with(snapshot, &annotations, drawing)
+}
+
+/// The sheet `drawing` as SVG, DXF and PDF with the document's `annotations` on it.
+pub fn export_drawing_with(
+    snapshot: &Snapshot,
+    annotations: &FollowedAnnotations,
+    drawing: &OrthographicDrawing,
+) -> Result<DrawingExportBundle, DrawingExportError> {
+    let (dxf, (svg, pdf)) = export_sheet(snapshot, annotations, drawing, |lines, fills, texts| {
         (
             export_svg(drawing, lines, fills, texts),
             export_pdf(drawing, lines, fills, texts),
@@ -262,19 +276,31 @@ pub fn export_drawing_dxf(
     snapshot: &Snapshot,
     drawing: &OrthographicDrawing,
 ) -> Result<DrawingDxfExport, DrawingExportError> {
-    export_sheet(snapshot, drawing, |_, _, _| ()).map(|(dxf, ())| dxf)
+    let annotations = followed(snapshot, &ExactResultRegistry::default());
+    export_drawing_dxf_with(snapshot, &annotations, drawing)
+}
+
+/// [`export_drawing_with`]'s DXF without its SVG and PDF.
+pub fn export_drawing_dxf_with(
+    snapshot: &Snapshot,
+    annotations: &FollowedAnnotations,
+    drawing: &OrthographicDrawing,
+) -> Result<DrawingDxfExport, DrawingExportError> {
+    export_sheet(snapshot, annotations, drawing, |_, _, _| ()).map(|(dxf, ())| dxf)
 }
 
 /// The DXF of `drawing` and what `paper` draws of the sheet's lines, fills
 /// and texts.
 fn export_sheet<P>(
     snapshot: &Snapshot,
+    annotations: &FollowedAnnotations,
     drawing: &OrthographicDrawing,
     paper: impl FnOnce(&[PageLine], &[PageFill], &[PageText]) -> P,
 ) -> Result<(DrawingDxfExport, P), DrawingExportError> {
     let sheet = validate_contract(snapshot, drawing)?;
     let (mut lines, mut texts) = collect_page_content(drawing)?;
-    let (annotations, marks) = annotations::draw_sheet_annotations(snapshot, sheet, drawing);
+    let (annotations, marks) =
+        annotations::draw_sheet_annotations(snapshot, annotations, sheet, drawing);
     // The sheet's own lines and texts come first; the DXF writes the
     // annotations' apart, on the layers of their tags.
     let (sheet_lines, sheet_texts) = (lines.len(), texts.len());

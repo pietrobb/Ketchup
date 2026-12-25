@@ -2,10 +2,13 @@
 //! with parts and no drawing, a click on the first point of a part, one on the second and
 //! one where the dimension line goes put a dimension of the document between the two
 //! points, their true distance, one Undo step. It is an annotation, no part, so the
-//! program driving the model stays and keeps it when it is applied again.
+//! program driving the model stays and keeps it when it is applied again. Each end clicked
+//! on a part follows it from then on (R1223og-SN-2).
 
 use crate::app::annotations_view::paint_drawn_annotation;
+use crate::app::underlay_snapping::underlay_of;
 use crate::*;
+use ketchup_model::annotation::anchor::{DimensionAnchors, anchor_at};
 use ketchup_model::annotation::{Annotation, AnnotationMark, DimensionLayout};
 use ketchup_model::tolerance::MIN_DIMENSION_MM;
 
@@ -44,23 +47,50 @@ impl KetchupApp {
     }
 
     /// The point of a part under `pointer` that a click of the Dimension tool on the model
-    /// measures to: the marked one, or with no edge near that of the face there; none for
-    /// the third click, which only places the dimension line.
-    pub(crate) fn model_dimension_point_at_screen(
+    /// measures to, and that part: the marked one, or with no edge near that of the face
+    /// there; none for the third click, which only places the dimension line.
+    pub(crate) fn model_dimension_click(
         &self,
         pointer: Pos2,
         rect: Rect,
-    ) -> Option<Vec3> {
+    ) -> Option<(Vec3, Option<InstancePath>)> {
         if !self.dimensions_the_model() || self.gesture.underlay_dimension.len() >= 2 {
             return None;
         }
-        self.model_dimension_snap(pointer, rect)
-            .map(|snap| snap.position_mm)
-            .or_else(|| self.marked_point())
-            .or_else(|| {
-                self.pick_result_at_screen(pointer, rect, 0.0)
-                    .map(|pick| pick.primary.position_mm)
-            })
+        let on = |snap: &SnapResult| {
+            let on_a_part = underlay_of(&snap.reference).is_none();
+            let part = on_a_part.then(|| snap.reference.instance_path.clone());
+            (snap.position_mm, part)
+        };
+        let near = self.model_dimension_snap(pointer, rect);
+        let marked = || self.marked_snap().map(on);
+        near.as_ref().map(on).or_else(marked).or_else(|| {
+            let pick = self.pick_result_at_screen(pointer, rect, 0.0)?.primary;
+            Some((pick.position_mm, Some(pick.reference.instance_path)))
+        })
+    }
+
+    /// Keeps the part the next point of a dimension is clicked on, for the point that is
+    /// clicked now.
+    pub(crate) fn note_dimensioned_part(&mut self, part: Option<InstancePath>) {
+        let clicked = self.gesture.underlay_dimension.len();
+        if clicked < 2 {
+            self.gesture.dimension_parts.resize(clicked, None);
+            self.gesture.dimension_parts.push(part);
+        }
+    }
+
+    /// The parts the two points clicked are on, for the dimension to follow; none when
+    /// neither is on one.
+    fn dimension_anchors(&self, from_mm: [f64; 3], to_mm: [f64; 3]) -> Option<DimensionAnchors> {
+        let snapshot = self.document.current();
+        let bodies = self.interaction_exact_registry(&snapshot);
+        let on = |index: usize, point| {
+            let part = self.gesture.dimension_parts.get(index)?.as_ref()?;
+            anchor_at(&snapshot, &bodies, part, point)
+        };
+        let (from, to) = (on(0, from_mm), on(1, to_mm));
+        (from.is_some() || to.is_some()).then_some(DimensionAnchors { from, to })
     }
 
     /// The corner or edge of a part near `pointer` the Dimension tool measures to and marks.
@@ -178,6 +208,7 @@ impl KetchupApp {
                 offset_mm,
                 height_mm: TEXT_HEIGHT_MM,
                 across,
+                anchors: None,
             },
         })
     }
@@ -185,13 +216,25 @@ impl KetchupApp {
     /// The third click of the Dimension tool on the model at `point`: puts the dimension
     /// into the document as one Undo step and readies the tool for the next one.
     pub(crate) fn draw_model_dimension(&mut self, point: Vec3) -> bool {
-        let Some((value, dimension)) = self
+        let Some((value, mut dimension)) = self
             .model_dimension_through(point)
             .and_then(|dimension| Some((dimension.text()?, dimension)))
         else {
             self.digest = self.catalog.text("digest-underlay-dimension-points-apart");
             return false;
         };
+        let mut follows = false;
+        if let AnnotationMark::Dimension {
+            from_mm,
+            to_mm,
+            anchors,
+            ..
+        } = &mut dimension.mark
+        {
+            let found = self.dimension_anchors(*from_mm, *to_mm);
+            follows = (found.as_ref()).is_some_and(|found| found.ends().count() == 2);
+            *anchors = found.map(Box::new);
+        }
         self.gesture.underlay_dimension.clear();
         self.status_key = "status-underlay-dimension-first";
         let mut annotations = self.document.current().annotations().to_vec();
@@ -200,7 +243,11 @@ impl KetchupApp {
         match self.apply_batch_with_work_recovery(&batch) {
             Ok(()) => {
                 self.digest = self.catalog.format(
-                    "digest-model-dimension-drawn",
+                    if follows {
+                        "digest-model-dimension-drawn"
+                    } else {
+                        "digest-model-dimension-drawn-fixed"
+                    },
                     &BTreeMap::from([("value", value)]),
                 );
                 true
@@ -223,7 +270,8 @@ impl KetchupApp {
         let Some(dimension) = self.model_dimension_through(cursor) else {
             return false;
         };
-        let Some(drawn) = self.drawn_annotation(painter.ctx(), rect, &dimension) else {
+        let value = dimension.text();
+        let Some(drawn) = self.drawn_annotation(painter.ctx(), rect, &dimension, value) else {
             return false;
         };
         paint_drawn_annotation(painter, drawn, Color32::from_rgb(40, 190, 70));

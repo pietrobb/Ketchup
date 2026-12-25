@@ -475,6 +475,10 @@ impl Snapshot {
         &self.product.annotations
     }
 
+    pub(crate) fn annotations_shared(&self) -> &Arc<Vec<crate::annotation::Annotation>> {
+        &self.product.annotations
+    }
+
     pub fn occurrences_with_tag(&self, id: TagId) -> impl Iterator<Item = &Occurrence> {
         self.product
             .occurrences
@@ -1012,68 +1016,20 @@ impl Snapshot {
         &self,
         path: &InstancePath,
     ) -> Result<ResolvedInstance, CanonicalError> {
-        let root = self
-            .occurrence(path.root_occurrence())
-            .ok_or(CanonicalError::InvalidInstancePath)?;
-        let mut definition_id = root.definition_id;
-        let mut local_transform = root.transform;
-        let mut parent_world_transform = root
-            .parent
-            .map_or(Some(Transform::identity()), |parent| {
-                self.world_transform_for_group(parent)
-            })
-            .ok_or(CanonicalError::InvalidInstancePath)?;
-        let mut transform = parent_world_transform.compose(local_transform);
-        let mut resolved_path = InstancePath::root(path.root_occurrence());
-        let mut parent = None;
-        for step in &path.steps {
-            match *step {
-                InstancePathStep::Group(local_id) => {
-                    let group = self
-                        .local_group(LocalGroupKey {
-                            definition_id,
-                            local_id,
-                        })
-                        .ok_or(CanonicalError::InvalidInstancePath)?;
-                    if group.parent != parent {
-                        return Err(CanonicalError::InvalidInstancePath);
-                    }
-                    resolved_path = resolved_path.with_step(*step);
-                    parent_world_transform = transform;
-                    local_transform = group.transform;
-                    transform = parent_world_transform.compose(local_transform);
-                    parent = Some(local_id);
-                }
-                InstancePathStep::Occurrence(local_id) => {
-                    let occurrence = self
-                        .local_occurrence(LocalOccurrenceKey {
-                            definition_id,
-                            local_id,
-                        })
-                        .ok_or(CanonicalError::InvalidInstancePath)?;
-                    if occurrence.parent != parent {
-                        return Err(CanonicalError::InvalidInstancePath);
-                    }
-                    resolved_path = resolved_path.with_step(*step);
-                    parent_world_transform = transform;
-                    local_transform = self
-                        .product
-                        .instance_transform_overrides
-                        .get(&resolved_path)
-                        .copied()
-                        .unwrap_or(occurrence.transform);
-                    transform = parent_world_transform.compose(local_transform);
-                    definition_id = occurrence.definition_id;
-                    parent = None;
-                }
-            }
-        }
-        Ok(ResolvedInstance {
-            definition_id,
-            local_transform,
-            parent_world_transform,
-            world_transform: transform,
-        })
+        instance_path::resolve(&self.product, path)
+    }
+
+    /// `path` through the groups its parts lie in now, wherever within their component they
+    /// were grouped since; none when a part of it is gone.
+    #[must_use]
+    pub fn regrouped_path(&self, path: &InstancePath) -> Option<InstancePath> {
+        instance_path::regrouped(&self.product, path)
+    }
+
+    /// The name of the last part `path` goes through.
+    #[must_use]
+    pub fn part_name(&self, path: &InstancePath) -> Option<&str> {
+        part_references::part_name(&self.product, path)
     }
 
     /// Whether the root occurrence `id` lies in `group` or in a group inside it.
@@ -1091,21 +1047,7 @@ impl Snapshot {
 
     #[must_use]
     pub fn world_transform_for_group(&self, id: GroupId) -> Option<Transform> {
-        let mut lineage = Vec::new();
-        let mut cursor = Some(id);
-        while let Some(group_id) = cursor {
-            let group = self.group(group_id)?;
-            lineage.push(group_id);
-            cursor = group.parent;
-        }
-        lineage.reverse();
-        Some(
-            lineage
-                .into_iter()
-                .fold(Transform::identity(), |transform, group_id| {
-                    transform.compose(self.product.groups[&group_id].transform)
-                }),
-        )
+        instance_path::group_world_transform(&self.product, id).ok()
     }
 
     pub(super) fn world_transform_for_occurrence_bounded(

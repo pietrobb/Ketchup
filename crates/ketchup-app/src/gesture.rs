@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use super::{
-    Axis, BodyId, DefinitionId, DocumentId, FeatureId, ObjectSet, OccurrenceId, Pos2,
+    Axis, BodyId, DefinitionId, DocumentId, FeatureId, InstancePath, ObjectSet, OccurrenceId, Pos2,
     PushPullSourcePlan, SelectionId, SnapshotBoundTopologicalSelection, Vec2, Vec3,
     planar_push_pull,
 };
@@ -56,6 +56,8 @@ pub(crate) struct Gesture {
     /// The points the Dimension tool measures, as clicked in the document, until the
     /// third click places its line.
     pub(crate) underlay_dimension: Vec<Vec3>,
+    /// The part each of those points was clicked on.
+    pub(crate) dimension_parts: Vec<Option<InstancePath>>,
     /// The first of those points was clicked on a part, so the dimension is the model's.
     pub(crate) dimensions_model: bool,
     /// The Dimension tool, not the user, began drawing into a drawing.

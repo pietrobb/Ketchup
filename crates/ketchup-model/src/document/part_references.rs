@@ -8,6 +8,7 @@
 //! depends on every prunable entry of the parts it touches, so an entry the user
 //! adds after the review makes the proposal stale instead of being dropped.
 use super::*;
+use crate::annotation::{Annotation, AnnotationMark};
 use serde::Serialize;
 
 /// Every field of [`ProductModel`] (and its flattened support declarations) that a
@@ -20,6 +21,8 @@ const PRUNED: &[&str] = &[
     "instance_transform_overrides",
     "grounded_instances",
     "contact_joints",
+    // The dimensions on a deleted part stay, but let go of it.
+    "annotations",
 ];
 
 /// Product fields a batch never prunes for a vanished part: they either hold no
@@ -45,7 +48,6 @@ const KEPT: &[&str] = &[
     "tags",
     "saved_views",
     "underlays",
-    "annotations",
     "classification_dimensions",
     "collections",
     "import_receipts",
@@ -123,7 +125,91 @@ fn prunable_references<'a>(
             .iter()
             .filter(|joint| joint.parts.iter().any(&names))
             .collect::<Vec<_>>(),
+        product
+            .annotations
+            .iter()
+            .filter(|annotation| {
+                let mut parts = annotation
+                    .anchored_ends()
+                    .filter_map(|end| end.part.as_ref());
+                parts.any(&names)
+            })
+            .map(|annotation| annotation.name.as_str())
+            .collect::<Vec<_>>(),
     )
+}
+
+/// Lets the dimensions on the model go of the parts that are `gone`, right before the command
+/// that takes them away: within one batch the number of a deleted part can already belong to
+/// another one, which the dimension would then measure. An end let go stays where its part
+/// had it.
+pub(super) fn release_dimensions(
+    product: &mut ProductModel,
+    gone: impl Fn(&ProductModel, &InstancePath) -> bool,
+) {
+    let measured = |annotation: &Annotation| {
+        annotation
+            .anchored_ends()
+            .any(|end| end.part.as_ref().is_some_and(|part| gone(product, part)))
+    };
+    if !product.annotations.iter().any(measured) {
+        return;
+    }
+    let mut annotations = product.annotations.as_ref().clone();
+    for annotation in annotations.iter_mut().filter(|a| measured(a)) {
+        let AnnotationMark::Dimension {
+            from_mm,
+            to_mm,
+            anchors: Some(anchors),
+            ..
+        } = &mut annotation.mark
+        else {
+            continue;
+        };
+        for (end, drawn) in [(&mut anchors.from, from_mm), (&mut anchors.to, to_mm)] {
+            let Some(end) = end else { continue };
+            let Some(part) = end.part.take_if(|part| gone(product, part)) else {
+                continue;
+            };
+            if let Some(name) = part_name(product, &part) {
+                name.clone_into(&mut end.part_name);
+            }
+            end.local_mm = instance_path::regrouped(product, &part)
+                .and_then(|part| instance_path::resolve(product, &part).ok())
+                .map(|placed| placed.world_transform.transform_point(end.local_mm))
+                .filter(|point| point.iter().all(|value| value.abs() <= MAX_COORDINATE_MM))
+                .unwrap_or(*drawn);
+        }
+    }
+    product.annotations = Arc::new(annotations);
+}
+
+/// Whether `path` goes through the part `key` of a component.
+pub(super) fn path_visits(
+    product: &ProductModel,
+    path: &InstancePath,
+    key: LocalOccurrenceKey,
+) -> bool {
+    let Some(root) = product.occurrences.get(&path.root_occurrence()) else {
+        return false;
+    };
+    let mut definition_id = root.definition_id;
+    for step in path.steps() {
+        if let InstancePathStep::Occurrence(local_id) = *step {
+            let visited = LocalOccurrenceKey {
+                definition_id,
+                local_id,
+            };
+            if visited == key {
+                return true;
+            }
+            let Some(part) = product.local_occurrences.get(&visited) else {
+                return false;
+            };
+            definition_id = part.definition_id;
+        }
+    }
+    false
 }
 
 /// Whether a step of `path` is looked up among the local groups or occurrences of
@@ -263,7 +349,7 @@ impl fmt::Display for HeldPart {
 }
 
 /// The name of the last part `path` goes through.
-fn part_name<'a>(product: &'a ProductModel, path: &InstancePath) -> Option<&'a str> {
+pub(super) fn part_name<'a>(product: &'a ProductModel, path: &InstancePath) -> Option<&'a str> {
     let root = product.occurrences.get(&path.root_occurrence())?;
     let (mut name, mut definition_id) = (root.name.as_str(), root.definition_id);
     for step in path.steps() {

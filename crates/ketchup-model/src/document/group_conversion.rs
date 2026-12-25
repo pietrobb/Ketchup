@@ -1,4 +1,6 @@
 use super::*;
+use crate::annotation::Annotation;
+use crate::annotation::anchor::DimensionAnchors;
 
 pub(super) fn rename_local_occurrence(
     product: &mut ProductModel,
@@ -63,6 +65,9 @@ pub(super) fn delete_local_occurrence(
     product: &mut ProductModel,
     key: LocalOccurrenceKey,
 ) -> Result<(), CanonicalError> {
+    part_references::release_dimensions(product, |product, path| {
+        part_references::path_visits(product, path, key)
+    });
     product
         .local_occurrences
         .remove(&key)
@@ -201,6 +206,7 @@ pub(super) fn delete_occurrence(
     }) {
         return Err(CanonicalError::OccurrenceInPinJoint(id));
     }
+    part_references::release_dimensions(product, |_, path| path.root_occurrence() == id);
     product
         .occurrences
         .remove(&id)
@@ -408,6 +414,20 @@ impl ConversionLayout {
         }
         steps.reverse();
         steps
+    }
+
+    /// Where the part `path` names is once its root is a part of the component `id`; `path`
+    /// itself when it does not go into it.
+    fn moved(&self, mut path: InstancePath, id: OccurrenceId) -> InstancePath {
+        let part = path.root_occurrence();
+        let Some(place) = self.parts.get(&part) else {
+            return path;
+        };
+        let mut moved = InstancePath::root(id);
+        moved.steps = self.steps_to(place.parent);
+        (moved.steps).push(InstancePathStep::Occurrence(LocalOccurrenceId(part.0)));
+        moved.steps.append(&mut path.steps);
+        moved
     }
 
     fn resolution(&self, id: WorldEntityId, plan: &ConvertGroupPlan) -> MappingResolution {
@@ -657,18 +677,16 @@ pub(super) fn convert_group_to_component_model(
     let poses = std::mem::take(&mut product.instance_transform_overrides);
     product.instance_transform_overrides = poses
         .into_iter()
-        .map(|(mut path, transform)| {
-            let id = path.root_occurrence();
-            if let Some(place) = layout.parts.get(&id) {
-                let mut steps = layout.steps_to(place.parent);
-                steps.push(InstancePathStep::Occurrence(LocalOccurrenceId(id.0)));
-                steps.append(&mut path.steps);
-                path = InstancePath::root(plan.new_occurrence_id);
-                path.steps = steps;
-            }
-            (path, transform)
-        })
+        .map(|(path, transform)| (layout.moved(path, plan.new_occurrence_id), transform))
         .collect();
+    let mut dimensions = Vec::clone(&product.annotations);
+    let anchors = dimensions.iter_mut().filter_map(Annotation::anchors_mut);
+    for end in anchors.flat_map(DimensionAnchors::ends_mut) {
+        end.part = (end.part.take()).map(|part| layout.moved(part, plan.new_occurrence_id));
+    }
+    if dimensions != *product.annotations {
+        product.annotations = Arc::new(dimensions);
+    }
     product.occurrences.insert(
         plan.new_occurrence_id,
         Arc::new(Occurrence {
