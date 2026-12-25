@@ -1,6 +1,7 @@
 //! Values typed after a copying Move of objects of a drawing: `3x`, `/4`, a distance and a
 //! vector make its copies again in the same Undo step, as those of parts (R1223og-UL-G9).
-use super::underlay_transform_tests::{click, point, press, shell};
+use super::underlay_snapping_tests::imported_alone_with;
+use super::underlay_transform_tests::{click, point, press, shell, shell_of};
 use crate::*;
 use egui_kittest::Harness;
 use ketchup_model::underlay::drawn::AddedObject;
@@ -113,4 +114,72 @@ fn a_refused_array_of_drawing_objects_leaves_the_copy_there() {
     assert_eq!(app.canonical_digest(), digest, "{}", app.digest);
     type_value(&mut harness, "2x");
     assert_eq!(copies(harness.state()).len(), 2);
+}
+
+/// A room on the axes whose area, pulled up, follows the drawing.
+const ROOM: &str = concat!(
+    "0\nLWPOLYLINE\n8\naxes\n90\n4\n70\n1\n",
+    "10\n201\n20\n163\n10\n291\n20\n163\n10\n291\n20\n283\n10\n201\n20\n283\n",
+);
+
+fn waited(harness: &mut Harness<'_, KetchupApp>) {
+    crate::tests::shell::step_until(
+        harness,
+        std::time::Duration::from_secs(60),
+        "the regions were never found",
+        |app| {
+            let waiting = &app.solid_tools;
+            waiting.drawing_edit_awaits_regions.is_none()
+                && waiting.area_click_awaits_regions.is_none()
+        },
+    );
+}
+
+/// The areas that follow a drawing are found before its copies are made again: the status
+/// line says that, not that the value was applied, and says so when the copies are not made
+/// after all.
+#[test]
+fn a_value_typed_while_the_followed_areas_are_found_says_what_becomes_of_it() {
+    let mut harness = shell_of(imported_alone_with(ROOM));
+    harness
+        .state_mut()
+        .dispatch_command(AppCommand::ExtrudeUnderlayArea);
+    harness.state_mut().value_box.input = "300".to_owned();
+    click(&mut harness, Vec3::new(215.0, 260.0, 0.0));
+    waited(&mut harness);
+    let app = harness.state_mut();
+    assert!(app.has_pulled_areas(), "{}", app.digest);
+    app.dispatch_command(AppCommand::Select);
+    click(&mut harness, Vec3::new(100.0, 20.0, 0.0));
+    let app = harness.state_mut();
+    app.dispatch_command(AppCommand::Move);
+    let (underlay, ids) = app.picked_underlay_objects().expect("the wall");
+    let down = Transform::from_translation(0.0, -100.0, 0.0).unwrap();
+    assert!(app.commit_underlay_objects_edit(underlay, &ids, Some(down), true));
+    waited(&mut harness);
+    let app = harness.state_mut();
+    assert_eq!(copies(app), [[0.0, -100.0]], "{}", app.digest);
+
+    let type_now = |app: &mut KetchupApp, value: &str| {
+        app.value_box.input = value.to_owned();
+        assert!(app.apply_value_input(), "{}", app.digest);
+        let searching = app.catalog.text("digest-underlay-edit-searching");
+        assert_eq!(app.digest, searching, "{value}");
+    };
+    type_now(app, "217");
+    waited(&mut harness);
+    let app = harness.state_mut();
+    assert_eq!(copies(app), [[0.0, -217.0]], "{}", app.digest);
+    let once = BTreeMap::from([("count", "1".to_owned())]);
+    let made = app.catalog.format("digest-copy-array-multiplied", &once);
+    assert_eq!(app.digest, made);
+
+    // Nothing is picked any more when the areas are found: nothing is made, and it is said.
+    type_now(app, "0;-231;0");
+    app.selection.clear();
+    waited(&mut harness);
+    let app = harness.state();
+    assert_eq!(copies(app), [[0.0, -217.0]]);
+    let unavailable = app.catalog.text("digest-copy-array-unavailable");
+    assert_eq!(app.digest, unavailable);
 }

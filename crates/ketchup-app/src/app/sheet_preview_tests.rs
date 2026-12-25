@@ -289,3 +289,34 @@ fn a_placed_view_is_laid_out_automatically_again_by_its_button() {
     with_command(&mut harness, egui::Key::Z);
     assert_eq!(kept(&mut harness), placed);
 }
+
+/// An export that keeps other places changes only the views it names: a view placed
+/// elsewhere since is passed over, and Undo and Redo still reach the one placed before it.
+#[test]
+fn undo_reaches_a_place_given_before_one_an_export_changed() {
+    let mut app = KetchupApp::new();
+    let place = |view, at_mm| Some(ViewPlace { view, at_mm });
+    let kept = |app: &KetchupApp| {
+        let mut places = app.stored_sheet_settings().unwrap().view_places;
+        places.sort_by_key(|place| place.at_mm);
+        places
+    };
+    let [front, back] = [ViewId::Front, ViewId::Back];
+    let steps = app.undo_step_count();
+    app.place_sheet_view(front, place(front, [10, 10])).unwrap();
+    app.place_sheet_view(back, place(back, [20, 20])).unwrap();
+    let mut settings = app.stored_sheet_settings().unwrap();
+    settings.view_places = vec![
+        place(front, [10, 10]).unwrap(),
+        place(back, [30, 30]).unwrap(),
+    ];
+    app.store_sheet_settings(settings);
+
+    assert!(app.command_is_enabled(AppCommand::Undo));
+    app.dispatch_command(AppCommand::Undo);
+    assert_eq!(kept(&app), [place(back, [30, 30]).unwrap()]);
+    assert_eq!(app.undo_step_count(), steps, "no step of the model");
+    app.dispatch_command(AppCommand::Redo);
+    assert_eq!(kept(&app).len(), 2);
+    assert_eq!(kept(&app)[0], place(front, [10, 10]).unwrap());
+}

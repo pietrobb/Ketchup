@@ -259,7 +259,7 @@ impl KetchupApp {
     }
 
     /// The document edit `edit` as a map of the lines of `underlay`.
-    fn map_of_lines(&self, underlay: UnderlayId, edit: Transform) -> Option<Affine> {
+    pub(super) fn map_of_lines(&self, underlay: UnderlayId, edit: Transform) -> Option<Affine> {
         let snapshot = self.document.current();
         let found = snapshot.underlay(underlay)?;
         in_lines(&plane_part(edit), &found.plane_map())
@@ -396,6 +396,8 @@ impl KetchupApp {
                     self.await_followed_regions(batch, move |app| {
                         if app.current_drawing_copy().is_some() {
                             app.copy_drawing_objects_again(copied);
+                        } else {
+                            app.digest = app.catalog.text("digest-copy-array-unavailable");
                         }
                     });
                     return true;

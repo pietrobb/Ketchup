@@ -451,16 +451,19 @@ impl KetchupApp {
         let found = self.document.current().underlay(drag.underlay).cloned()?;
         let height_mm = found.plan_height().unwrap_or(0.0);
         let point = self.measurement_point_at_screen(drag.cursor, rect, height_mm)?;
-        let mut point =
-            self.ortho_grip_point(found.to_document(drag.grip.at()), [point.x, point.y]);
-        if let UnderlayGrip::ArcEnd { at, center } = drag.grip {
-            point = found.to_document(on_circle(at, center, found.to_local(point)));
-        }
+        let pointer = [point.x, point.y];
+        let point = match drag.grip {
+            // It goes round its circle, so Ortho, straight along an axis, is not for it.
+            UnderlayGrip::ArcEnd { at, center } => {
+                found.to_document(on_circle(at, center, found.to_local(pointer)))
+            }
+            grip => self.ortho_grip_point(found.to_document(grip.at()), pointer),
+        };
         Some((found, point))
     }
 
     /// Where on the screen the grip of `drag` would be let go: at the point it snaps to, with
-    /// Ortho on straight from where it was (R1223og-UL-6).
+    /// Ortho on straight from where it was (R1223og-UL-6), or round its circle.
     pub(crate) fn underlay_grip_goes_to(&self, drag: &UnderlayGripDrag, rect: Rect) -> Pos2 {
         self.underlay_grip_target(drag, rect)
             .and_then(|(found, point)| {

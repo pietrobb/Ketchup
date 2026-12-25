@@ -881,7 +881,12 @@ impl KetchupApp {
         false
     }
 
+    /// Says that the typed `value` was applied; of a drawing whose followed areas are found
+    /// first, the status line keeps saying that.
     fn move_applied(&mut self, value: String) -> bool {
+        if self.solid_tools.drawing_edit_awaits_regions.is_some() {
+            return true;
+        }
         self.digest = self.catalog.format(
             "digest-exact-move-applied",
             &BTreeMap::from([("value", value)]),

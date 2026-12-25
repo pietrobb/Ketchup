@@ -71,6 +71,10 @@ impl KetchupApp {
         // Nor are the drawing and layer drawn into its drawing and layer (Peťo #16428
         // k44487: drawn on layer 0 of a drawing that had none).
         self.gesture.underlay_draw = None;
+        // Nor does a dimension go on from one of its drawing.
+        self.gesture.underlay_dimension_chain = None;
+        self.gesture.underlay_dimension.clear();
+        self.gesture.underlay_quick_points = None;
         // Another document's program is detached with its own warning
         // (review 2026-10-19 WB-7).
         self.program_detach_warned = false;

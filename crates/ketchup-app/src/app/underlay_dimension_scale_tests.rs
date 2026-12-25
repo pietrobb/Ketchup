@@ -343,3 +343,33 @@ fn a_dimension_pasted_after_a_scale_reads_what_the_copied_one_did() {
         );
     }
 }
+
+/// The ids of drawings start at 1 again in each document: a dimension goes on from one
+/// drawn in the document that went no more.
+#[test]
+fn a_chain_of_dimensions_ends_with_its_document() {
+    let mut app = at_half_size();
+    let at = |x: f64, y: f64| Vec3::new(x, y, 0.);
+    dimension(&mut app, at(40., 20.), at(140., 20.), at(90., -30.));
+    assert!(app.command_enabled(AppCommand::ContinuedDimensionIntoUnderlay));
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("other.ketchup");
+    let mut other = imported_alone_with("");
+    assert!(other.save_document_to(&path), "{}", other.digest);
+    assert!(
+        app.open_document_with_discard(&path, true),
+        "{}",
+        app.digest
+    );
+    app.dispatch_command(AppCommand::DrawIntoUnderlay);
+    for command in [
+        AppCommand::ContinuedDimensionIntoUnderlay,
+        AppCommand::BaselineDimensionIntoUnderlay,
+    ] {
+        assert!(!app.command_enabled(command), "{command:?}");
+    }
+    let new = dimension(&mut app, at(40., 20.), at(240., 20.), at(90., -30.));
+    assert_eq!(new, "200");
+    assert!(app.command_enabled(AppCommand::ContinuedDimensionIntoUnderlay));
+}

@@ -145,3 +145,19 @@ fn a_distance_typed_for_an_end_of_an_arc_is_how_far_it_goes() {
     assert_eq!(app.digest, refused);
     assert_eq!(app.undo_step_count(), undo + 1);
 }
+
+/// Ortho goes along the axes, a point of a circle about its centre: the end goes where the
+/// pointer is, and a distance typed for it the way the pointer went round.
+#[test]
+fn with_ortho_the_end_of_an_arc_still_follows_the_pointer_round_its_circle() {
+    let mut harness = shell_of(imported_alone_with(ARC));
+    harness.state_mut().set_ortho(true);
+    click_apart(&mut harness, [150.0, 260.0]);
+    drag(&mut harness, at(190.0, 220.0), at(60.0, 150.0));
+    let start = (150.0_f64 - 220.0).atan2(60.0 - 150.0).to_degrees() + 360.0;
+    is(harness.state(), [150.0, 220.0, 40.0, start, 180.0]);
+
+    undo_and_pick(&mut harness);
+    type_for(&mut harness, at(190.0, 220.0), at(180.0, 190.0), "40");
+    is(harness.state(), [150.0, 220.0, 40.0, 300.0, 180.0]);
+}

@@ -102,8 +102,8 @@ impl KetchupApp {
         true
     }
 
-    /// The change of a place that comes next: the last one made at the document's revision,
-    /// with the view still where it left it, not placed elsewhere by an export since.
+    /// The change of a place that comes next: the last one made at the document's revision
+    /// whose view is still where it left it, not placed elsewhere by an export since.
     fn next_view_place(&self, redo: bool) -> Option<usize> {
         let places = &self.drawings.view_places;
         if redo && places.next_revision != self.document.next_revision_id() {
@@ -111,12 +111,15 @@ impl KetchupApp {
         }
         let changes = if redo { &places.undone } else { &places.done };
         let revision = self.document.current().revision_id();
-        let index = (changes.iter()).rposition(|change| change.revision == revision)?;
-        let change = &changes[index];
-        let left = if redo { change.before } else { change.after };
-        self.kept_view_place(change.view)
-            .is_ok_and(|kept| kept == left)
-            .then_some(index)
+        if changes.iter().all(|change| change.revision != revision) {
+            return None;
+        }
+        let kept = self.stored_sheet_settings().ok()?.view_places;
+        changes.iter().rposition(|change| {
+            let left = if redo { change.before } else { change.after };
+            let now = kept.iter().find(|kept| kept.view == change.view);
+            change.revision == revision && now == left.as_ref()
+        })
     }
 
     fn kept_view_place(&self, view: ViewId) -> Result<Option<ViewPlace>, serde_json::Error> {
