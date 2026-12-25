@@ -252,6 +252,8 @@ action-smart-push-pull-height = Change { $feature } height from { $from } mm to 
 error-push-pull-selection-required = Select a face before using Smart Push/Pull
 error-push-pull-outside-context = This shape is outside the opened group or component. Leave it with Esc, then push or pull the shape
 error-push-pull-hidden = This part is hidden. Show it, then push or pull it
+error-push-pull-several-faces = Several faces are selected. Click the one face to push or pull
+error-push-pull-not-supported = Push/Pull cannot move this face. Click a flat face of a part or a closed drawn shape
 error-part-inside-component = This part is inside a component. Open the component with a double click, then work on the part
 error-part-outside-context = This part is outside the opened group or component. Leave it with Esc, then work on the part
 error-preview-stale = The model changed; start the preview again
@@ -2047,6 +2049,7 @@ digest-push-pull-live = Push/Pull { $distance } — resulting height { $height }
         [one] { $count } occurrence follows
        *[other] { $count } occurrences follow
     }
+digest-push-pull-face-live = Push/Pull { $distance }
 digest-push-pull-profile-live = Smart Push/Pull { $distance } — resulting profile extent { $extent } mm
 digest-push-pull-committed-height = Committed — Push/Pull { $distance }; height { $height } mm · 1 undo step
 digest-push-pull-committed-profile = Committed — profile edge { $distance } · 1 undo step

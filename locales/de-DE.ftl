@@ -252,6 +252,8 @@ action-smart-push-pull-height = Höhe von { $feature } von { $from } mm auf { $t
 error-push-pull-selection-required = Wählen Sie eine Fläche, bevor Sie Intelligentes Drücken/Ziehen verwenden
 error-push-pull-outside-context = Diese Form liegt außerhalb der geöffneten Gruppe oder Komponente. Verlassen Sie sie mit Esc und drücken oder ziehen Sie dann die Form
 error-push-pull-hidden = Dieses Teil ist ausgeblendet. Blenden Sie es ein und drücken oder ziehen Sie es dann
+error-push-pull-several-faces = Mehrere Flächen sind ausgewählt. Klicken Sie die eine Fläche an, die Sie drücken oder ziehen möchten
+error-push-pull-not-supported = Drücken/Ziehen kann diese Fläche nicht bewegen. Klicken Sie eine ebene Fläche eines Teils oder eine geschlossene gezeichnete Form an
 error-part-inside-component = Dieses Teil liegt in einer Komponente. Öffnen Sie die Komponente mit einem Doppelklick und bearbeiten Sie dann das Teil
 error-part-outside-context = Dieses Teil liegt außerhalb der geöffneten Gruppe oder Komponente. Verlassen Sie sie mit Esc und bearbeiten Sie dann das Teil
 error-preview-stale = Das Modell hat sich geändert; starten Sie die Vorschau erneut
@@ -2047,6 +2049,7 @@ digest-push-pull-live = Drücken/Ziehen { $distance } — resultierende Höhe { 
         [one] { $count } Vorkommen folgt
        *[other] { $count } Vorkommen folgen
     }
+digest-push-pull-face-live = Drücken/Ziehen { $distance }
 digest-push-pull-profile-live = Intelligentes Drücken/Ziehen { $distance } — resultierende Profilausdehnung { $extent } mm
 digest-push-pull-committed-height = Übernommen — Drücken/Ziehen { $distance }; Höhe { $height } mm · 1 Rückgängig-Schritt
 digest-push-pull-committed-profile = Übernommen — Profilkante { $distance } · 1 Rückgängig-Schritt

@@ -252,6 +252,8 @@ action-smart-push-pull-height = Modifică înălțimea { $feature } de la { $fro
 error-push-pull-selection-required = Selectați o față înainte de a folosi Împinge/Trage inteligent
 error-push-pull-outside-context = Această formă este în afara grupului sau componentei deschise. Ieșiți cu Esc, apoi împingeți sau trageți forma
 error-push-pull-hidden = Această piesă este ascunsă. Afișați-o, apoi împingeți-o sau trageți-o
+error-push-pull-several-faces = Sunt selectate mai multe fețe. Faceți clic pe singura față pe care doriți să o împingeți sau să o trageți
+error-push-pull-not-supported = Împinge/Trage nu poate deplasa această față. Faceți clic pe o față plană a unei piese sau pe o formă închisă desenată
 error-part-inside-component = Această piesă se află într-o componentă. Deschideți componenta cu dublu clic, apoi lucrați cu piesa
 error-part-outside-context = Această piesă este în afara grupului sau componentei deschise. Ieșiți cu Esc, apoi lucrați cu piesa
 error-preview-stale = Modelul s-a modificat; porniți din nou previzualizarea
@@ -2071,6 +2073,7 @@ digest-push-pull-live = Împinge/Trage { $distance } — înălțimea rezultată
         [few] { $count } instanțe urmează
        *[other] { $count } de instanțe urmează
     }
+digest-push-pull-face-live = Împinge/Trage { $distance }
 digest-push-pull-profile-live = Împinge/Trage inteligent { $distance } — extinderea rezultată a profilului { $extent } mm
 digest-push-pull-committed-height = Confirmat — Împinge/Trage { $distance }; înălțime { $height } mm · 1 pas de anulare
 digest-push-pull-committed-profile = Confirmat — muchia profilului { $distance } · 1 pas de anulare

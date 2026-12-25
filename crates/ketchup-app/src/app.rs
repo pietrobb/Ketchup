@@ -137,6 +137,7 @@ mod project_drawings_tests;
 #[cfg(test)]
 #[path = "app/push_pull_house_tests.rs"]
 mod push_pull_house_tests;
+pub(crate) mod push_pull_plan;
 pub(crate) mod raster_underlay;
 pub(crate) mod received_comments;
 pub(crate) mod rename;
@@ -349,6 +350,7 @@ pub(crate) use fea_review::FeaReviewDialog;
 pub(crate) use local_edit::LocalEdit;
 pub(crate) use object_pick::PickedObject;
 pub(crate) use overlay_edges::ProjectedEdge;
+pub(crate) use push_pull_plan::{PushPullAmount, PushPullRefusal, push_pull_batch};
 pub(crate) use scale_grips::{ScaleInput, axis_drives};
 #[cfg(test)]
 pub(crate) use section::SECTION_COLOR;

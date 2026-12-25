@@ -272,10 +272,14 @@ impl KetchupApp {
                         ElementId::Face { .. } | ElementId::TopologicalFace(_)
                     )
                 };
+                // Of several selected faces none is the one meant.
+                let selected = (self.selection.topological.len() < 2)
+                    .then(|| self.selection.primary.clone())
+                    .flatten();
                 let target = drawn
                     .or_else(|| self.hover.target.clone())
                     .filter(is_face)
-                    .or_else(|| self.selection.primary.clone().filter(is_face));
+                    .or_else(|| selected.filter(is_face));
                 if let Some(target) = target {
                     self.select_push_pull_reference(target);
                 }

@@ -254,11 +254,13 @@ impl KetchupApp {
         principal: ProposalPrincipal,
         expression: &str,
         distance: f64,
-    ) -> Option<(PushPullPreviewPlan, CommandBatch, SmartPushPullProposal)> {
+    ) -> Result<(PushPullPreviewPlan, CommandBatch, SmartPushPullProposal), PushPullRefusal> {
         if distance.abs() < 0.01 {
-            return None;
+            return Err(PushPullRefusal::ZeroDistance);
         }
-        let face = self.selected_planar_face(&source.target)?;
+        let face = self
+            .selected_planar_face(&source.target)
+            .ok_or(PushPullRefusal::NotSupported)?;
         let snapshot = self.push_pull_planning_snapshot();
         let batch = push_pull_batch(
             &snapshot,
@@ -278,7 +280,7 @@ impl KetchupApp {
             .into_iter()
             .filter(|item| item.definition_id == source.target.definition_id)
             .count();
-        Some((
+        Ok((
             PushPullPreviewPlan {
                 source: source.clone(),
                 principal,

@@ -1635,10 +1635,8 @@ impl KetchupApp {
     }
 
     pub(crate) fn start_preview_for(&mut self, planning: SmartPushPullPlanning) -> bool {
-        self.status_key = "error-preview-stale";
-        self.digest = self.catalog.text("error-preview-stale");
         if self.exact.mutation_readiness != MutationReadiness::Ready {
-            return false;
+            return self.refuse_push_pull(PushPullRefusal::Stale);
         }
         let prepared = self.try_start_preview_for(planning);
         if !prepared {
@@ -1660,7 +1658,7 @@ impl KetchupApp {
         let Some(distance_mm) =
             parse_distance_mm(&self.push_pull.distance_input, self.window.decimal)
         else {
-            return false;
+            return self.refuse_push_pull(PushPullRefusal::ZeroDistance);
         };
         if let Some(failure) = self.face_workflow.take_headless_failure() {
             self.clear_ephemeral_edit_state();
@@ -1681,16 +1679,7 @@ impl KetchupApp {
         if let Some(prepared) = self.prepare_drawn_shape_preview(&selection, distance_mm) {
             return prepared;
         }
-        let Some(source) = self.push_pull_source_plan(&selection) else {
-            return false;
-        };
-        let item = source.target_box;
-        self.prepare_box_push_pull_preview(
-            selection,
-            item,
-            distance_mm,
-            ProposalPrincipal::ManualClient,
-        )
+        self.prepare_box_push_pull_preview(selection, distance_mm, ProposalPrincipal::ManualClient)
     }
 
     pub(crate) fn has_preview(&self) -> bool {
@@ -1727,6 +1716,7 @@ impl KetchupApp {
                         &preview.plan.distance_expression,
                         f64::from_bits(preview.plan.distance_mm_bits),
                     )
+                    .ok()
                     .filter(|(plan, batch, candidate)| {
                         *plan == preview.plan
                             && *batch == preview.batch
@@ -1822,24 +1812,26 @@ impl KetchupApp {
             return self.confirm_face_offset_preview();
         }
         let preview = self.tool_preview.get::<EphemeralBoxPreview>().cloned();
-        let Some(preview) = preview.filter(|_| self.has_preview()) else {
-            self.tool_preview.close::<EphemeralBoxPreview>();
-            self.push_pull.smart_proposal = None;
-            self.status_key = "error-preview-stale";
-            return false;
+        let planned = match preview.filter(|_| self.has_preview()) {
+            Some(EphemeralBoxPreview { plan, .. }) => self.derive_push_pull_preview_plan(
+                &plan.source,
+                plan.principal,
+                &plan.distance_expression,
+                f64::from_bits(plan.distance_mm_bits),
+            ),
+            None => {
+                self.tool_preview.close::<EphemeralBoxPreview>();
+                self.push_pull.smart_proposal = None;
+                Err(PushPullRefusal::Stale)
+            }
         };
-        let Some((plan, batch, proposal)) = self.derive_push_pull_preview_plan(
-            &preview.plan.source,
-            preview.plan.principal,
-            &preview.plan.distance_expression,
-            f64::from_bits(preview.plan.distance_mm_bits),
-        ) else {
-            return false;
+        let (plan, _, proposal) = match planned {
+            Ok(planned) => planned,
+            Err(refusal) => return self.refuse_push_pull(refusal),
         };
-        let rule_program = match self.rewrite_program_push_pull(
-            &preview.plan.source,
-            f64::from_bits(preview.plan.distance_mm_bits),
-        ) {
+        let rule_program = match self
+            .rewrite_program_push_pull(&plan.source, f64::from_bits(plan.distance_mm_bits))
+        {
             Ok(source) => source,
             Err(error) => {
                 self.digest = error.reason_text().to_owned();
@@ -1847,63 +1839,36 @@ impl KetchupApp {
             }
         };
         let Some(candidate_snapshot) = proposal.preview(&self.document) else {
-            return false;
+            return self.refuse_push_pull(PushPullRefusal::Stale);
         };
         // Resizing a box always gives a solid; a drawn outline may not.
         let candidate = if plan.extrudes_profile() {
-            match self
-                .evaluate_candidate(candidate_snapshot.clone(), plan.source.target.definition_id)
-            {
-                Ok(candidate) => candidate,
-                Err(refusal) => {
-                    self.report_exact_refusal(&refusal);
-                    return false;
-                }
-            }
+            self.evaluate_candidate(candidate_snapshot.clone(), plan.source.target.definition_id)
         } else {
-            None
+            Ok(None)
         };
-        if plan != preview.plan
-            || batch != preview.batch
-            || self
-                .commit_candidate(&candidate_snapshot, candidate.as_ref(), move |document| {
-                    proposal
-                        .commit(document)
-                        .map_err(|error| failed("push_pull.commit", error))?;
-                    rule_program
-                        .map_or(Ok(()), |source| document.bind_rule_program(source))
-                        .map_err(|error| failed("push_pull.bind_program", error))
-                })
-                .is_err()
-        {
-            self.tool_preview.close::<EphemeralBoxPreview>();
-            self.push_pull.smart_proposal = None;
-            self.status_key = "error-preview-stale";
+        let committed = candidate.and_then(|candidate| {
+            self.commit_candidate(&candidate_snapshot, candidate.as_ref(), move |document| {
+                proposal
+                    .commit(document)
+                    .map_err(|error| failed("push_pull.commit", error))?;
+                rule_program
+                    .map_or(Ok(()), |source| document.bind_rule_program(source))
+                    .map_err(|error| failed("push_pull.bind_program", error))
+            })
+        });
+        if let Err(refusal) = committed {
+            self.report_exact_refusal(&refusal);
             return false;
         }
-        let committed_extent = f64::from_bits(preview.plan.new_extent_mm_bits).abs();
-        self.select_pulled_face(&preview.plan);
+        self.select_pulled_face(&plan);
         self.tool_preview.close::<EphemeralBoxPreview>();
         self.push_pull.smart_proposal = None;
         self.status_key = "status-ready";
         if let Some(selection) = self.selection.primary.clone() {
             self.remember_push_pull(selection.clone(), None);
-            self.digest = self.catalog.format(
-                if preview.plan.changes_height() {
-                    "digest-push-pull-committed-height"
-                } else {
-                    "digest-push-pull-committed-profile"
-                },
-                &BTreeMap::from([
-                    (
-                        "distance",
-                        parse_distance_mm(&self.push_pull.distance_input, self.window.decimal)
-                            .map_or_else(String::new, format_signed_mm),
-                    ),
-                    ("height", format_height(committed_extent)),
-                ]),
-            );
-            self.note_changed_copies_of([&preview.plan.source.target.definition_id]);
+            self.digest = self.push_pull_digest(&plan, true);
+            self.note_changed_copies_of([&plan.source.target.definition_id]);
         }
         true
     }

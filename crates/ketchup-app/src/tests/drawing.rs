@@ -369,7 +369,7 @@ fn push_pull_uses_the_projected_feature_pair_and_preserves_local_profile_origin(
             },
             &app.catalog,
         )
-        .is_none()
+        .is_err()
     );
 
     app.set_push_pull_distance_input("50");

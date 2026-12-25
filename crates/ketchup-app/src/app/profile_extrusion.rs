@@ -108,7 +108,7 @@ impl KetchupApp {
         &self,
         batch: &CommandBatch,
         principal: ProposalPrincipal,
-    ) -> Option<SmartPushPullProposal> {
+    ) -> Result<SmartPushPullProposal, PushPullRefusal> {
         if principal == ProposalPrincipal::ManualClient {
             self.prepare_manual_push_pull_proposal(batch.clone())
         } else {
@@ -126,20 +126,16 @@ impl KetchupApp {
         principal: ProposalPrincipal,
         distance_expression: &str,
         distance_mm: f64,
-    ) -> Option<(PushPullPreviewPlan, CommandBatch, SmartPushPullProposal)> {
+    ) -> Result<(PushPullPreviewPlan, CommandBatch, SmartPushPullProposal), PushPullRefusal> {
         if distance_mm.abs() < limits::MIN_LENGTH_MM {
-            return None;
+            return Err(PushPullRefusal::ZeroDistance);
         }
         let snapshot = self.push_pull_planning_snapshot();
-        let height = computed_length(distance_mm / profile.scale)?;
+        let height = computed_length(distance_mm / profile.scale)
+            .ok_or(PushPullRefusal::TooFar { distance_mm })?;
         let height_mm = height.millimetres();
-        let id = snapshot
-            .features()
-            .map(|feature| feature.id().0)
-            .max()
-            .unwrap_or(0)
-            .checked_add(1)
-            .map(FeatureId)?;
+        let last = snapshot.features().map(|feature| feature.id().0).max();
+        let id = FeatureId(last.unwrap_or(0).saturating_add(1));
         let batch = CommandBatch::new(vec![CanonicalCommand::CreateFeature {
             id,
             definition_id: source.target.definition_id,
@@ -153,13 +149,14 @@ impl KetchupApp {
             box_corners(high[0] - low[0], high[1] - low[1], height_mm.abs())
                 .into_iter()
                 .map(|corner| transform_model_point(profile.world, base + corner)),
-        )?;
+        )
+        .ok_or(PushPullRefusal::NotSupported)?;
         let shared_count = snapshot
             .scene_query()
             .into_iter()
             .filter(|occurrence| occurrence.definition_id == source.target.definition_id)
             .count();
-        Some((
+        Ok((
             PushPullPreviewPlan {
                 source: source.clone(),
                 principal,

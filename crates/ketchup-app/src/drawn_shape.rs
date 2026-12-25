@@ -1061,9 +1061,10 @@ impl KetchupApp {
         // The result must be one the exact evaluator can build.
         let buildable = self
             .prepare_manual_push_pull_proposal(batch.clone())
-            .and_then(|proposal| proposal.preview(&self.document))
-            .is_some_and(|preview| {
-                ExactBRepGraph::from_snapshot(&preview, definition_id, boolean).is_ok()
+            .is_ok_and(|proposal| {
+                proposal.preview(&self.document).is_some_and(|preview| {
+                    ExactBRepGraph::from_snapshot(&preview, definition_id, boolean).is_ok()
+                })
             });
         if !buildable {
             return Some(Err(DrawnShapeRefusal::NotBuildable {
@@ -1116,13 +1117,11 @@ impl KetchupApp {
                 definition_id,
                 batch,
             } => {
-                let Some((proposal, snapshot)) = self
-                    .prepare_manual_push_pull_proposal(batch.clone())
-                    .and_then(|proposal| {
-                        let snapshot = proposal.preview(&self.document)?;
-                        Some((proposal, snapshot))
-                    })
-                else {
+                let proposal = match self.prepare_manual_push_pull_proposal(batch.clone()) {
+                    Ok(proposal) => proposal,
+                    Err(refusal) => return Ok(Err(refusal.rejection(&self.catalog))),
+                };
+                let Some(snapshot) = proposal.preview(&self.document) else {
                     return Ok(Err(self.catalog.refusal("error-preview-stale")));
                 };
                 let candidate = self.evaluate_candidate(snapshot.clone(), *definition_id)?;

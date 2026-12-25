@@ -252,6 +252,8 @@ action-smart-push-pull-height = A(z) { $feature } magasságának módosítása {
 error-push-pull-selection-required = Jelölj ki egy lapot az intelligens Nyomd/húzd használata előtt
 error-push-pull-outside-context = Ez az alakzat a megnyitott csoporton vagy komponensen kívül van. Lépj ki az Esc billentyűvel, majd nyomd vagy húzd az alakzatot
 error-push-pull-hidden = Ez az alkatrész rejtett. Jelenítsd meg, majd nyomd vagy húzd
+error-push-pull-several-faces = Több lap van kijelölve. Kattints arra az egyre, amelyet nyomni vagy húzni szeretnél
+error-push-pull-not-supported = A Nyomd/húzd nem tudja mozgatni ezt a lapot. Kattints egy alkatrész sík lapjára vagy egy zárt rajzolt alakzatra
 error-part-inside-component = Ez az alkatrész egy komponensben van. Nyisd meg a komponenst dupla kattintással, majd dolgozz az alkatrészen
 error-part-outside-context = Ez az alkatrész a megnyitott csoporton vagy komponensen kívül van. Lépj ki az Esc billentyűvel, majd dolgozz az alkatrészen
 error-preview-stale = A modell megváltozott; indítsd újra az előnézetet
@@ -2047,6 +2049,7 @@ digest-push-pull-live = Tolás/húzás: { $distance } — az eredmény magasság
         [one] { $count } előfordulás követi
        *[other] { $count } előfordulás követi
     }
+digest-push-pull-face-live = Tolás/húzás: { $distance }
 digest-push-pull-profile-live = Okos tolás/húzás: { $distance } — a profil kiterjedése { $extent } mm lesz
 digest-push-pull-committed-height = Rögzítve — tolás/húzás: { $distance }; magasság: { $height } mm · 1 visszavonási lépés
 digest-push-pull-committed-profile = Rögzítve — profilél: { $distance } · 1 visszavonási lépés
