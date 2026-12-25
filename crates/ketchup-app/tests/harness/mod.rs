@@ -951,6 +951,15 @@ impl Shell {
         row.rect()
     }
 
+    /// Where every outliner row or button named `label` is painted, from the top.
+    pub fn row_rects(&mut self, label: &str) -> Vec<Rect> {
+        self.reveal_role_and_label(Role::Button, label);
+        self.harness
+            .get_all_by_role_and_label(Role::Button, label)
+            .map(|row| row.rect())
+            .collect()
+    }
+
     /// Double-click the outliner row whose accessible name is `label`.
     pub fn double_click_row(&mut self, label: &str) {
         self.reveal_role_and_label(Role::Button, label);

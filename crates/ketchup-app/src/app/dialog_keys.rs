@@ -1,6 +1,7 @@
 //! Who takes the keyboard while something lies over the model: an open menu, a dialog that
 //! waits for an answer, or a window kept open beside the model (review 2026-12-23).
 
+use crate::app::stale_ai_clients::STALE_AI_TITLES;
 use crate::modal::Modal;
 use crate::*;
 
@@ -99,6 +100,8 @@ impl KetchupApp {
             true
         } else if over("program-detached-title") {
             self.program_detach_notice.take().is_some()
+        } else if STALE_AI_TITLES.iter().any(|title| over(title)) {
+            self.dismiss_stale_ai_clients()
         } else {
             false
         }

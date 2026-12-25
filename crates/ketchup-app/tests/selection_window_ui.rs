@@ -170,7 +170,7 @@ fn the_status_names_the_part_whose_face_or_edge_was_clicked() {
 }
 
 /// A mesh of the size of a board.
-fn mesh_board() -> Vec<CanonicalCommand> {
+pub(crate) fn mesh_board() -> Vec<CanonicalCommand> {
     let definition_id = DefinitionId(60);
     let corner = |i: u32| {
         let along = |bit: u32, size: f64| if i & bit == 0 { 0.0 } else { size };

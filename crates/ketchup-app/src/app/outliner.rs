@@ -193,11 +193,15 @@ impl KetchupApp {
     }
 
     /// Selects the part or component of an Outliner row, exactly that one: the way to one
-    /// part of a closed group and to a hidden part.
-    pub(crate) fn select_from_outliner(&mut self, instance_path: InstancePath, additive: bool) {
+    /// part of a closed group and to a hidden part. For a part inside a closed component it
+    /// takes the component, as a click on the part in the view does.
+    pub(crate) fn select_from_outliner(&mut self, mut instance_path: InstancePath, additive: bool) {
         let snapshot = self.document.current();
         if !self.is_direct_member(&snapshot, &instance_path) {
-            return;
+            instance_path = InstancePath::root(instance_path.root_occurrence());
+            if !self.is_direct_member(&snapshot, &instance_path) {
+                return;
+            }
         }
         let mut scene = snapshot.scene_query().into_iter();
         let row = scene.find(|item| item.instance_path == instance_path);
