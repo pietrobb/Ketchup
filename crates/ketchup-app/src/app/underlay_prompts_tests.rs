@@ -97,6 +97,28 @@ fn offset_refuses_what_is_no_line_at_the_first_click() {
     }
     click_apart(&mut harness, [140.0, 20.0]);
     hint_is(&harness, "status-underlay-offset-side");
+    // Enter after the distance asks for the side, and says when the distance is none.
+    for (typed, says) in [
+        ("abc", "digest-sketch-invalid-length"),
+        ("-20", "digest-sketch-invalid-length"),
+        ("20", "status-underlay-offset-side"),
+    ] {
+        let app = harness.state_mut();
+        app.value_box.input = typed.to_owned();
+        assert!(!app.apply_value_input());
+        assert_eq!(app.digest, app.catalog.text(says), "{typed}");
+    }
     click_apart(&mut harness, [100.0, 0.0]);
     assert_eq!(harness.state().undo_step_count(), undo + 1);
+    // A turn of the picked line has no centre until it is clicked.
+    let app = harness.state_mut();
+    app.dispatch_command(AppCommand::Rotate);
+    for (typed, says) in [
+        ("0", "digest-rotate-invalid-angle"),
+        ("90", "digest-nothing-to-apply"),
+    ] {
+        app.value_box.input = typed.to_owned();
+        assert!(!app.apply_value_input());
+        assert_eq!(app.digest, app.catalog.text(says), "{typed}");
+    }
 }

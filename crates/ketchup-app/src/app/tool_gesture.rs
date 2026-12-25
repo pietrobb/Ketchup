@@ -557,13 +557,21 @@ impl KetchupApp {
     /// never lands on another part or along a way nobody showed. Confirming
     /// it again applies it to what is selected now.
     pub(crate) fn apply_value_input(&mut self) -> bool {
+        let before = std::mem::take(&mut self.digest);
+        let refused_before = self.value_box.refusal.take().as_ref() == Some(&before);
         let applied = self.apply_value_box();
         self.confirming_typed_value();
-        if applied {
-            self.forget_refused_value();
-        } else {
-            self.value_box.refusal = Some(self.digest.clone());
+        // What was said of the value before is no answer to this one.
+        if self.digest.is_empty() {
+            if !applied {
+                self.digest = self.catalog.text("digest-nothing-to-apply");
+            } else if refused_before {
+                self.say_active_tool();
+            } else {
+                self.digest = before;
+            }
         }
+        self.value_box.refusal = (!applied).then(|| self.digest.clone());
         applied
     }
 
@@ -1050,6 +1058,14 @@ impl KetchupApp {
                 // The angle is typed first; the draft is sent when the neutral face is clicked.
                 let read = parse_angle_degrees(&self.value_box.input, self.window.decimal);
                 let says = read.map_or("digest-draft-invalid-angle", |_| "status-draft-neutral");
+                self.digest = self.catalog.text(says);
+                false
+            }
+            ActiveTool::OffsetUnderlayLine if self.gesture.underlay_offset.is_some() => {
+                // The distance is typed first; the side is clicked.
+                let read = parse_distance_mm(&self.value_box.input, self.window.decimal)
+                    .filter(|distance| *distance > 0.0);
+                let says = read.map_or("digest-sketch-invalid-length", |_| self.status_key);
                 self.digest = self.catalog.text(says);
                 false
             }

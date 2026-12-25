@@ -1197,12 +1197,15 @@ impl<'a> Drawing<'a> {
             }
         }
         let mut handles = self.next_handle;
-        let (styles, text_styles) = self.text_styles_written(edits, &mut handles).unzip();
+        let (styles, text_styles) = match self.text_styles_written(edits, &mut handles) {
+            Some((edit, written)) => (Some(edit), written),
+            None => (None, BTreeMap::new()),
+        };
         let mut blocks = NewBlocks {
             blocks: Vec::new(),
             records: Vec::new(),
             next_dimension: self.next_dimension_block,
-            text_styles: text_styles.unwrap_or_default(),
+            text_styles,
         };
         let moved = edits
             .moved_objects

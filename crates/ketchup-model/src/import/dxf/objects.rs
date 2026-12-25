@@ -441,8 +441,10 @@ fn dimension_factor(record: &[DxfPair<'_>], units: ImportUnitDecision) -> Option
         .take_while(|pair| pair.code != 1002);
     while let (Some(variable), Some(value)) = (variables.next(), variables.next()) {
         if variable.value.trim() == "144" && value.code == 1040 {
-            let factor = value.value.trim().parse::<f64>().ok()?;
-            return Some(factor / units.millimetres_per_unit());
+            // One it cannot read is left out, as the other values here are.
+            return parse_number(value.value.trim())
+                .ok()
+                .map(|factor| factor / units.millimetres_per_unit());
         }
     }
     None

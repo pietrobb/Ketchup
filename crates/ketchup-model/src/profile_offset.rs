@@ -140,7 +140,7 @@ fn offset_right(sides: &[Side], distance_mm: f64) -> Result<Vec<Vec<Side>>, Prof
     } else {
         &[0.0]
     };
-    let mut best: Option<(Vec<Vec<Side>>, f64)> = None;
+    let (mut best, mut least_mm) = (Vec::new(), f64::INFINITY);
     for fit_mm in fits {
         let pieces = free_pieces(&sides, &moved, &cuts, distance_mm, *fit_mm);
         // Where a gap is left out, the sides at its two ends are as far apart as it was wide.
@@ -148,14 +148,14 @@ fn offset_right(sides: &[Side], distance_mm: f64) -> Result<Vec<Vec<Side>>, Prof
         let (pieces, loose_mm) = connected(&moved, pieces, gap_mm);
         let (loops, open_mm) = loops(&moved, pieces, gap_mm);
         let lost_mm = loose_mm + open_mm;
-        if (best.as_ref()).is_none_or(|(_, least_mm)| lost_mm < *least_mm) {
-            best = Some((loops, lost_mm));
+        if lost_mm < least_mm {
+            (best, least_mm) = (loops, lost_mm);
         }
         if lost_mm <= gap_mm {
             break;
         }
     }
-    Ok(best.map(|(loops, _)| loops).unwrap_or_default())
+    Ok(best)
 }
 
 /// The pieces of `moved`, cut at `cuts`, with nothing of `sides` nearer than `distance_mm`; of
