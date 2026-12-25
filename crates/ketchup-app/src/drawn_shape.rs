@@ -1259,10 +1259,12 @@ impl KetchupApp {
             return Some(false);
         }
         self.push_pull.smart_planning = None;
+        let distance_mm = f64::from_bits(preview.distance_mm_bits);
+        self.push_pull.repeats_mm = Some(distance_mm);
         // The shape is used up; a value typed next plans it again from the step before.
         // A program's line is edited in the program.
         if matches!(edit.change, DrawnShapeChange::Definition { .. }) {
-            self.remember_push_pull(preview.selection, None);
+            self.remember_push_pull(preview.selection, None, distance_mm);
             if let Some(last) = self.push_pull.last.as_mut() {
                 last.uncut = uncut;
             }

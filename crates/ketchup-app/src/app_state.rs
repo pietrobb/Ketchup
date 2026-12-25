@@ -92,6 +92,10 @@ pub(crate) struct PushPullState {
     pub(crate) smart_proposal: Option<SmartPushPullProposal>,
     pub(crate) smart_planning: Option<SmartPushPullPlanning>,
     pub(crate) last: Option<LastPushPull>,
+    /// How far the last Push/Pull went, which a double click does again to another face.
+    pub(crate) repeats_mm: Option<f64>,
+    /// When and where the press that began the open gesture was.
+    pub(crate) pressed: Option<(f64, Pos2)>,
     /// The last re-planned preview and the command digest it re-planned to,
     /// `None` when the preview no longer re-plans to itself.
     pub(crate) preview_check: std::cell::RefCell<Option<(PreviewCheckKey, Option<String>)>>,

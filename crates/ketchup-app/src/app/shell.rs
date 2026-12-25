@@ -117,6 +117,8 @@ impl KetchupApp {
                 smart_proposal: None,
                 smart_planning: None,
                 last: None,
+                repeats_mm: None,
+                pressed: None,
                 preview_check: std::cell::RefCell::new(None),
             },
             program_evaluations: Default::default(),

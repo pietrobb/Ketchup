@@ -261,10 +261,10 @@ impl KetchupApp {
                 self.selection.clear();
                 self.selection
                     .select_topological(selection.clone(), topological, false);
-                self.remember_push_pull(selection, face);
+                self.remember_push_pull(selection, face, distance_mm);
             }
             None => {
-                self.remember_push_pull(target, face);
+                self.remember_push_pull(target, face, distance_mm);
                 self.selection.clear();
             }
         }

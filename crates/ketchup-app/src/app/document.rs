@@ -130,6 +130,7 @@ impl KetchupApp {
         self.gesture.drag.close::<PushPullDrag>();
         self.gesture.drag.close::<PushPullAnchor>();
         self.push_pull.last = None;
+        self.push_pull.repeats_mm = None;
         self.reset_transform_interaction();
         self.end_transform_correction();
         self.clipboard = Default::default();

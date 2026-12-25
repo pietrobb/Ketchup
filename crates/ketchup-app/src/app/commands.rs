@@ -690,10 +690,7 @@ impl KetchupApp {
     /// A typed value refused because the program or a part's exact solid is
     /// still being evaluated is applied by the frame that finds it ready.
     pub(crate) fn await_program_if_planning(&mut self) {
-        if matches!(
-            self.status_key,
-            "status-program-planning" | "status-exact-pending"
-        ) {
+        if self.push_pull_step_waits() {
             self.value_input_awaits_program = Some(self.awaited_value());
         }
     }
