@@ -822,6 +822,7 @@ fn desktop_camera(parallel: bool) -> ketchup_model::document::SavedCamera {
         target_z_mm: 40.0,
         zoom: 2.0,
         pan: [120.0, -60.0],
+        viewport: None,
     }
 }
 
@@ -1302,6 +1303,7 @@ fn desktop_view_inverts_the_exported_scene_camera() {
                 target_z_mm: 40.0,
                 zoom: 2.0,
                 pan: [120.0, -60.0],
+                viewport: None,
             };
             let camera = context.camera(&saved).unwrap();
             let desktop =

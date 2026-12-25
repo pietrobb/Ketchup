@@ -2,6 +2,7 @@
 //! submenus whose items carry short names, as the submenu already says what
 //! they do. Screen readers and the command search keep the full names.
 
+use super::view_context_menu::submenu;
 use crate::recent_files::Presence;
 use crate::*;
 
@@ -63,7 +64,7 @@ impl KetchupApp {
     pub(crate) fn file_menu(&mut self, ui: &mut egui::Ui) {
         self.menu_command(ui, AppCommand::New);
         self.menu_command(ui, AppCommand::Open);
-        ui.menu_button(self.catalog.text("file-open-recent"), |ui| {
+        submenu(ui, self.catalog.text("file-open-recent"), |ui| {
             self.open_recent_menu(ui);
         });
         self.menu_command(ui, AppCommand::Save);
@@ -74,7 +75,7 @@ impl KetchupApp {
         self.menu_command(ui, AppCommand::ExportProjectDrawings);
         self.menu_command(ui, AppCommand::PrintWindowToPdf);
         self.short_command_submenu(ui, "menu-file-viewer", &VIEWER);
-        ui.menu_button(self.catalog.text("menu-file-manufacturing"), |ui| {
+        submenu(ui, self.catalog.text("menu-file-manufacturing"), |ui| {
             for (command, key) in MANUFACTURING {
                 self.menu_command_as(ui, command, key);
             }
@@ -118,7 +119,7 @@ impl KetchupApp {
         title_key: &str,
         commands: &[(AppCommand, &str)],
     ) {
-        ui.menu_button(self.catalog.text(title_key), |ui| {
+        submenu(ui, self.catalog.text(title_key), |ui| {
             for &(command, key) in commands {
                 self.menu_command_as(ui, command, key);
             }
@@ -146,7 +147,7 @@ impl KetchupApp {
             response.drag_stopped() || (response.changed() && !response.dragged())
         };
         let mut changed = false;
-        ui.menu_button(self.catalog.text("file-short-btlx-options"), |ui| {
+        submenu(ui, self.catalog.text("file-short-btlx-options"), |ui| {
             let btlx = &mut self.window.btlx;
             changed |= ui
                 .selectable_value(

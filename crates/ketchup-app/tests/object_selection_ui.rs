@@ -306,6 +306,32 @@ fn shift_adds_and_takes_away_whole_objects() {
     }
 }
 
+/// Review 2026-12-23 og, SE-12: Shift and a click on a second group of meshes keeps the first.
+#[test]
+fn shift_adds_a_second_group_of_meshes() {
+    let mesh = DefinitionId(60);
+    let (first, second) = (GroupId(60), GroupId(61));
+    let mut more = crate::selection_window_ui::mesh_board();
+    more.extend([
+        group(first, "First", None),
+        group(second, "Second", None),
+        part(62, mesh, [300.0, 0.0], Some(first)),
+        part(63, mesh, [340.0, 0.0], Some(first)),
+        part(64, mesh, [300.0, 100.0], Some(second)),
+        part(65, mesh, [340.0, 100.0], Some(second)),
+    ]);
+    for exact_faces in [false, true] {
+        let mut scene = Scene::with(exact_faces, more.clone());
+        scene.click(&root(62), Modifiers::NONE);
+        assert_eq!(scene.groups(), [first]);
+        scene.click(&root(65), shift());
+        assert_eq!(scene.groups(), [first, second]);
+        assert_eq!(scene.selected(), paths([62, 63, 64, 65]));
+        scene.click(&root(63), shift());
+        assert_eq!(scene.groups(), [second], "exact faces {exact_faces}");
+    }
+}
+
 #[test]
 fn a_double_click_opens_one_level_and_esc_leaves_one() {
     let mut scene = Scene::new(true);
@@ -536,6 +562,39 @@ fn outliner_rows_pick_and_open_exactly_what_they_name() {
     assert_eq!(scene.groups(), [HOLDER]);
     scene.double_click_row("▸ Inner    2 members");
     assert_eq!(scene.open_path(), "Outer › Inner");
+}
+
+/// The Outliner lists the parts of a closed component too. A click there takes the component,
+/// as a click on the part in the view does; before, nothing happened.
+#[test]
+fn an_outliner_row_of_a_part_in_a_closed_component_takes_the_component() {
+    let mut scene = Scene::new(true);
+    let name = (scene.snapshot().scene_query().into_iter())
+        .find(|part| part.instance_path == door(20))
+        .unwrap()
+        .occurrence_name;
+    let boards = [
+        ("name", "Board"),
+        ("count", "9"),
+        ("dimensions", "20 × 40 × 30"),
+    ]
+    .map(|(key, value)| (key, value.to_owned()));
+    let boards = (scene.catalog()).format("outliner-component", &boards.into_iter().collect());
+    let heading = scene.row_rects(&boards)[0].center();
+    scene.click_at(heading);
+    // The list opens by an animation, which ends while the pointer rests; the rows inside
+    // the cabinets are at its end.
+    scene.hover(heading);
+    scene.scroll_to_end_at(heading);
+    let rows = scene.row_rects(&name);
+    let [inside, other] = [rows[0].center(), rows[1].center()];
+    scene.click_at(inside);
+    assert_eq!(scene.selected(), paths([20]));
+    assert_eq!(scene.open_path(), "", "the component stays closed");
+    scene.click_at_with(other, shift());
+    assert_eq!(scene.selected(), paths([20, 21]));
+    scene.double_click_at(inside);
+    assert_eq!(scene.app().edit_context_depth(), 3, "every level opens");
 }
 
 /// MV-12: a face picked with Push/Pull in a closed group, then Move: the group moves.

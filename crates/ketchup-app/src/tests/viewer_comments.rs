@@ -15,6 +15,7 @@ fn customer_camera() -> SavedCamera {
         target_z_mm: 30.0,
         zoom: 1.5,
         pan: [40.0, -20.0],
+        viewport: None,
     }
 }
 

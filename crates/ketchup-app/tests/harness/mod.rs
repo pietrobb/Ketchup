@@ -607,6 +607,11 @@ impl Shell {
             .rect()
     }
 
+    /// Where the one visible node named `label` is painted.
+    pub fn label_rect(&self, label: &str) -> Rect {
+        self.harness.get_by_label(label).rect()
+    }
+
     /// Bounding boxes of all visible nodes published to assistive technology.
     /// Nodes wholly outside the window are scrolled out of the dock, not visible.
     pub fn visible_accesskit_rects(&self) -> Vec<(String, Rect)> {
@@ -669,6 +674,11 @@ impl Shell {
     /// resolve to the same accessible name, so this works for either.
     pub fn click_command(&mut self, command: AppCommand) {
         self.gap();
+        let display = format!("{} ⏵", self.catalog().text("menu-display"));
+        let submenus = (self.harness).query_all_by_role_and_label(Role::Button, &display);
+        if submenus.count() > 0 && !self.offers(command) {
+            self.open_submenu_labelled(&display);
+        }
         let label = self.app().command_label(command);
         let open_menu = self.open_menu;
         let enabled = self.app().command_is_enabled(command);
@@ -811,6 +821,13 @@ impl Shell {
     /// Open a submenu of the open menu by its accessible name, which ends in ⏵.
     pub fn open_submenu_labelled(&mut self, label: &str) {
         self.gap();
+        let rect = (self.harness)
+            .get_by_role_and_label(Role::Button, label)
+            .rect();
+        let window = self.harness.ctx.screen_rect();
+        if !window.contains_rect(rect) {
+            self.scroll_to_end_at(Pos2::new(rect.center().x, window.center().y));
+        }
         self.harness
             .get_by_role_and_label(Role::Button, label)
             .click();
@@ -924,6 +941,25 @@ impl Shell {
         self.run_idle();
     }
 
+    /// Where the outliner row or button whose accessible name is `label` is painted.
+    pub fn row_rect(&mut self, label: &str) -> Rect {
+        assert!(
+            self.reveal_role_and_label(Role::Button, label),
+            "no row {label}"
+        );
+        let row = self.harness.get_by_role_and_label(Role::Button, label);
+        row.rect()
+    }
+
+    /// Where every outliner row or button named `label` is painted, from the top.
+    pub fn row_rects(&mut self, label: &str) -> Vec<Rect> {
+        self.reveal_role_and_label(Role::Button, label);
+        self.harness
+            .get_all_by_role_and_label(Role::Button, label)
+            .map(|row| row.rect())
+            .collect()
+    }
+
     /// Double-click the outliner row whose accessible name is `label`.
     pub fn double_click_row(&mut self, label: &str) {
         self.reveal_role_and_label(Role::Button, label);
@@ -967,6 +1003,17 @@ impl Shell {
             delta: Vec2::new(0.0, delta_y),
             modifiers: Modifiers::NONE,
         });
+    }
+
+    /// Turn the wheel over `position` far enough to reach the end of what scrolls there. The
+    /// window glides there, so its clock runs meanwhile.
+    pub fn scroll_to_end_at(&mut self, position: Pos2) {
+        self.scroll_at(position, -10_000.0);
+        for _ in 0..60 {
+            self.advance(1.0 / 60.0);
+            self.harness.step();
+        }
+        self.run_idle();
     }
 
     /// Press, release, and settle a primary click at `position`.

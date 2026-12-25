@@ -1004,11 +1004,6 @@ impl KetchupApp {
         boxes
     }
 
-    pub(crate) fn orbit(&mut self, pointer_delta: Vec2) {
-        self.camera.yaw += pointer_delta.x * 0.006;
-        self.camera.pitch += pointer_delta.y * 0.006;
-    }
-
     /// The first measured point while a measurement is being taken.
     pub(crate) const fn measure_anchor(&self) -> Option<Vec3> {
         match (self.gesture.measure.start, self.gesture.measure.end) {
@@ -1379,7 +1374,7 @@ impl KetchupApp {
                 input_rect,
                 egui::TextEdit::singleline(&mut self.value_box.input)
                     .id(egui::Id::new("value-box-input"))
-                    .hint_text(self.catalog.text("value-placeholder"))
+                    .hint_text(egui::RichText::new(self.catalog.text("value-placeholder")).small())
                     .font(egui::FontId::monospace(15.0))
                     .text_color(palette.accent)
                     .horizontal_align(egui::Align::Max)
@@ -1560,49 +1555,7 @@ impl KetchupApp {
                 })
                 .map(|snap| snap.reference.clone())
                 .or_else(|| self.hover.target.clone());
-            if target.is_none() {
-                self.gesture.drag.open(SelectionWindowDrag {
-                    start: pointer,
-                    cursor: pointer,
-                    additive,
-                });
-            } else {
-                let topological = target.as_ref().and_then(|selection| {
-                    self.topological_selection_at_screen(pointer, response.rect, selection)
-                });
-                let part = target.as_ref().is_some_and(|target| {
-                    let object = self.object_of(&target.instance_path);
-                    object.is_some_and(|object| object.is_part(&target.instance_path))
-                });
-                match (target, topological) {
-                    // A group or component, whether its exact faces are ready or not.
-                    (target, face) if !part => self.select_clicked(target, face, additive),
-                    (Some(target), Some(topological))
-                        if !additive
-                            || self.selection.occurrences.is_empty()
-                            || !self.selection.topological.is_empty() =>
-                    {
-                        let same_topological_scope = self
-                            .selection
-                            .topological
-                            .first()
-                            .is_some_and(|(current, _)| {
-                                current.definition_id == target.definition_id
-                                    && current.instance_path == target.instance_path
-                            });
-                        if self
-                            .selection
-                            .select_topological(target.clone(), topological, additive)
-                        {
-                            self.say_selected(&PickedObject::Occurrence(target.instance_path));
-                        } else if !same_topological_scope {
-                            self.select_part_from_viewport(target, additive);
-                        }
-                    }
-                    (Some(target), Some(_)) => self.select_part_from_viewport(target, additive),
-                    (target, _) => self.select_from_viewport(target, additive),
-                }
-            }
+            self.press_with_select(target, pointer, response.rect, additive);
             self.press_underlay_grip(grip);
         } else if matches!(
             self.active_tool,
@@ -3013,11 +2966,9 @@ impl KetchupApp {
                 egui::StrokeKind::Inside,
             );
         }
-        if let Some(&drag) = self
-            .gesture
-            .drag
+        if let Some(drag) = (self.gesture.drag)
             .get::<SelectionWindowDrag>()
-            .filter(|drag| drag.start.distance(drag.cursor) >= 4.0)
+            .filter(|drag| drag.is_drawn())
         {
             let window = Rect::from_two_pos(drag.start, drag.cursor).intersect(response.rect);
             let crossing = drag.cursor.x < drag.start.x;
@@ -3285,74 +3236,6 @@ impl KetchupApp {
         }
         self.paint_face_offset_guide(painter, response.rect);
         self.viewport_overlays(ui, response.rect);
-    }
-
-    /// The viewport's right-click menu.
-    ///
-    /// Ordered the way SketchUp orders it: what the click landed on, then the
-    /// edits that apply to it, then the commands that only move the camera.
-    /// A right-click first selects whatever is under the pointer, so the menu
-    /// always acts on the thing the user pointed at.
-    pub(crate) fn show_viewport_context_menu(&mut self, ui: &mut egui::Ui) {
-        if self.selection_count() > 0 {
-            ui.label(
-                egui::RichText::new(self.catalog.format(
-                    "status-selected",
-                    &BTreeMap::from([("count", self.selection_count().to_string())]),
-                ))
-                .color(self.palette().faint)
-                .size(SHELL_SMALL_SIZE),
-            );
-            ui.separator();
-            if ui.button(self.catalog.text("context-edit")).clicked() {
-                self.edit_selected_object();
-                ui.close();
-            }
-            self.menu_command(ui, AppCommand::Delete);
-            self.menu_command(ui, AppCommand::Hide);
-            self.menu_command(ui, AppCommand::HideOthers);
-            ui.separator();
-            self.menu_command(ui, AppCommand::Fillet);
-            self.menu_command(ui, AppCommand::Chamfer);
-            ui.separator();
-            self.menu_command_as(ui, AppCommand::Group, "context-create-group");
-            self.menu_command(ui, AppCommand::Ungroup);
-            self.menu_command(ui, AppCommand::MakeComponent);
-            self.menu_command(ui, AppCommand::MakeUnique);
-            self.menu_command(ui, AppCommand::ReplaceComponent);
-            self.menu_command(ui, AppCommand::SelectAllInstances);
-            self.menu_command(ui, AppCommand::AssignTag);
-            self.menu_command(ui, AppCommand::AlignOccurrences);
-            self.menu_command(ui, AppCommand::DistributeOccurrences);
-            self.menu_command(ui, AppCommand::LinearPattern);
-            self.menu_command(ui, AppCommand::RectangularPattern);
-            self.menu_command(ui, AppCommand::CircularPattern);
-            self.menu_command(ui, AppCommand::GroundOccurrence);
-            self.menu_command(ui, AppCommand::UngroundOccurrence);
-            ui.separator();
-            self.menu_command(ui, AppCommand::Copy);
-            self.menu_command(ui, AppCommand::Cut);
-            self.menu_command(ui, AppCommand::Duplicate);
-        }
-        self.annotation_menu_rows(ui);
-        self.menu_command(ui, AppCommand::Paste);
-        self.menu_command(ui, AppCommand::SelectAll);
-        self.menu_command(ui, AppCommand::InvertSelection);
-        self.menu_command(ui, AppCommand::Deselect);
-        self.menu_command(ui, AppCommand::Unhide);
-        self.menu_command(ui, AppCommand::UnhideAll);
-        if self.edit_context_depth() > 0 {
-            ui.separator();
-            if ui
-                .button(self.catalog.text("context-close-context"))
-                .clicked()
-            {
-                self.exit_edit_context();
-                ui.close();
-            }
-        }
-        self.context_menu_object_rows(ui);
-        self.context_menu_display_rows(ui);
     }
 
     pub(crate) fn pick_result_at_screen(

@@ -154,6 +154,16 @@ impl PluginMenu {
         self.run.is_some()
     }
 
+    /// Its window asks for the inputs of a plugin.
+    pub(crate) const fn asks(&self) -> bool {
+        self.run.is_none() && self.form.is_some()
+    }
+
+    /// Closes the input form or how the last run ended; false when neither is shown.
+    pub(crate) fn close(&mut self) -> bool {
+        self.run.is_none() && (self.form.take().is_some() | self.outcome.take().is_some())
+    }
+
     pub(crate) const fn is_scanning(&self) -> bool {
         self.scanning.is_some()
     }
@@ -448,8 +458,7 @@ impl KetchupApp {
                 }
             });
         if close {
-            menu.form = None;
-            menu.outcome = None;
+            menu.close();
         }
         if run && let Some(form) = menu.form.take() {
             self.start_window_plugin(context, form);

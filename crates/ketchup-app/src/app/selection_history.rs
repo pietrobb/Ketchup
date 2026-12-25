@@ -5,7 +5,7 @@ use crate::*;
 
 /// What was selected as an object of the open context when the document last left each
 /// revision, by the revision.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct SelectionHistory(BTreeMap<u64, BTreeSet<PickedObject>>);
 
 impl SelectionHistory {

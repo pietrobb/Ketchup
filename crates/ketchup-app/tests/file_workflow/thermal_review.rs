@@ -169,7 +169,7 @@ fn steady_thermal_review_runs_through_offscreen_accesskit_without_mutation() {
     assert!(shell.has_visible_label(&material), "{material}");
     assert_eq!(canonical_state(&shell), baseline);
 
-    let cancel = shell.catalog().text("dialog-cancel");
+    let cancel = shell.catalog().text("action-cancel");
     shell.click_button_label(&cancel);
     assert!(!shell.has_visible_label(&run));
     assert_eq!(canonical_state(&shell), baseline);

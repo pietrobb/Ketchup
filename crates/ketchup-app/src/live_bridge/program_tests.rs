@@ -1702,11 +1702,8 @@ fn applied_program_answers_box_overlaps_with_the_exact_solids() {
         "t = extrude(\"t\", profile = [(0, 0), (100, 0), (0, 100)], distance = 20)\n";
     let mut wire = Wire::new();
     // Machined parts require native verification even without boolean cuts.
-    let boards = wire
-        .call_within(apply(TABLE, true), Duration::from_secs(60))
-        .result
-        .unwrap();
-    let (exact, _) = exact_assemblies::settled_exact_check(&mut wire, &boards);
+    let boards = wire.apply_settled(apply(TABLE, true));
+    let exact = &boards["exact_collisions"];
     assert_eq!(
         (exact["state"].as_str(), exact["collisions"].as_u64()),
         (Some("verified"), Some(0)),
@@ -1715,11 +1712,9 @@ fn applied_program_answers_box_overlaps_with_the_exact_solids() {
 
     // The cube sits in the corner the triangle leaves empty.
     let corner = format!("{TRIANGLE}c = box(\"c\", (20, 20, 20), at = (70, 70, 0))\n");
-    let cleared = wire
-        .call_within(apply(&corner, true), Duration::from_secs(60))
-        .result
-        .unwrap();
-    let (exact, issues) = exact_assemblies::settled_exact_check(&mut wire, &cleared);
+    let cleared = wire.apply_settled(apply(&corner, true));
+    let exact = &cleared["exact_collisions"];
+    let issues = cleared["report"]["issues"].as_array().unwrap();
     assert_eq!(exact["cleared"], 1, "{cleared}");
     assert!(issues.is_empty(), "{issues:#?}");
     // The relation map follows the exact solids: the cube's corner (70, 70)
@@ -1730,11 +1725,9 @@ fn applied_program_answers_box_overlaps_with_the_exact_solids() {
 
     // Moved onto the triangle's solid part, the same cube collides.
     let solid = format!("{TRIANGLE}c = box(\"c\", (20, 20, 20), at = (10, 10, 0))\n");
-    let collides = wire
-        .call_within(apply(&solid, false), Duration::from_secs(60))
-        .result
-        .unwrap();
-    let (exact, issues) = exact_assemblies::settled_exact_check(&mut wire, &collides);
+    let collides = wire.apply_settled(apply(&solid, false));
+    let exact = &collides["exact_collisions"];
+    let issues = collides["report"]["issues"].as_array().unwrap();
     assert_eq!(exact["collisions"], 1, "{collides}");
     assert_eq!(issues[0]["kind"], "collision", "{issues:#?}");
     let relations = settled_relations(&mut wire);

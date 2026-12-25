@@ -74,7 +74,8 @@ fn density(
                     "{from} gives material {material:?} in kg/m², a weight per area, not a density"
                 ),
                 None => format!(
-                    "no density for material {material:?}: give material_weight({material:?}, kg_m3=…, source=…) in the program"
+                    "{}{material:?}: give material_weight({material:?}, kg_m3=…, source=…) in the program",
+                    missing::NO_DENSITY
                 ),
             },
             listed,
@@ -107,6 +108,20 @@ fn mass_json(mass: &Mass) -> Value {
     json!({"mass_kg": mass.kg, "centroid_mm": mass.centroid_mm,
         "inertia_kg_mm2": {"xx": xx, "yy": yy, "zz": zz, "xy": xy, "xz": xz, "yz": yz},
         "principal_kg_mm2": mass.principal_kg_mm2()})
+}
+
+/// Why a part has no mass. A window shows its own words for these; a program reads them as
+/// they are.
+pub mod missing {
+    pub const HIDDEN: &str = "the part is hidden (itself or its layer): show it to weigh it";
+    pub const NO_SOLID: &str = "the part has no exact solid yet: re-evaluate the model";
+    pub const IMPORTED: &str = "imported solids carry no mass properties yet";
+    pub const NOT_MEASURED: &str =
+        "the solid was measured before mass properties existed: re-evaluate the model";
+    pub const NOT_CLOSED: &str = "the body is not a closed solid";
+    pub const NO_MATERIAL: &str = "the part has no material";
+    /// Begins what is said of a material without a density.
+    pub const NO_DENSITY: &str = "no density for material ";
 }
 
 /// One part as weighed: its report row and its mass, or the status and reason
@@ -148,38 +163,31 @@ pub(crate) fn weigh_parts(
         // A hidden part is not weighed, but it is named: leaving it out silently
         // would make the sum of the rest look like the whole.
         if !occurrence.visible {
-            let reason = "the part is hidden (itself or its layer): show it to weigh it";
             weighed.push(Weighed {
                 path: occurrence.instance_path,
                 name: occurrence.occurrence_name,
                 row,
-                mass: Err(("hidden", reason.to_owned())),
+                mass: Err(("hidden", missing::HIDDEN.to_owned())),
             });
             continue;
         }
         let package = exact.and_then(|exact| exact.get_render(snapshot, occurrence.definition_id));
         let solid = match package.map(AsRef::as_ref) {
-            None => Err((
-                "not_computed",
-                "the part has no exact solid yet: re-evaluate the model".to_owned(),
-            )),
-            Some(ExactBodyPackage::Imported(_)) => Err((
-                "not_computed",
-                "imported solids carry no mass properties yet".to_owned(),
-            )),
+            None => Err(("not_computed", missing::NO_SOLID.to_owned())),
+            Some(ExactBodyPackage::Imported(_)) => {
+                Err(("not_computed", missing::IMPORTED.to_owned()))
+            }
             Some(ExactBodyPackage::Graph(graph)) => match &graph.mass {
                 Some(unit) => Ok((graph.volume_mm3, **unit)),
-                None if graph.volume_mm3 > 0.0 => Err((
-                    "not_computed",
-                    "the solid was measured before mass properties existed: re-evaluate the model"
-                        .to_owned(),
-                )),
-                None => Err(("not_computed", "the body is not a closed solid".to_owned())),
+                None if graph.volume_mm3 > 0.0 => {
+                    Err(("not_computed", missing::NOT_MEASURED.to_owned()))
+                }
+                None => Err(("not_computed", missing::NOT_CLOSED.to_owned())),
             },
         };
         let density = match material {
             Some(material) => density(material, rules, program),
-            None => Err(("the part has no material".to_owned(), json!([]))),
+            None => Err((missing::NO_MATERIAL.to_owned(), json!([]))),
         };
         row["density"] = match &density {
             Ok((kg_m3, sources)) => json!({"kg_m3": kg_m3, "sources": sources}),

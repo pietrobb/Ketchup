@@ -717,6 +717,7 @@ selection-source-hint = Show these lines in the program
 selection-size-w = W
 selection-size-d = D
 selection-size-h = H
+selection-card-empty = Nothing is selected. Click a part in the view or in the list.
 selection-measures-title = Selection
 selection-measures-parts = Selected parts: { $count }
 selection-measures-size = Size X × Y × Z: { $size } mm
@@ -733,6 +734,12 @@ selection-mass-unknown = Mass: cannot be determined
 selection-mass-centre = Centre of mass: X { $x }, Y { $y }, Z { $z } mm
 selection-mass-inertia = Principal moments of inertia: { $moments } kg·m²
 selection-mass-missing = Without mass: { $name } – { $reason }
+selection-mass-hidden = the part is hidden; show it to weigh it
+selection-mass-no-solid = its solid is not computed yet
+selection-mass-imported = an imported solid is not weighed
+selection-mass-not-closed = its body is not closed
+selection-mass-no-material = the part has no material
+selection-mass-no-density = the density of its material is not known
 selection-mass-more-missing = …and { $count ->
         [one] { $count } more part
        *[other] { $count } more parts
@@ -763,6 +770,7 @@ view-projection-parallel = Parallel
 menu-file = File
 menu-edit = Edit
 menu-view = View
+menu-display = Display
 menu-draw = Draw
 menu-tools = Tools
 menu-model = Model
@@ -783,6 +791,11 @@ plugins-published = The plugin changed the model in one Undo step.
 plugins-unchanged = The plugin finished without changing the model.
 command-search = Command search
 command-search-placeholder = Search commands…
+search-words-push-pull = extrude, pull, push, thicken
+search-words-delete = erase, eraser, remove
+search-words-measure = tape, ruler, distance, length
+search-words-ungroup = ungroup, take apart, break up
+search-words-section = section, cut, clip, slice
 command-search-empty = No matching command
 command-unavailable-nothing-to-undo = Not available now: there is nothing to undo.
 command-unavailable-nothing-to-redo = Not available now: there is nothing to redo.
@@ -792,8 +805,33 @@ command-unavailable-zoom-limit = Not available now: the zoom is at its limit.
 command-unavailable-nothing-hidden = Not available now: nothing is hidden.
 command-unavailable-already-shaded = Not available now: the view is already shaded.
 command-unavailable-nothing-unused = Not available now: nothing is unused.
-command-unavailable-two-solids = Not available now: select two solids first.
-command-unavailable-selection = Not available now: select what the command works on first.
+command-unavailable-two-solids = Not available now: the model needs at least two exact solids.
+command-unavailable-pick-object = Not available now: select a part, a group or a component first.
+command-unavailable-pick-two-objects = Not available now: select at least two parts, groups or components first.
+command-unavailable-pick-one-object = Not available now: select one part, group or component first.
+command-unavailable-pick-one-part = Not available now: select one part first.
+command-unavailable-pick-same-parts = Not available now: select one part, or several copies of the same part, first.
+command-unavailable-pick-mesh = Not available now: select one part imported as a mesh first.
+command-unavailable-pick-face = Not available now: click the faces to open first, all on one solid. An imported mesh has no such faces.
+command-unavailable-pick-edges = Not available now: click the edges to change first, all on one solid. An imported mesh has no such edges.
+command-unavailable-pick-outline = Not available now: select one closed outline drawn with the drawing tools first.
+command-unavailable-pick-hidden = Not available now: select a hidden part in the list “Groups and components” first.
+command-unavailable-pick-drawing = Not available now: click the drawing you mean first.
+command-unavailable-pick-drawing-objects = Not available now: pick objects of a drawing with at least two points to measure between first.
+command-unavailable-draw-dimension = Not available now: draw a dimension into the drawing first, or pick one there.
+command-unavailable-no-drawing = Not available now: the document has no drawing to work in.
+command-unavailable-no-other-copy = Not available now: no other copy of the selected part is shown.
+command-unavailable-no-other-component = Not available now: the document has no other component to put in its place.
+command-unavailable-no-layer = Not available now: the document has no layer yet; add one in the Layers list first.
+command-unavailable-grounded = Not available now: the selected part is grounded already.
+command-unavailable-not-grounded = Not available now: the selected part is not grounded.
+command-unavailable-already-hidden = Not available now: the selected parts are hidden already.
+command-unavailable-no-other-visible = Not available now: no other part is shown.
+command-unavailable-nothing-here = Not available now: there is nothing to select here.
+command-unavailable-all-selected = Not available now: everything here is selected already.
+command-unavailable-nothing-selected = Not available now: nothing is selected.
+command-unavailable-nothing-refused = Not available now: no change to a drawing was refused.
+command-unavailable-mesh-converting = Not available now: a mesh is being converted; finish or cancel that first.
 command-unavailable-not-an-outline = Not available now: this works on one closed outline drawn with the drawing tools, not on a part.
 command-unavailable-open-outline = Not available now: the selected outline is open; draw it so that it ends where it starts.
 command-unavailable-spline-outline = Not available now: the selected outline is stored as one spline, as older files have it; draw it again with the Spline tool.
@@ -1608,7 +1646,6 @@ key-f8 = F8
 key-home = Home
 key-space = Space
 tool-tooltip = { $tool } — { $shortcut }
-tool-tooltip-unavailable = { $tool } — { $shortcut }. Not available now: select what the tool works on first.
 tool-icon-select = Select
 context-edit = Edit group / component
 context-create-group = Create group
@@ -1752,7 +1789,6 @@ error-print-window = Printing the window to { $path } failed: { $reason }
 file-filter-linetypes = AutoCAD linetypes (*.lin)
 context-close-context = Close group / component
 tooltip-delete = Delete selection
-tooltip-delete-unavailable = Delete selection. Nothing deletable is selected.
 hint-select = Click to select an object. Drag left-to-right to select only whole objects inside the blue window; drag right-to-left and the green window also selects touched objects. Shift adds to the selection. Right-drag to pan, middle-drag to orbit, wheel to zoom.
 hint-select-flat = Click to select an object. Drag left-to-right to select only whole objects inside the blue window; drag right-to-left and the green window also selects touched objects. Shift adds to the selection. Right-drag to move the drawing, middle-drag to orbit, wheel to zoom.
 hint-line = Click the start and end points. Arrow keys lock the direction: → red X, ← green Y, ↑ blue Z, ↓ releases it. Type the exact length and press Enter; close a coplanar chain by clicking its first point.
@@ -1887,6 +1923,26 @@ digest-selected-all = Selected { $count ->
         [one] { $count } occurrence
        *[other] { $count } occurrences
     }
+digest-window-left-drawing = { $count ->
+        [one] { $count } drawing object was left out
+       *[other] { $count } drawing objects were left out
+    }; turn on Draw into drawing to select them
+digest-window-left-parts = { $count ->
+        [one] { $count } part was left out
+       *[other] { $count } parts were left out
+    }; turn off Draw into drawing to select them
+digest-window-left-parts-group = { $count ->
+        [one] { $count } part was left out
+       *[other] { $count } parts were left out
+    }; close the open group of the drawing with Esc to select them
+digest-window-left-parts-brush = { $count ->
+        [one] { $count } part was left out
+       *[other] { $count } parts were left out
+    }; put the brush away with Esc to select them
+digest-window-left-other-kind = { $count ->
+        [one] { $count } object was left out
+       *[other] { $count } objects were left out
+    }; Shift adds parts to parts and drawing objects to drawing objects
 digest-inverted-selection = Inverted selection · { $count ->
         [one] { $count } occurrence
        *[other] { $count } occurrences
@@ -2128,8 +2184,19 @@ digest-push-pull-anchor-set = Push/Pull anchor set — move the pointer, then cl
 digest-push-pull-exact-failed = Push/Pull: the exact evaluation failed, document unchanged: { $reason }
 digest-exact-refused = Not applied: { $reason }
 error-exact-out-of-time = the exact calculation did not finish in time; type the value again, or another one, and press Enter
-hint-exact-outline = The outline may cross itself; draw it without crossings.
-hint-exact-revolve = The axis must not run through the outline; place it beside the outline or along its edge.
+error-exact-outline = the outline does not make a solid because it may cross itself; draw it without crossings
+error-exact-revolve = the outline cannot be turned around this axis; place the axis beside the outline or along its edge, not through it
+error-exact-offset = nothing may be left of the outline at this distance; type a smaller one
+error-exact-sweep = the outline cannot be swept along this path; a bend may be too tight for its width
+error-exact-loft = these outlines cannot be joined into a solid; draw them more alike and facing the same way
+error-exact-round = these edges cannot be rounded with this radius; type a smaller one or select other edges
+error-exact-round-largest = this radius does not fit the selected edges; the largest one that fits is { $largest } mm
+error-exact-chamfer = these edges cannot be chamfered by this distance; type a smaller one or select other edges
+error-exact-chamfer-largest = this distance does not fit the selected edges; the largest one that fits is { $largest } mm
+error-exact-shell = walls this thick do not fit into the part; type a smaller thickness
+error-exact-face = the face cannot be moved this far; type another distance
+error-exact-other = this shape cannot be built; type another value
+error-exact-no-result = the exact calculation gave no result; try again, and if it happens again, restart Kečup
 digest-move-start-missed = Move must start on an occurrence — the current selection was preserved
 digest-rotate-live = Rotate { $angle }° about { $axis } · occurrence transform only
 digest-rotate-copy-live = Rotate copy { $angle }° about { $axis } · shared definition
@@ -2488,7 +2555,7 @@ axis-name-per-axis = per axis
 value-label-thickness = THICKNESS (MM)
 value-label-radius-distance = RADIUS / DISTANCE (MM)
 value-label-distance = DISTANCE (MM)
-value-placeholder = type exact value
+value-placeholder = exact value
 value-length-preview = = { $value } mm
 value-move-axis-preview = = { $value } mm ({ $direction })
 value-comma-not-decimal = A comma is no decimal separator here: write 12.5, and separate values with ; x or : (80;60)
@@ -2498,11 +2565,14 @@ outliner-group = ▸ { $name }    { $count ->
         [one] { $count } member
        *[other] { $count } members
     }
-outliner-object = { $visibility }  { $name }    { $dimensions } mm
-outliner-object-grouped = { $visibility }  { $name }    { $dimensions } mm    · Group { $group }
+outliner-object = { $name }    { $dimensions } mm
+outliner-object-grouped = { $name }    { $dimensions } mm    · Group { $group }
 outliner-component = { $name }    { $count }×    { $dimensions } mm
-outliner-instance = { $visibility }  { $name }
-outliner-instance-grouped = { $visibility }  { $name }    · Group { $group }
+outliner-instance = { $name }
+outliner-instance-grouped = { $name }    · Group { $group }
+outliner-hide-part = Hide { $name }
+outliner-show-part = Show { $name }
+digest-part-hidden-by-layer = { $name } is still hidden because layer “{ $layer }” is off; turn the layer on to see it
 visibility-shown = shown
 visibility-hidden = hidden
 tags-visibility = { $hidden } hidden of { $total ->

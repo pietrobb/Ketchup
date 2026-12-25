@@ -45,7 +45,7 @@ impl KetchupApp {
         let mut run = false;
         let mut cancel = false;
         egui::Window::new(self.catalog.text("fea-review-title"))
-            .id(egui::Id::new("static-fea-review"))
+            .id(egui::Id::new(crate::app::dialog_keys::FEA))
             .open(&mut open)
             .collapsible(false)
             .resizable(true)
@@ -115,7 +115,7 @@ impl KetchupApp {
                     {
                         run = true;
                     }
-                    if ui.button(self.catalog.text("dialog-cancel")).clicked() {
+                    if ui.button(self.catalog.text("action-cancel")).clicked() {
                         cancel = true;
                     }
                 });

@@ -2,6 +2,7 @@
 //! back, left or right view, one Undo step, as MCP `drawing action=view` does. A drawing
 //! that stands is no longer picked in the window, so it is reached here by its name.
 
+use super::view_context_menu::submenu;
 use crate::*;
 use ketchup_model::underlay::UnderlayId;
 use ketchup_model::underlay::view::{UnderlayView, ViewPlane, plan_underlay_view};
@@ -25,7 +26,7 @@ impl KetchupApp {
             .map(|underlay| (underlay.id, underlay.name.clone(), underlay.view.plane))
             .collect::<Vec<_>>();
         ui.add_enabled_ui(!rows.is_empty(), |ui| {
-            ui.menu_button(self.catalog.text("menu-underlay-view"), |ui| {
+            submenu(ui, self.catalog.text("menu-underlay-view"), |ui| {
                 for (id, name, current) in rows {
                     ui.label(name);
                     ui.horizontal(|ui| {

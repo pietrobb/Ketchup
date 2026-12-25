@@ -151,6 +151,7 @@ fn shelf_edge_behind_a_panel_is_not_a_click_snap_or_dimension_target() {
             start: window.left_top(),
             cursor: window.right_bottom(),
             additive: false,
+            pressed: None,
         },
         rect,
     );

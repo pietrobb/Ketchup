@@ -664,6 +664,7 @@ fn starting_a_pointer_drag_ends_the_one_that_was_running() {
         start: viewport.center(),
         cursor: viewport.right_bottom(),
         additive: false,
+        pressed: None,
     });
     assert!(app.gesture.drag.get::<ZoomWindowDrag>().is_none());
     assert!(app.gesture.drag.get::<SelectionWindowDrag>().is_some());

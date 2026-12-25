@@ -295,6 +295,12 @@ impl KetchupApp {
     /// Whether the part at `path` is one a command of the open context can take by itself:
     /// a visible part or component of the document, or of the open component.
     pub(crate) fn occurrence_in_active_context(&self, path: &InstancePath) -> bool {
+        self.is_direct_member(&self.document.current(), path) && self.part_is_reached(path)
+    }
+
+    /// Whether the part at `path` of `snapshot`, seen or hidden, is a part or component of
+    /// the open context and not one inside a component of it.
+    pub(crate) fn is_direct_member(&self, snapshot: &Snapshot, path: &InstancePath) -> bool {
         let direct = match self.selection.edit_context.last() {
             Some(EditContext::Definition { instance_path, .. }) => {
                 let steps = path.steps().iter().skip(instance_path.steps().len());
@@ -305,7 +311,7 @@ impl KetchupApp {
             }
             _ => path.is_root(),
         };
-        direct && self.part_is_reached(path)
+        direct && self.lies_in_open(snapshot, path)
     }
 
     /// Whether the part at `path` lies in the open context, in whatever object of it.
@@ -717,6 +723,71 @@ impl KetchupApp {
                 self.select_part_from_viewport(target, additive);
             }
             Some(object) => self.select_clicked_object(object, target, face, additive),
+        }
+    }
+
+    /// The Select tool pressed at `pointer` on `target`, or on an empty place: it picks at
+    /// once, and a selection window can be drawn on from there (review 2026-12-23 SE-G2).
+    pub(crate) fn press_with_select(
+        &mut self,
+        target: Option<SelectionId>,
+        pointer: Pos2,
+        viewport: Rect,
+        additive: bool,
+    ) {
+        let pressed = target.map(|target| {
+            let other = self.selection.clone();
+            self.select_pressed(target, pointer, viewport, additive);
+            crate::gesture::PressedSelection {
+                revision: self.document_revision(),
+                other,
+                window_drawn: false,
+            }
+        });
+        self.gesture.drag.open(SelectionWindowDrag {
+            start: pointer,
+            cursor: pointer,
+            additive,
+            pressed,
+        });
+    }
+
+    /// Selects `target` under `pointer`: a group or component whole, of a part the exact
+    /// face or edge there once it is known.
+    fn select_pressed(
+        &mut self,
+        target: SelectionId,
+        pointer: Pos2,
+        viewport: Rect,
+        additive: bool,
+    ) {
+        let face = self.topological_selection_at_screen(pointer, viewport, &target);
+        let part = (self.object_of(&target.instance_path))
+            .is_some_and(|object| object.is_part(&target.instance_path));
+        if !part {
+            self.select_clicked(Some(target), face, additive);
+            return;
+        }
+        let takes_face = !additive
+            || self.selection.occurrences.is_empty()
+            || !self.selection.topological.is_empty();
+        let Some(face) = face.filter(|_| takes_face) else {
+            self.select_part_from_viewport(target, additive);
+            return;
+        };
+        self.end_transform_correction();
+        let same_part = self
+            .selection
+            .topological
+            .first()
+            .is_some_and(|(first, _)| {
+                first.definition_id == target.definition_id
+                    && first.instance_path == target.instance_path
+            });
+        if (self.selection).select_topological(target.clone(), face, additive) {
+            self.say_selected(&PickedObject::Occurrence(target.instance_path));
+        } else if !same_part {
+            self.select_part_from_viewport(target, additive);
         }
     }
 

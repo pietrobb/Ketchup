@@ -92,7 +92,7 @@ impl KetchupApp {
             return refused("component-refused-open-group");
         }
         let Some(group) = snapshot.group(group_id) else {
-            return refused("command-unavailable-selection");
+            return refused("command-unavailable-pick-object");
         };
         let parts: BTreeSet<_> = object_pick::group_parts(snapshot, &BTreeSet::from([group_id]))
             .map(|part| part.id())
@@ -198,7 +198,7 @@ impl KetchupApp {
             let key = match refusal.code() {
                 "explode.not_a_component" => "component-refused-single-part",
                 "explode.own_shape" => "component-refused-own-shape",
-                "explode.occurrence_not_found" => "command-unavailable-selection",
+                "explode.occurrence_not_found" => "command-unavailable-pick-object",
                 _ => return refusal,
             };
             let part = refusal.target_name().to_owned();

@@ -2710,6 +2710,15 @@ impl Wire {
         response
     }
     fn answer_within(&mut self, request: Request, timeout: Duration) -> Response {
+        self.answer_polling(request, timeout, |_| {})
+    }
+    /// As [`Self::answer_within`]; `polled` sees the window after each poll.
+    fn answer_polling(
+        &mut self,
+        request: Request,
+        timeout: Duration,
+        mut polled: impl FnMut(&mut KetchupApp),
+    ) -> Response {
         self.stream.set_read_timeout(Some(timeout)).unwrap();
         self.send(request, false);
         let mut reader = self.stream.try_clone().unwrap();
@@ -2729,6 +2738,7 @@ impl Wire {
             }
             assert!(Instant::now() < deadline);
             self.app.poll_live_bridge(&self.context);
+            polled(&mut self.app);
             std::thread::sleep(Duration::from_millis(5));
         };
         handle.join().unwrap();

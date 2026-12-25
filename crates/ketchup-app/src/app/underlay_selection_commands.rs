@@ -39,6 +39,16 @@ impl KetchupApp {
             .map(|underlay| underlay.id)
     }
 
+    /// Select All: the lines of the drawing worked in, else the parts.
+    pub(crate) fn select_all_worked_on(&mut self) {
+        match self.underlay_to_select_all() {
+            Some(id) => self.select_all_underlay_objects(id),
+            None => {
+                self.select_all();
+            }
+        }
+    }
+
     /// Picks every object of the drawing `id` that draws on a shown layer.
     pub(crate) fn select_all_underlay_objects(&mut self, id: UnderlayId) {
         let snapshot = self.document.current();

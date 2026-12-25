@@ -720,6 +720,7 @@ selection-source-hint = Arată aceste linii în program
 selection-size-w = L
 selection-size-d = A
 selection-size-h = Î
+selection-card-empty = Nu este selectat nimic. Faceți clic pe o piesă în vedere sau în listă.
 selection-measures-title = Selecție
 selection-measures-parts = Piese selectate: { $count }
 selection-measures-size = Dimensiune X × Y × Z: { $size } mm
@@ -736,6 +737,12 @@ selection-mass-unknown = Masă: nu poate fi determinată
 selection-mass-centre = Centrul de masă: X { $x }, Y { $y }, Z { $z } mm
 selection-mass-inertia = Momente principale de inerție: { $moments } kg·m²
 selection-mass-missing = Fără masă: { $name } – { $reason }
+selection-mass-hidden = piesa este ascunsă; afișați-o pentru a o cântări
+selection-mass-no-solid = solidul ei nu este încă calculat
+selection-mass-imported = un solid importat nu este cântărit
+selection-mass-not-closed = corpul ei nu este închis
+selection-mass-no-material = piesa nu are material
+selection-mass-no-density = densitatea materialului ei nu este cunoscută
 selection-mass-more-missing = …și încă { $count ->
         [one] { $count } piesă
         [few] { $count } piese
@@ -767,6 +774,7 @@ view-projection-parallel = Paralelă
 menu-file = Fișier
 menu-edit = Editare
 menu-view = Vizualizare
+menu-display = Afișare
 menu-draw = Desenare
 menu-tools = Instrumente
 menu-model = Model
@@ -787,6 +795,11 @@ plugins-published = Pluginul a modificat modelul într-un singur pas de anulare.
 plugins-unchanged = Pluginul s-a terminat fără a modifica modelul.
 command-search = Căutare comenzi
 command-search-placeholder = Căutați comenzi…
+search-words-push-pull = extrudare, extrudează, îngroașă
+search-words-delete = radieră, elimină, înlătură
+search-words-measure = ruletă, riglă, distanță, lungime
+search-words-ungroup = degrupează, desfă grupul, separă
+search-words-section = secțiune, tăiere, taie
 command-search-empty = Nicio comandă potrivită
 command-unavailable-nothing-to-undo = Indisponibil acum: nu există nimic de anulat.
 command-unavailable-nothing-to-redo = Indisponibil acum: nu există nimic de refăcut.
@@ -796,8 +809,33 @@ command-unavailable-zoom-limit = Indisponibil acum: zoomul este la limită.
 command-unavailable-nothing-hidden = Indisponibil acum: nimic nu este ascuns.
 command-unavailable-already-shaded = Indisponibil acum: vederea este deja umbrită.
 command-unavailable-nothing-unused = Indisponibil acum: nimic nu este nefolosit.
-command-unavailable-two-solids = Indisponibil acum: selectați mai întâi două solide.
-command-unavailable-selection = Indisponibil acum: selectați mai întâi elementul asupra căruia acționează comanda.
+command-unavailable-two-solids = Indisponibil acum: modelul are nevoie de cel puțin două solide exacte.
+command-unavailable-pick-object = Indisponibil acum: selectați mai întâi o piesă, un grup sau o componentă.
+command-unavailable-pick-two-objects = Indisponibil acum: selectați mai întâi cel puțin două piese, grupuri sau componente.
+command-unavailable-pick-one-object = Indisponibil acum: selectați mai întâi o singură piesă, un singur grup sau o singură componentă.
+command-unavailable-pick-one-part = Indisponibil acum: selectați mai întâi o singură piesă.
+command-unavailable-pick-same-parts = Indisponibil acum: selectați mai întâi o piesă sau mai multe copii ale aceleiași piese.
+command-unavailable-pick-mesh = Indisponibil acum: selectați mai întâi o piesă importată ca plasă.
+command-unavailable-pick-face = Indisponibil acum: faceți mai întâi clic pe fețele care trebuie deschise, toate pe un singur solid. O plasă importată nu are astfel de fețe.
+command-unavailable-pick-edges = Indisponibil acum: faceți mai întâi clic pe muchiile care trebuie modificate, toate pe un singur solid. O plasă importată nu are astfel de muchii.
+command-unavailable-pick-outline = Indisponibil acum: selectați mai întâi un contur închis desenat cu instrumentele de desen.
+command-unavailable-pick-hidden = Indisponibil acum: selectați mai întâi o piesă ascunsă în lista „Grupuri și componente”.
+command-unavailable-pick-drawing = Indisponibil acum: faceți mai întâi clic pe desenul la care vă referiți.
+command-unavailable-pick-drawing-objects = Indisponibil acum: selectați mai întâi într-un desen obiecte care au cel puțin două puncte de măsurat.
+command-unavailable-draw-dimension = Indisponibil acum: desenați mai întâi o cotă în desen sau selectați una acolo.
+command-unavailable-no-drawing = Indisponibil acum: documentul nu are niciun desen în care să se lucreze.
+command-unavailable-no-other-copy = Indisponibil acum: nu este afișată nicio altă copie a piesei selectate.
+command-unavailable-no-other-component = Indisponibil acum: documentul nu are altă componentă care să fie pusă în locul ei.
+command-unavailable-no-layer = Indisponibil acum: documentul nu are încă niciun strat; adăugați mai întâi unul în lista Straturi.
+command-unavailable-grounded = Indisponibil acum: piesa selectată este deja fixată.
+command-unavailable-not-grounded = Indisponibil acum: piesa selectată nu este fixată.
+command-unavailable-already-hidden = Indisponibil acum: piesele selectate sunt deja ascunse.
+command-unavailable-no-other-visible = Indisponibil acum: nu este afișată nicio altă piesă.
+command-unavailable-nothing-here = Indisponibil acum: aici nu este nimic de selectat.
+command-unavailable-all-selected = Indisponibil acum: aici totul este deja selectat.
+command-unavailable-nothing-selected = Indisponibil acum: nimic nu este selectat.
+command-unavailable-nothing-refused = Indisponibil acum: nicio modificare a unui desen nu a fost refuzată.
+command-unavailable-mesh-converting = Indisponibil acum: o plasă este în curs de conversie; încheiați sau anulați mai întâi conversia.
 command-unavailable-not-an-outline = Indisponibil acum: comanda lucrează cu un contur închis desenat cu instrumentele de desen, nu cu o piesă.
 command-unavailable-open-outline = Indisponibil acum: conturul selectat este deschis; desenați-l astfel încât să se termine unde începe.
 command-unavailable-spline-outline = Indisponibil acum: conturul selectat este salvat ca un singur spline, ca în fișierele mai vechi; desenați-l din nou cu instrumentul Spline.
@@ -1619,7 +1657,6 @@ key-f8 = F8
 key-home = Home
 key-space = Spațiu
 tool-tooltip = { $tool } — { $shortcut }
-tool-tooltip-unavailable = { $tool } — { $shortcut }. Indisponibil acum: selectați mai întâi elementul asupra căruia acționează instrumentul.
 tool-icon-select = Selectează
 context-edit = Editează grupul / componenta
 context-create-group = Creează grup
@@ -1763,8 +1800,7 @@ error-print-window = Tipărirea ferestrei în { $path } a eșuat: { $reason }
 file-filter-linetypes = Tipuri de linie AutoCAD (*.lin)
 context-close-context = Închide grupul / componenta
 tooltip-delete = Șterge selecția
-tooltip-delete-unavailable = Șterge selecția. Nu este selectat nimic ce poate fi șters.
-hint-select = Faceți clic pentru a selecta un obiect. Trageți de la stânga la dreapta pentru a selecta doar obiectele întregi din fereastra albastră; trageți de la dreapta la stânga și fereastra verde selectează și obiectele atinse. Shift adaugă la selecție. Trageți cu butonul din mijloc sau cel drept pentru orbitare, rotița pentru zoom.
+hint-select = Faceți clic pentru a selecta un obiect. Trageți de la stânga la dreapta pentru a selecta doar obiectele întregi din fereastra albastră; trageți de la dreapta la stânga și fereastra verde selectează și obiectele atinse. Shift adaugă la selecție. Trageți cu butonul drept pentru a muta vederea, cu cel din mijloc pentru orbitare, rotița pentru zoom.
 hint-select-flat = Faceți clic pentru a selecta un obiect. Trageți de la stânga la dreapta pentru a selecta doar obiectele întregi din fereastra albastră; trageți de la dreapta la stânga și fereastra verde selectează și obiectele atinse. Shift adaugă la selecție. Trageți cu butonul drept pentru a muta desenul, cu cel din mijloc pentru orbitare, rotița pentru zoom.
 hint-line = Faceți clic pe punctele de început și de sfârșit. Tastele săgeți blochează direcția: → X roșu, ← Y verde, ↑ Z albastru, ↓ o eliberează. Tastați lungimea exactă și apăsați Enter; închideți un lanț coplanar făcând clic pe primul său punct.
 hint-rectangle = Faceți clic pe primul colț, apoi pe cel opus. Sau tastați „3000;2000” + Enter pentru un dreptunghi exact.
@@ -1901,6 +1937,31 @@ digest-selected-all = Selectate { $count ->
         [few] { $count } instanțe
        *[other] { $count } de instanțe
     }
+digest-window-left-drawing = { $count ->
+        [one] Un obiect al desenului a fost lăsat deoparte
+        [few] { $count } obiecte ale desenului au fost lăsate deoparte
+       *[other] { $count } de obiecte ale desenului au fost lăsate deoparte
+    }; pentru a selecta obiecte ale desenului, porniți „Desenează în desen”
+digest-window-left-parts = { $count ->
+        [one] O piesă a fost lăsată deoparte
+        [few] { $count } piese au fost lăsate deoparte
+       *[other] { $count } de piese au fost lăsate deoparte
+    }; pentru a selecta piese, opriți „Desenează în desen”
+digest-window-left-parts-group = { $count ->
+        [one] O piesă a fost lăsată deoparte
+        [few] { $count } piese au fost lăsate deoparte
+       *[other] { $count } de piese au fost lăsate deoparte
+    }; pentru a selecta piese, închideți cu Esc grupul deschis al desenului
+digest-window-left-parts-brush = { $count ->
+        [one] O piesă a fost lăsată deoparte
+        [few] { $count } piese au fost lăsate deoparte
+       *[other] { $count } de piese au fost lăsate deoparte
+    }; pentru a selecta piese, încheiați pensula cu Esc
+digest-window-left-other-kind = { $count ->
+        [one] Un obiect a fost lăsat deoparte
+        [few] { $count } obiecte au fost lăsate deoparte
+       *[other] { $count } de obiecte au fost lăsate deoparte
+    }; Shift adaugă doar piese la piese și obiecte ale desenului la obiecte ale desenului
 digest-inverted-selection = Selecție inversată · { $count ->
         [one] { $count } instanță selectată
         [few] { $count } instanțe selectate
@@ -2159,8 +2220,19 @@ digest-push-pull-anchor-set = Punctul de ancorare Împinge/Trage a fost setat �
 digest-push-pull-exact-failed = Împinge/Trage: evaluarea exactă a eșuat, document neschimbat: { $reason }
 digest-exact-refused = Neaplicat: { $reason }
 error-exact-out-of-time = calculul exact nu s-a terminat la timp; introduceți din nou valoarea sau alta și apăsați Enter
-hint-exact-outline = Este posibil ca acest contur să se intersecteze pe sine; desenați-l fără intersectări.
-hint-exact-revolve = Axa nu trebuie să treacă prin contur; plasați-o lângă contur sau de-a lungul muchiei lui.
+error-exact-outline = din contur nu rezultă un solid, poate că se intersectează pe sine; desenați-l fără intersectări
+error-exact-revolve = conturul nu poate fi rotit în jurul acestei axe; plasați axa lângă contur sau de-a lungul muchiei lui, nu prin el
+error-exact-offset = la această distanță este posibil să nu mai rămână nimic din contur; introduceți una mai mică
+error-exact-sweep = conturul nu poate fi condus de-a lungul acestui traseu; poate că o curbă este prea strânsă pentru lățimea lui
+error-exact-loft = aceste contururi nu pot fi unite într-un solid; desenați-le mai asemănătoare și orientate la fel
+error-exact-round = aceste muchii nu pot fi rotunjite cu această rază; introduceți una mai mică sau selectați alte muchii
+error-exact-round-largest = această rază nu încape pe muchiile selectate; cea mai mare care încape este { $largest } mm
+error-exact-chamfer = aceste muchii nu pot fi teșite cu această distanță; introduceți una mai mică sau selectați alte muchii
+error-exact-chamfer-largest = această distanță nu încape pe muchiile selectate; cea mai mare care încape este { $largest } mm
+error-exact-shell = pereți atât de groși nu încap în piesă; introduceți o grosime mai mică
+error-exact-face = fața nu poate fi deplasată atât de departe; introduceți altă distanță
+error-exact-other = această formă nu poate fi construită; introduceți altă valoare
+error-exact-no-result = calculul exact nu a dat niciun rezultat; încercați din nou, iar dacă se repetă, reporniți Kečup
 digest-move-start-missed = Mutarea trebuie să înceapă pe o instanță — selecția curentă a fost păstrată
 digest-rotate-live = Rotește { $angle }° în jurul { $axis } · doar transformarea instanței
 digest-rotate-copy-live = Copie rotită { $angle }° în jurul { $axis } · definiție partajată
@@ -2532,7 +2604,7 @@ axis-name-per-axis = pe axă
 value-label-thickness = GROSIME (MM)
 value-label-radius-distance = RAZĂ / DISTANȚĂ (MM)
 value-label-distance = DISTANȚĂ (MM)
-value-placeholder = tastați valoarea exactă
+value-placeholder = valoare exactă
 value-length-preview = = { $value } mm
 value-move-axis-preview = = { $value } mm ({ $direction })
 value-comma-not-decimal = Aici virgula nu este separator zecimal: scrieți 12.5 și separați valorile cu ; x sau : (80;60)
@@ -2543,11 +2615,14 @@ outliner-group = ▸ { $name }    { $count ->
         [few] { $count } membri
        *[other] { $count } de membri
     }
-outliner-object = { $visibility }  { $name }    { $dimensions } mm
-outliner-object-grouped = { $visibility }  { $name }    { $dimensions } mm    · Grupul { $group }
+outliner-object = { $name }    { $dimensions } mm
+outliner-object-grouped = { $name }    { $dimensions } mm    · Grupul { $group }
 outliner-component = { $name }    { $count }×    { $dimensions } mm
-outliner-instance = { $visibility }  { $name }
-outliner-instance-grouped = { $visibility }  { $name }    · Grupul { $group }
+outliner-instance = { $name }
+outliner-instance-grouped = { $name }    · Grupul { $group }
+outliner-hide-part = Ascunde { $name }
+outliner-show-part = Afișează { $name }
+digest-part-hidden-by-layer = { $name } rămâne ascuns, deoarece stratul „{ $layer }” este oprit; porniți stratul
 visibility-shown = afișat
 visibility-hidden = ascuns
 tags-visibility = { $hidden } ascunse din { $total ->

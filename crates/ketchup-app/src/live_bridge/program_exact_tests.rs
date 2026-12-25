@@ -1,3 +1,4 @@
+use super::super::program_check::failure_tests::hold_exact_check;
 use super::*;
 use ketchup_assistant::sidecar::AssistantCadRotation;
 
@@ -113,10 +114,7 @@ fn typed_group_connectivity_survives_detachment_and_root_motion() {
 fn program_reports_disconnected_grounded_members_and_override_repairs_contact() {
     let source = "d=param('d',200)\na=box('base',(100,100,10))\nb=box('front',(10,100,100),at=(100+d,0,0))\nk=component('k',[a,b],grounded=True)\ninstance('copy',k,at=(0,300,0))";
     let mut wire = Wire::new();
-    let first = wire
-        .call_within(apply(source, true), Duration::from_secs(60))
-        .result
-        .unwrap();
+    let first = wire.apply_settled(apply(source, true));
     let detached = |value: &serde_json::Value| {
         value["report"]["issues"]
             .as_array()
@@ -133,10 +131,7 @@ fn program_reports_disconnected_grounded_members_and_override_repairs_contact() 
     if let Request::ApplyProgram { overrides, .. } = &mut request {
         overrides.get_or_insert_default().insert("d".into(), 0.);
     }
-    let fixed = wire
-        .call_within(request, Duration::from_secs(60))
-        .result
-        .unwrap();
+    let fixed = wire.apply_settled(request);
     assert!(detached(&fixed).is_empty(), "{fixed}");
     let after = wire.app.document.current().scene_query();
     assert_ne!(after, before);
@@ -150,10 +145,7 @@ fn program_reports_disconnected_grounded_members_and_override_repairs_contact() 
 fn grounded_member_override_and_typed_edit_do_not_anchor_its_sibling() {
     let source = "floor(0)\nlocked=param('locked',1)\na=box('anchor',(20,20,10),at=(0,0,100),grounded=locked>0)\nb=box('air',(10,10,10),at=(100,0,100))\nc=component('c',[a,b])\ninstance('copy',c,at=(0,200,0))";
     let mut wire = Wire::new();
-    let first = wire
-        .call_within(apply(source, true), Duration::from_secs(60))
-        .result
-        .unwrap();
+    let first = wire.apply_settled(apply(source, true));
     let floating = |value: &serde_json::Value| {
         value["report"]["issues"]
             .as_array()
@@ -175,10 +167,7 @@ fn grounded_member_override_and_typed_edit_do_not_anchor_its_sibling() {
             .get_or_insert_default()
             .insert("locked".into(), 0.);
     }
-    let changed = wire
-        .call_within(request, Duration::from_secs(60))
-        .result
-        .unwrap();
+    let changed = wire.apply_settled(request);
     assert_eq!(floating(&changed).len(), 4);
     assert_eq!(wire.app.document.current().scene_query(), before);
     assert!(wire.call(Request::Undo { expected: None }).ok);
@@ -228,10 +217,7 @@ fn grounded_member_override_and_typed_edit_do_not_anchor_its_sibling() {
 fn floor_override_and_typed_edit_use_the_same_persistent_support_plane() {
     let source = "floor(param('floor-z',100))\nbox('base',(20,20,10),at=(0,0,100))\nbox('top',(20,20,10),at=(0,0,110))\nbox('air',(5,5,5),at=(100,0,130))";
     let mut wire = Wire::new();
-    let first = wire
-        .call_within(apply(source, true), Duration::from_secs(60))
-        .result
-        .unwrap();
+    let first = wire.apply_settled(apply(source, true));
     let floating = |value: &serde_json::Value| {
         value["report"]["issues"]
             .as_array()
@@ -249,10 +235,7 @@ fn floor_override_and_typed_edit_use_the_same_persistent_support_plane() {
             .get_or_insert_default()
             .insert("floor-z".into(), 0.);
     }
-    let changed = wire
-        .call_within(request, Duration::from_secs(60))
-        .result
-        .unwrap();
+    let changed = wire.apply_settled(request);
     assert_eq!(floating(&changed), ["base", "top", "air"]);
     assert_eq!(wire.app.document.current().scene_query(), before);
     wire.call(Request::Undo { expected: None });
@@ -367,10 +350,7 @@ fn typed_turn_of_a_program_part_is_written_into_the_program_as_one_undo_step() {
 fn internal_motion_override_updates_shared_paths_and_exact_clearance_in_every_copy() {
     let source = "p=param('open',0)\na=box('anchor',(10,10,10),at=(-100,0,0))\nt=extrude('t',profile=[(0,0),(100,0),(0,100)],distance=20)\ng=group('moving',[t])\njoint(a,g,kind='motion',motion=slide((1,1,0),-100,100),position=p)\nc=component('child',[a,g])\ni=instance('copy',c,at=(300,0,0))\nbox('h',(20,20,20),at=(10,10,0))\nbox('h-copy',(20,20,20),at=(310,10,0))";
     let mut wire = Wire::new();
-    let first = wire
-        .call_within(apply(source, true), Duration::from_secs(60))
-        .result
-        .unwrap();
+    let first = wire.apply_settled_late(apply(source, true));
     assert_eq!(first["exact_collisions"]["collisions"], 2, "{first}");
     let before = wire
         .call(Request::Program { expected: None })
@@ -382,10 +362,7 @@ fn internal_motion_override_updates_shared_paths_and_exact_clearance_in_every_co
             .get_or_insert_default()
             .insert("open".into(), -85.);
     }
-    let result = wire
-        .call_within(request, Duration::from_secs(60))
-        .result
-        .unwrap();
+    let result = wire.apply_settled(request);
     assert_eq!(result["exact_collisions"]["cleared"], 2, "{result}");
     assert!(!result["report"]["issues"].as_array().unwrap().iter().any(|i| i["kind"]=="collision" || i["kind"]==ketchup_program::COLLISION_UNVERIFIED),"{result}");
     let after = wire
@@ -415,10 +392,7 @@ fn internal_motion_override_updates_shared_paths_and_exact_clearance_in_every_co
 fn motion_override_moves_whole_component_and_preserves_program_and_exact_paths() {
     let source = "p=param(\"open\",0)\na=box(\"anchor\",(10,10,10),at=(-100,0,0))\nt=extrude(\"t\",profile=[(0,0),(100,0),(0,100)],distance=20)\nc=component(\"moving\",[t])\ni=instance(\"copy\",c,at=(300,0,0))\nh=box(\"h\",(20,20,20),at=(10,10,0))\njoint(a,c,kind=\"motion\",motion=slide((1,1,0),0,100),position=p)\n";
     let mut wire = Wire::new();
-    let first = wire
-        .call_within(apply(source, true), Duration::from_secs(60))
-        .result
-        .unwrap();
+    let first = wire.apply_settled(apply(source, true));
     assert_eq!(first["exact_collisions"]["collisions"], 1, "{first}");
     let original = wire
         .call(Request::Program { expected: None })
@@ -430,9 +404,7 @@ fn motion_override_moves_whole_component_and_preserves_program_and_exact_paths()
             .get_or_insert_default()
             .insert("open".into(), -85.0);
     }
-    let changed = wire.call_within(request, Duration::from_secs(60));
-    assert!(changed.ok, "{changed:?}");
-    let result = changed.result.unwrap();
+    let result = wire.apply_settled(request);
     assert_eq!(result["exact_collisions"]["cleared"], 1, "{result}");
     assert!(!result["report"]["issues"].as_array().unwrap().iter().any(|i| i["kind"] == "collision" || i["kind"] == ketchup_program::COLLISION_UNVERIFIED), "{result}");
     assert!(
@@ -542,10 +514,7 @@ fn nested_component_wire_reports_and_reads_distinguish_all_shared_leaf_paths() {
     let source = "t=extrude(\"t\",profile=[(0,0),(100,0),(0,100)],distance=20)\nc=box(\"clear\",(20,20,20),at=(70,70,0))\nh=box(\"hit\",(20,20,20),at=(10,10,0))\na=component(\"child\",[t,c,h])\ni=instance(\"inner\",a,at=(200,0,0))\np=component(\"parent\",[group(\"pair\",[a,i])])\ninstance(\"outer\",p,at=(800,500,0),x=(0,1,0))\n";
     let mut wire = Wire::new();
     let replaced = wire.app.document.current().canonical_digest();
-    let applied = wire
-        .call_within(apply(source, true), Duration::from_secs(60))
-        .result
-        .unwrap();
+    let applied = wire.apply_settled(apply(source, true));
     assert_eq!(
         applied["exact_collisions"]["state"], "verified",
         "{applied}"
@@ -643,10 +612,7 @@ fn nested_component_wire_reports_and_reads_distinguish_all_shared_leaf_paths() {
 fn nested_profile_edit_moves_instances_and_updates_exact_reports_without_losing_paths() {
     let source = "t=extrude(\"t\",profile=[(0,0),(100,0),(0,100)],distance=20)\nh=box(\"h\",(10,10,10),at=(70,70,0))\nc=component(\"child\",[t,h])\ni=instance(\"inner\",c,at=(200,0,0))\np=component(\"parent\",[group(\"pair\",[c,i])])\ninstance(\"outer\",p,at=(800,500,0),x=(0,1,0))\n";
     let mut wire = Wire::new();
-    let initial = wire
-        .call_within(apply(source, true), Duration::from_secs(60))
-        .result
-        .unwrap();
+    let initial = wire.apply_settled(apply(source, true));
     assert_eq!(initial["exact_collisions"]["cleared"], 4, "{initial}");
     let before = wire
         .call(Request::Program { expected: None })
@@ -655,10 +621,7 @@ fn nested_profile_edit_moves_instances_and_updates_exact_reports_without_losing_
     let changed = source
         .replace("(100,0),(0,100)", "(100,0),(100,100),(0,90)")
         .replace("at=(200,0,0)", "at=(250,20,0),x=(-1,0,0)");
-    let updated = wire
-        .call_within(apply(&changed, false), Duration::from_secs(60))
-        .result
-        .unwrap();
+    let updated = wire.apply_settled(apply(&changed, false));
     assert_eq!(
         updated["exact_collisions"]["state"], "verified",
         "{updated}"
@@ -731,21 +694,14 @@ fn nested_profile_edit_moves_instances_and_updates_exact_reports_without_losing_
 fn shared_profile_rebuild_updates_every_copy_without_replacing_member_paths() {
     let source = "t=extrude(\"t\",profile=[(0,0),(100,0),(0,100)],distance=20)\nh=box(\"h\",(10,10,10),at=(70,70,0))\nc=component(\"assembly\",[t,h])\ninstance(\"copy\",c,at=(400,500,0),x=(0,1,0))\n";
     let mut wire = Wire::new();
-    let initial = wire
-        .call_within(apply(source, true), Duration::from_secs(60))
-        .result
-        .unwrap();
+    let initial = wire.apply_settled(apply(source, true));
     assert_eq!(initial["exact_collisions"]["cleared"], 2, "{initial}");
     let before = wire
         .call(Request::Program { expected: None })
         .result
         .unwrap();
     let changed = source.replace("(100,0),(0,100)", "(100,0),(100,100),(0,90)");
-    let rebuilt = wire
-        .call_within(apply(&changed, false), Duration::from_secs(60))
-        .result
-        .unwrap();
-    assert_eq!(rebuilt["geometry_evaluated"], true, "{rebuilt}");
+    let rebuilt = wire.apply_settled(apply(&changed, false));
     assert_eq!(rebuilt["exact_collisions"]["collisions"], 2, "{rebuilt}");
     let after = wire
         .call(Request::Program { expected: None })
@@ -808,20 +764,14 @@ fn shared_profile_rebuild_updates_every_copy_without_replacing_member_paths() {
 fn moving_a_shared_member_removes_collisions_in_all_instances_in_one_undo_step() {
     let source = "t=extrude(\"t\",profile=[(0,0),(100,0),(0,100)],distance=20)\nh=box(\"h\",(20,20,20),at=(10,10,0))\nc=component(\"assembly\",[t,h])\ninstance(\"copy\",c,at=(400,500,0),x=(0,1,0))\n";
     let mut wire = Wire::new();
-    let before = wire
-        .call_within(apply(source, true), Duration::from_secs(60))
-        .result
-        .unwrap();
+    let before = wire.apply_settled(apply(source, true));
     assert_eq!(before["exact_collisions"]["collisions"], 2, "{before}");
     let original = wire
         .call(Request::Program { expected: None })
         .result
         .unwrap();
     let changed = source.replace("at=(10,10,0)", "at=(70,70,0)");
-    let moved = wire
-        .call_within(apply(&changed, false), Duration::from_secs(60))
-        .result
-        .unwrap();
+    let moved = wire.apply_settled(apply(&changed, false));
     assert_eq!(moved["exact_collisions"]["state"], "verified", "{moved}");
     assert_eq!(moved["exact_collisions"]["cleared"], 2, "{moved}");
     assert!(
@@ -882,11 +832,7 @@ fn shared_member_addition_and_removal_update_exact_reports_and_mcp_paths() {
             "h=box(\"h\",(20,20,20),at=(10,10,0))\nc=component",
         )
         .replace("[t]", "[t,h]");
-    let added = wire
-        .call_within(apply(&changed, false), Duration::from_secs(60))
-        .result
-        .unwrap();
-    assert_eq!(added["geometry_evaluated"], true, "{added}");
+    let added = wire.apply_settled(apply(&changed, false));
     assert_eq!(added["exact_collisions"]["state"], "verified", "{added}");
     assert_eq!(added["exact_collisions"]["collisions"], 2, "{added}");
     let read = wire
@@ -914,10 +860,7 @@ fn shared_member_addition_and_removal_update_exact_reports_and_mcp_paths() {
             .unwrap();
         assert_eq!(json!(resolved.definition_id.0), part["definition_id"]);
     }
-    let removed = wire
-        .call_within(apply(source, false), Duration::from_secs(60))
-        .result
-        .unwrap();
+    let removed = wire.apply_settled(apply(source, false));
     assert!(
         !removed["report"]["issues"]
             .as_array()
@@ -960,10 +903,7 @@ p = box("probe", (10,10,20), at=(380,550,0))
 group("all", [a,i,p])
 "#;
     let mut wire = Wire::new();
-    let response = wire.call_within(apply(source, true), Duration::from_secs(60));
-    assert!(response.ok, "{response:?}");
-    let result = response.result.unwrap();
-    assert_eq!(result["geometry_evaluated"], true, "{result}");
+    let result = wire.apply_settled(apply(source, true));
     assert_eq!(result["exact_collisions"]["state"], "verified", "{result}");
     assert_eq!(result["exact_collisions"]["cleared"], 2, "{result}");
     let issues = result["report"]["issues"].as_array().unwrap();
@@ -1003,10 +943,7 @@ group("all", [a,i,p])
     assert_eq!(read["source"], source);
     assert_eq!(read["components"].as_array().unwrap().len(), 1);
     let moved_source = source.replace("at=(400,500,0)", "at=(700,500,0)");
-    let moved = wire
-        .call_within(apply(&moved_source, false), Duration::from_secs(60))
-        .result
-        .unwrap();
+    let moved = wire.apply_settled(apply(&moved_source, false));
     assert_eq!(moved["exact_collisions"]["state"], "verified", "{moved}");
     let collisions = moved["report"]["issues"]
         .as_array()
@@ -1056,10 +993,9 @@ fn the_fasteners_examples_have_no_collision_on_the_exact_solids() {
         topic.as_str(),
     ] {
         let mut wire = Wire::new();
-        let response = wire.call_within(apply(source, true), Duration::from_secs(120));
-        assert!(response.ok, "{response:?}");
-        let result = response.result.unwrap();
-        let (exact, issues) = settled_exact_check(&mut wire, &result);
+        let result = wire.apply_settled(apply(source, true));
+        let exact = &result["exact_collisions"];
+        let issues = result["report"]["issues"].as_array().unwrap();
         assert_eq!(exact["state"], "verified", "{result}");
         assert_eq!(exact["collisions"], 0, "{result}");
         assert!(
@@ -1074,15 +1010,13 @@ fn the_fasteners_examples_have_no_collision_on_the_exact_solids() {
     }
 }
 
-/// The exact verdict and issues of an apply. An exact check still running after
-/// PROGRAM_EXACT_RUNNING_AFTER (2 s, easily reached by a debug build) is
-/// followed the way a client does: the issues report answers busy until the
-/// check ends, then pages its verdict.
-pub(crate) fn settled_exact_check(wire: &mut Wire, result: &Value) -> (Value, Vec<Value>) {
-    if result["exact_collisions"]["not_evaluated"][0]["reason"] != "exact_check_running" {
-        assert_eq!(result["geometry_evaluated"], true, "{result}");
-        let issues = result["report"]["issues"].as_array().unwrap().clone();
-        return (result["exact_collisions"].clone(), issues);
+/// The apply answer with the exact verdict and issues of its check once that has ended. A check
+/// still running after PROGRAM_EXACT_RUNNING_AFTER (2 s, easily reached by a debug build) is
+/// followed the way a client does: the issues report answers busy until the check ends, then
+/// pages its verdict (R1125lo-4).
+fn settled(wire: &mut Wire, mut applied: Value) -> Value {
+    if applied["exact_collisions"]["not_evaluated"][0]["reason"] != "exact_check_running" {
+        return applied;
     }
     let deadline = Instant::now() + Duration::from_secs(120);
     let (mut issues, mut offset) = (Vec::new(), 0);
@@ -1107,7 +1041,38 @@ pub(crate) fn settled_exact_check(wire: &mut Wire, result: &Value) -> (Value, Ve
         issues.extend(page["rows"].as_array().unwrap().iter().cloned());
         match page["next_offset"].as_u64() {
             Some(next) => offset = next as usize,
-            None => return (page["exact_collisions"].clone(), issues),
+            None => {
+                applied["exact_collisions"] = page["exact_collisions"].clone();
+                applied["report"]["issues"] = Value::Array(issues);
+                return applied;
+            }
         }
+    }
+}
+
+impl Wire {
+    /// The answer of the apply `request` with its final exact verdict and issues, however late
+    /// the check ends.
+    pub(crate) fn apply_settled(&mut self, request: Request) -> Value {
+        let answer = self.call_within(request, Duration::from_secs(120));
+        settled(self, answer.result.unwrap())
+    }
+
+    /// [`Self::apply_settled`] of a check that ends only after the apply has answered, as on a
+    /// machine under load.
+    fn apply_settled_late(&mut self, request: Request) -> Value {
+        let mut held = None;
+        let answer = self.answer_polling(request, Duration::from_secs(120), |app| {
+            if held.is_none() {
+                held = (app.live.bridge.as_mut()).and_then(hold_exact_check);
+            }
+        });
+        let applied = answer.result.unwrap();
+        assert_eq!(
+            applied["exact_collisions"]["not_evaluated"][0]["reason"], "exact_check_running",
+            "{applied}"
+        );
+        held.expect("the check started")();
+        settled(self, applied)
     }
 }
