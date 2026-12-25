@@ -442,7 +442,7 @@ fn a_turned_rectangle_is_drawn_from_typed_lengths_and_square_ways() {
         let near = beside(&shell, at_end, at_end + way * 45.0, 5.0);
         aim(&mut shell, near);
         typed(&mut shell, &format!("{length}"));
-        at_end = at_end + way * length;
+        at_end += way * length;
         let last = *all_line_ends(&shell).last().unwrap();
         assert_near(last[1], at_end, "corner");
     }

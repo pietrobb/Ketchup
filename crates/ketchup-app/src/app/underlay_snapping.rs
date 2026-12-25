@@ -210,14 +210,20 @@ impl KetchupApp {
         })
     }
 
-    /// The ends of the straight line of a drawing `reference` names, where the drawing lies;
-    /// `None` on an arc.
-    pub(crate) fn segment_of_drawing(&self, reference: &SelectionId) -> Option<[Vec3; 2]> {
+    /// The drawing `reference` names and its line or arc there.
+    fn piece_of_drawing(&self, reference: &SelectionId) -> Option<(UnderlayId, UnderlayPiece)> {
         let ElementId::Underlay { underlay, segment } = reference.element else {
             return None;
         };
-        let height = self.document.current().underlay(underlay)?.plan_height()?;
         let piece = self.underlay_piece(underlay, usize::try_from(segment).ok()?)?;
+        Some((underlay, piece))
+    }
+
+    /// The ends of the straight line of a drawing `reference` names, where the drawing lies;
+    /// `None` on an arc.
+    pub(crate) fn segment_of_drawing(&self, reference: &SelectionId) -> Option<[Vec3; 2]> {
+        let (underlay, piece) = self.piece_of_drawing(reference)?;
+        let height = self.document.current().underlay(underlay)?.plan_height()?;
         let [[from_x, from_y], [to_x, to_y]] = piece.points_mm[..] else {
             return None;
         };
@@ -355,11 +361,9 @@ impl KetchupApp {
     ) -> Vec<(Vec<Vec3>, f64)> {
         self.underlay_snaps_at_screen(pointer, rect, tolerance_px)
             .into_iter()
-            .filter_map(|(reference, kind, at)| match reference.element {
-                ElementId::Underlay { underlay, segment } if kind == SnapKind::Edge => self
-                    .underlay_piece(underlay, usize::try_from(segment).ok()?)
-                    .map(|piece| (piece, at.z)),
-                _ => None,
+            .filter(|(_, kind, _)| *kind == SnapKind::Edge)
+            .filter_map(|(reference, _, at)| {
+                (self.piece_of_drawing(&reference)).map(|(_, piece)| (piece, at.z))
             })
             .map(|(piece, height)| {
                 (

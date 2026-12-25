@@ -94,15 +94,25 @@ fn perf_timed_click(harness: &mut Harness<'_, KetchupApp>, at: Vec3, what: &str)
 fn perf_house_hovering_and_selecting_across_the_house_stays_interactive() {
     let _turn = one_at_a_time();
     let mut harness = harness(house());
-    tool(&mut harness, AppCommand::Select);
     let rect = harness.state().camera.viewport_rect.unwrap();
-    let mut frames = Vec::new();
-    for step in 0..=20 {
-        let t = step as f32 / 20.0;
-        let position = rect.lerp_inside(Vec2::new(0.25 + 0.5 * t, 0.3 + 0.4 * t));
-        frames.push(event(&mut harness, egui::Event::PointerMoved(position)));
+    // Line looks for its ways from the point it has.
+    for command in [AppCommand::Line, AppCommand::Select] {
+        tool(&mut harness, command);
+        if command == AppCommand::Line {
+            let start = rect.lerp_inside(Vec2::new(0.2, 0.3));
+            event(&mut harness, egui::Event::PointerMoved(start));
+            button(&mut harness, start, true);
+            button(&mut harness, start, false);
+            assert!(harness.state().gesture.sketch.start.is_some());
+        }
+        let mut frames = Vec::new();
+        for step in 0..=20 {
+            let t = step as f32 / 20.0;
+            let position = rect.lerp_inside(Vec2::new(0.25 + 0.5 * t, 0.3 + 0.4 * t));
+            frames.push(event(&mut harness, egui::Event::PointerMoved(position)));
+        }
+        perf_frames_within_budget("hover", &frames);
     }
-    perf_frames_within_budget("hover", &frames);
     let centre = rect.center();
     event(&mut harness, egui::Event::PointerMoved(centre));
     let press = button(&mut harness, centre, true);

@@ -206,7 +206,10 @@ impl Way {
 
     /// Where the way meets the straight edge between `ends`.
     fn meets(&self, ends: [Vec3; 2]) -> Option<Vec3> {
-        let along = Ray::new(ends[0], ends[1] - ends[0]).ok()?;
+        let along = Ray {
+            origin: ends[0],
+            direction: (ends[1] - ends[0]).normalized()?,
+        };
         self.under(&along).filter(|point| is_on_edge(ends, *point))
     }
 

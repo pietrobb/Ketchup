@@ -11,7 +11,7 @@ crates/ketchup-app/src/app/document.rs let_else_error 1
 crates/ketchup-app/src/app/document.rs or_default 2
 crates/ketchup-app/src/app/document.rs unreachable 2
 crates/ketchup-app/src/app/draft.rs dropped_error 1
-crates/ketchup-app/src/app/drawing.rs dropped_error 17
+crates/ketchup-app/src/app/drawing.rs dropped_error 16
 crates/ketchup-app/src/app/drawing_export_activity.rs let_else_error 1
 crates/ketchup-app/src/app/exact.rs dropped_error 2
 crates/ketchup-app/src/app/exact.rs or_default 1
@@ -28,7 +28,7 @@ crates/ketchup-app/src/app/project_drawings.rs or_default 5
 crates/ketchup-app/src/app/received_comments.rs let_else_error 1
 crates/ketchup-app/src/app/scale_grips.rs dropped_error 1
 crates/ketchup-app/src/app/selection.rs dropped_error 5
-crates/ketchup-app/src/app/selection.rs let_else_error 3
+crates/ketchup-app/src/app/selection.rs let_else_error 2
 crates/ketchup-app/src/app/shell.rs or_default 1
 crates/ketchup-app/src/app/startup_arguments.rs dropped_arm 1
 crates/ketchup-app/src/app/structure.rs dropped_error 1
@@ -46,7 +46,6 @@ crates/ketchup-app/src/app/underlay_snapping.rs or_default 1
 crates/ketchup-app/src/app/viewer_settings.rs let_else_error 5
 crates/ketchup-app/src/app/viewer_settings.rs or_default 1
 crates/ketchup-app/src/app/viewport.rs let_else_error 1
-crates/ketchup-app/src/app/viewport.rs or_default 1
 crates/ketchup-app/src/assembly_ui.rs dropped_error 1
 crates/ketchup-app/src/assembly_ui.rs let_else_error 2
 crates/ketchup-app/src/dialogs.rs dropped_error 2
