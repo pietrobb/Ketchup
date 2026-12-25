@@ -782,3 +782,21 @@ fn the_shell_state_stays_grouped_into_a_few_owned_parts() {
         .count();
     assert!(fields <= 60, "KetchupApp has {fields} fields");
 }
+
+/// The value box said mm behind an angle, a factor and a number of sides (R1223og-MV-11).
+#[test]
+fn the_value_box_names_the_unit_of_its_tool() {
+    let mut app = KetchupApp::new();
+    for (tool, unit) in [
+        (ActiveTool::Rotate, "°"),
+        (ActiveTool::Revolve, "°"),
+        (ActiveTool::Draft, "°"),
+        (ActiveTool::Scale, "×"),
+        (ActiveTool::Polygon, ""),
+        (ActiveTool::Move, "mm"),
+        (ActiveTool::PushPull, "mm"),
+    ] {
+        app.active_tool = tool;
+        assert_eq!(app.value_unit(), unit, "{tool:?}");
+    }
+}

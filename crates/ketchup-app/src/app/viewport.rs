@@ -1293,7 +1293,7 @@ impl KetchupApp {
         painter.text(
             Pos2::new(value_rect.right() - 12.0, value_rect.center().y),
             egui::Align2::RIGHT_CENTER,
-            self.catalog.text("unit-mm"),
+            self.value_unit(),
             egui::FontId::monospace(10.5),
             palette.faint,
         );

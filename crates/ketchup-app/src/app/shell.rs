@@ -749,6 +749,17 @@ impl KetchupApp {
         }
     }
 
+    /// The unit of the value box: that of what [`Self::value_label_key`] names.
+    pub(crate) fn value_unit(&self) -> String {
+        self.catalog.text(match self.value_label_key() {
+            "value-label-angle" => "unit-degree",
+            "value-label-scale-factor" => "unit-factor",
+            // A count.
+            "value-label-sides" => return String::new(),
+            _ => "unit-mm",
+        })
+    }
+
     /// What a typed length expression comes to, shown above the value box
     /// ("600+2*18" â†’ "= 636 mm"). Angles, counts and factors get none.
     pub(crate) fn value_box_length_preview(&self) -> Option<String> {

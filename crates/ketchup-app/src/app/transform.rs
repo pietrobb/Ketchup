@@ -2454,12 +2454,7 @@ pub(crate) const fn axis_name_key(axis: Axis) -> &'static str {
 }
 
 pub(crate) fn format_angle(angle_degrees: f64) -> String {
-    let rounded = (angle_degrees * 10.0).round() / 10.0;
-    if (rounded - rounded.round()).abs() < f64::EPSILON {
-        format!("{}", rounded.round() as i64)
-    } else {
-        format!("{rounded:.1}")
-    }
+    format_decimals(angle_degrees, 3)
 }
 
 fn snapped_rotation_degrees(angle_degrees: f64, free: bool) -> f64 {

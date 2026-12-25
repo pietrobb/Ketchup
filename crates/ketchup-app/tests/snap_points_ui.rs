@@ -2,7 +2,9 @@
 //! along it lies (R1223og-SN-6, MV-4), a turn goes exactly to a marked point (MV-6), a hole
 //! to the end of a drawn line (PP-10), Measure to the face pointed at (SN-1).
 use crate::harness;
-use crate::solids_by_hand::{at, bounds_of, boxed_with, click, idle, placed_solids, point_at, v};
+use crate::solids_by_hand::{
+    at, bounds_of, boxed_with, click, idle, placed_solids, point_at, typed, v,
+};
 
 use eframe::egui::{Key, Vec2};
 use harness::{BoxPart, Shell, replace_scene_with_boxes};
@@ -156,6 +158,23 @@ fn a_part_is_turned_exactly_to_the_marked_corner() {
         way * (1.0 / way.length()),
         "turned to the corner",
     );
+}
+
+/// A typed 22.25 turned the part right and was reported as 22.3 (R1223og-MV-11).
+#[test]
+fn a_typed_angle_is_said_as_it_was_typed() {
+    let (mut shell, id) = scene(&[]);
+    assert!(shell.app_mut().headless_select_occurrence(id));
+    shell.press_key(Key::Q);
+    click(&mut shell, v(0.0, 0.0, 40.0));
+    typed(&mut shell, "22.25");
+    let digest = shell.app().action_digest();
+    assert!(digest.contains("22.25"), "{digest}");
+    let snapshot = shell.app().document_snapshot();
+    let world = snapshot.world_transform_for_occurrence(id).unwrap();
+    let [x, y, _] = world.transform_vector([1.0, 0.0, 0.0]);
+    let angle = y.atan2(x).to_degrees();
+    assert!((angle - 22.25).abs() < 1e-9, "{angle}");
 }
 
 /// Beside every mark a turn still keeps to its steps, over an edge too.
