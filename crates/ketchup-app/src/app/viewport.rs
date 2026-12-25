@@ -1454,13 +1454,15 @@ impl KetchupApp {
         }
 
         let placing = self.clipboard.pending.is_some();
-        if !placing
+        // A click changes nothing while the confirmed edit is calculated.
+        let held = placing || self.confirmation_running();
+        if !held
             && response.hovered()
             && let Some(pointer) = primary_press
         {
             self.viewport_primary_press(ui, &response, pointer);
         }
-        if !placing {
+        if !held {
             self.viewport_tool_drags(ui, &response);
         }
         let camera_before = self.camera_view_state();
@@ -1468,7 +1470,7 @@ impl KetchupApp {
         if placing && response.clicked() {
             self.place_clipboard(&response);
         } else {
-            self.viewport_release_and_hover(ui, &response, primary_release && !placing);
+            self.viewport_release_and_hover(ui, &response, primary_release && !held);
         }
         if self.camera_view_state() != camera_before {
             // The hover above was picked with the old camera; without another

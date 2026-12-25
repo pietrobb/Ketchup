@@ -22,6 +22,16 @@ pub(crate) struct WrittenProgram {
     pub(crate) hidden: BTreeSet<String>,
 }
 
+/// An edit of the program and what it does to the document. Evaluating a large program
+/// takes as long as the rest of the edit, so one that waits for its exact solid is
+/// planned once.
+pub(crate) struct PlannedProgramEdit {
+    /// The part changes it was written for; none for another edit.
+    pub(crate) changes: Vec<(String, PartChange)>,
+    pub(crate) source: RuleProgramSource,
+    pub(crate) plan: ketchup_application::RuleProgramPlan,
+}
+
 impl KetchupApp {
     /// A refusal of the program, whose words are English and of its own lines, as the window
     /// says it: what to do instead, and those words as the cause.
@@ -43,7 +53,7 @@ impl KetchupApp {
         let current = self.program_evaluations.kept(&program);
         let snapshot = self.document.current();
         let rewritten = without_groups(&program, current.as_deref(), &snapshot, roots)?;
-        Some(self.publish_rewritten(rewritten, current, None))
+        Some(self.publish_rewritten(rewritten, current))
     }
 
     /// Commits a batch of the editor that deletes, recolours or renames
@@ -83,27 +93,43 @@ impl KetchupApp {
         program: &RuleProgramSource,
         changes: &[(String, PartChange)],
     ) -> Option<Result<(), Rejection>> {
-        let current = self.program_evaluations.kept(program);
-        let rewritten = rewrite_parts(program, current.as_deref(), changes)
-            .map_err(|refusal| self.program_refusal(refusal))
-            .transpose()?;
+        // A finish waits for its exact solid and is then confirmed again.
+        let calculated = (self.exact.confirmed_plan.take())
+            .filter(|planned| !changes.is_empty() && planned.changes == changes);
+        let planned = match calculated {
+            Some(planned) => Ok(planned),
+            None => {
+                let current = self.program_evaluations.kept(program);
+                rewrite_parts(program, current.as_deref(), changes)
+                    .map_err(|refusal| self.program_refusal(refusal))
+                    .transpose()?
+                    .and_then(|rewritten| self.plan_rewritten(rewritten, current))
+                    .map(|planned| PlannedProgramEdit {
+                        changes: changes.to_vec(),
+                        ..planned
+                    })
+            }
+        };
         let finished = changes
             .iter()
             .find(|(_, change)| matches!(change, PartChange::Finish { .. }))
             .map(|(part, _)| part.as_str());
-        Some(rewritten.and_then(|rewritten| self.publish_rewritten(rewritten, current, finished)))
+        // A part finished by the edit is built by the exact worker first, so a
+        // radius that does not fit changes nothing.
+        let checked = planned.and_then(|planned| match finished {
+            Some(part) => self.check_program_part(planned, part),
+            None => Ok(planned),
+        });
+        Some(checked.and_then(|planned| self.publish_planned(planned, Vec::new())))
     }
 
-    /// Publishes `rewritten` over the document's program, whose evaluation
-    /// the caller passes as `current` when it holds it: the edit evaluates
-    /// neither program again. A part `finished` by the edit is built by the
-    /// exact worker first, so a radius that does not fit changes nothing.
-    pub(crate) fn publish_rewritten(
-        &mut self,
+    /// Plans `rewritten` over the document's program, whose evaluation the caller
+    /// passes as `current` when it holds it: the edit evaluates neither program again.
+    fn plan_rewritten(
+        &self,
         rewritten: RewrittenProgram,
         current: Option<Arc<Evaluated>>,
-        finished: Option<&str>,
-    ) -> Result<(), Rejection> {
+    ) -> Result<PlannedProgramEdit, Rejection> {
         let RewrittenProgram { source, evaluated } = rewritten;
         let plan = ketchup_application::plan_rule_program_from(
             &self.document,
@@ -112,10 +138,30 @@ impl KetchupApp {
             current.as_deref(),
         )
         .map_err(|error| self.program_refusal(error.rejection()))?;
-        if let Some(part) = finished {
-            self.check_program_part(&plan, part)?;
-        }
-        self.publish_program_plan(source, false, Vec::new(), plan)
+        Ok(PlannedProgramEdit {
+            changes: Vec::new(),
+            source,
+            plan,
+        })
+    }
+
+    /// Publishes `rewritten`; see [`Self::plan_rewritten`].
+    pub(crate) fn publish_rewritten(
+        &mut self,
+        rewritten: RewrittenProgram,
+        current: Option<Arc<Evaluated>>,
+    ) -> Result<(), Rejection> {
+        let planned = self.plan_rewritten(rewritten, current)?;
+        self.publish_planned(planned, Vec::new())
+    }
+
+    /// Publishes a planned program edit, which uses up the drawn shapes `consumed`.
+    pub(crate) fn publish_planned(
+        &mut self,
+        planned: PlannedProgramEdit,
+        consumed: Vec<CanonicalCommand>,
+    ) -> Result<(), Rejection> {
+        self.publish_program_plan(planned.source, false, consumed, planned.plan)
             .map(|_| ())
             .map_err(|error| self.program_refusal(error.rejection()))
     }
@@ -157,7 +203,7 @@ impl KetchupApp {
                 )
             });
         let result = match rewritten {
-            Ok(Some(rewritten)) => self.publish_rewritten(rewritten, current, None),
+            Ok(Some(rewritten)) => self.publish_rewritten(rewritten, current),
             // Not parts the program makes: the edit is committed as it is.
             Ok(None) if !replace_last => return None,
             Ok(None) => Err(Rejection::new(

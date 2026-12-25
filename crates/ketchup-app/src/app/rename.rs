@@ -114,8 +114,7 @@ impl KetchupApp {
                     .map_err(|refusal| self.program_refusal(refusal))
                     .transpose();
             if let Some(rewritten) = rewritten {
-                let result =
-                    rewritten.and_then(|program| self.publish_rewritten(program, current, None));
+                let result = rewritten.and_then(|program| self.publish_rewritten(program, current));
                 return self.refused(result).is_some();
             }
         }

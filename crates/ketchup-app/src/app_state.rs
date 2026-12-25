@@ -398,6 +398,12 @@ pub(crate) struct ExactState {
     pub(crate) worker_attempted: bool,
     /// How long a confirmation waits for the exact result of its edit.
     pub(crate) confirmation_wait: Duration,
+    /// The confirmed edit whose exact solid is being calculated.
+    pub(crate) confirming: Option<crate::app::exact_confirmation::ConfirmingEdit>,
+    /// Its finished evaluation, while the edit is confirmed again with it.
+    pub(crate) confirmed_answer: Option<crate::app::exact_candidate::ExactCandidate>,
+    /// The program edit planned when it was confirmed first.
+    pub(crate) confirmed_plan: Option<crate::program_transform::PlannedProgramEdit>,
     pub(crate) task: Option<ExactEvaluationTask>,
     /// When the running evaluation started; progress is shown only for long ones.
     pub(crate) task_started: Option<Instant>,

@@ -348,6 +348,10 @@ impl Shell {
                 last_error = "a typed or dragged value still waits for evaluation".to_owned();
                 false
             }
+            Ok(_) if shell.app().confirmation_running() => {
+                last_error = "a confirmed edit still waits for its exact solid".to_owned();
+                false
+            }
             Ok(_) if shell.app().feature_history_exact_running() => {
                 last_error = format!(
                     "a history change is still being evaluated: {}",
@@ -1095,6 +1099,11 @@ impl Shell {
             self.step();
             observe(self.app());
         }
+        assert!(self.wait_until(|shell| {
+            shell.step();
+            observe(shell.app());
+            !shell.app().confirmation_running()
+        }));
     }
 
     /// Orbit the camera by holding the middle button and moving the pointer.
@@ -1162,6 +1171,7 @@ impl Shell {
         self.harness.step();
         self.harness.input_mut().modifiers = Modifiers::NONE;
         self.harness.step();
+        self.finish_confirmation();
     }
 
     /// Hold or release keyboard modifiers for one rendered interaction state.
@@ -1222,8 +1232,21 @@ impl Shell {
 
     /// Send a key press and release with no modifiers.
     pub fn press_key(&mut self, key: Key) {
+        self.press_key_once(key);
+        self.finish_confirmation();
+    }
+
+    /// Press a key and run one frame, even while a confirmed edit is calculated.
+    pub fn press_key_once(&mut self, key: Key) {
         self.harness.key_press(key);
         self.harness.step();
+    }
+
+    /// Frames until an edit just confirmed has its exact solid and is made or refused.
+    pub fn finish_confirmation(&mut self) {
+        if self.app().confirmation_running() {
+            self.run_idle();
+        }
     }
 
     /// Type text into whatever widget currently has keyboard focus.

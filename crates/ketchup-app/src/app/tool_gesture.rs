@@ -544,6 +544,12 @@ impl KetchupApp {
     /// never lands on another part or along a way nobody showed. Confirming
     /// it again applies it to what is selected now.
     pub(crate) fn apply_value_input(&mut self) -> bool {
+        let applied = self.apply_value_box();
+        self.confirming_typed_value();
+        applied
+    }
+
+    fn apply_value_box(&mut self) -> bool {
         if self.drop_stale_gestures() {
             self.digest = self.catalog.text("error-preview-stale");
             return false;

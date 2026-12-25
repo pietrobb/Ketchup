@@ -91,6 +91,7 @@ pub fn assert_commit_is_one_undo_step(
     let before = DocumentState::of(shell);
     (gesture.preview)(shell);
     (gesture.commit)(shell);
+    shell.finish_confirmation();
     let after = DocumentState::of(shell);
     let name = gesture.name;
     assert_ne!(
@@ -151,6 +152,7 @@ pub fn assert_stale_commit_changes_nothing(
         gesture.name
     );
     (gesture.commit)(shell);
+    shell.finish_confirmation();
     assert_unchanged(
         shell,
         &changed,

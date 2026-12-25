@@ -280,6 +280,9 @@ impl KetchupApp {
                 worker_path: None,
                 worker_attempted: false,
                 confirmation_wait: exact_candidate::CONFIRMATION_WAIT,
+                confirming: None,
+                confirmed_answer: None,
+                confirmed_plan: None,
                 task: None,
                 task_started: None,
                 producers_requested: 0,
@@ -1689,6 +1692,7 @@ impl KetchupApp {
             // The next frame starts the exact evaluation of what it changed.
             context.request_repaint();
         }
+        self.poll_confirmation(context);
         // A picture decoded or a large mesh built since on its own thread needs a
         // new plan to be shown. `|`, not `||`: both are received.
         if self.render.cache.receive_pictures()

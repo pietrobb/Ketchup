@@ -51,6 +51,7 @@ pub(crate) mod dwg_import;
 mod dwg_import_tests;
 mod exact;
 pub(crate) mod exact_candidate;
+pub(crate) mod exact_confirmation;
 pub(crate) mod exact_import_activity;
 #[cfg(test)]
 #[path = "app/exact_import_activity_tests.rs"]

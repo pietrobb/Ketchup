@@ -96,6 +96,7 @@ pub(super) fn blockers(app: &KetchupApp, ui_busy: bool) -> Vec<Blocker> {
         (app.tool_preview.is_some(), "preview", "tool_preview", "An unfinished tool preview is retained."),
         (app.push_pull.smart_proposal.is_some(), "preview", "push_pull_proposal", "A Push/Pull proposal is awaiting review."),
         (app.push_pull.smart_planning.is_some(), "job", "push_pull_planning", "Push/Pull planning is running."),
+        (app.confirmation_running(), "job", "exact_confirmation", "The exact solid of a confirmed edit is being calculated."),
         (app.solid_tools.target.is_some(), "tool", "solid_tool_target", "A solid tool has an unfinished target selection."),
         (app.solid_tools.revolve.is_some(), "tool", "revolve", "A Revolve session is unfinished."),
         (app.active_tool == ActiveTool::Helix, "tool", "helix", "The Helix tool session is active."),

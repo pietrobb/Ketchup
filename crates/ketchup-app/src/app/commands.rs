@@ -222,7 +222,10 @@ impl KetchupApp {
     }
 
     pub(crate) fn dispatch_command(&mut self, id: AppCommand) {
-        if !self.command_enabled(id) || self.defer_file_activity(id) {
+        if !self.command_enabled(id)
+            || self.confirmation_takes_command(id)
+            || self.defer_file_activity(id)
+        {
             return;
         }
         let spec = CommandRegistry::spec(id);

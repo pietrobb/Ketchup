@@ -29,7 +29,7 @@ pub(crate) fn v(x: f64, y: f64, z: f64) -> Vec3 {
     Vec3::new(x, y, z)
 }
 
-fn worker() -> std::path::PathBuf {
+pub(crate) fn worker() -> std::path::PathBuf {
     std::path::PathBuf::from(env!("CARGO_BIN_EXE_ketchup-performance-exact-worker"))
 }
 
@@ -55,7 +55,7 @@ pub(crate) fn boxed_with(dialogs: ScriptedFileDialogs) -> Shell {
     shell
 }
 
-fn boxed() -> Shell {
+pub(crate) fn boxed() -> Shell {
     boxed_with(ScriptedFileDialogs::new())
 }
 
@@ -67,7 +67,7 @@ pub(crate) fn empty() -> Shell {
 }
 
 /// The default box, made by a program that owns the document.
-fn program_box() -> Shell {
+pub(crate) fn program_box() -> Shell {
     program_document("box(\"part\", (100, 60, 20))\n", 1)
 }
 
@@ -409,7 +409,7 @@ fn a_side_of_a_pulled_upright_rectangle_moves_only_that_side() {
 }
 
 /// Draws a shape on the front face of the default box: `tool` R, C or L.
-fn draw_on_front(shell: &mut Shell, tool: Key) -> f64 {
+pub(crate) fn draw_on_front(shell: &mut Shell, tool: Key) -> f64 {
     shell.press_key(tool);
     if tool == Key::L {
         // Corners and middles of the front face, so the loop lies on it.
@@ -647,7 +647,7 @@ fn a_finish_the_exact_worker_refuses_commits_nothing_and_says_why() {
 /// A worker that greets and then never answers: only the greeting reaches the
 /// real one.
 #[cfg(unix)]
-fn hanging_worker(directory: &std::path::Path) -> std::path::PathBuf {
+pub(crate) fn hanging_worker(directory: &std::path::Path) -> std::path::PathBuf {
     use ketchup_scheduler::protocol::{MAX_REQUEST_FRAME_BYTES, WorkerRequest, encode_frame};
     use std::os::unix::fs::PermissionsExt as _;
     let greeting = encode_frame(&WorkerRequest::Hello, MAX_REQUEST_FRAME_BYTES).unwrap();

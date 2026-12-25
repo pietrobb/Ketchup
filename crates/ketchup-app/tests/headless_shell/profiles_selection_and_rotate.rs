@@ -1404,7 +1404,8 @@ fn imported_exact_finishes_and_face_push_pull_recompute_through_headless_ui() {
         assert_eq!(preview.3, amount_mm);
         assert_eq!(shell.app().document_revision(), before_revision);
         assert_eq!(shell.app().canonical_digest(), imported_digest);
-        assert!(shell.app_mut().confirm_general_finish());
+        shell.app_mut().confirm_general_finish();
+        shell.finish_confirmation();
         assert!(shell.app().document_revision() > before_revision);
         assert_eq!(shell.app().undo_step_count(), before_undo_steps + 1);
         let committed_digest = shell.app().canonical_digest();
@@ -1752,7 +1753,8 @@ fn general_shell_fillet_and_chamfer_preview_exact_stable_selections_and_persist(
     assert_eq!(fillet_preview.3, 1.25);
     assert_eq!(shell.app().document_revision(), assistant_revision);
     assert_eq!(shell.app().canonical_digest(), assistant_digest);
-    assert!(shell.app_mut().confirm_general_finish());
+    shell.app_mut().confirm_general_finish();
+    shell.finish_confirmation();
 
     let fillet_digest = shell.app().canonical_digest();
     let fillet = shell
