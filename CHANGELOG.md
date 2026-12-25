@@ -47,6 +47,7 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 - A scene, the view a file opens in and the Viewer show the whole frame that was saved, also in a window of another size; the model used to move off the screen. A file with such a scene needs this version of Kečup; scenes of older files show as before until you save them again. Saving again without moving the view keeps it as it was.
 - When a rounding, a chamfer, walls or another solid cannot be built, the status line says in your language what to change and which largest radius or chamfer fits, instead of the English words of the geometry kernel. **Sweep** and **Loft** now check this too before they store anything.
 - The Outliner of a model with many parts no longer slows the window down.
+- The card of a selected line, outline or mesh no longer says for good that its volume is being computed, and lines and outlines no longer make a mass incomplete.
 - Why a part has no mass is said in your language, and the Cancel button of the CAM, strength, heat, release and picture windows shows its name again.
 
 **DXF and DWG drawings**

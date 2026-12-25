@@ -7,6 +7,7 @@ use super::*;
 use crate::app_state::ExactCacheKey;
 use crate::program_evaluation::Lookup;
 use crate::selection_measures_ui::SelectionMeasures;
+use ketchup_application::mass_properties::WithoutSolid;
 use ketchup_model::exact_product::ExactResultRegistry;
 use serde_json::Value;
 
@@ -18,6 +19,8 @@ pub(crate) type SelectionMassCache = Option<((ExactCacheKey, BTreeSet<InstancePa
 pub(crate) enum SelectionMass {
     /// The program or the exact solids are still being computed.
     Pending,
+    /// Only lines and outlines are selected.
+    None,
     /// The `assembly` of the mass report of the selected parts.
     Ready(Value),
 }
@@ -37,10 +40,14 @@ impl KetchupApp {
     /// The mass of the parts `measures` describe; `Pending` while their exact
     /// solids or the program giving their densities are being computed.
     pub(crate) fn selection_mass(&self, measures: &SelectionMeasures) -> SelectionMass {
-        // A scaled part is never pending: the mass report names why it has
+        // A scaled part and a mesh are never pending: the mass report names why they have
         // no mass.
-        if measures.volume_mm3.is_none() && measures.scaled_placement.is_none() {
-            return SelectionMass::Pending;
+        match measures.without_solid {
+            Some(WithoutSolid::Drawn) => return SelectionMass::None,
+            None if measures.volume_mm3.is_none() && measures.scaled_placement.is_none() => {
+                return SelectionMass::Pending;
+            }
+            _ => {}
         }
         let evaluation = match self.document.current_rule_program() {
             None => None,
@@ -88,6 +95,7 @@ impl KetchupApp {
         let key = match reason {
             missing::HIDDEN => "selection-mass-hidden",
             missing::NO_SOLID | missing::NOT_MEASURED => "selection-mass-no-solid",
+            missing::MESH => "selection-mass-mesh",
             missing::IMPORTED => "selection-mass-imported",
             missing::NOT_CLOSED => "selection-mass-not-closed",
             missing::NO_MATERIAL => "selection-mass-no-material",
@@ -103,8 +111,10 @@ impl KetchupApp {
                 .format(key, &arguments.iter().cloned().collect::<BTreeMap<_, _>>())
         };
         let significant = |value| self.user_decimal(significant(value));
-        let SelectionMass::Ready(assembly) = mass else {
-            return vec![self.catalog.text("selection-mass-pending")];
+        let assembly = match mass {
+            SelectionMass::Pending => return vec![self.catalog.text("selection-mass-pending")],
+            SelectionMass::None => return Vec::new(),
+            SelectionMass::Ready(assembly) => assembly,
         };
         let counted = assembly["parts_counted"].as_u64().unwrap_or(0);
         let missing = assembly["missing"].as_array().cloned().unwrap_or_default();
