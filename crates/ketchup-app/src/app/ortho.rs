@@ -48,11 +48,15 @@ impl KetchupApp {
         start + square(point - start)
     }
 
-    /// Re-reads a move from the pointer: with Shift held (`shift`) or Ortho on and no axis
-    /// pinned, straight along an axis, and so a snap taken off the axis too
+    /// Re-reads a move from the pointer: with Shift held and no way shown, or Ortho on, and no
+    /// axis pinned, straight along an axis, and so a snap taken off the axis too
     /// (R1223og-MV-5). A drawing goes along an axis of its own plane.
-    pub(crate) fn advance_move(&self, drag: &mut MoveDrag, pointer: Pos2, rect: Rect, shift: bool) {
-        let axial = shift || self.window.ortho;
+    pub(crate) fn advance_move(&self, drag: &mut MoveDrag, pointer: Pos2, rect: Rect) {
+        let straight = self
+            .gesture
+            .directions
+            .straight_from(drag.pointer_start_world);
+        let axial = straight || self.window.ortho;
         self.track_move(drag, pointer, rect, axial);
         if axial && drag.axis.is_none() {
             let mut way = drag.delta_mm;

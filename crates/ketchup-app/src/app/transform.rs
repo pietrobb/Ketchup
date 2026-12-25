@@ -1633,54 +1633,20 @@ impl KetchupApp {
         true
     }
 
-    /// Re-read the live translation from the pointer, either along the pinned axis or across
-    /// the plane the gesture started on, there along one of its axes when `axial`.
+    /// Re-read the live translation from the pointer, either along the pinned axis or as
+    /// [`Self::track_free_move`] does.
     ///
     /// The first sample after a pin only establishes where the gesture sits on
     /// that axis, so pinning mid-drag never makes the body jump.
     pub(crate) fn track_move(&self, drag: &mut MoveDrag, pointer: Pos2, rect: Rect, axial: bool) {
-        let target = self.move_target(drag);
         let Some(axis) = drag.axis else {
-            if let Some(snap) = target {
-                drag.delta_mm = snap.position_mm - drag.pointer_start_world;
-            } else if let Some((world, axes, frame)) = underlay_of(&drag.selection)
-                .and_then(|id| {
-                    // A drawing is dragged in its own plane, upright for a view, and takes
-                    // only the datum points on that plane as targets (UO-69).
-                    let (x_axis, y_axis, _) =
-                        self.document.current().underlay(id)?.view.plane.axes();
-                    let start = drag.pointer_start_world;
-                    let world = self.screen_to_underlay_plane(id, pointer, rect, Some(start))?;
-                    let frame = WorkplaneFrame {
-                        origin_mm: start.to_array(),
-                        x_axis,
-                        y_axis,
-                        normal: cross(x_axis, y_axis),
-                    };
-                    Some((world, [Vec3::from(x_axis), Vec3::from(y_axis)], Some(frame)))
-                })
-                .or_else(|| self.upright_move_target(drag, pointer, rect))
-                .or_else(|| {
-                    let world = self.screen_to_plane(pointer, rect, drag.plane_z)?;
-                    let axes = [Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0)];
-                    Some((world, axes, None))
-                })
-            {
-                let delta = continuous_move_delta(drag.pointer_start_world, world, axial, axes);
-                let destination = drag.pointer_start_world + delta;
-                drag.delta_mm = if axial {
-                    delta
-                } else {
-                    self.move_inference_target_at_screen(pointer, rect, frame, destination)
-                        .map_or(delta, |target| target - drag.pointer_start_world)
-                };
-            }
+            self.track_free_move(drag, pointer, rect, axial);
             return;
         };
         let way = Way::along(drag.pointer_start_world, axis);
         // A marked point says how far along the axis the grabbed one goes. From then on the
         // part keeps level with the pointer too, or it would leap back beside the mark.
-        if let Some(snap) = target {
+        if let Some(snap) = self.move_target(drag) {
             drag.axis_reference = Some(0.0);
             drag.delta_mm = way.unit * way.travel(snap.position_mm);
         } else if let Some(travel) = self

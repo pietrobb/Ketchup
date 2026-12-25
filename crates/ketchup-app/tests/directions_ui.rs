@@ -2,7 +2,7 @@
 //! exactly along it, without a key (R1223og-SN-G1, MV-G4).
 use crate::harness;
 use crate::snap_points_ui::{assert_near, line_ends, scene};
-use crate::solids_by_hand::{at, click, empty, point_at, typed, v};
+use crate::solids_by_hand::{at, click, empty, idle, point_at, typed, v};
 
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Color32, Key, Modifiers, Pos2, Shape, Vec2};
@@ -261,4 +261,126 @@ fn a_length_typed_at_an_end_put_on_the_axis_corrects_the_line() {
         panic!("one line: {:?}", all_line_ends(&shell))
     };
     assert_near(to, from + Vec3::X * 95.0, "end");
+}
+
+/// Two walls 140 apart along Y; the one behind shows its near face.
+fn between_walls() -> Shell {
+    let (mut shell, _) = scene(&[([60.0, 200.0, 0.0], 90.0)]);
+    shell.press_key(Key::T);
+    click(&mut shell, v(100.0, 60.0, 40.0));
+    shell
+}
+
+#[test]
+fn a_measurement_near_an_axis_ends_exactly_on_the_wall_it_meets() {
+    for pixels in [5.0, -4.0] {
+        let mut shell = between_walls();
+        let (from, to) = (v(100.0, 60.0, 40.0), v(100.0, 200.0, 40.0));
+        let near = beside(&shell, from, to, pixels);
+        click_there(&mut shell, near);
+        let (_, end) = shell.app().measured_points().unwrap();
+        assert_near(end, to, "end");
+    }
+}
+
+/// Over a face the axis does not meet, Measure reads the face and not a point in front of it.
+#[test]
+fn a_measurement_does_not_end_in_the_air_before_a_face() {
+    let (mut shell, _) = scene(&[([-50.0, 100.0, 0.0], 260.0)]);
+    shell.press_key(Key::T);
+    let from = v(40.0, 60.0, 40.0);
+    click(&mut shell, from);
+    // Up along blue, with the wall behind it.
+    let near = beside(&shell, from, from + Vec3::Z * 120.0, 1.0);
+    click_there(&mut shell, near);
+    let (from, end) = shell.app().measured_points().unwrap();
+    assert_near(from, v(from.x, 60.0, 40.0), "from the edge");
+    assert!((end.y - 100.0).abs() < 1e-6, "{end:?}");
+}
+
+#[test]
+fn shift_holds_the_axis_measured_along() {
+    let mut shell = between_walls();
+    let (from, to) = (v(100.0, 60.0, 40.0), v(100.0, 120.0, 40.0));
+    let near = beside(&shell, from, to, 3.0);
+    aim(&mut shell, near);
+    shift(&mut shell, true);
+    let corner = at(&shell, v(140.0, 200.0, 90.0));
+    shell.click_at_with(corner, harness::shift());
+    let (_, end) = shell.app().measured_points().unwrap();
+    assert_near(end, v(100.0, 200.0, 40.0), "level with the corner");
+}
+
+/// Seen from above, a part dragged up beside the blue axis goes straight up.
+#[test]
+fn a_part_moved_near_an_axis_goes_exactly_along_it() {
+    for axis in AXES {
+        let (mut shell, id) = scene(&[]);
+        let undo = shell.app().undo_step_count();
+        let grabbed = v(0.0, 0.0, 40.0);
+        shell.press_key(Key::M);
+        click(&mut shell, grabbed);
+        let near = beside(&shell, grabbed, grabbed + axis * 30.0, 5.0);
+        aim(&mut shell, near);
+        click_there(&mut shell, near);
+        idle(&mut shell);
+        let origin = |shell: &Shell| shell.app().occurrence_box_geometry(id.0).unwrap().0;
+        let moved = origin(&shell);
+        assert!(
+            off_axis(Vec3::ZERO, moved, axis).length() < 1e-9,
+            "{axis:?}: {moved:?}"
+        );
+        assert!((moved.dot(axis) - 30.0).abs() < 5.0, "{axis:?}: {moved:?}");
+        assert_eq!(shell.app().undo_step_count(), undo + 1);
+        shell.key(Key::Z, harness::ctrl());
+        idle(&mut shell);
+        assert_near(origin(&shell), Vec3::ZERO, "after Undo");
+    }
+}
+
+#[test]
+fn a_typed_distance_moves_along_the_axis_shift_holds() {
+    let (mut shell, id) = scene(&[]);
+    let grabbed = v(0.0, 0.0, 40.0);
+    shell.press_key(Key::M);
+    click(&mut shell, grabbed);
+    let near = beside(&shell, grabbed, grabbed + Vec3::Z * 30.0, 4.0);
+    aim(&mut shell, near);
+    shift(&mut shell, true);
+    aim(&mut shell, near + Vec2::new(60.0, -20.0));
+    shift(&mut shell, false);
+    typed(&mut shell, "75");
+    let (origin, _) = shell.app().occurrence_box_geometry(id.0).unwrap();
+    assert_near(origin, Vec3::Z * 75.0, "moved up");
+}
+
+/// The line from the point grabbed says where the part goes.
+#[test]
+fn a_move_along_an_axis_shows_its_name_and_distance() {
+    let (mut shell, _) = scene(&[]);
+    let grabbed = v(0.0, 0.0, 40.0);
+    shell.press_key(Key::M);
+    click(&mut shell, grabbed);
+    point_at(&mut shell, v(35.0, 0.0, 40.0));
+    let distance = shell.app().value_input().to_owned();
+    let name = shell.catalog().text("axis-name-x");
+    assert!(
+        shell.paints_text(&format!("{name} · {distance} mm")),
+        "{distance}"
+    );
+}
+
+/// Begun freely on a face, a line stays on it while the pointer is over it, though blue is as
+/// near on screen; begun at a corner, it goes up.
+#[test]
+fn a_line_begun_on_a_face_does_not_leave_it_for_an_axis() {
+    for (start, stays) in [(v(20.0, 12.0, 40.0), true), (v(0.0, 0.0, 40.0), false)] {
+        let (mut shell, _) = scene(&[]);
+        shell.press_key(Key::L);
+        click(&mut shell, start);
+        let near = beside(&shell, start, start + Vec3::Z * 22.0, 2.0);
+        click_there(&mut shell, near);
+        let [_, to] = line_ends(&shell);
+        assert_eq!((to.z - 40.0).abs() < 1e-6, stays, "{to:?}");
+    }
 }

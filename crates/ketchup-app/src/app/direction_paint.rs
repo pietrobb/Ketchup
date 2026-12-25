@@ -79,6 +79,18 @@ impl KetchupApp {
         painter.line_segment(ends, Stroke::new(1.0_f32, color));
     }
 
+    /// While a move goes along an axis or a way, the line from the point grabbed.
+    pub(crate) fn paint_move_line(&self, painter: &egui::Painter, rect: Rect) {
+        let Some((drag, _)) = self.move_session() else {
+            return;
+        };
+        let start = drag.pointer_start_world;
+        let ends = [start, start + drag.delta_mm];
+        if self.line_look(ends[0], ends[1]).is_some() {
+            self.paint_named_line(painter, rect, ends, Color32::WHITE);
+        }
+    }
+
     /// Beside a locked way with a point marked, the dashed line from the point to where it
     /// falls on the way.
     pub(crate) fn paint_level_guide(&self, painter: &egui::Painter, rect: Rect) {

@@ -51,25 +51,24 @@ impl KetchupApp {
 
     /// The point a click at `pointer` measures to: a snap, else for the Measure tool the
     /// surface there and for the others the point on the plane at `plane_z`, else the other
-    /// one. With an axis locked while the Measure tool waits for its second point, that
-    /// point is moved onto the axis through the first one; a face square to the axis
-    /// pointed at beside it or where it meets the axis counts as a snap, and without either the pointer slides along it.
+    /// one.
     pub fn measurement_point_at_screen(
         &self,
         pointer: Pos2,
         rect: Rect,
         plane_z: f64,
     ) -> Option<Vec3> {
-        let snap = self
-            .scene_snap_at_screen(pointer, rect, 8.0, None)
-            .map(|snap| snap.position_mm);
+        let snap = self.scene_snap_at_screen(pointer, rect, 8.0, None);
         if self.active_tool != ActiveTool::Measure {
-            return snap
+            return (snap.map(|snap| snap.position_mm))
                 .or_else(|| self.viewport_point_at_screen(pointer, rect, plane_z))
                 .or_else(|| self.surface_point_at_screen(pointer, rect));
         }
+        let start = self.measure_anchor();
         let surface = || self.face_hit_at_screen(pointer, rect);
         if let Some(way) = self.locked_way() {
+            // A face square to the way, pointed at beside it or where it meets the way,
+            // counts as a snap.
             let square = || {
                 surface()
                     .filter(|hit| {
@@ -79,20 +78,24 @@ impl KetchupApp {
                     })
                     .map(|hit| hit.point)
             };
-            if let Some(point) = snap.or_else(square) {
-                return Some(way.foot(point));
-            }
-            return way.under(&self.view_ray(pointer, rect)?);
+            let marked = snap.map(|snap| snap.position_mm).or_else(square);
+            return self.on_locked_way(way, marked, pointer, rect);
         }
-        snap.or_else(|| surface().map(|hit| hit.point))
+        let point = self
+            .snapped_or_on_way(snap, start, pointer, rect)
+            .or_else(|| surface().map(|hit| hit.point))
             .or_else(|| {
-                let start = self.measure_anchor().unwrap_or(Vec3::ZERO);
-                let upright = flat_face::frame_through(self.plane_facing_view()?, start);
+                let through = start.unwrap_or(Vec3::ZERO);
+                let upright = flat_face::frame_through(self.plane_facing_view()?, through);
                 self.origin_snap_at_screen(pointer, rect, plane_z)
                     .or_else(|| self.screen_to_workplane(pointer, rect, upright))
             })
             .or_else(|| self.viewport_point_at_screen(pointer, rect, plane_z))
-            .or_else(|| self.surface_point_at_screen(pointer, rect))
+            .or_else(|| self.surface_point_at_screen(pointer, rect))?;
+        Some(match start {
+            Some(start) if self.goes_straight() => start + ortho::square(point - start),
+            _ => point,
+        })
     }
 
     /// The measured segment with its length; in the colour of the axis it runs along, the

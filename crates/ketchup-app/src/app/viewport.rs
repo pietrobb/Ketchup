@@ -1465,8 +1465,7 @@ impl KetchupApp {
                 if !self.move_preview_is_current(&anchor) {
                     self.commit_move_drag(&anchor);
                 } else if self.leaves_copy(ui, &anchor.objects, &mut anchor.copy) {
-                    let shift = ui.input(|input| input.modifiers.shift);
-                    self.advance_move(&mut anchor, pointer, response.rect, shift);
+                    self.advance_move(&mut anchor, pointer, response.rect);
                     if length(anchor.delta_mm) >= 0.01 {
                         self.commit_move_drag(&anchor);
                     } else {
@@ -1590,8 +1589,7 @@ impl KetchupApp {
             && let Some(pointer) = response.hover_pos()
         {
             let shown = (anchor.delta_mm, anchor.copy);
-            let shift = ui.input(|input| input.modifiers.shift);
-            self.advance_move(&mut anchor, pointer, response.rect, shift);
+            self.advance_move(&mut anchor, pointer, response.rect);
             let distance = length(anchor.delta_mm);
             let delta_mm = anchor.delta_mm;
             let copy = anchor.copy;
@@ -1763,8 +1761,7 @@ impl KetchupApp {
                 }),
                 response.interact_pointer_pos(),
             ) {
-                let shift = ui.input(|input| input.modifiers.shift);
-                self.advance_move(&mut drag, pointer, response.rect, shift);
+                self.advance_move(&mut drag, pointer, response.rect);
                 let distance = length(drag.delta_mm);
                 let delta_mm = drag.delta_mm;
                 let copy = drag.copy;
@@ -2903,6 +2900,7 @@ impl KetchupApp {
         }
 
         self.paint_plane_mark(painter, response.hover_pos(), response.rect);
+        self.paint_move_line(painter, response.rect);
         self.paint_level_guide(painter, response.rect);
         self.paint_origin_snap(painter, response.hover_pos(), response.rect);
         self.paint_rotation_guide(painter, response.rect);

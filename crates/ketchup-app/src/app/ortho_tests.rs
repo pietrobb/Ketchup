@@ -151,14 +151,14 @@ fn with_ortho_a_move_goes_along_an_axis() {
         app.digest
     );
     let mut drag = app.move_session().unwrap().0.clone();
-    app.advance_move(&mut drag, end_screen, rect, false);
+    app.advance_move(&mut drag, end_screen, rect);
     let delta = drag.delta_mm;
     assert!(delta.y == 0.0 && delta.z == 0.0, "{delta:?}");
     assert!((delta.x - 150.0).abs() < 1.0, "{delta:?}");
 
     // Off, the same pointer moves it up as well.
     app.set_ortho(false);
-    app.advance_move(&mut drag, end_screen, rect, false);
+    app.advance_move(&mut drag, end_screen, rect);
     assert!(drag.delta_mm.y > 20.0, "{:?}", drag.delta_mm);
 }
 
@@ -198,7 +198,12 @@ fn a_drawing_moved_with_shift_toward_a_high_corner_stays_in_its_plane() {
             position_mm: Vec3::new(150.0, 70.0, 500.0),
             distance_mm: 0.0,
         });
-        app.advance_move(&mut drag, start_screen, rect, shift);
+        if shift {
+            app.gesture
+                .directions
+                .go_straight_from(drag.pointer_start_world);
+        }
+        app.advance_move(&mut drag, start_screen, rect);
         assert!(
             length(drag.delta_mm - Vec3::new(50.0, 0.0, 0.0)) < 1e-3,
             "ortho {ortho}: {:?}",
@@ -206,5 +211,39 @@ fn a_drawing_moved_with_shift_toward_a_high_corner_stays_in_its_plane() {
         );
         assert!(app.commit_move_drag(&drag), "ortho {ortho}: {}", app.digest);
         assert_eq!(height(app), before, "ortho {ortho}");
+    }
+}
+
+/// Near the blue axis a part goes up; a drawing stays in its plane, and near an axis of that
+/// plane it goes along it.
+#[test]
+fn a_drawing_moved_near_an_axis_never_leaves_its_plane() {
+    for (way, along) in [
+        (Vec3::Z * 120.0, None),
+        (Vec3::Y * 120.0, Some(Vec3::Y)),
+        (Vec3::X * 120.0, Some(Vec3::X)),
+    ] {
+        let mut harness = shell();
+        let app = harness.state_mut();
+        let id = app.document.current().underlays().next().unwrap().id;
+        let rect = app.camera.viewport_rect.unwrap();
+        let start = Vec3::new(100.0, 60.0, 0.0);
+        let start_screen = app.viewport_position(start).unwrap();
+        app.select_whole_underlay(id);
+        app.dispatch_command(AppCommand::ViewIso);
+        app.dispatch_command(AppCommand::Move);
+        app.hover.snap = None;
+        assert!(app.begin_move_drag_at(start_screen, rect, false));
+        let mut drag = app.move_session().unwrap().0.clone();
+        let start = drag.pointer_start_world;
+        let end = app.viewport_position(start + way).unwrap() + Vec2::new(3.0, 2.0);
+        app.update_viewport_inference(Some(end), rect);
+        app.advance_move(&mut drag, end, rect);
+        let delta = drag.delta_mm;
+        assert_eq!(delta.z, 0.0, "{way:?}: {delta:?}");
+        assert!(length(delta) > 20.0, "{way:?}: {delta:?}");
+        if let Some(axis) = along {
+            assert_eq!(delta - axis * dot(delta, axis), Vec3::ZERO, "{way:?}");
+        }
     }
 }

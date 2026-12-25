@@ -123,7 +123,7 @@ impl KetchupApp {
             .or_else(|| self.drawing_origin_snap(pointer, rect))
             .or_else(|| {
                 let snap = self.drawing_snap_at_screen(pointer, rect);
-                self.snapped_or_on_way(snap, pointer, rect)
+                self.snapped_or_on_way(snap, self.way_start(), pointer, rect)
             })
             .or_else(|| {
                 self.seen_datum_snap_at_screen(pointer, rect, self.snapping_frame())

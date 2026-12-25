@@ -258,7 +258,7 @@ impl KetchupApp {
         Some((frame_through(frame, hit.point), hit.point))
     }
 
-    fn flat_face_of(&self, hit: &SurfaceHit) -> Option<FlatFace> {
+    pub(crate) fn flat_face_of(&self, hit: &SurfaceHit) -> Option<FlatFace> {
         let selection = match &hit.face {
             HitFace::Exact(selection) => selection.as_deref()?,
             HitFace::Facet => {
@@ -360,7 +360,7 @@ impl KetchupApp {
     }
 
     /// The plane drawn in beside every part: the one facing the view, or the ground.
-    fn plane_beside_parts(&self) -> WorkplaneFrame {
+    pub(crate) fn plane_beside_parts(&self) -> WorkplaneFrame {
         self.plane_facing_view()
             .unwrap_or_else(|| WorkplaneFrame::principal(PrincipalPlane::Xy))
     }

@@ -1276,14 +1276,14 @@ fn a_pinned_move_travels_along_the_blue_axis_and_the_arrow_releases_the_pin() {
         origin.z + size.z,
     );
 
-    // Without a pin the pointer stays on the plane it grabbed, which is exactly
-    // why a part could never be set down on top of another one.
+    // Without a pin, and beside every axis, the pointer stays on the plane it grabbed.
     shell.click_command(AppCommand::Move);
     assert!(!shell.app().move_copy_mode_active());
     let before_digest = shell.app().canonical_digest();
     let from = shell.app().project_to_screen(top_centre, rect);
     let lifted = Vec3::new(top_centre.x, top_centre.y, top_centre.z + 40.0);
-    shell.drag(from, shell.app().project_to_screen(lifted, rect));
+    let beside_blue = shell.app().project_to_screen(lifted, rect) + Vec2::new(30.0, 0.0);
+    shell.drag(from, beside_blue);
     assert!(!shell.app().move_copy_mode_active());
     assert_eq!(
         shell.app().occurrence_box_geometry(1).unwrap().0.z,

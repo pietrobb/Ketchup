@@ -4,6 +4,7 @@
 //!
 //! The way is found once in a frame, before a press is handled, so a click takes the point
 //! that was shown.
+use super::underlay_snapping::underlay_of;
 use crate::*;
 
 /// How near a way, in points, the pointer takes it, and how far it keeps the one shown.
@@ -63,6 +64,21 @@ impl Directions {
     fn held_from(&self, start: Vec3) -> Option<Held> {
         self.held.filter(|held| held.start == start)
     }
+
+    /// Whether Shift went down with no way shown from `start`.
+    pub(crate) fn straight_from(&self, start: Vec3) -> bool {
+        self.held_from(start).is_some_and(|held| held.way.is_none())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn go_straight_from(&mut self, start: Vec3) {
+        self.held = Some(Held {
+            start,
+            way: None,
+            pressed_at: None,
+            released_at: None,
+        });
+    }
 }
 
 /// What the pointer points at.
@@ -72,6 +88,13 @@ struct Aim {
     ray: Ray,
     /// The marked edge, when it is straight.
     edge: Option<MarkedEdge>,
+    /// The face there, for Measure, which reads faces.
+    face: Option<FacePointedAt>,
+}
+
+enum FacePointedAt {
+    Flat { point: Vec3, normal: Vec3 },
+    Curved,
 }
 
 struct MarkedEdge {
@@ -136,12 +159,16 @@ impl Way {
 
 impl KetchupApp {
     /// The start of what a way can be found for.
-    fn way_start(&self) -> Option<Vec3> {
+    pub(crate) fn way_start(&self) -> Option<Vec3> {
         let sketch = &self.gesture.sketch;
         match self.active_tool {
             ActiveTool::Line => sketch.start,
             // The ends of an arc; its bulge has no direction.
             ActiveTool::Arc => sketch.start.filter(|_| sketch.end.is_none()),
+            ActiveTool::Measure => self.measure_anchor(),
+            ActiveTool::Move => self
+                .move_session()
+                .map(|(drag, _)| drag.pointer_start_world),
             _ => None,
         }
     }
@@ -175,9 +202,7 @@ impl KetchupApp {
     /// down with no way shown.
     pub(crate) fn goes_straight(&self) -> bool {
         self.pinned_way().is_none()
-            && (self.way_start())
-                .and_then(|start| self.gesture.directions.held_from(start))
-                .is_some_and(|held| held.way.is_none())
+            && (self.way_start()).is_some_and(|start| self.gesture.directions.straight_from(start))
     }
 
     /// Takes and lets go the way with Shift. Digits that need Shift do not count: they never
@@ -263,20 +288,69 @@ impl KetchupApp {
             rect,
             ray: self.view_ray(pointer, rect)?,
             edge,
+            face: (self.active_tool == ActiveTool::Measure)
+                .then(|| self.face_hit_at_screen(pointer, rect))
+                .flatten()
+                .map(|hit| match self.flat_face_of(&hit) {
+                    Some(_) => FacePointedAt::Flat {
+                        point: hit.point,
+                        normal: hit.normal,
+                    },
+                    None => FacePointedAt::Curved,
+                }),
         })
     }
 
-    fn plane_of_ways(&self, start: Vec3) -> PlaneOfWays {
+    fn plane_of_ways(&self, start: Vec3, aim: &Aim) -> PlaneOfWays {
         if self.underlay_draw_target().is_some() {
             return PlaneOfWays {
                 frame: WorkplaneFrame::principal(PrincipalPlane::Xy),
                 bound: true,
             };
         }
-        PlaneOfWays {
-            frame: self.drawing_frame(Some(start)),
-            bound: self.active_tool == ActiveTool::Arc,
+        if self.draws_shape() {
+            let frame = self.drawing_frame(Some(start));
+            return PlaneOfWays {
+                frame,
+                bound: self.active_tool == ActiveTool::Arc || self.draws_on_face(frame, aim),
+            };
         }
+        // A drawing cannot leave its plane, and an opening stays in the face it is in.
+        let own_axes = self.move_session().and_then(|(drag, _)| {
+            if let Some(hole) = &drag.profile_target {
+                let axes = [hole.world_x_axis, hole.world_y_axis].map(Vec3::normalized);
+                return axes[0].zip(axes[1]);
+            }
+            let snapshot = self.document.current();
+            let drawing = snapshot.underlay(underlay_of(&drag.selection)?)?;
+            let (x, y, _) = drawing.view.plane.axes();
+            Some((Vec3::from(x), Vec3::from(y)))
+        });
+        match own_axes {
+            Some((x, y)) => PlaneOfWays {
+                frame: WorkplaneFrame {
+                    origin_mm: start.to_array(),
+                    x_axis: x.to_array(),
+                    y_axis: y.to_array(),
+                    normal: cross(x, y).to_array(),
+                },
+                bound: true,
+            },
+            None => PlaneOfWays {
+                frame: self.plane_beside_parts(),
+                bound: false,
+            },
+        }
+    }
+
+    /// Whether the line was begun freely on a face and the pointer is still over it: it is
+    /// drawn on the face then, though an axis out of the face may lie as near on screen.
+    fn draws_on_face(&self, frame: WorkplaneFrame, aim: &Aim) -> bool {
+        let sketch = &self.gesture.sketch;
+        !sketch.start_on_edge
+            && sketch.plane.is_some_and(|plane| plane.on_face)
+            && (self.face_hit_at_screen(aim.pointer, aim.rect))
+                .is_some_and(|hit| drawing_plane::point_in_frame(hit.point, frame))
     }
 
     /// The ways through `start` the pointer may take.
@@ -300,7 +374,7 @@ impl KetchupApp {
     /// The way nearest to the pointer within reach; of ways in one place on screen the one
     /// in the plane drawn in, then an axis.
     fn nearest_way(&self, start: Vec3, aim: &Aim, last: Option<Way>) -> Option<Shown> {
-        let plane = self.plane_of_ways(start);
+        let plane = self.plane_of_ways(start, aim);
         let near = (self.ways_from(start, &plane).into_iter())
             .filter(|way| dot(way.unit, aim.ray.direction).abs() <= END_ON)
             .filter_map(|way| {
@@ -332,11 +406,12 @@ impl KetchupApp {
             })
     }
 
-    /// Where the pointer puts the point on `way`: where the way crosses the marked edge, else
-    /// `on_way`, `away` from the pointer. `None` nearer to an edge the way does not meet.
+    /// Where the pointer puts the point on `way`: where the way crosses the marked edge or
+    /// the face pointed at, else `on_way`, `away` from the pointer. `None` nearer to an edge
+    /// the way does not meet, and in front of a face, which is what is pointed at.
     fn way_point(&self, way: &Way, on_way: Vec3, away: f32, aim: &Aim) -> Option<Vec3> {
+        let near = |point: &Vec3| self.project(*point, aim.rect).distance(aim.pointer) <= REACH;
         if let Some(edge) = &aim.edge {
-            let near = |point: &Vec3| self.project(*point, aim.rect).distance(aim.pointer) <= REACH;
             if let Some(point) = way.meets(edge.ends).filter(near) {
                 return Some(point);
             }
@@ -344,7 +419,18 @@ impl KetchupApp {
                 return None;
             }
         }
-        Some(on_way)
+        match aim.face {
+            None => Some(on_way),
+            Some(FacePointedAt::Curved) => None,
+            Some(FacePointedAt::Flat { point, normal }) => {
+                let (off, steep) = (dot(way.start - point, normal), dot(way.unit, normal));
+                if steep.abs() <= APPROXIMATION {
+                    (off.abs() <= DEFAULT_LINEAR_TOLERANCE_MM).then_some(on_way)
+                } else {
+                    Some(way.at(-off / steep)).filter(near)
+                }
+            }
+        }
     }
 
     /// The way shown or held that a line from `start` to `end` runs along.
@@ -371,6 +457,7 @@ impl KetchupApp {
     pub(crate) fn snapped_or_on_way(
         &self,
         snap: Option<SnapResult>,
+        start: Option<Vec3>,
         pointer: Pos2,
         rect: Rect,
     ) -> Option<Vec3> {
@@ -378,7 +465,7 @@ impl KetchupApp {
             .as_ref()
             .is_some_and(|snap| snap.kind == SnapKind::Edge);
         let marked = snap.map(|snap| snap.position_mm);
-        let on_way = || self.shown_point(self.way_start()?, pointer, rect);
+        let on_way = || self.shown_point(start?, pointer, rect);
         if edge {
             on_way().or(marked)
         } else {
@@ -395,6 +482,59 @@ impl KetchupApp {
         rect: Rect,
     ) -> Option<Vec3> {
         (marked.map(|point| way.foot(point))).or_else(|| way.under(&self.view_ray(pointer, rect)?))
+    }
+
+    /// Re-reads a move with no axis pinned: along the way Shift holds, to a marked point,
+    /// along the way shown, or across the plane it started on, there along one of the axes of
+    /// the plane when `axial`.
+    pub(crate) fn track_free_move(
+        &self,
+        drag: &mut MoveDrag,
+        pointer: Pos2,
+        rect: Rect,
+        axial: bool,
+    ) {
+        let start = drag.pointer_start_world;
+        let target = self.move_target(drag).cloned();
+        if let Some(way) = (self.gesture.directions.held_from(start)).and_then(|held| held.way) {
+            let marked = target.map(|snap| snap.position_mm);
+            if let Some(point) = self.on_locked_way(way, marked, pointer, rect) {
+                drag.delta_mm = point - start;
+            }
+            return;
+        }
+        if let Some(point) = self.snapped_or_on_way(target, Some(start), pointer, rect) {
+            drag.delta_mm = point - start;
+            return;
+        }
+        let across = underlay_of(&drag.selection)
+            .and_then(|id| {
+                // A drawing is dragged in its own plane, upright for a view, and takes
+                // only the datum points on that plane as targets (UO-69).
+                let (x_axis, y_axis, _) = self.document.current().underlay(id)?.view.plane.axes();
+                let world = self.screen_to_underlay_plane(id, pointer, rect, Some(start))?;
+                let frame = WorkplaneFrame {
+                    origin_mm: start.to_array(),
+                    x_axis,
+                    y_axis,
+                    normal: cross(x_axis, y_axis),
+                };
+                Some((world, [Vec3::from(x_axis), Vec3::from(y_axis)], Some(frame)))
+            })
+            .or_else(|| self.upright_move_target(drag, pointer, rect))
+            .or_else(|| {
+                let world = self.screen_to_plane(pointer, rect, drag.plane_z)?;
+                Some((world, [Vec3::X, Vec3::Y], None))
+            });
+        if let Some((world, axes, frame)) = across {
+            let delta = continuous_move_delta(start, world, axial, axes);
+            drag.delta_mm = if axial {
+                delta
+            } else {
+                self.move_inference_target_at_screen(pointer, rect, frame, start + delta)
+                    .map_or(delta, |target| target - start)
+            };
+        }
     }
 
     /// The point a shape being drawn takes under the pointer: for a line, or the ends of an
