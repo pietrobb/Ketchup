@@ -699,7 +699,9 @@ impl Shell {
                 "several controls carry this accessible name — open the menu you mean first",
             );
             candidates.retain(|(rect, _)| rect.top() >= menu.bottom() - 1.0);
-            candidates.sort_by(|(a, _), (b, _)| a.top().total_cmp(&b.top()));
+            // The menu hangs from its button; the dock may hold a control as high up.
+            let aside = |rect: &Rect| (rect.left() - menu.left()).abs();
+            candidates.sort_by(|(a, _), (b, _)| aside(a).total_cmp(&aside(b)));
         }
         let node = &candidates
             .first()
