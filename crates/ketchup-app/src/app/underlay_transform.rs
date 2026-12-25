@@ -1,6 +1,7 @@
 //! Moving and turning a selected underlay with the Move and Rotate tools: the gesture is the
 //! model's, and its edit goes into the underlay's placement as a fit's does, one Undo step.
 
+use super::copy_selection::CopyArray;
 use super::underlay_edit::{FindRegions, UnderlayEditError};
 use super::underlay_snapping::{underlay_of, underlay_reference};
 use crate::gesture::DrawingCopyCorrection;
@@ -301,8 +302,7 @@ impl KetchupApp {
                         underlay,
                         ids: ids.to_vec(),
                         delta_mm,
-                        array_mode: MoveCopyArrayMode::Multiply,
-                        array_count: 1,
+                        array: CopyArray::ONE,
                     });
                 }
                 self.digest = self.catalog.format(
@@ -346,29 +346,25 @@ impl KetchupApp {
     /// says, after a typed distance, `x3` or `/3`: in place of those it made and in the same
     /// Undo step (R1223og-UL-G9). Refused, those it made stay.
     pub(super) fn copy_drawing_objects_again(&mut self, copied: DrawingCopyCorrection) -> bool {
-        let count = copied.array_count;
-        let Some(counted) = u32::try_from(count)
-            .ok()
-            .filter(|_| count <= MAX_CAD_GENERATED_OCCURRENCES)
-        else {
+        let count = copied.array.count();
+        if count > MAX_CAD_GENERATED_OCCURRENCES {
             self.digest = self.catalog.format(
                 "digest-copy-array-invalid",
                 &BTreeMap::from([("limit", MAX_CAD_GENERATED_OCCURRENCES.to_string())]),
             );
             return false;
-        };
-        let step = copied.delta_mm
-            * match copied.array_mode {
-                MoveCopyArrayMode::Multiply => 1.0,
-                MoveCopyArrayMode::Divide => 1.0 / f64::from(counted),
-            };
-        if length(step) < 0.01 {
+        }
+        let ways: Vec<_> = copied
+            .array
+            .shares()
+            .map(|share| copied.delta_mm * share)
+            .collect();
+        if ways.first().is_none_or(|way| length(*way) < 0.01) {
             self.digest = self.catalog.text("digest-move-direction-missing");
             return false;
         }
         let mut maps = Vec::with_capacity(count);
-        for at in 1..=counted {
-            let way = step * f64::from(at);
+        for way in ways {
             let map = match Transform::from_translation(way.x, way.y, way.z) {
                 Ok(edit) => self.map_of_lines(copied.underlay, edit),
                 Err(refused) => {
@@ -408,10 +404,7 @@ impl KetchupApp {
                 return false;
             }
         };
-        let key = match copied.array_mode {
-            MoveCopyArrayMode::Multiply => "digest-copy-array-multiplied",
-            MoveCopyArrayMode::Divide => "digest-copy-array-divided",
-        };
+        let key = copied.array.made_key();
         self.keep_objects_picked(copied.underlay, &copied.ids);
         self.transform_tool.drawing_copy = Some(DrawingCopyCorrection {
             revision: self.document_revision(),
@@ -426,13 +419,14 @@ impl KetchupApp {
     }
 }
 
-/// Where a document edit moves things that it does not turn or scale.
+/// Where a document edit moves things that it does not turn or scale, when it moves them.
 fn moved_alone(edit: Transform) -> Option<Vec3> {
-    let [x, y, z] = edit.transform_point([0.0; 3]);
+    let way = Vec3::from(edit.transform_point([0.0; 3]));
     let unmoved = Transform::identity();
     let mut same = (edit.matrix().iter().zip(unmoved.matrix())).enumerate();
     same.all(|(at, (own, unit))| [3, 7, 11].contains(&at) || own == unit)
-        .then(|| Vec3::new(x, y, z))
+        .then_some(way)
+        .filter(|way| length(*way) >= 0.01)
 }
 
 /// The map of the ground plane a document edit that keeps it makes.

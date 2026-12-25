@@ -27,7 +27,7 @@ pub(crate) enum CopyArray {
 }
 
 impl CopyArray {
-    const ONE: Self = Self::Multiply(1);
+    pub(crate) const ONE: Self = Self::Multiply(1);
 
     pub(crate) fn count(self) -> usize {
         match self {
@@ -35,8 +35,16 @@ impl CopyArray {
         }
     }
 
+    /// The text that says how many copies were made.
+    pub(crate) fn made_key(self) -> &'static str {
+        match self {
+            Self::Multiply(_) => "digest-copy-array-multiplied",
+            Self::Divide(_) => "digest-copy-array-divided",
+        }
+    }
+
     /// How far each copy is on the way of the gesture.
-    fn shares(self) -> impl Iterator<Item = f64> {
+    pub(crate) fn shares(self) -> impl Iterator<Item = f64> {
         let intervals = match self {
             Self::Multiply(_) => 1.0,
             Self::Divide(count) => u32::try_from(count).map_or(f64::INFINITY, f64::from),
@@ -481,15 +489,11 @@ impl KetchupApp {
         };
         let array = operation.copied.array;
         let count = array.count().to_string();
-        let key = match array {
-            CopyArray::Multiply(_) => "digest-copy-array-multiplied",
-            CopyArray::Divide(_) => "digest-copy-array-divided",
-        };
         self.record_transform_correction(selection, CorrectionOperation::MoveCopy(operation));
         self.status_key = "status-object-copied";
         self.digest = self
             .catalog
-            .format(key, &BTreeMap::from([("count", count)]))
+            .format(array.made_key(), &BTreeMap::from([("count", count)]))
             + &self.corrected_copy_note();
         true
     }

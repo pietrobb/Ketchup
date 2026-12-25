@@ -655,31 +655,40 @@ impl KetchupApp {
     /// nothing for any other value.
     fn apply_typed_copy_array(&mut self) -> Option<bool> {
         let value = self.value_box.input.trim();
-        if is_move_copy_array(value) {
-            let limit = MAX_CAD_GENERATED_OCCURRENCES.to_string();
-            let Some((mode, count)) = parse_move_copy_array(value, self.window.decimal) else {
-                self.digest = self.catalog.format(
-                    "digest-copy-array-invalid",
-                    &BTreeMap::from([("limit", limit)]),
-                );
-                return false;
-            };
-            if let Some(previous) = self.current_drawing_copy() {
-                return self.copy_drawing_objects_again(DrawingCopyCorrection {
-                    array_mode: mode,
-                    array_count: count,
-                    ..previous
-                });
+        if !is_copy_array(value) {
+            return None;
+        }
+        let Some(array) = parse_copy_array(value, self.window.decimal) else {
+            self.digest = self.catalog.format(
+                "digest-copy-array-invalid",
+                &BTreeMap::from([("limit", MAX_CAD_GENERATED_OCCURRENCES.to_string())]),
+            );
+            return Some(false);
+        };
+        if let Some(previous) = self.current_drawing_copy() {
+            return Some(
+                self.copy_drawing_objects_again(DrawingCopyCorrection { array, ..previous }),
+            );
+        }
+        if self.active_tool == ActiveTool::Rotate {
+            if let Some((_, mut turn)) = self.current_rotate_correction()
+                && let Some(copied) = turn.copied.take()
+            {
+                return Some(self.apply_rotate_copy(Copied { array, ..copied }, turn));
             }
-            let Some((_, previous)) = self.current_move_copy_correction() else {
-                self.digest = self.catalog.text("digest-copy-array-unavailable");
-                return false;
-            };
-            return self.apply_move_copy(MoveCopyCorrection {
-                array_mode: mode,
-                array_count: count,
-                ..previous
-            });
+        } else if let Some((_, MoveCopyCorrection { copied, delta_mm })) =
+            self.current_move_copy_correction()
+        {
+            let copied = Copied { array, ..copied };
+            return Some(self.apply_move_copy(MoveCopyCorrection { copied, delta_mm }));
+        }
+        self.digest = self.catalog.text("digest-copy-array-unavailable");
+        Some(false)
+    }
+
+    fn apply_typed_move(&mut self) -> bool {
+        if let Some(applied) = self.apply_typed_copy_array() {
+            return applied;
         }
         match self.typed_move() {
             Some(TypedMove::AlongAxis {

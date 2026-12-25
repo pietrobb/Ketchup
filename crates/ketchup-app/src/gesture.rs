@@ -408,8 +408,7 @@ pub(crate) struct DrawingCopyCorrection {
     /// The objects copied, which stay picked.
     pub(crate) ids: Vec<u32>,
     pub(crate) delta_mm: Vec3,
-    pub(crate) array_mode: MoveCopyArrayMode,
-    pub(crate) array_count: usize,
+    pub(crate) array: crate::app::copy_selection::CopyArray,
 }
 
 #[derive(Clone)]
