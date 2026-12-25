@@ -55,6 +55,19 @@ impl EdgeCurve {
         }
     }
 
+    /// The straight line that goes the way the curve ends, up to its end, and whether it only
+    /// touches an arc there; `None` without a length.
+    pub(crate) fn last_way(&self) -> Option<([Vec3; 2], bool)> {
+        let [start, end] = self.ends;
+        let Some(middle) = self.middle else {
+            return Some((self.ends, false));
+        };
+        // Half of the arc goes halfway between its chord and the way it ends.
+        let (chord, half) = ((end - start).normalized()?, (end - middle).normalized()?);
+        let way = half * (2.0 * dot(chord, half)) - chord;
+        Some(([end - way * length(end - middle), end], true))
+    }
+
     /// The stored `segment` where `world` places it; `None` for a curve that is no arc.
     fn placed(segment: &ProfileSegment, world: Transform) -> Option<Self> {
         let at = |[x, y]: [f64; 2]| transform_model_point(world, Vec3::new(x, y, 0.0));

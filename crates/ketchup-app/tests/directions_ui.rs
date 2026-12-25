@@ -8,6 +8,7 @@ use eframe::egui::accesskit::Role;
 use eframe::egui::{Color32, Key, Modifiers, Pos2, Shape, Vec2};
 use harness::Shell;
 use ketchup_interaction::Vec3;
+use ketchup_model::document::OccurrenceId;
 
 /// The red of what runs along X.
 const RED: Color32 = Color32::from_rgb(230, 80, 80);
@@ -383,4 +384,158 @@ fn a_line_begun_on_a_face_does_not_leave_it_for_an_axis() {
         let [_, to] = line_ends(&shell);
         assert_eq!((to.z - 40.0).abs() < 1e-6, stays, "{to:?}");
     }
+}
+
+/// The violet of what runs along an edge.
+const VIOLET: Color32 = Color32::from_rgb(190, 130, 255);
+
+/// The directions along the boards turned by 30 degrees and square to them.
+fn turned_by_30() -> [Vec3; 2] {
+    let (sin, cos) = 30.0_f64.to_radians().sin_cos();
+    [v(cos, sin, 0.0), v(-sin, cos, 0.0)]
+}
+
+/// A board turned by 30 degrees about the origin.
+fn turned_board() -> (Shell, OccurrenceId) {
+    let (mut shell, id) = scene(&[]);
+    harness::rotate_occurrence(shell.app_mut(), id.0, [0.0; 3], [0.0, 0.0, 1.0], 30.0);
+    idle(&mut shell);
+    shell.key(Key::Z, harness::shift());
+    shell.press_key(Key::Space);
+    shell.settle();
+    (shell, id)
+}
+
+#[test]
+fn a_line_runs_parallel_or_square_to_the_edge_pointed_at() {
+    let [along, square] = turned_by_30();
+    for (way, length, name) in [(along, 60.0, "way-parallel"), (square, 30.0, "way-square")] {
+        let (mut shell, _) = turned_board();
+        shell.press_key(Key::L);
+        let edge = [v(0.0, 0.0, 40.0), along * 100.0 + v(0.0, 0.0, 40.0)];
+        point_at(&mut shell, edge[0].lerp(edge[1], 0.3));
+        let start = square * -40.0 + along * 30.0;
+        click(&mut shell, start);
+        let near = beside(&shell, start, start + way * length, 5.0);
+        aim(&mut shell, near);
+        assert!(painted(&shell, edge).contains(&VIOLET), "{name}");
+        let text = format!("{} · ", shell.catalog().text(name));
+        assert!(shell.paints_text_beginning(&text), "{name}");
+        click_there(&mut shell, near);
+        let [from, to] = line_ends(&shell);
+        assert!(off_axis(from, to, way).length() < 1e-6, "{name}: {to:?}");
+        assert!(
+            ((to - from).dot(way) - length).abs() < 8.0,
+            "{name}: {to:?}"
+        );
+    }
+}
+
+/// How a wall is drawn square to the last one, at any angle: only lengths are typed.
+#[test]
+fn a_turned_rectangle_is_drawn_from_typed_lengths_and_square_ways() {
+    let mut shell = line_from(START);
+    typed(&mut shell, "90<30");
+    let [along, square] = turned_by_30();
+    let [start, mut at_end] = all_line_ends(&shell)[0];
+    for (way, length) in [(square, 50.0), (along * -1.0, 90.0)] {
+        let near = beside(&shell, at_end, at_end + way * 45.0, 5.0);
+        aim(&mut shell, near);
+        typed(&mut shell, &format!("{length}"));
+        at_end = at_end + way * length;
+        let last = *all_line_ends(&shell).last().unwrap();
+        assert_near(last[1], at_end, "corner");
+    }
+    click(&mut shell, start);
+    idle(&mut shell);
+    shell.press_key(Key::P);
+    typed(&mut shell, "25");
+    let solids = crate::solids_by_hand::solids(&shell).unwrap();
+    let [(volume, _)] = solids[..] else {
+        panic!("one solid: {solids:?}")
+    };
+    assert!((volume - 90.0 * 50.0 * 25.0).abs() < 1e-3, "{volume}");
+}
+
+/// After an arc the chain goes on where the arc was heading.
+#[test]
+fn a_line_goes_smoothly_on_from_an_arc() {
+    let mut shell = line_from(START);
+    click(&mut shell, START + v(40.0, 0.0, 0.0));
+    shell.press_key(Key::A);
+    // A quarter of a circle about (80, 80), from going along X to going along Y, stopped at
+    // 60 degrees.
+    let centre = v(80.0, 80.0, 0.0);
+    let on_arc = |degrees: f64| {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        centre + v(30.0 * sin, -30.0 * cos, 0.0)
+    };
+    click(&mut shell, on_arc(60.0));
+    click(&mut shell, on_arc(30.0));
+    shell.press_key(Key::L);
+    let start = on_arc(60.0);
+    let (sin, cos) = 60.0_f64.to_radians().sin_cos();
+    let heading = v(cos, sin, 0.0);
+    let near = beside(&shell, start, start + heading * 15.0, 2.0);
+    aim(&mut shell, near);
+    let text = format!("{} · ", shell.catalog().text("way-on-from-arc"));
+    assert!(shell.paints_text_beginning(&text));
+    click_there(&mut shell, near);
+    let [from, to] = *all_line_ends(&shell).last().unwrap();
+    let ran = (to - from).normalized().unwrap();
+    // The arc was clicked, so it is only as exact as the screen.
+    assert!(ran.dot(heading) > 0.9999, "{ran:?}");
+}
+
+/// Where the way crosses an edge pointed at, the line ends on both.
+#[test]
+fn a_line_along_an_axis_stops_at_the_edge_it_crosses() {
+    let [along, square] = turned_by_30();
+    let (mut shell, _) = turned_board();
+    shell.press_key(Key::L);
+    // Toward the lower front edge, along Y.
+    let foot = along * 60.0;
+    let start = foot - Vec3::Y * 70.0;
+    click(&mut shell, start);
+    let near = beside(&shell, start, foot, 3.0);
+    click_there(&mut shell, near);
+    let [from, to] = line_ends(&shell);
+    assert!(off_axis(from, to, Vec3::Y).length() < 1e-6, "{to:?}");
+    assert!(to.dot(square).abs() < 1e-6, "on the edge: {to:?}");
+}
+
+/// Taken by its edge, a leaning board slides along itself.
+#[test]
+fn a_leaning_board_is_moved_along_its_own_edge() {
+    let (mut shell, id) = scene(&[]);
+    harness::rotate_occurrence(shell.app_mut(), id.0, [0.0; 3], [0.0, 1.0, 0.0], -40.0);
+    idle(&mut shell);
+    shell.key(Key::Z, harness::shift());
+    shell.press_key(Key::Space);
+    shell.settle();
+    let place = |shell: &Shell, point: [f64; 3]| {
+        let snapshot = shell.app().document_snapshot();
+        let world = snapshot.world_transform_for_occurrence(id).unwrap();
+        Vec3::from(world.transform_point(point))
+    };
+    let ends = [[0.0, 0.0, 40.0], [100.0, 0.0, 40.0]].map(|end| place(&shell, end));
+    let along = (ends[1] - ends[0]).normalized().unwrap();
+    let grabbed = ends[0].lerp(ends[1], 0.3);
+    shell.press_key(Key::M);
+    click(&mut shell, grabbed);
+    let near = beside(&shell, grabbed, grabbed + along * 35.0, 4.0);
+    aim(&mut shell, near);
+    typed(&mut shell, "250");
+    let moved = place(&shell, [0.0, 0.0, 40.0]) - ends[0];
+    assert!((moved - along * 250.0).length() < 1e-6, "{moved:?}");
+}
+
+/// The end lies on the way and not under the pointer; clicked again there, nothing is drawn.
+#[test]
+fn a_second_click_beside_the_end_on_a_way_draws_nothing() {
+    let mut shell = line_from(START);
+    let near = beside(&shell, START, START + Vec3::X * 60.0, 6.0);
+    click_there(&mut shell, near);
+    click_there(&mut shell, near + Vec2::new(1.0, 1.0));
+    assert_eq!(all_line_ends(&shell).len(), 1);
 }

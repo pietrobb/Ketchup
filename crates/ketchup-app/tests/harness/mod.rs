@@ -902,16 +902,24 @@ impl Shell {
     /// spaces aside; for a control whose accessible name is longer than what
     /// it shows.
     pub fn paints_text(&self, text: &str) -> bool {
-        fn paints(shape: &egui::Shape, text: &str) -> bool {
+        self.paints_text_that(&|painted| painted.trim() == text)
+    }
+
+    pub fn paints_text_beginning(&self, text: &str) -> bool {
+        self.paints_text_that(&|painted| painted.starts_with(text))
+    }
+
+    fn paints_text_that(&self, fits: &dyn Fn(&str) -> bool) -> bool {
+        fn paints(shape: &egui::Shape, fits: &dyn Fn(&str) -> bool) -> bool {
             match shape {
-                egui::Shape::Text(shape) => shape.galley.text().trim() == text,
-                egui::Shape::Vec(shapes) => shapes.iter().any(|shape| paints(shape, text)),
+                egui::Shape::Text(shape) => fits(shape.galley.text()),
+                egui::Shape::Vec(shapes) => shapes.iter().any(|shape| paints(shape, fits)),
                 _ => false,
             }
         }
         self.output_shapes()
             .iter()
-            .any(|clipped| paints(&clipped.shape, text))
+            .any(|clipped| paints(&clipped.shape, fits))
     }
 
     /// Accessible names of the visible buttons, top to bottom: what an open

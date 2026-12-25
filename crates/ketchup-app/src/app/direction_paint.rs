@@ -1,6 +1,6 @@
 //! The line being drawn, measured or moved along, in the colour of the axis it runs exactly
 //! along, with the name of the axis and its length.
-use super::directions::{Way, WayName};
+use super::directions::{KnownEdge, Way, WayName};
 use super::measure_axis::axis_color;
 use crate::*;
 
@@ -15,6 +15,8 @@ const WAY_COLOR: Color32 = Color32::from_rgb(190, 130, 255);
 pub(crate) struct LineLook {
     pub(crate) color: Color32,
     pub(crate) name: String,
+    /// The edge it runs parallel or square to.
+    edge: Option<KnownEdge>,
 }
 
 impl KetchupApp {
@@ -29,13 +31,13 @@ impl KetchupApp {
             .find(|axis| Way::along(start, *axis).runs_through(end))
             .map(WayName::Axis);
         let name = axis.or_else(|| Some(self.way_of_line(start, end)?.name))?;
-        let (color, key) = match name {
-            WayName::Axis(axis) => (axis_color(axis), axis_name_key(axis)),
-            WayName::Plane => (WAY_COLOR, "way-plane"),
-        };
         Some(LineLook {
-            color,
-            name: self.catalog.text(key),
+            color: match name {
+                WayName::Axis(axis) => axis_color(axis),
+                WayName::Plane | WayName::Parallel(_) | WayName::Square(_) => WAY_COLOR,
+            },
+            name: self.catalog.text(name.text_key()),
+            edge: name.edge(),
         })
     }
 
@@ -50,6 +52,11 @@ impl KetchupApp {
     ) -> Color32 {
         let look = self.line_look(start, end);
         let color = look.as_ref().map_or(color, |look| look.color);
+        if let Some(edge) = look.as_ref().and_then(|look| look.edge)
+            && let Some(ends) = self.project_visible_segment(edge.ends, rect)
+        {
+            painter.line_segment(ends, Stroke::new(2.0_f32, color));
+        }
         let [from, to] = [start, end].map(|point| self.project(point, rect));
         painter.line_segment([from, to], Stroke::new(2.5_f32, color));
         let distance = format_height(length(end - start));

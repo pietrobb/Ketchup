@@ -1,9 +1,11 @@
-//! A way is a direction through the point a line or the ends of an arc start from. Near an
-//! axis the next point lies exactly on it (R1223og-SN-G1, MV-G4). Shift holds the way shown,
-//! an arrow key pins an axis.
+//! A way is a direction through the point a line, the ends of an arc, a move or a measurement
+//! start from: an axis, or parallel or square to the edge pointed at last. Near a way the
+//! next point lies exactly on it (R1223og-SN-G1, MV-G4). Shift holds the way shown, an arrow
+//! key pins an axis.
 //!
 //! The way is found once in a frame, before a press is handled, so a click takes the point
 //! that was shown.
+use super::loose_edges::EdgeCurve;
 use super::underlay_snapping::underlay_of;
 use crate::*;
 
@@ -19,12 +21,41 @@ const RESTS: f32 = 2.0;
 /// The cosine of the angle to the line of sight from which on a way points into the view.
 const END_ON: f64 = 0.995;
 
+/// The straight edge pointed at last, or the one the chain goes on from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct KnownEdge {
+    pub(crate) ends: [Vec3; 2],
+    /// It stands for the end of an arc and touches it there.
+    of_arc: bool,
+}
+
 /// What a way runs along.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum WayName {
     Axis(Axis),
     /// An axis of the sloped plane drawn in.
     Plane,
+    Parallel(KnownEdge),
+    Square(KnownEdge),
+}
+
+impl WayName {
+    pub(crate) fn edge(&self) -> Option<KnownEdge> {
+        match self {
+            Self::Parallel(edge) | Self::Square(edge) => Some(*edge),
+            Self::Axis(_) | Self::Plane => None,
+        }
+    }
+
+    pub(crate) fn text_key(&self) -> &'static str {
+        match self {
+            Self::Axis(axis) => axis_name_key(*axis),
+            Self::Plane => "way-plane",
+            Self::Parallel(edge) if edge.of_arc => "way-on-from-arc",
+            Self::Parallel(_) => "way-parallel",
+            Self::Square(_) => "way-square",
+        }
+    }
 }
 
 /// The ways found and held for the point being placed.
@@ -32,6 +63,13 @@ pub(crate) enum WayName {
 pub(crate) struct Directions {
     shown: Option<Shown>,
     held: Option<Held>,
+    edge: Option<KnownEdge>,
+    /// Where `edge` was pointed at: with which tool and in which document. It counts there
+    /// until the line, the move or the measurement ends.
+    seen: Option<(ActiveTool, (DocumentId, u64))>,
+    started: bool,
+    /// Where the pointer was when a click ended a line on a way, and that end.
+    clicked: Option<(Pos2, Vec3)>,
 }
 
 /// The way the pointer is near, and where the point goes on it.
@@ -61,6 +99,23 @@ impl Directions {
         self.shown = None;
     }
 
+    /// The chain goes on from the end of `edge`, whose ways count until another edge is
+    /// pointed at; `document` is the one with the edge in it.
+    pub(crate) fn go_on_from(&mut self, edge: EdgeCurve, document: (DocumentId, u64)) {
+        self.clicked = (self.shown)
+            .filter(|shown| shown.point == edge.ends[1])
+            .map(|shown| (shown.pointer, shown.point));
+        self.edge = edge
+            .last_way()
+            .map(|(ends, of_arc)| KnownEdge { ends, of_arc });
+        self.seen = self.seen.map(|(tool, _)| (tool, document));
+    }
+
+    /// The chain goes on with `tool`.
+    pub(crate) fn go_on_with(&mut self, tool: ActiveTool) {
+        self.seen = self.seen.map(|(_, document)| (tool, document));
+    }
+
     fn held_from(&self, start: Vec3) -> Option<Held> {
         self.held.filter(|held| held.start == start)
     }
@@ -86,7 +141,9 @@ struct Aim {
     pointer: Pos2,
     rect: Rect,
     ray: Ray,
-    /// The marked edge, when it is straight.
+    /// The straight edge the marked point lies on.
+    known: Option<KnownEdge>,
+    /// The same with the edge itself marked, not its middle.
     edge: Option<MarkedEdge>,
     /// The face there, for Measure, which reads faces.
     face: Option<FacePointedAt>,
@@ -210,6 +267,18 @@ impl KetchupApp {
     pub(crate) fn hold_way(&mut self, ui: &egui::Ui) {
         let (shift, pointer) = ui.input(|input| (input.modifiers.shift, input.pointer.hover_pos()));
         let typing = self.value_box_is_being_typed_into(ui.ctx());
+        let snapshot = self.document.current();
+        let seen = (
+            self.active_tool,
+            (snapshot.document_id(), snapshot.revision_id()),
+        );
+        let started = self.way_start().is_some();
+        let directions = &mut self.gesture.directions;
+        if directions.seen != Some(seen) || (directions.started && !started) {
+            directions.edge = None;
+        }
+        directions.seen = Some(seen);
+        directions.started = started;
         let start = self.way_start().filter(|_| self.pinned_way().is_none());
         let directions = &mut self.gesture.directions;
         let Some(start) = start else {
@@ -244,21 +313,23 @@ impl KetchupApp {
     /// Finds the way the pointer is near; the last thing the hover of a frame does.
     pub(crate) fn infer_way(&mut self, pointer: Option<Pos2>, rect: Rect) {
         let last = self.gesture.directions.shown.take();
-        let aim = pointer.and_then(|pointer| self.aim(pointer, rect));
-        let (Some(start), Some(aim)) = (self.way_start(), aim) else {
+        let takes_ways = matches!(
+            self.active_tool,
+            ActiveTool::Line | ActiveTool::Arc | ActiveTool::Move | ActiveTool::Measure
+        );
+        let Some(aim) = (pointer.filter(|_| takes_ways && self.face_workflow.snaps_enabled()))
+            .and_then(|pointer| self.aim(pointer, rect))
+        else {
             return;
         };
-        if self.window.ortho
-            || !self.face_workflow.snaps_enabled()
-            || self.pinned_way().is_some()
-            || self.gesture.directions.held_from(start).is_some()
-            || self.project(start, rect).distance(aim.pointer) < AT_START
-            // There a typed length still corrects the line before.
-            || self.rests_at_drawn_edge(aim.pointer)
-        {
-            return;
+        let last = last.map(|shown| shown.way);
+        let mut shown = self.way_at(&aim, last);
+        // Going along or square to one edge, another one crossed there does not count.
+        let by_edge = shown.is_some_and(|shown| shown.way.name.edge().is_some());
+        if !by_edge && aim.known.is_some() && aim.known != self.gesture.directions.edge {
+            self.gesture.directions.edge = aim.known;
+            shown = self.way_at(&aim, last);
         }
-        let shown = self.nearest_way(start, &aim, last.map(|shown| shown.way));
         self.gesture.directions.shown = shown;
         // The mark of an edge shows the point taken: where the way crosses the edge, or none.
         if let Some(shown) = shown
@@ -274,11 +345,32 @@ impl KetchupApp {
         }
     }
 
+    /// The way the pointer is near, unless the point being placed is held to another one.
+    fn way_at(&self, aim: &Aim, last: Option<Way>) -> Option<Shown> {
+        let start = self.way_start()?;
+        if self.window.ortho
+            || self.pinned_way().is_some()
+            || self.gesture.directions.held_from(start).is_some()
+            || self.project(start, aim.rect).distance(aim.pointer) < AT_START
+            // There a typed length still corrects the line before.
+            || self.rests_at_drawn_edge(aim.pointer)
+        {
+            return None;
+        }
+        self.nearest_way(start, aim, last)
+    }
+
     fn aim(&self, pointer: Pos2, rect: Rect) -> Option<Aim> {
-        let snap = (self.hover.snap.as_ref()).filter(|snap| snap.kind == SnapKind::Edge);
-        let edge = snap.and_then(|snap| {
-            Some(MarkedEdge {
+        let snap = self.hover.snap.as_ref();
+        let known = snap.and_then(|snap| {
+            Some(KnownEdge {
                 ends: self.segment_at(snap, rect)?,
+                of_arc: false,
+            })
+        });
+        let edge = (snap.filter(|snap| snap.kind == SnapKind::Edge)).and_then(|snap| {
+            Some(MarkedEdge {
+                ends: known?.ends,
                 point: snap.position_mm,
                 away: self.project(snap.position_mm, rect).distance(pointer),
             })
@@ -287,6 +379,7 @@ impl KetchupApp {
             pointer,
             rect,
             ray: self.view_ray(pointer, rect)?,
+            known,
             edge,
             face: (self.active_tool == ActiveTool::Measure)
                 .then(|| self.face_hit_at_screen(pointer, rect))
@@ -366,6 +459,15 @@ impl KetchupApp {
         if is_sloped(plane.frame) {
             add(plane.frame.x_axis.into(), WayName::Plane);
             add(plane.frame.y_axis.into(), WayName::Plane);
+        }
+        if let Some(edge) = self.gesture.directions.edge
+            && let Some(along) = (edge.ends[1] - edge.ends[0]).normalized()
+        {
+            add(along, WayName::Parallel(edge));
+            let normal = Vec3::from(plane.frame.normal);
+            if let Some(square) = cross(normal, along).normalized() {
+                add(square, WayName::Square(edge));
+            }
         }
         ways.retain(|way| !plane.bound || lies_in(way.unit, plane.frame));
         ways
@@ -452,6 +554,16 @@ impl KetchupApp {
         (self.project(on_way, rect).distance(pointer) <= KEEP).then_some(on_way)
     }
 
+    /// The end `start` of the last line while the pointer still is where it was clicked, beside
+    /// it: a second click there draws nothing.
+    fn clicked_end(&self, start: Vec3, pointer: Pos2, rect: Rect) -> Option<Vec3> {
+        let (at, end) = self.gesture.directions.clicked?;
+        (end == start
+            && at.distance(pointer) <= REACH
+            && self.project(end, rect).distance(pointer) <= KEEP)
+            .then_some(end)
+    }
+
     /// The point placed at `pointer` with `snap` found there: a marked point, then the way
     /// shown, then a marked edge.
     pub(crate) fn snapped_or_on_way(
@@ -465,7 +577,10 @@ impl KetchupApp {
             .as_ref()
             .is_some_and(|snap| snap.kind == SnapKind::Edge);
         let marked = snap.map(|snap| snap.position_mm);
-        let on_way = || self.shown_point(start?, pointer, rect);
+        let on_way = || {
+            self.clicked_end(start?, pointer, rect)
+                .or_else(|| self.shown_point(start?, pointer, rect))
+        };
         if edge {
             on_way().or(marked)
         } else {

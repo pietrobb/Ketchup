@@ -114,26 +114,36 @@ impl KetchupApp {
                 &BTreeMap::from([("count", count.to_string())]),
             );
         } else {
-            self.go_on_from(curve.ends[1]);
+            self.go_on_from(curve);
             self.digest = digest;
         }
         true
     }
 
-    /// The next edge of the chain begins at `end`. An arc that began no chain is done.
-    fn go_on_from(&mut self, end: Vec3) {
+    /// The next edge of the chain begins at the end of `edge`. An arc that began no chain is
+    /// done.
+    fn go_on_from(&mut self, edge: EdgeCurve) {
         if self.gesture.sketch.chain_origin.is_none() {
             self.cancel_rectangle_sketch();
             self.status_key = "status-arc-created";
             return;
         }
+        let end = edge.ends[1];
         let sketch = &mut self.gesture.sketch;
         sketch.chain_points.push(end);
         sketch.start = Some(end);
         sketch.end = None;
         sketch.cursor = Some(end);
         self.mark_sketch_source();
+        self.ways_go_on_from(edge);
         self.ask_for_next_edge();
+    }
+
+    /// The next edge finds its ways from `edge`, just drawn.
+    pub(crate) fn ways_go_on_from(&mut self, edge: EdgeCurve) {
+        if let Some(document) = self.gesture.sketch.source {
+            self.gesture.directions.go_on_from(edge, document);
+        }
     }
 
     /// The end of the next edge of the chain is asked for, an arc in the plane it lies in.
@@ -170,6 +180,7 @@ impl KetchupApp {
     pub(crate) fn carry_on_chain(&mut self, chain: Option<SketchGesture>) {
         if let Some(chain) = chain {
             self.gesture.sketch = chain;
+            self.gesture.directions.go_on_with(self.active_tool);
             self.ask_for_next_edge();
         }
     }

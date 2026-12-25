@@ -1056,7 +1056,7 @@ fn line_click_preview_exact_length_cancel_undo_and_save_open_are_canonical() {
         first_origin.matrix()[7] + line_end[1],
         first_origin.matrix()[11],
     );
-    let second_target = first_end + Vec3::new(12.0, 8.0, 0.0);
+    let second_target = first_end + Vec3::new(4.0, 16.0, 0.0);
     let second_target_screen = shell.app().viewport_position(second_target).unwrap();
     shell.click_at(second_target_screen);
     assert_eq!(shell.app().document_revision(), before.0 + 2);

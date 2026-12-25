@@ -350,6 +350,7 @@ impl KetchupApp {
             sketch.start = Some(end);
             sketch.cursor = Some(end);
             self.mark_sketch_source();
+            self.ways_go_on_from(super::loose_edges::EdgeCurve::line([start, end]));
             self.status_key = "status-line-end";
             self.value_box.input.clear();
         }
