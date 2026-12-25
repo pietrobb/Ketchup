@@ -402,12 +402,14 @@ impl Side<'_> {
         }
         let run = self.run(part, index)?;
         // Past an obtuse corner the finish runs on to the next side.
-        let ends = (run.ends.unwrap_or_default()).map(|[sine, cosine]| {
-            if sine * self.sense > CORNER_SINE {
-                (finish.radius_mm * cosine / sine.abs()).max(0.0)
-            } else {
-                0.0
-            }
+        let ends = run.ends.map_or([0.0; 2], |ends| {
+            ends.map(|[sine, cosine]| {
+                if sine * self.sense > CORNER_SINE {
+                    (finish.radius_mm * cosine / sine.abs()).max(0.0)
+                } else {
+                    0.0
+                }
+            })
         });
         let mut points = profile_outline(&run.segments);
         points.extend(run.segments.last().map(|segment| segment.end_mm));
