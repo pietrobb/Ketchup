@@ -20,7 +20,8 @@ fn shown_offset() -> KetchupApp {
 /// distance are those it was shown for, and only once.
 #[test]
 fn an_offset_shown_for_something_else_is_not_drawn() {
-    let changes: [(&str, fn(&mut KetchupApp)); 4] = [
+    type Change = fn(&mut KetchupApp);
+    let changes: [(&str, Change); 4] = [
         ("selection", |app| app.selection.clear()),
         ("distance", |app| app.value_box.input = "6".to_owned()),
         ("closed", |app| {

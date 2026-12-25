@@ -88,7 +88,7 @@ Tool matrix for the shapes and edits that the model, the program and the MCP too
 | Ellipse (E) | centre, first half-axis end, second half-axis | centre → first half-axis end, then the second follows the pointer | first half-axis + Enter, then the second + Enter | drops the ellipse in progress |
 | Spline (S) | a click per point; a click on the first point closes it | first point → second point | distance to the next point toward the pointer + Enter; Enter alone closes | closes the spline with ≥ 4 points, else drops it |
 | Mirror (I) | with parts selected, a click on a face mirrors them across its plane | — (one click) | plane offset from the face + Enter | leaves the tool |
-| Offset (F) | with a closed profile selected, the pointer's distance from its outline is the offset (inside shrinks), a click commits it | — (one click) | exact signed distance + Enter; a typed value wins over the pointer | leaves the tool |
+| Offset (F) | with a closed profile selected, the pointer's distance from its outline is the offset (inside shrinks), a click draws the new outline; the selected one stays | — (one click) | exact signed distance + Enter; a typed value wins over the pointer | leaves the tool |
 
 ### 4. Viewport (center cell, bg `--bg`, `position: relative`, overflow hidden)
 Full-bleed render surface plus four non-interactive overlays (all `pointer-events: none` except the value box):
