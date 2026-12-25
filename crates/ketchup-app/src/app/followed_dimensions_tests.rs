@@ -1,6 +1,5 @@
 //! What a dimension on the model says while its part changes, for the window, the files and
 //! the clients (R1223og-SN-2).
-use crate::app::followed_dimensions::dimension_summary;
 use crate::*;
 use ketchup_model::annotation::anchor::{DimensionAnchors, anchor_at};
 use ketchup_model::annotation::{Annotation, AnnotationMark, DecimalMark};
@@ -64,9 +63,41 @@ fn text(app: &KetchupApp, name: &str) -> String {
 }
 
 fn follows(app: &KetchupApp, name: &str) -> &'static str {
-    dimension_summary(&app.followed_annotations(), name)
-        .unwrap()
-        .0
+    app.dimension_summary(name).unwrap().0
+}
+
+/// The colour the annotations of the view paint `text` in, if they do.
+fn painted(app: &KetchupApp, text: &str) -> Option<Color32> {
+    let context = egui::Context::default();
+    let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(1200.0, 1000.0));
+    let output = context.run(egui::RawInput::default(), |context| {
+        let painter = context.layer_painter(egui::LayerId::background());
+        app.paint_annotations(&painter, rect);
+    });
+    output
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(shape) if shape.galley.text() == text => Some(shape.fallback_color),
+            _ => None,
+        })
+}
+
+/// A part that cannot be evaluated leaves the value unknown: the window warns of it, but
+/// not while it still waits for the part.
+#[test]
+fn a_dimension_warns_once_its_part_could_not_be_evaluated() {
+    let mut app = window(PART);
+    measure(&mut app, "width", [[0.0; 3], [300.0, 0.0, 0.0]]);
+    assert_eq!(painted(&app, "300"), Some(app.palette().text));
+    app.exact.results = Default::default();
+    app.exact.topology_results = Default::default();
+    app.exact.source = None;
+    app.exact.followed.take();
+    assert_eq!(painted(&app, "?"), Some(app.palette().text));
+    app.exact.retry_at = Some(Instant::now());
+    assert_eq!(painted(&app, "?"), Some(app.palette().warning));
+    assert_eq!(follows(&app, "width"), "not_evaluated");
 }
 
 /// A part with a hole has no corner that is known before it is evaluated: the window goes on
@@ -201,7 +232,9 @@ fn a_lost_dimension_is_named_to_clients_and_by_the_export() {
             }],
         })
     );
+    assert_eq!(painted(&app, "?"), Some(app.palette().warning));
     app.picked_annotation = Some("width".into());
+    assert_eq!(painted(&app, "?"), Some(app.palette().accent));
     let picked = app.picked_annotation_summary().unwrap();
     assert_eq!(
         (&picked["text"], &picked["follows"]),

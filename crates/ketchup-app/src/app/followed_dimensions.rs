@@ -37,7 +37,7 @@ impl KetchupApp {
 
     /// Whether the bodies of `snapshot` are being evaluated or about to be; not when that
     /// failed, as it is only tried again then.
-    fn awaits_bodies(&self, snapshot: &Snapshot) -> bool {
+    pub(crate) fn awaits_bodies(&self, snapshot: &Snapshot) -> bool {
         let evaluated = self.exact.source.as_ref().is_some_and(|source| {
             source.document_id() == snapshot.document_id()
                 && source.source_revision() == snapshot.revision_id()
@@ -160,6 +160,23 @@ impl KetchupApp {
             .format(key, &BTreeMap::from([("part", lost.part_name.clone())]))
     }
 
+    /// How dimension `name` follows what it measures, for a client; none for another
+    /// annotation.
+    pub(crate) fn dimension_summary(
+        &self,
+        name: &str,
+    ) -> Option<(&'static str, Option<serde_json::Value>)> {
+        Some(match self.followed_annotations().state(name)? {
+            DimensionState::Attached => ("attached", None),
+            DimensionState::Fixed => ("fixed", None),
+            DimensionState::Unchecked if self.awaits_bodies(&self.document.current()) => {
+                ("computing", None)
+            }
+            DimensionState::Unchecked => ("not_evaluated", None),
+            DimensionState::Lost(lost) => ("lost", Some(lost_summary(lost))),
+        })
+    }
+
     /// The dimensions of the document for a client: how many, and those that measure
     /// nothing any more, by name with the reason.
     pub(crate) fn model_dimensions_summary(&self) -> serde_json::Value {
@@ -187,19 +204,5 @@ fn lost_summary(lost: &LostAnchor) -> serde_json::Value {
         "part": lost.part_name,
         "reason": lost.why.code(),
         "drawn_mm": lost.drawn_mm,
-    })
-}
-
-/// How a picked dimension follows what it measures, for a client; none for another
-/// annotation.
-pub(crate) fn dimension_summary(
-    annotations: &FollowedAnnotations,
-    name: &str,
-) -> Option<(&'static str, Option<serde_json::Value>)> {
-    Some(match annotations.state(name)? {
-        DimensionState::Attached => ("attached", None),
-        DimensionState::Fixed => ("fixed", None),
-        DimensionState::Unchecked => ("computing", None),
-        DimensionState::Lost(lost) => ("lost", Some(lost_summary(lost))),
     })
 }

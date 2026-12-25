@@ -5,7 +5,6 @@
 //! it; it stays no part, so the part selection is empty while it is picked. A click on
 //! the picked one picks what lies under it.
 
-use crate::app::followed_dimensions::dimension_summary;
 use crate::program_evaluation::Lookup;
 use crate::renderer::single_precision;
 use crate::*;
@@ -119,7 +118,7 @@ impl KetchupApp {
             "text": annotations.text(annotation, DecimalMark::Point),
             "tags": tags,
         });
-        if let Some((follows, lost)) = dimension_summary(&annotations, name) {
+        if let Some((follows, lost)) = self.dimension_summary(name) {
             summary["follows"] = follows.into();
             if let Some(lost) = lost {
                 summary["lost"] = lost;
@@ -343,7 +342,7 @@ impl KetchupApp {
     }
 
     /// Paints the shown annotations over the model, the picked one in the
-    /// selection colour and a dimension that measures nothing any more in that of a warning.
+    /// selection colour and a dimension that shows `?` in that of a warning.
     pub(crate) fn paint_annotations(&self, painter: &egui::Painter, rect: Rect) {
         if self.document.current().annotations().is_empty() {
             return;
@@ -351,13 +350,14 @@ impl KetchupApp {
         let palette = self.palette();
         let picked = self.picked_annotation_name();
         let annotations = self.shown_annotations();
+        // Before its part is evaluated for the first time a dimension only waits.
+        let waits = self.awaits_bodies(&self.document.current());
         for drawn in self.drawn_annotations(painter.ctx(), rect) {
-            let color = if picked == Some(drawn.name.as_str()) {
-                palette.accent
-            } else if let Some(DimensionState::Lost(_)) = annotations.state(&drawn.name) {
-                palette.warning
-            } else {
-                palette.text
+            let color = match annotations.state(&drawn.name) {
+                _ if picked == Some(drawn.name.as_str()) => palette.accent,
+                Some(DimensionState::Lost(_)) => palette.warning,
+                Some(DimensionState::Unchecked) if !waits => palette.warning,
+                _ => palette.text,
             };
             paint_drawn_annotation(painter, drawn, color);
         }

@@ -276,7 +276,11 @@ impl Body<'_> {
 
     fn is_on_a_face(&self, local_mm: [f64; 3], tolerance: f64) -> bool {
         let vertices: Vec<_> = self.corners().collect();
-        let at = |index: u32| vertices.get(index as usize).copied();
+        let at = |index: u32| {
+            vertices
+                .get(crate::underlay::objects::index(index))
+                .copied()
+        };
         self.triangles().any(|[a, b, c]| {
             let (Some(a), Some(b), Some(c)) = (at(a), at(b), at(c)) else {
                 return false;
