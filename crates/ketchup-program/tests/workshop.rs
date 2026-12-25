@@ -607,7 +607,10 @@ fn a_finish_runs_on_round_smooth_corners() {
             (1, 0),
             "{source}: {thin:?} {open:?}"
         );
-        assert!(thin[0].starts_with("h and ease in plate: 2 mm"), "{thin:?}");
+        assert!(
+            thin[0].starts_with("h and ease in plate: 2 mm"),
+            "{source}: {thin:?}"
+        );
     };
     let none = |source: &str| assert_eq!(found(source), (vec![], vec![]), "{source}");
     let open = |source: &str, name: &str| {
@@ -638,6 +641,31 @@ fn a_finish_runs_on_round_smooth_corners() {
         let half = plate("[20,0,0,20]");
         thin(&format!("{shop}{half}{front}{}", hole("end", 9.0)));
         none(&format!("{shop}{half}{front}{}", hole("end", 191.0)));
+        // Review run 1725: one contact hid the walls to the rest of the run.
+        let groove = |rect: &str| {
+            format!("{shop}{rounded}{front}pocket(p,'end',rect=({rect}),depth=9,id='h')\n")
+        };
+        thin(&groove("20,45,195,55"));
+        thin(&groove("-1,45,195,55"));
+        none(&groove("-1,45,201,55"));
+        none(&groove("-1,45,190,55"));
+        let cut = |outline: &str| {
+            format!("{shop}{rounded}{front}cut(p,profile=[{outline}],depth=9,name='h')\n")
+        };
+        // Out over the edge, and then beside the same straight edge.
+        thin(&cut("(-1,30),(15,30),(15,80),(5,80),(5,40),(-1,40)"));
+        // At a slant the wall grows from nothing: no thickness to tell.
+        open(&cut("(-1,30),(9,30),(22.4,80),(12.4,80)"), "ease");
+        // Out over the edge, and then past the inner corner the finish ends at.
+        let (messages, unsure) = found(&format!(
+            "{shop}p=extrude('plate',profile=[[0,0],[200,0],[200,100],[100,100],[100,50],[0,50]],\
+             distance=18)\n{}cut(p,profile=[(20,51),(20,10),(112,10),(112,46),(102,46),(102,20),\
+             (30,20),(30,51)],depth=9,name='h')\n",
+            ease("['end','segment5']")
+        ));
+        assert_eq!((messages.len(), unsure.len()), (1, 0), "{messages:?}");
+        // From (102, 46) to (100, 47).
+        assert!(messages[0].starts_with("h and ease in plate: 2.236 mm"));
         // A turn at the kernel's limit is not told from a smooth joint.
         let bent = plate("0").replace("[200,0]", "[100,-5.0137],[200,0]");
         open(

@@ -193,17 +193,23 @@ pub fn walls_unverified(model: &ProgramModel) -> Vec<String> {
 }
 
 /// The chamfers and fillets, as "bevel in plate", of machined parts with a
-/// `min_wall` that the walls were not measured to.
+/// `min_wall` that the walls were not all measured to.
 #[must_use]
 pub fn finishes_unverified(model: &ProgramModel) -> Vec<String> {
     model
         .parts
         .iter()
         .filter(|part| part.made() && model.in_production(part) && machined(part))
-        .filter(|part| shop_of(model, part).is_some_and(|shop| shop.min_wall_mm.is_some()))
-        .filter(|part| part.material_test(true).is_some())
-        .flat_map(|part| {
-            finishes::unplaced(part).map(|finish| format!("{} in {}", finish.name, part.name))
+        .filter_map(|part| {
+            let least = shop_of(model, part)?.min_wall_mm?;
+            let material = part.material_test(true)?;
+            let unsure = walls::unsure(part, &recesses(part), &material, least);
+            Some((part, unsure))
+        })
+        .flat_map(|(part, unsure)| {
+            finishes::unmeasured(part, &unsure)
+                .map(|finish| format!("{} in {}", finish.name, part.name))
+                .collect::<Vec<_>>()
         })
         .collect()
 }

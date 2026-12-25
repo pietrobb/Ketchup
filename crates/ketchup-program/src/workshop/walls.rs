@@ -5,7 +5,7 @@
 //! 2 mm left where two grooves cross fell between the places). A chamfered or
 //! rounded edge is a shape taken away too (`finishes`).
 
-use super::finishes::{self, Prism, Taken};
+use super::finishes::{self, Prism};
 use super::{Finding, PROBE_MM, RIM_LINES, Recess, outline_corners, thin};
 use crate::contact::polygon::{Rings, area, boolean, contains, edges, on_boundary};
 use crate::material::leaves;
@@ -15,7 +15,7 @@ use ketchup_geometry::linalg::{
     point_segment_distance2, scale, sub, sub2,
 };
 use ketchup_model::tolerance::{CONTACT_FIT_MM, ROUNDING};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 type Point = [f64; 2];
 
@@ -368,21 +368,72 @@ impl Bore {
     }
 }
 
-/// The walls thinner than `least` from `machined` to the finished edges.
-fn to_finishes(
-    name: &str,
-    machined: &Prism,
-    taken: &[Taken<'_>],
+/// The recesses of `part` as they stand inside it.
+fn shapes<'a>(recesses: &[Recess<'a>], body: &Rings, body_z: [f64; 2]) -> Vec<Shape<'a>> {
+    (recesses.iter())
+        .map(|recess| Shape {
+            name: recess.name,
+            outline: boolean(&vec![recess.outline.clone()], body, false),
+            z: [recess.z[0].max(body_z[0]), recess.z[1].min(body_z[1])],
+            down: recess.down,
+        })
+        .filter(|shape| !shape.outline.is_empty() && shape.z[1] - shape.z[0] > PROBE_MM)
+        .collect()
+}
+
+/// The outline of an extruded part across its z, and the heights it spans.
+fn body(part: &Part) -> Option<(Rings, [f64; 2])> {
+    let ProgramPartBody::Extrusion { distance_mm, .. } = &part.body else {
+        return None;
+    };
+    let corners = outline_corners(part).into_iter();
+    let outline = vec![corners.map(|at| [at[0], at[1]]).collect::<Vec<Point>>()];
+    let ends =
+        [0.0, *distance_mm].map(|z| part.bounds_after(0, ([0.0, 0.0, z], [0.0, 0.0, z])).0[2]);
+    Some((outline, [ends[0].min(ends[1]), ends[0].max(ends[1])]))
+}
+
+/// The walls thinner than `least` from the machining of `part` to its finished
+/// edges, and the finishes a wall may be left at that is not told from the gap
+/// beside the place the machining meets them.
+fn to_finishes<'a>(
+    part: &'a Part,
+    shapes: &[Shape<'_>],
     material: &impl Fn([f64; 3]) -> bool,
     least: f64,
-    found: &mut Vec<Finding>,
-) {
-    for finish in taken {
-        if let Some((wall, from, to)) = first_standing(material, finish.walls(machined, least)) {
-            let name = format!("{name} and {}", finish.name);
-            found.push(thin("between them", name, wall, least, [from, to]));
+) -> (Vec<Finding>, BTreeSet<&'a str>) {
+    let (mut found, mut unsure) = (Vec::new(), BTreeSet::new());
+    let taken = finishes::taken(part);
+    if taken.is_empty() {
+        return (found, unsure);
+    }
+    let holes = (part.finished_holes())
+        .map(|(hole, placed)| (hole.id.as_str(), Bore::new(part, hole, placed).prism()));
+    for (name, machined) in (shapes.iter().map(|shape| (shape.name, shape.prism()))).chain(holes) {
+        for finish in &taken {
+            let walls = finish.walls(&machined, least);
+            if let Some((wall, from, to)) = first_standing(material, walls.thin) {
+                let name = format!("{name} and {}", finish.name);
+                found.push(thin("between them", name, wall, least, [from, to]));
+            } else if first_standing(material, walls.unsure).is_some() {
+                unsure.insert(finish.name);
+            }
         }
     }
+    (found, unsure)
+}
+
+/// The finished edges of `part` that a wall thinner than `least` may be left
+/// at without `find` telling it.
+pub(super) fn unsure<'a>(
+    part: &'a Part,
+    recesses: &[Recess<'_>],
+    material: &impl Fn([f64; 3]) -> bool,
+    least: f64,
+) -> BTreeSet<&'a str> {
+    body(part).map_or_else(BTreeSet::new, |(outline, z)| {
+        to_finishes(part, &shapes(recesses, &outline, z), material, least).1
+    })
 }
 
 /// The walls thinner than `least` that the recesses of `part` leave, and those
@@ -394,23 +445,10 @@ pub(super) fn find(
     least: f64,
     found: &mut Vec<Finding>,
 ) {
-    let ProgramPartBody::Extrusion { distance_mm, .. } = &part.body else {
+    let Some((body, body_z)) = body(part) else {
         return;
     };
-    let corners = outline_corners(part).into_iter();
-    let body = vec![corners.map(|at| [at[0], at[1]]).collect::<Vec<Point>>()];
-    let ends =
-        [0.0, *distance_mm].map(|z| part.bounds_after(0, ([0.0, 0.0, z], [0.0, 0.0, z])).0[2]);
-    let body_z = [ends[0].min(ends[1]), ends[0].max(ends[1])];
-    let shapes: Vec<Shape<'_>> = (recesses.iter())
-        .map(|recess| Shape {
-            name: recess.name,
-            outline: boolean(&vec![recess.outline.clone()], &body, false),
-            z: [recess.z[0].max(body_z[0]), recess.z[1].min(body_z[1])],
-            down: recess.down,
-        })
-        .filter(|shape| !shape.outline.is_empty() && shape.z[1] - shape.z[0] > PROBE_MM)
-        .collect();
+    let shapes = shapes(recesses, &body, body_z);
     let around: Vec<[Point; 2]> = shapes.iter().map(|shape| bounds(&shape.outline)).collect();
     let near = |index: usize| {
         let around = &around;
@@ -420,11 +458,8 @@ pub(super) fn find(
     };
     let pair =
         |a: usize, b: usize| format!("{} and {}", shapes[a.min(b)].name, shapes[a.max(b)].name);
-    let taken = finishes::taken(part);
+    found.extend(to_finishes(part, &shapes, material, least).0);
     for (index, shape) in shapes.iter().enumerate() {
-        if !taken.is_empty() {
-            to_finishes(shape.name, &shape.prism(), &taken, material, least, found);
-        }
         for other in near(index).filter(|other| *other > index) {
             if apart(shape.z, shapes[other].z) >= least - CONTACT_FIT_MM {
                 continue;
@@ -454,9 +489,6 @@ pub(super) fn find(
     }
     for (hole, placed) in part.finished_holes() {
         let bore = Bore::new(part, hole, placed);
-        if !taken.is_empty() {
-            to_finishes(&hole.id, &bore.prism(), &taken, material, least, found);
-        }
         let close: Vec<&Shape<'_>> = (shapes.iter())
             .filter(|shape| bore.near(shape, least))
             .collect();

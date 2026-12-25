@@ -45,7 +45,7 @@ pub(super) fn workshop_tools(report: &Report) -> Value {
         walls["finish_count"] = json!(finishes.len());
         walls["finishes"] = json!(finishes.iter().take(8).collect::<Vec<_>>());
         walls["finishes_missing"] = json!(
-            "The walls to these chamfers and fillets were not measured, so a thin one is not reported. Measured are finishes of the edge between an end of an extruded part and a side of it or of a cut, and between two straight sides, unless the edge ends at an earlier finish: name edges that meet in one chamfer() or fillet() call."
+            "The walls to these chamfers and fillets were not measured, so a thin one is not reported. Measured are finishes of the edge between an end of an extruded part and a side of it or of a cut, and between two straight sides, unless the edge ends at an earlier finish (name edges that meet in one chamfer() or fillet() call) or machining runs out over it at a slant below 30 degrees (let it cross the edge more squarely)."
         );
     }
     tools["walls"] = walls;
@@ -401,6 +401,17 @@ mod tests {
         let (_, thin) = summarized(round);
         assert_eq!(thin.len(), 1, "{thin:?}");
         assert!(thin[0].contains("h and ease in plate: 2 mm"), "{thin:?}");
+
+        // A groove open at the far side hid the wall at its end (run 1725).
+        for start in [20, -1] {
+            let groove = round.replace(
+                "hole(p, 'end', at = (192.5, 50), diameter = 5, depth = 9, id = 'h')",
+                &format!("pocket(p, 'end', rect = ({start}, 45, 195, 55), depth = 9, id = 'h')"),
+            );
+            let (_, thin) = summarized(&groove);
+            assert_eq!(thin.len(), 1, "{thin:?}");
+            assert!(thin[0].contains("h and ease in plate: 2 mm"), "{thin:?}");
+        }
 
         // An edge between a line and an arc: named, and no pass.
         let half = "p = extrude('plate', profile = [['bow', [100, 0], [0, 0], {'center': (50, 0), 'clockwise': False}], ['flat', [0, 0], [100, 0]]], distance = 18, grounded = True)\nfillet(p, edges = [['bow', 'flat']], radius = 2, name = 'ease')\nhole(p, 'end', at = (50, 20), diameter = 5, depth = 9)\n";

@@ -21,6 +21,7 @@ use ketchup_geometry::linalg::{
     sub2,
 };
 use ketchup_model::tolerance::CONTACT_FIT_MM;
+use std::collections::BTreeSet;
 
 /// Straight pieces a rounded edge's section is drawn with: 0.003 mm off at a
 /// radius of 10 mm.
@@ -29,6 +30,14 @@ const ROUND_PIECES: u32 = 32;
 /// How near `CORNER_SINE` a turn is not told from a smooth joint.
 // not a tolerance: the kernel's limit was measured between 5.7 and 5.8 degrees.
 const CORNER_SINE_UNSURE: f64 = 0.002;
+/// Pieces a finish that machining meets is read in, for each `min_wall` along it.
+// not a tolerance: a sampling count.
+const SLICES: f64 = 8.0;
+/// How far the line across a gap may lean along the edge: below the first sine
+/// the gap is a wall, above the second it only opens out from where the
+/// machining meets the finish.
+// not a tolerance: about 6 and 30 degrees.
+const LEANS: [f64; 2] = [0.1, 0.5];
 
 /// A section drawn along `axes[0]` and `axes[1]` and pulled along `axes[2]`.
 pub(super) struct Prism {
@@ -95,6 +104,47 @@ impl Prism {
         )
     }
 
+    /// Between two of its heights.
+    fn slice(&self, from: f64, to: f64) -> Self {
+        Self {
+            origin: self.place([0.0; 2], from),
+            axes: self.axes,
+            height: to - from,
+            section: self.section.clone(),
+        }
+    }
+
+    /// The gaps to `other`, the smallest one among them; `None` when the two
+    /// meet.
+    fn gaps(&self, other: &Self, reach: f64) -> Option<Vec<Gap>> {
+        let around = other.bounds();
+        let mut ours = self.sides();
+        ours.retain(|(a, b)| {
+            let side = [
+                std::array::from_fn(|i| a[i].min(b[i])),
+                std::array::from_fn(|i| a[i].max(b[i])),
+            ];
+            near(side, around, reach)
+        });
+        let theirs = other.sides();
+        if ours.iter().any(|side| other.holds(*side)) || theirs.iter().any(|side| self.holds(*side))
+        {
+            return None;
+        }
+        // Two solids apart are nearest at a corner of one or at two sides.
+        (self.corners().into_iter())
+            .map(|corner| (corner, other.nearest(corner)))
+            .chain((other.corners().into_iter()).map(|corner| (self.nearest(corner), corner)))
+            .chain((ours.iter()).flat_map(|a| {
+                theirs
+                    .iter()
+                    .map(move |b| closest_points(a.0, a.1, b.0, b.1))
+            }))
+            .map(|(from, to)| (length(sub(to, from)), from, to))
+            .map(|gap| (gap.0 > PROBE_MM).then_some(gap))
+            .collect()
+    }
+
     /// Whether the line from `start` to `end` runs through the prism.
     fn holds(&self, (start, end): ([f64; 3], [f64; 3])) -> bool {
         let ((a, low), (b, high)) = (self.local(start), self.local(end));
@@ -117,47 +167,82 @@ impl Prism {
     }
 }
 
-/// What one finished edge takes away: a prism for each straight piece of it.
+/// Whether two boxes come nearer than `reach` along every axis.
+fn near(a: [[f64; 3]; 2], b: [[f64; 3]; 2], reach: f64) -> bool {
+    (0..3).all(|i| a[0][i] - b[1][i] < reach && b[0][i] - a[1][i] < reach)
+}
+
+/// What one finished edge takes away: a prism for each straight piece of it,
+/// in their order along the edge.
 pub(super) struct Taken<'a> {
     pub name: &'a str,
     pieces: Vec<(Prism, [[f64; 3]; 2])>,
+    /// Whether the last piece runs into the first.
+    closed: bool,
+}
+
+/// The gaps between machining and a finish that are thinner than asked for.
+#[derive(Default)]
+pub(super) struct Walls {
+    pub thin: Vec<Gap>,
+    /// Those not told from the gap opening out where the two meet.
+    pub unsure: Vec<Gap>,
 }
 
 impl Taken<'_> {
-    /// The walls from `machined` to this finish that are thinner than `least`;
-    /// none when the two meet and are one shape.
-    pub fn walls(&self, machined: &Prism, least: f64) -> Vec<Gap> {
+    /// The walls from `machined` to this finish that are thinner than `least`.
+    pub fn walls(&self, machined: &Prism, least: f64) -> Walls {
         let around = machined.bounds();
-        let mut walls = Vec::new();
-        for (piece, bounds) in &self.pieces {
-            let near = (0..3).all(|i| {
-                bounds[0][i] - around[1][i] < least && around[0][i] - bounds[1][i] < least
-            });
-            if !near {
+        let thinner = |gaps: Vec<Gap>| {
+            (gaps.into_iter()).filter(move |(wall, ..)| *wall < least - CONTACT_FIT_MM)
+        };
+        let apart: Option<Vec<_>> = (self.pieces.iter())
+            .filter(|(_, bounds)| near(*bounds, around, least))
+            .map(|(piece, _)| machined.gaps(piece, least))
+            .collect();
+        if let Some(gaps) = apart {
+            return Walls {
+                thin: thinner(gaps.concat()).collect(),
+                unsure: Vec::new(),
+            };
+        }
+        // The two meet, and are one shape there. The rest of the edge can still
+        // come near the machining (review run 1725): it is read piece by piece.
+        let mut walls = Walls::default();
+        for (index, (piece, bounds)) in self.pieces.iter().enumerate() {
+            if !near(*bounds, around, least) {
                 continue;
             }
-            let (ours, theirs) = (machined.sides(), piece.sides());
-            if ours.iter().any(|side| piece.holds(*side))
-                || theirs.iter().any(|side| machined.holds(*side))
-            {
-                return Vec::new();
-            }
-            // Two solids apart are nearest at a corner of one or at two sides.
-            let pairs = (machined.corners().into_iter())
-                .map(|corner| (corner, piece.nearest(corner)))
-                .chain(
-                    (piece.corners().into_iter()).map(|corner| (machined.nearest(corner), corner)),
-                )
-                .chain(ours.iter().flat_map(|a| {
-                    (theirs.iter()).map(move |b| closest_points(a.0, a.1, b.0, b.1))
-                }));
-            for (from, to) in pairs {
-                let wall = length(sub(to, from));
-                if wall <= PROBE_MM {
-                    return Vec::new();
+            let mut to = 0.0;
+            while to < piece.height {
+                let from = to;
+                to += least / SLICES;
+                // The last one takes what is left with it.
+                if piece.height - to < least / SLICES {
+                    to = piece.height;
                 }
-                if wall < least - CONTACT_FIT_MM {
-                    walls.push((wall, from, to));
+                let slice = piece.slice(from, to);
+                if !near(slice.bounds(), around, least) {
+                    continue;
+                }
+                let Some(gaps) = machined.gaps(&slice, least) else {
+                    continue;
+                };
+                let Some((wall, start, end)) =
+                    (gaps.iter().copied()).min_by(|a, b| a.0.total_cmp(&b.0))
+                else {
+                    continue;
+                };
+                // Where the line across leans along the edge, a neighbouring
+                // piece is nearer yet, unless the edge ends here.
+                let lean = dot(sub(end, start), slice.axes[2]) / wall;
+                let first = index == 0 && from <= 0.0;
+                let last = index + 1 == self.pieces.len() && to >= piece.height;
+                let ends = !self.closed && (first && lean > 0.0 || last && lean < 0.0);
+                if ends || lean.abs() <= LEANS[0] {
+                    walls.thin.extend(thinner(gaps));
+                } else if lean.abs() < LEANS[1] {
+                    walls.unsure.extend(thinner(gaps));
                 }
             }
         }
@@ -582,10 +667,15 @@ pub(super) fn taken(part: &Part) -> Vec<Taken<'_>> {
             (finish.edges.iter()).map(move |names| ((index, finish), names))
         })
         .filter_map(|(finish, names)| {
-            let pieces = edge(part, finish, names)?.into_iter();
+            let pieces = edge(part, finish, names)?;
+            let closed = (pieces.first().zip(pieces.last())).is_some_and(|(first, last)| {
+                let end = last.place([0.0; 2], last.height);
+                length(sub(end, first.origin)) <= CONTACT_FIT_MM
+            });
             Some(Taken {
                 name: &finish.1.name,
-                pieces: pieces
+                closed,
+                pieces: (pieces.into_iter())
                     .map(|prism| {
                         let bounds = prism.bounds();
                         (prism, bounds)
@@ -596,10 +686,17 @@ pub(super) fn taken(part: &Part) -> Vec<Taken<'_>> {
         .collect()
 }
 
-/// The finishes of `part` with an edge whose place is not worked out here: one
+/// The finishes of `part` the walls are not all measured to: those named in
+/// `unsure`, and those with an edge whose place is not worked out here, one
 /// between a side and a curve, or one that runs on round an earlier finish.
-pub(super) fn unplaced(part: &Part) -> impl Iterator<Item = &ProgramEdgeFillet> {
+pub(super) fn unmeasured<'a>(
+    part: &'a Part,
+    unsure: &BTreeSet<&str>,
+) -> impl Iterator<Item = &'a ProgramEdgeFillet> {
     finishes(part)
-        .filter(|finish| (finish.1.edges.iter()).any(|names| edge(part, *finish, names).is_none()))
+        .filter(|finish| {
+            unsure.contains(finish.1.name.as_str())
+                || (finish.1.edges.iter()).any(|names| edge(part, *finish, names).is_none())
+        })
         .map(|(_, finish)| finish)
 }
