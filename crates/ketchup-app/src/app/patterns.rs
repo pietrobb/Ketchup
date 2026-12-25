@@ -696,8 +696,12 @@ impl KetchupApp {
         else {
             return None;
         };
-        let source = CopySource::new(&self.document.current(), plan.source.roots.clone()).ok()?;
-        Some((source.members().collect(), plan.spec.maps().ok()?))
+        let source = CopySource::new(&self.document.current(), plan.source.roots.clone());
+        // One that cannot be made shows no copies; its dialog says why.
+        let (Ok(source), Ok(motions)) = (source, plan.spec.maps()) else {
+            return None;
+        };
+        Some((source.members().collect(), motions))
     }
 
     pub(crate) fn preview_pattern_plan(&mut self, plan: PatternPlan) -> bool {
