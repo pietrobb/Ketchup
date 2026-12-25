@@ -1,4 +1,5 @@
-//! The builtin `workshop`, which declares the tools the parts are made with.
+//! The builtins `workshop`, which declares the tools the parts are made with,
+//! and `accept_limit`, which states a miss of their limits as meant.
 use super::*;
 
 #[starlark_module]
@@ -84,6 +85,107 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
             }
         }
         model.workshops.push(shop);
+        Ok(NoneType)
+    }
+
+    /// States one miss of a workshop limit as meant: the warning `kind` at the
+    /// operation of `part` it names, or at the two a wall stands between.
+    /// `value` is the worst measured value accepted, in mm; a worse one is
+    /// reported again. `side` tells a wall "beside" one operation from one
+    /// "under" it.
+    fn accept_limit<'v>(
+        #[starlark(require = pos)] part: Value<'v>,
+        #[starlark(require = pos)] operations: Value<'v>,
+        #[starlark(require = named)] kind: &str,
+        #[starlark(require = named)] value: Value<'v>,
+        #[starlark(require = named)] reason: &str,
+        #[starlark(require = named)] side: Option<Value<'v>>,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<NoneType> {
+        use crate::workshop::{KINDS, WALL_TOO_THIN, WallSide};
+        let heap = eval.heap();
+        let part = part_name(part, heap)?;
+        let operations = match operations.unpack_str() {
+            Some(name) => BTreeSet::from([name.to_owned()]),
+            None => items(operations, heap, "accept_limit operations")?
+                .into_iter()
+                .map(|name| {
+                    name.unpack_str().map(ToOwned::to_owned).ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "accept_limit({part:?}): operations are named by their id or name, got {}",
+                            name.get_type()
+                        )
+                    })
+                })
+                .collect::<anyhow::Result<_>>()?,
+        };
+        if !KINDS.contains(&kind) {
+            anyhow::bail!("accept_limit({part:?}): kind must be one of {KINDS:?}, got {kind:?}");
+        }
+        let side = match text(side, "accept_limit side")?.as_deref() {
+            None => None,
+            Some("beside") => Some(WallSide::Beside),
+            Some("under") => Some(WallSide::Under),
+            Some(other) => anyhow::bail!(
+                "accept_limit({part:?}): side is \"beside\" or \"under\", not {other:?}"
+            ),
+        };
+        let expected = match kind {
+            crate::opposing_holes::WALL_TOO_THIN => 2,
+            WALL_TOO_THIN if side.is_none() => 2,
+            _ => 1,
+        };
+        if operations.len() != expected {
+            anyhow::bail!(
+                "accept_limit({part:?}): {kind} names {}, got {}",
+                match (kind, expected) {
+                    (WALL_TOO_THIN, 2) =>
+                        "the two operations the wall is between, or one with side=\"beside\" or side=\"under\"",
+                    (_, 2) => "the two holes the wall is between",
+                    _ => "one operation",
+                },
+                operations.len()
+            );
+        }
+        if side.is_some() && kind != WALL_TOO_THIN {
+            anyhow::bail!("accept_limit({part:?}): side= is only for {WALL_TOO_THIN}");
+        }
+        let value_mm = number(value, "accept_limit value")?;
+        if !value_mm.is_finite() || value_mm <= 0.0 {
+            anyhow::bail!("accept_limit({part:?}): value must be positive mm, got {value_mm}");
+        }
+        let accepted = crate::workshop::AcceptedLimit {
+            operations,
+            kind: kind.to_owned(),
+            side,
+            value_mm,
+            reason: reason.trim().to_owned(),
+            part,
+        };
+        if accepted.reason.is_empty() {
+            anyhow::bail!(
+                "accept_limit({:?}): say why it is meant in reason=",
+                accepted.part
+            );
+        }
+        let state = state(eval)?;
+        let mut model = state.model.borrow_mut();
+        if model.part(&accepted.part).is_none() {
+            anyhow::bail!("accept_limit(): unknown part {:?}", accepted.part);
+        }
+        if model.accepted_limits.iter().any(|earlier| {
+            earlier.part == accepted.part
+                && earlier.kind == accepted.kind
+                && earlier.side == accepted.side
+                && earlier.operations == accepted.operations
+        }) {
+            anyhow::bail!(
+                "accept_limit({:?}): {kind} of {:?} was accepted before",
+                accepted.part,
+                accepted.operations
+            );
+        }
+        model.accepted_limits.push(accepted);
         Ok(NoneType)
     }
 }

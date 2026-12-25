@@ -17,15 +17,19 @@ use crate::model::{
     Hole, Part, ProgramCut, ProgramModel, ProgramOperation, ProgramPartBody, ProgramProfileSegment,
     smallest_enclosing_rectangle,
 };
-use crate::validate::{HOLE_WALL_TOO_THIN, Issue, Severity, THIN_WALL_MM};
+use crate::validate::{Issue, Severity, THIN_WALL_MM};
 use ketchup_geometry::linalg::{add, cross, dot, length, scale, sub};
 use ketchup_model::tolerance::{CONTACT_FIT_MM, ROUNDING};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod accepted;
 mod bores;
 mod finishes;
 mod walls;
+
+pub use accepted::{ACCEPTED_LIMIT_UNUSED, AcceptedLimit, LimitAccepted, WallSide};
+pub(crate) use accepted::{Exceptions, KINDS, Miss};
 
 /// No declared drill or cutter makes a hole of this diameter.
 pub const DRILL_MISSING: &str = "drill_missing";
@@ -80,8 +84,7 @@ pub struct Workshop {
 
 /// One finding about one operation, before the like ones of a part are joined.
 struct Finding {
-    kind: &'static str,
-    operation: String,
+    miss: Miss,
     /// What the like findings share, and the sentence after the names.
     detail: String,
     /// Smaller is worse; the worst gives the place.
@@ -218,7 +221,11 @@ pub fn finishes_unverified(model: &ProgramModel) -> Vec<String> {
         .collect()
 }
 
-pub(crate) fn issues(model: &ProgramModel, issues: &mut Vec<Issue>) {
+pub(crate) fn issues(
+    model: &ProgramModel,
+    exceptions: &mut Exceptions<'_>,
+    issues: &mut Vec<Issue>,
+) {
     if model.workshops.is_empty() {
         return;
     }
@@ -245,24 +252,39 @@ pub(crate) fn issues(model: &ProgramModel, issues: &mut Vec<Issue>) {
                 hole_walls(part, &material, least, &mut found);
             }
         }
+        // Before like findings are joined: accepting one hides no other.
+        found.retain_mut(
+            |finding| match exceptions.missed(&part.name, &finding.miss) {
+                Some(note) => {
+                    finding.detail += &note;
+                    true
+                }
+                None => false,
+            },
+        );
         report(part, found, issues);
     }
 }
 
 /// What the machining does not keep to of the declared workshops: by issue
-/// kind the parts, one entry per issue. The walls at holes count only against a
-/// declared `min_wall`, not against the `THIN_WALL_MM` kept without one.
+/// kind the parts, one entry per issue, and what `accept_limit()` accepts. The
+/// walls at holes count as missed only against a declared `min_wall`, not
+/// against the `THIN_WALL_MM` kept without one.
 #[must_use]
-pub fn limits_missed(model: &ProgramModel) -> BTreeMap<String, Vec<String>> {
+pub fn limits(model: &ProgramModel) -> (BTreeMap<String, Vec<String>>, Vec<LimitAccepted>) {
+    let mut exceptions = Exceptions::of(model);
     let mut found = Vec::new();
-    issues(model, &mut found);
+    issues(model, &mut exceptions, &mut found);
     for part in &model.parts {
+        if exceptions.names(&part.name) {
+            // Accepted is also what is under the wall kept without a workshop.
+            let least = wall_kept(model, part);
+            crate::validate::part_holes(part, least, &mut exceptions, &mut Vec::new());
+        }
         if let Some(least) = wall_declared(model, part) {
             let mut holes = Vec::new();
-            crate::validate::part_holes(part, least, &mut holes);
-            found.extend(holes.into_iter().filter(|issue| {
-                [HOLE_WALL_TOO_THIN, crate::opposing_holes::WALL_TOO_THIN].contains(&issue.kind)
-            }));
+            crate::validate::part_holes(part, least, &mut exceptions, &mut holes);
+            found.extend((holes.into_iter()).filter(|issue| KINDS.contains(&issue.kind)));
         }
     }
     let mut missed = BTreeMap::<String, Vec<String>>::new();
@@ -270,7 +292,7 @@ pub fn limits_missed(model: &ProgramModel) -> BTreeMap<String, Vec<String>> {
         let parts = missed.entry(issue.kind.to_owned()).or_default();
         parts.extend(issue.parts);
     }
-    missed
+    (missed, exceptions.found())
 }
 
 /// One issue for the like findings of a part, at the worst of them.
@@ -278,8 +300,8 @@ fn report(part: &Part, found: Vec<Finding>, issues: &mut Vec<Issue>) {
     let mut groups: Vec<Vec<Finding>> = Vec::new();
     for finding in found {
         let like = groups.iter_mut().find(|group| {
-            group[0].kind == finding.kind
-                && (finding.kind == WALL_TOO_THIN || group[0].detail == finding.detail)
+            group[0].miss.kind == finding.miss.kind
+                && (finding.miss.kind == WALL_TOO_THIN || group[0].detail == finding.detail)
         });
         match like {
             Some(group) => group.push(finding),
@@ -289,10 +311,11 @@ fn report(part: &Part, found: Vec<Finding>, issues: &mut Vec<Issue>) {
     for mut group in groups {
         group.sort_by(|a, b| a.rank.total_cmp(&b.rank));
         let worst = &group[0];
-        let mut names: Vec<&str> = Vec::new();
+        let mut names: Vec<String> = Vec::new();
         for finding in &group {
-            if !names.contains(&finding.operation.as_str()) {
-                names.push(&finding.operation);
+            let name = finding.miss.operations.join(" and ");
+            if !names.contains(&name) {
+                names.push(name);
             }
         }
         let more = names.len().saturating_sub(MAX_NAMED);
@@ -306,14 +329,14 @@ fn report(part: &Part, found: Vec<Finding>, issues: &mut Vec<Issue>) {
         issues.push(Issue {
             source_lines: Vec::new(),
             severity: Severity::Warning,
-            kind: worst.kind,
+            kind: worst.miss.kind,
             parts: vec![part.name.clone()],
             message: format!("{named} in {}: {}", part.name, worst.detail),
             where_mm: Some((
                 std::array::from_fn(|i| round(corners[0][i].min(corners[1][i]))),
                 std::array::from_fn(|i| round(corners[0][i].max(corners[1][i]))),
             )),
-            hint: worst.hint.clone(),
+            hint: worst.hint.clone() + &worst.miss.offer(&part.name),
         });
     }
 }
@@ -345,6 +368,13 @@ fn drilled(
         .collect();
     let reach = fitting.iter().map(|tool| tool.reach_mm).fold(0.0, f64::max);
     let place = [entry, add(entry, scale(inward, depth))];
+    let miss = |kind, measured_mm, limit_mm| Miss {
+        kind,
+        operations: vec![hole.id.clone()],
+        side: None,
+        measured_mm,
+        limit_mm,
+    };
     if fitting.is_empty() {
         let mut near = shop.drills.clone();
         near.sort_by(|a, b| {
@@ -353,8 +383,7 @@ fn drilled(
         });
         near.truncate(2);
         found.push(Finding {
-            kind: DRILL_MISSING,
-            operation: hole.id.clone(),
+            miss: miss(DRILL_MISSING, hole.diameter_mm, None),
             detail: format!(
                 "d{} is not among the workshop's drills ({}), and no cutter is narrow enough to mill it",
                 text(hole.diameter_mm),
@@ -369,8 +398,7 @@ fn drilled(
         });
     } else if reach < depth - CONTACT_FIT_MM {
         found.push(Finding {
-            kind: TOOL_TOO_SHORT,
-            operation: hole.id.clone(),
+            miss: miss(TOOL_TOO_SHORT, depth, Some(reach)),
             detail: format!(
                 "d{} is {} mm deep ({} x its diameter); the workshop's tools for it reach {} mm",
                 text(hole.diameter_mm),
@@ -645,10 +673,15 @@ fn milled(
     {
         return;
     }
-    let mut push = |kind, detail, rank, hint: String| {
+    let mut push = |kind, [measured_mm, limit_mm]: [f64; 2], detail, rank, hint: String| {
         found.push(Finding {
-            kind,
-            operation: recess.name.to_owned(),
+            miss: Miss {
+                kind,
+                operations: vec![recess.name.to_owned()],
+                side: None,
+                measured_mm,
+                limit_mm: Some(limit_mm),
+            },
             detail,
             rank,
             where_mm: recess.bounds,
@@ -659,8 +692,12 @@ fn milled(
         .filter(|cutter| !binding || cutter.diameter_mm <= recess.width_mm + CONTACT_FIT_MM)
         .collect();
     if narrow.is_empty() {
+        let narrowest = (shop.cutters.iter())
+            .map(|cutter| cutter.diameter_mm)
+            .fold(f64::INFINITY, f64::min);
         push(
             CUTTER_TOO_WIDE,
+            [recess.width_mm, narrowest],
             format!(
                 "{} mm wide, narrower than the workshop's cutters ({})",
                 text(recess.width_mm),
@@ -680,6 +717,7 @@ fn milled(
         let reach = narrow.iter().map(|tool| tool.reach_mm).fold(0.0, f64::max);
         push(
             TOOL_TOO_SHORT,
+            [depth, reach],
             format!(
                 "{} mm deep; the workshop's cutters that fit reach {} mm",
                 text(depth),
@@ -704,6 +742,7 @@ fn milled(
     if !tight.is_empty() {
         push(
             INNER_CORNER_TOO_TIGHT,
+            [left, least.max(shop.corner_radius_mm)],
             format!(
                 "{} inner corner{} of radius {} mm; the narrowest cutter reaching {} mm leaves {} mm",
                 tight.len(),
@@ -727,18 +766,29 @@ fn wall_distance(pair: &[Wall]) -> f64 {
     dot(sub(b, a), out).abs()
 }
 
+/// A thin wall beside or under one operation, or between two (no `side`).
 fn thin(
-    kind_of: &str,
-    operation: String,
+    side: Option<WallSide>,
+    operations: &[&str],
     wall: f64,
     least: f64,
     where_mm: [[f64; 3]; 2],
 ) -> Finding {
+    let stands = match side {
+        Some(WallSide::Beside) => "beside it",
+        Some(WallSide::Under) => "under it",
+        None => "between them",
+    };
     Finding {
-        kind: WALL_TOO_THIN,
-        operation,
+        miss: Miss {
+            kind: WALL_TOO_THIN,
+            operations: operations.iter().map(ToString::to_string).collect(),
+            side,
+            measured_mm: wall,
+            limit_mm: Some(least),
+        },
         detail: format!(
-            "{} mm of material is left {kind_of}; the workshop keeps at least {} mm",
+            "{} mm of material is left {stands}; the workshop keeps at least {} mm",
             text(wall),
             text(least)
         ),
@@ -825,7 +875,13 @@ fn hole_walls(
         });
         if let Some((wall, from, out)) = thinnest(material, &stock, rim, least) {
             let place = [from, add(from, scale(out, wall))];
-            found.push(thin("beside it", hole.id.clone(), wall, least, place));
+            found.push(thin(
+                Some(WallSide::Beside),
+                &[&hole.id],
+                wall,
+                least,
+                place,
+            ));
         }
         // opposing_holes checks the holes from opposite sides.
         for (next, (other, (other_entry, other_inward))) in holes.iter().enumerate().skip(index + 1)
@@ -833,11 +889,11 @@ fn hole_walls(
             if crate::opposing_holes::opposed(*inward, *other_inward) {
                 continue;
             }
-            let name = || format!("{} and {}", hole.id, other.id);
+            let names = [hole.id.as_str(), other.id.as_str()];
             if dot(*inward, *other_inward) < 1.0 - ROUNDING {
                 let gap = bores::between(&bores[index], &bores[next], material, least);
                 if let Some((wall, from, to)) = gap {
-                    found.push(thin("between them", name(), wall, least, [from, to]));
+                    found.push(thin(None, &names, wall, least, [from, to]));
                 }
                 continue;
             }
@@ -859,7 +915,7 @@ fn hole_walls(
                 scale(out, radius),
             );
             let place = [from, add(from, scale(out, wall))];
-            found.push(thin("between them", name(), wall, least, place));
+            found.push(thin(None, &names, wall, least, place));
         }
     }
 }

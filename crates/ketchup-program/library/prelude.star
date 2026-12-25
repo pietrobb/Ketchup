@@ -3804,12 +3804,25 @@ def sheet_stock(material, sheets, kerf = 4, trim = 10, grain = False):
 #       3 mm, is left behind a blind hole or between holes from opposite sides.
 #   They block no edit, but the validation is then failed, with the issues counted by kind in
 #     workshop_tools.limits_missed (of the last two only those under the min_wall given).
+#   accept_limit(part, operations, kind=, value=, reason=, side=None)  (builtin)
+#     states one such miss as meant, so that the limit stays for everything else. The
+#       warning's hint gives the call. operations: the operation's id or name, or the two a
+#       wall stands between. kind: the warning. value: the worst accepted value in mm: the wall
+#       left, the depth, the width, the hole's diameter, or the radius left in the corners.
+#       side: "beside" or "under", for a wall_too_thin at one operation; beside means all
+#       round it. A worse value is a warning again. In a part of a component() it holds for
+#       every instance() too. Accepted misses are listed with the
+#       measured value, the limit and the reason in workshop_tools.limits_accepted; one that
+#       matches nothing any more is an accepted_limit_unused warning. Use it only for what
+#       the user wants so, not to clear a warning.
 #   Not checked: the part's own outline and the radius of free curves. A part changed by
 #     subtract(), intersect(), union(), shell() or push_pull() stays not_verified: make its
 #     recesses with hole(), pocket() or cut() to have them checked.
 #   Example:
 #     workshop(drills = [(5, 60), (8, 80), (35, 15)], cutters = [(8, 25), (12, 45)],
 #              corner_radius = 4, min_wall = 3)
+#     accept_limit("panel", "window", kind = "wall_too_thin", side = "under", value = 2,
+#                  reason = "light shines through")
 
 #@topic quote: Prices and the quote
 #

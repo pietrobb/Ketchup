@@ -163,6 +163,7 @@ point and outward normal in the part's frame and in the world. An edge gives
 | `timber_strength(material, strength_class=, service_class=, glulam=, fm_k=, fv_k=, fc0_k=, fc90_k=, e0_mean=, e0_05=, source=, rho_k=, product=)` | the EC5 characteristic values in N/mm² of one material, behind the library's `timber_design`; `product` (solid, glulam, lvl, plywood, osb2, osb3, osb4, particleboard_p5/p6/p7) picks its kmod, kdef and gamma_M; without it (and not `glulam`) the material's members are not verified |
 | `stock(material, lengths=None, sheets=None, kerf=0, trim=0, along=None)` | the stock lengths (bars) or sheets the made parts of a material are cut from, behind the library's `bar_stock` and `sheet_stock` and report section `cutting`. `along` declares which part attribute names the local axis (`"x"`, `"y"`) that runs along a sheet's length, e.g. the library's `"grain"`; for parts of that material only that attribute keeps the blank square to the axis, so name a direction attribute, never one such as `grid` |
 | `workshop(drills=None, cutters=None, depth_ratio=None, corner_radius=None, min_wall=None, materials=None)` | the tools the made parts are checked against, as `(diameter, reach)` or bare diameters with `depth_ratio`; `corner_radius` is the radius accepted in sharp inner corners, `min_wall` the least material beside and under machining (without it `tools.walls` lists the machined parts as not verified), `materials` the materials these tools make. Without it no tool warning is given and report section `machining` says `tools.state = "not_verified"`, as it does for a part changed by `subtract()`, `intersect()`, `union()`, `shell()` or `push_pull()`, whose recesses are not checked |
+| `accept_limit(part, operations, kind=, value=, reason=, side=None)` | states one miss of a `workshop()` limit as meant and keeps the limit for everything else: `operations` is the id or name of the operation, or the two a wall stands between, `kind` the warning, `value` the worst measured value accepted in mm, `side` `"beside"` or `"under"` for a `wall_too_thin` at one operation. The warning's hint gives the call. A worse value is reported again |
 | `price(item, value, per, currency=None, source=None)` | the unit price of a material (per `m3`, `m2`, `m`, `piece`), a bought item (`piece`), a bar grade (`kg`, `m`, `piece`) or a machining operation (`operation`), behind the library's `price_list` and report section `quote` |
 
 A box's faces are `x-`, `x+`, `y-`, `y+`, `z-` and `z+` in the part's own
@@ -704,6 +705,7 @@ outside it.
 | `cutter_too_wide` | warning | a pocket, groove or enclosed cut is narrower than every declared cutter |
 | `inner_corner_too_tight` | warning | the narrowest cutter that reaches the floor leaves a larger radius than an inner corner has; `workshop(corner_radius=…)` accepts it |
 | `wall_too_thin` | warning | machining leaves less than `workshop(min_wall=…)` beside it, under a pocket or cut, between two pockets or cuts, between one and a hole (measured where they come nearest, corner to corner too), between two holes from one side or at an angle to each other, or between any of them and an edge as `chamfer()` or `fillet()` leaves it; the wall behind a blind hole is `hole_wall_too_thin`, the one between holes from opposite sides `opposing_holes_wall_too_thin` |
+| `accepted_limit_unused` | warning | an `accept_limit()` matches no finding: the part keeps the limit now, or the operations, kind or side are not those of the warning |
 | `joint_without_contact` | error | a joint connects parts that are further apart than its `max_gap` |
 | `param_out_of_range` | error | a parameter's default is outside its `min`/`max` (an override outside them stops the program at `param()`) |
 | `program_condition_failed` | error | `check(condition, message, parts=[...], hint=...)` found a library design problem; evaluation continues and the condition is returned |
@@ -740,7 +742,8 @@ each leaves the summary `incomplete`. Machining that does not keep to what
 `workshop()` declares (`drill_missing` to `wall_too_thin` above, and a wall at
 a hole under `min_wall`) makes `workshop_tools` and the summary `failed`; its
 `limits_missed` counts the issues by kind and names the parts. The issues stay
-warnings and block no edit. Without `workshop()` it lists `workshop_tools` in `not_assessed`.
+warnings and block no edit. One stated as meant with `accept_limit()` is no
+issue; `limits_accepted` lists it with the measured value, the limit and the reason. Without `workshop()` it lists `workshop_tools` in `not_assessed`.
 Standalone `ketchup-program` has no OCCT and reports that limit.
 
 Checks report; they never stop the program from being evaluated or built.

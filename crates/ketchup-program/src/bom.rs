@@ -102,6 +102,9 @@ pub struct Bom {
     /// parts, one entry per issue.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub limits_missed: BTreeMap<String, Vec<String>>,
+    /// The misses `accept_limit()` states as meant, with what was measured.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub limits_accepted: Vec<crate::workshop::LimitAccepted>,
     pub total_parts: usize,
     /// The cut list's parts on the stock declared for their material (`stock()`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -308,6 +311,7 @@ pub fn bom(model: &ProgramModel) -> Bom {
             .iter()
             .flat_map(|row| row.parts.iter().map(String::as_str)),
     );
+    let (limits_missed, limits_accepted) = crate::workshop::limits(model);
     let mut bom = Bom {
         cut_list,
         cutting,
@@ -317,7 +321,8 @@ pub fn bom(model: &ProgramModel) -> Bom {
         tools_unverified: crate::workshop::unverified_parts(model),
         walls_unverified: crate::workshop::walls_unverified(model),
         finishes_unverified: crate::workshop::finishes_unverified(model),
-        limits_missed: crate::workshop::limits_missed(model),
+        limits_missed,
+        limits_accepted,
         total_parts: model
             .parts
             .iter()

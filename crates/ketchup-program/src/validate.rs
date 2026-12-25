@@ -10,6 +10,7 @@ use crate::model::{
     Part, ProgramBooleanKind, ProgramModel, ProgramPartBody, ProgramProfileSegment,
 };
 use crate::near_pairs::near_pairs;
+use crate::workshop::{Exceptions, Miss};
 use ketchup_geometry::linalg::dot;
 use ketchup_model::tolerance::CONTACT_FIT_MM;
 use serde::{Deserialize, Serialize};
@@ -684,16 +685,22 @@ fn collision(
     false
 }
 
-fn holes(model: &ProgramModel, issues: &mut Vec<Issue>) {
+fn holes(model: &ProgramModel, exceptions: &mut Exceptions<'_>, issues: &mut Vec<Issue>) {
     for part in &model.parts {
-        part_holes(part, crate::workshop::wall_kept(model, part), issues);
+        let least = crate::workshop::wall_kept(model, part);
+        part_holes(part, least, exceptions, issues);
     }
 }
 
 /// The hole checks of `part`, keeping `least` mm behind a blind hole and
-/// between holes from opposite sides.
-pub(crate) fn part_holes(part: &Part, least: f64, issues: &mut Vec<Issue>) {
-    crate::opposing_holes::issues(part, least, issues);
+/// between holes from opposite sides, but for what `exceptions` accept.
+pub(crate) fn part_holes(
+    part: &Part,
+    least: f64,
+    exceptions: &mut Exceptions<'_>,
+    issues: &mut Vec<Issue>,
+) {
+    crate::opposing_holes::issues(part, least, exceptions, issues);
     // Only the faces' spans are read; trimming every hole out of every
     // face first made a part with n holes cost O(n²) polygon booleans.
     let faces = part.holes().next().map(|_| part.face_spans());
@@ -802,13 +809,23 @@ pub(crate) fn part_holes(part: &Part, least: f64, issues: &mut Vec<Issue>) {
                         .to_owned(),
             });
         } else if !hole.through && thickness - hole.depth_mm < least - CONTACT_FIT_MM {
+            let miss = Miss {
+                kind: HOLE_WALL_TOO_THIN,
+                operations: vec![hole.id.clone()],
+                side: None,
+                measured_mm: thickness - hole.depth_mm,
+                limit_mm: Some(least),
+            };
+            let Some(note) = exceptions.missed(&part.name, &miss) else {
+                continue;
+            };
             issues.push(Issue {
                 source_lines: Vec::new(),
                 severity: Severity::Warning,
                 kind: HOLE_WALL_TOO_THIN,
                 parts: vec![part.name.clone()],
                 message: format!(
-                    "hole {} is {} mm deep in {} mm of {}, leaving {} mm; keep at least {} mm",
+                    "hole {} is {} mm deep in {} mm of {}, leaving {} mm; keep at least {} mm{note}",
                     hole.id,
                     round(hole.depth_mm),
                     round(thickness),
@@ -818,7 +835,8 @@ pub(crate) fn part_holes(part: &Part, least: f64, issues: &mut Vec<Issue>) {
                 ),
                 where_mm: Some((entry.map(round), entry.map(round))),
                 hint: "Drill shallower (dowels() splits a dowel so a board's face keeps a third of its thickness) or use a thicker part."
-                    .to_owned(),
+                    .to_owned()
+                    + &miss.offer(&part.name),
             });
         }
     }
@@ -1328,8 +1346,10 @@ pub(crate) fn validate_with_faces<'a>(
     collisions(model, exact, &mut issues);
     crate::near_gap::issues(model, exact, &mut issues);
     crate::clearance::issues(model, &mut issues);
-    holes(model, &mut issues);
-    crate::workshop::issues(model, &mut issues);
+    let mut exceptions = Exceptions::of(model);
+    holes(model, &mut exceptions, &mut issues);
+    crate::workshop::issues(model, &mut exceptions, &mut issues);
+    exceptions.unused(model, &mut issues);
     joints(model, exact, &mut issues, faces);
     crate::connectivity::issues(model, exact, &mut issues);
     support(model, exact, &mut issues, faces);

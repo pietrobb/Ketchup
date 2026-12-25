@@ -814,3 +814,161 @@ fn tools_are_declared_completely_and_once() {
         assert!(error.to_string().contains(words), "{source}: {error}");
     }
 }
+
+/// Review run 1730: a deviation that is meant could be stated for no limit of
+/// the workshop. The warning's hint gives the declaration that accepts it.
+#[test]
+fn a_meant_deviation_is_accepted_down_to_its_value() {
+    let shop = "workshop(drills=[(5,12),(6,40)],cutters=[(8,6)],corner_radius=1,min_wall=4)\n";
+    let bore = |x: f64, diameter: f64, depth: f64| {
+        format!("hole(p,'z+',at=({x},50),diameter={diameter},depth={depth},id='bore')\n")
+    };
+    let seat = |width: f64, depth: f64| {
+        format!(
+            "pocket(p,'z+',rect=(50,30,90,{}),depth={depth},id='seat')\n",
+            30.0 + width
+        )
+    };
+    let pair = |x: f64| {
+        format!(
+            "{}hole(p,'z+',at=({x},50),diameter=5,depth=8,id='next')\n",
+            bore(50.0, 5.0, 8.0)
+        )
+    };
+    let facing = |depth: f64| {
+        format!(
+            "{}hole(p,'z-',at=(50,50),diameter=5,depth={depth},id='back')\n",
+            bore(50.0, 5.0, 7.5)
+        )
+    };
+    let warnings = |machining: &str, accept: &str| {
+        let source = format!("{shop}{PLATE}{machining}{accept}");
+        let report = run("workshop.star", &source, &BTreeMap::new()).unwrap().1;
+        assert_eq!(report.errors, 0, "{:?}", report.issues);
+        let found = (report.issues.into_iter())
+            .filter(|issue| issue.severity == Severity::Warning && issue.kind != "floating_part")
+            .collect::<Vec<_>>();
+        (found, report.bom)
+    };
+    // Machining that misses one limit, and the same one missing it by more.
+    for (kind, meant, worse) in [
+        ("drill_missing", bore(50.0, 7.0, 8.0), bore(50.0, 7.5, 8.0)),
+        (
+            "tool_too_short",
+            bore(50.0, 5.0, 13.0),
+            bore(50.0, 5.0, 13.5),
+        ),
+        ("cutter_too_wide", seat(6.0, 5.0), seat(5.0, 5.0)),
+        ("wall_too_thin", bore(4.5, 5.0, 8.0), bore(4.0, 5.0, 8.0)),
+        ("wall_too_thin", pair(58.0), pair(57.0)),
+        (
+            "hole_wall_too_thin",
+            bore(50.0, 6.0, 15.0),
+            bore(50.0, 6.0, 16.0),
+        ),
+        ("opposing_holes_wall_too_thin", facing(7.5), facing(8.5)),
+    ] {
+        let (found, _) = warnings(&meant, "");
+        assert_eq!(found.len(), 1, "{kind}: {found:?}");
+        assert_eq!(found[0].kind, kind);
+        let hint = &found[0].hint;
+        let start = hint.find("accept_limit(").unwrap();
+        let accept = hint[start..]
+            .trim_end_matches('.')
+            .replace('…', "'agreed with the client'");
+        let (left, bom) = warnings(&meant, &accept);
+        assert_eq!(left, [], "{accept}");
+        assert!(bom.limits_missed.is_empty(), "{:?}", bom.limits_missed);
+        assert_eq!(bom.limits_accepted.len(), 1, "{accept}");
+        let accepted = &bom.limits_accepted[0];
+        assert_eq!(accepted.measured_mm, accepted.accepted.value_mm);
+        assert_eq!(accepted.accepted.reason, "agreed with the client");
+
+        let (left, bom) = warnings(&worse, &accept);
+        assert_eq!(left.len(), 1, "{accept}: {left:?}");
+        says(&left[0], kind, &["mm was accepted"]);
+        assert_eq!(bom.limits_missed.len(), 1);
+        assert_eq!(bom.limits_accepted, []);
+    }
+    // The radius a cutter leaves in one pocket, not in the whole workshop.
+    let corners =
+        "accept_limit(p,'seat',kind='inner_corner_too_tight',value=4,reason='rounded insert')\n";
+    assert_eq!(warnings(&seat(40.0, 5.0), corners).0, []);
+    let tighter = corners.replace("value=4", "value=3");
+    says(
+        &warnings(&seat(40.0, 5.0), &tighter).0[0],
+        "inner_corner_too_tight",
+        &["leaves 4 mm", "3 mm was accepted"],
+    );
+    // A thin floor that is meant leaves the wall beside it checked.
+    let near = "pocket(p,'z+',rect=(50,2,90,40),depth=5,id='seat')\n";
+    let floor =
+        "accept_limit(p,'seat',kind='wall_too_thin',side='under',value=1,reason='window')\n";
+    let (left, _) = warnings(near, &format!("{corners}{floor}"));
+    assert_eq!(left.len(), 2, "{left:?}");
+    says(
+        &left[1],
+        "accepted_limit_unused",
+        &["seat in plate", "wall_too_thin under it"],
+    );
+    says(
+        &left[0],
+        "wall_too_thin",
+        &["2 mm of material is left beside"],
+    );
+}
+
+/// An instance is its component's part once more, and cannot be edited apart.
+#[test]
+fn an_accepted_limit_holds_in_every_instance_and_no_copy() {
+    let source = format!(
+        "workshop(cutters=[(8,20)],corner_radius=4,min_wall=4)\n{PLATE}pocket(p,'z+',rect=(50,30,110,70),depth=16,id='seat')\n\
+         accept_limit(p,'seat',kind='wall_too_thin',side='under',value=2,reason='window')\n\
+         component('unit',[p])\ninstance('second','unit',at=(0,500,0))\ncopy(p,'spare')\n"
+    );
+    let report = run("workshop.star", &source, &BTreeMap::new()).unwrap().1;
+    assert_eq!(report.bom.limits_missed["wall_too_thin"], ["spare"]);
+    let [accepted] = report.bom.limits_accepted.as_slice() else {
+        panic!("{:?}", report.bom.limits_accepted);
+    };
+    assert_eq!(accepted.accepted.part, "plate");
+    assert!(accepted.also_in.iter().eq(["second/plate"]));
+}
+
+#[test]
+fn an_accepted_limit_names_what_it_accepts() {
+    let refused = |accept: &str| {
+        let source = format!("{SHOP}{PLATE}{accept}");
+        let error = run("workshop.star", &source, &BTreeMap::new()).unwrap_err();
+        error.to_string()
+    };
+    for (accept, word) in [
+        (
+            "accept_limit(p,'a',kind='collision',value=1,reason='x')",
+            "kind must be one of",
+        ),
+        (
+            "accept_limit(p,'a',kind='wall_too_thin',value=1,reason='x')",
+            "side=",
+        ),
+        (
+            "accept_limit(p,['a','b'],kind='drill_missing',value=1,reason='x')",
+            "one operation",
+        ),
+        (
+            "accept_limit(p,'a',kind='drill_missing',value=0,reason='x')",
+            "positive",
+        ),
+        (
+            "accept_limit(p,'a',kind='drill_missing',value=7,reason=' ')",
+            "reason=",
+        ),
+        (
+            "accept_limit('q','a',kind='drill_missing',value=7,reason='x')",
+            "unknown part",
+        ),
+    ] {
+        let message = refused(accept);
+        assert!(message.contains(word), "{accept}: {message}");
+    }
+}

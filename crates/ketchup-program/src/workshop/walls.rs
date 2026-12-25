@@ -6,7 +6,7 @@
 //! rounded edge is a shape taken away too (`finishes`).
 
 use super::finishes::{self, Prism};
-use super::{Finding, PROBE_MM, RIM_LINES, Recess, outline_corners, thin};
+use super::{Finding, PROBE_MM, RIM_LINES, Recess, WallSide, outline_corners, thin};
 use crate::contact::polygon::{Rings, area, boolean, contains, edges, on_boundary};
 use crate::material::leaves;
 use crate::model::{Hole, Part, ProgramPartBody};
@@ -416,8 +416,8 @@ fn to_finishes<'a>(
         for finish in &taken {
             let walls = finish.walls(&machined, least);
             if let Some((wall, from, to)) = first_standing(material, walls.thin) {
-                let name = format!("{name} and {}", finish.name);
-                found.push(thin("between them", name, wall, least, [from, to]));
+                let names = [name, finish.name];
+                found.push(thin(None, &names, wall, least, [from, to]));
             } else if first_standing(material, walls.unsure).is_some() {
                 unsure.insert(finish.name);
             }
@@ -459,8 +459,7 @@ pub(super) fn find(
             .filter(move |other| *other != index)
             .filter(move |other| boxes_apart(around[index], around[*other]) < least)
     };
-    let pair =
-        |a: usize, b: usize| format!("{} and {}", shapes[a.min(b)].name, shapes[a.max(b)].name);
+    let pair = |a: usize, b: usize| [shapes[a.min(b)].name, shapes[a.max(b)].name];
     found.extend(to_finishes(part, &shapes, material, least).0);
     for (index, shape) in shapes.iter().enumerate() {
         for other in near(index).filter(|other| *other > index) {
@@ -473,8 +472,8 @@ pub(super) fn find(
                 .collect();
             if let Some((wall, from, to)) = between(shape, &shapes[other], &others, material, least)
             {
-                let name = pair(index, other);
-                found.push(thin("between them", name, wall, least, [from, to]));
+                let names = pair(index, other);
+                found.push(thin(None, &names, wall, least, [from, to]));
             }
         }
         let others: Vec<(usize, &Shape<'_>)> =
@@ -482,12 +481,12 @@ pub(super) fn find(
         for ((other, under), (wall, from, to)) in
             outward(shape, &others, &body, body_z, material, least)
         {
-            let (kind_of, name) = match other {
-                Some(other) => ("between them", pair(index, other)),
-                None if under => ("under it", shape.name.to_owned()),
-                None => ("beside it", shape.name.to_owned()),
+            let (side, names) = match other {
+                Some(other) => (None, pair(index, other).to_vec()),
+                None if under => (Some(WallSide::Under), vec![shape.name]),
+                None => (Some(WallSide::Beside), vec![shape.name]),
             };
-            found.push(thin(kind_of, name, wall, least, [from, to]));
+            found.push(thin(side, &names, wall, least, [from, to]));
         }
     }
     for (hole, placed) in part.finished_holes() {
@@ -514,8 +513,8 @@ pub(super) fn find(
                 .map(|(gap, _)| gap)
                 .collect();
             if let Some((wall, from, to)) = first_standing(material, gaps) {
-                let name = format!("{} and {}", hole.id, shape.name);
-                found.push(thin("between them", name, wall, least, [from, to]));
+                let names = [hole.id.as_str(), shape.name];
+                found.push(thin(None, &names, wall, least, [from, to]));
             }
         }
     }

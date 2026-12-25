@@ -1,6 +1,7 @@
 //! Clearance between parallel cylindrical bores entering from opposite sides.
 use crate::model::Part;
 use crate::validate::{Issue, Severity};
+use crate::workshop::{Exceptions, Miss};
 use ketchup_geometry::linalg::{dot, length};
 use ketchup_model::tolerance::CONTACT_FIT_MM;
 use ketchup_model::tolerance::ROUNDING;
@@ -14,7 +15,12 @@ pub(crate) fn opposed(axis: [f64; 3], other: [f64; 3]) -> bool {
 }
 
 /// Holes of `part` that leave less than `least` mm between them.
-pub(crate) fn issues(part: &Part, least: f64, issues: &mut Vec<Issue>) {
+pub(crate) fn issues(
+    part: &Part,
+    least: f64,
+    exceptions: &mut Exceptions<'_>,
+    issues: &mut Vec<Issue>,
+) {
     let holes: Vec<_> = part.finished_holes().collect();
     for (index, (a, (a_entry, axis))) in holes.iter().enumerate() {
         for (b, (b_entry, b_axis)) in &holes[index + 1..] {
@@ -66,13 +72,28 @@ pub(crate) fn issues(part: &Part, least: f64, issues: &mut Vec<Issue>) {
             let second = point(b_z, b_r);
             let round = |x: f64| (x * 1000.).round() / 1000.;
             let meeting = clearance <= CONTACT_FIT_MM;
+            let miss = Miss {
+                kind: WALL_TOO_THIN,
+                operations: vec![a.id.clone(), b.id.clone()],
+                side: None,
+                measured_mm: clearance,
+                limit_mm: Some(least),
+            };
+            let (note, offer) = if meeting {
+                (String::new(), String::new())
+            } else {
+                let Some(note) = exceptions.missed(&part.name, &miss) else {
+                    continue;
+                };
+                (note, miss.offer(&part.name))
+            };
             issues.push(Issue {
                 source_lines: Vec::new(),
                 severity: if meeting { Severity::Error } else { Severity::Warning },
                 kind: if meeting { "opposing_holes_intersect" } else { WALL_TOO_THIN },
                 parts: vec![part.name.clone()],
                 message: format!(
-                    "opposing holes {} and {} in {} leave {} mm between their cylindrical bores{}; keep at least {} mm",
+                    "opposing holes {} and {} in {} leave {} mm between their cylindrical bores{}; keep at least {} mm{note}",
                     a.id, b.id, part.name, round(clearance),
                     if meeting { " (they meet or intersect)" } else { "" }, round(least),
                 ),
@@ -80,7 +101,7 @@ pub(crate) fn issues(part: &Part, least: f64, issues: &mut Vec<Issue>) {
                     std::array::from_fn(|i| round(first[i].min(second[i]))),
                     std::array::from_fn(|i| round(first[i].max(second[i]))),
                 )),
-                hint: "Reduce the drilling depths, stagger the holes farther apart, or increase the part thickness.".to_owned(),
+                hint: format!("Reduce the drilling depths, stagger the holes farther apart, or increase the part thickness.{offer}"),
             });
         }
     }

@@ -2323,6 +2323,9 @@ pub struct ProgramModel {
     /// The tools that make the parts (`workshop()`), per material or for all.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workshops: Vec<crate::workshop::Workshop>,
+    /// Misses of a workshop's limits that are meant (`accept_limit()`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accepted_limits: Vec<crate::workshop::AcceptedLimit>,
     /// Unit prices (`price()`) of materials, bought items, bar grades and
     /// machining operations, by their name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

@@ -27,7 +27,7 @@ pub(super) fn statics_summary(report: &Report) -> Value {
 /// under `walls` the parts whose walls no `min_wall` was given for and the edge
 /// finishes the walls were not measured to. A check that did not run, or has
 /// not yet, is never `checked`. Machining known not to keep to the workshop is
-/// `failed`, whatever else is open.
+/// `failed`, whatever else is open; what `accept_limit()` accepts of it is listed.
 pub(super) fn workshop_tools(report: &Report) -> Value {
     let mut tools = tools_state(report);
     let missed = &report.bom.limits_missed;
@@ -42,6 +42,13 @@ pub(super) fn workshop_tools(report: &Report) -> Value {
             "part_count": parts.len(),
             "parts": parts.iter().take(8).collect::<Vec<_>>(),
             "details": "program action=report section=issues: the place, the measured value and the limit of each",
+        });
+    }
+    let accepted = &report.bom.limits_accepted;
+    if !accepted.is_empty() {
+        tools["limits_accepted"] = json!({
+            "count": accepted.len(),
+            "accepted": accepted.iter().take(8).collect::<Vec<_>>(),
         });
     }
     let open = &report.bom.walls_unverified;
@@ -506,6 +513,62 @@ mod tests {
             mixed["workshop_tools"]["limits_missed"]["issues"],
             json!({"drill_missing": 1})
         );
+    }
+
+    /// Review run 1730: a thin wall that is meant kept the program failed for
+    /// good, unless the limit was given up for every part.
+    #[test]
+    fn an_accepted_limit_passes_and_hides_no_other() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let window = |part: &str, depth: f64| {
+            format!(
+                "pocket({part}, 'z+', rect = (50, 30, 110, 70), depth = {depth}, id = 'window')\n"
+            )
+        };
+        let accept = "accept_limit(panel, 'window', kind = 'wall_too_thin', side = 'under', value = 2, reason = 'light shines through')\n";
+        let summarized = |machining: &str| {
+            let source = format!(
+                "workshop(drills = [(5, 40)], cutters = [(8, 20)], corner_radius = 4, min_wall = 4)\npanel = box('panel', (200, 100, 18), material = 'MDF', grounded = True)\nother = box('other', (200, 100, 18), at = (0, 500, 0), material = 'MDF', grounded = True)\n{machining}"
+            );
+            let (evaluated, report) =
+                ketchup_program::run("meant.star", &source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.issues);
+            let kinds = (report.issues.iter())
+                .map(|issue| issue.kind)
+                .collect::<Vec<_>>();
+            (summary(&report, &evaluated.model, Some(&exact)), kinds)
+        };
+        let meant = window("panel", 16.0);
+        assert_eq!(summarized(&meant).0["state"], "failed");
+
+        let (passed, kinds) = summarized(&format!("{meant}{accept}"));
+        assert_eq!(kinds, Vec::<&str>::new());
+        assert_eq!(passed["state"], "passed", "{passed:#}");
+        let tools = &passed["workshop_tools"];
+        assert_eq!(tools["state"], "checked");
+        assert_eq!(
+            tools["limits_accepted"],
+            json!({"count": 1, "accepted": [{
+                "part": "panel", "operations": ["window"], "kind": "wall_too_thin",
+                "side": "under", "value_mm": 2.0, "reason": "light shines through",
+                "measured_mm": 2.0, "limit_mm": 4.0,
+            }]})
+        );
+
+        // The same floor in the other part was not accepted.
+        let (failed, _) = summarized(&format!("{meant}{accept}{}", window("other", 16.0)));
+        assert_eq!(failed["state"], "failed", "{failed:#}");
+        let tools = &failed["workshop_tools"];
+        assert_eq!(tools["limits_missed"]["parts"], json!(["other"]));
+        assert_eq!(tools["limits_accepted"]["count"], 1);
+        // Nor is a thinner one in this part.
+        let (failed, _) = summarized(&format!("{}{accept}", window("panel", 16.5)));
+        assert_eq!(failed["state"], "failed", "{failed:#}");
+        assert_eq!(failed["workshop_tools"]["limits_accepted"], Value::Null);
+        // One that accepts nothing any more is told.
+        let (kept, kinds) = summarized(&format!("{}{accept}", window("panel", 10.0)));
+        assert_eq!(kinds, ["accepted_limit_unused"]);
+        assert_eq!(kept["state"], "passed", "{kept:#}");
     }
 
     /// Review run 1728: 1 mm left between a face bore and an edge dowel gave no
