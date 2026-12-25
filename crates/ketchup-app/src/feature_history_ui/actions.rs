@@ -49,7 +49,7 @@ impl KetchupApp {
             FeatureHistoryUiAction::SelectReplacementTarget(target) => {
                 self.feature_history.replacement_target = Some(target);
             }
-            edit => self.in_turn(move |app| app.do_feature_history_edit(edit)),
+            edit => self.choice_in_turn(move |app| app.do_feature_history_edit(edit)),
         }
     }
 

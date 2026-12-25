@@ -246,35 +246,59 @@ impl KetchupApp {
         let Some(view) = snapshot.saved_view(id).cloned() else {
             return false;
         };
-        let commands = layer_switches(&snapshot, &view);
         drop(snapshot);
-        if !commands.is_empty() && !self.commit_batch(&CommandBatch::new(commands)) {
+        if !self.switch_layers_as_saved(&view) {
             return false;
         }
+        self.look_as_saved(&view);
+        self.say_scene_shown(&view);
+        true
+    }
+
+    fn switch_layers_as_saved(&mut self, view: &SavedView) -> bool {
+        let commands = layer_switches(&self.document.current(), view);
+        commands.is_empty() || self.commit_batch(&CommandBatch::new(commands))
+    }
+
+    /// Turns the camera, the display switches and the section as in `view`.
+    fn look_as_saved(&mut self, view: &SavedView) {
         let before = self.camera_view_state();
         self.set_saved_camera(&view.camera);
         self.show_view_style(&view.style);
         self.section = view.section;
-        self.saved_views_ui.active = Some(id);
         self.refresh_camera_distance();
         self.remember_camera_change(before);
-        self.digest = self.catalog.format(
-            "digest-saved-view-activated",
-            &BTreeMap::from([("name", view.name)]),
-        );
-        true
     }
 
-    /// Shows a view its tab or row was clicked for: at once when it only turns the camera, in
-    /// its turn when it also switches layers.
+    fn say_scene_shown(&mut self, view: &SavedView) {
+        self.saved_views_ui.active = Some(view.id());
+        self.digest = self.catalog.format(
+            "digest-saved-view-activated",
+            &BTreeMap::from([("name", view.name().to_owned())]),
+        );
+    }
+
+    /// Shows a view its tab or row was clicked for. While an edit is calculated it is looked
+    /// at at once, so that what is looked at next is not turned back, and only the layers wait.
     fn show_scene(&mut self, id: SavedViewId) {
-        let snapshot = self.document.current();
-        let only_looks = (snapshot.saved_view(id))
-            .is_some_and(|view| layer_switches(&snapshot, view).is_empty());
-        if only_looks && self.nothing_waits() {
+        if !self.input_waits() {
             self.activate_saved_view(id);
-        } else {
-            self.in_turn(move |app| app.activate_saved_view(id));
+            return;
+        }
+        let snapshot = self.document.current();
+        let Some(view) = snapshot.saved_view(id).cloned() else {
+            return;
+        };
+        let only_looks = self.nothing_waits() && layer_switches(&snapshot, &view).is_empty();
+        self.look_as_saved(&view);
+        self.say_scene_shown(&view);
+        if !only_looks {
+            self.in_turn(move |app| {
+                let view = app.document.current().saved_view(id).cloned();
+                if let Some(view) = view.filter(|view| app.switch_layers_as_saved(view)) {
+                    app.say_scene_shown(&view);
+                }
+            });
         }
     }
 

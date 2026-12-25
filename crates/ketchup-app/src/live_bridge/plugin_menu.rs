@@ -335,8 +335,8 @@ impl KetchupApp {
         };
         self.live.plugin_menu.outcome = None;
         if form.fields.is_empty() {
-            let context = context.clone();
-            self.in_turn(move |app| app.start_window_plugin(&context, form));
+            let (context, folder) = (context.clone(), form.folder.clone());
+            self.once_in_turn(&folder, move |app| app.start_window_plugin(&context, form));
         } else {
             self.live.plugin_menu.form = Some(form);
         }

@@ -15,7 +15,7 @@ impl KetchupApp {
                 self.assembly_editor.endpoint_b = Some(id);
                 self.assembly_editor.reference_b = None;
             }
-            edit => self.in_turn(move |app| app.do_assembly_edit(edit)),
+            edit => self.choice_in_turn(move |app| app.do_assembly_edit(edit)),
         }
     }
 

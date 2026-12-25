@@ -175,9 +175,9 @@ impl KetchupApp {
 }
 
 /// The text field of a dialog, under its `label`. The `first` field of a dialog just opened
-/// takes the keyboard with its text selected, so a name is typed without a click. Returns
-/// whether Enter was pressed in it; unless that `closes` the dialog, the field keeps the
-/// keyboard.
+/// takes the keyboard with its text selected, so a name is typed without a click; the text is
+/// selected also when Tab goes to the field. Returns whether Enter was pressed in it; unless
+/// that `closes` the dialog, the field keeps the keyboard.
 pub(crate) fn dialog_text_field(
     ui: &mut egui::Ui,
     label: &str,
@@ -190,7 +190,9 @@ pub(crate) fn dialog_text_field(
     let (response, mut state) = (field.response, field.state);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, label));
     let layer = ui.layer_id();
-    if first && !ui.memory(|memory| memory.areas().visible_last_frame(&layer)) {
+    let opened = first && !ui.memory(|memory| memory.areas().visible_last_frame(&layer));
+    let clicked = ui.input(|input| input.pointer.any_down() || input.pointer.any_released());
+    if opened || (response.gained_focus() && !clicked) {
         response.request_focus();
         let end = egui::text::CCursor::new(text.chars().count());
         let all = egui::text::CCursorRange::two(egui::text::CCursor::default(), end);

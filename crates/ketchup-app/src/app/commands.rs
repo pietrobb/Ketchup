@@ -29,6 +29,7 @@ impl KetchupApp {
                     self.can_undo()
                         || self.ephemeral_edit_active()
                         || self.view_place_is_next(false)
+                        || !self.nothing_waits()
                 }
                 AppCommand::Redo => {
                     self.can_redo() || self.ephemeral_edit_active() || self.view_place_is_next(true)
@@ -1250,7 +1251,7 @@ impl KetchupApp {
             ));
         }
         if ui.button(self.catalog.text("parameters-apply")).clicked() {
-            self.in_turn(Self::apply_parameter_expression);
+            self.choice_in_turn(Self::apply_parameter_expression);
         }
         ui.separator();
     }

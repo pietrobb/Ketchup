@@ -108,7 +108,7 @@ impl KetchupApp {
             .add_enabled(two_selected, egui::Button::new(create))
             .clicked()
         {
-            self.in_turn(Self::create_joint_from_selection);
+            self.choice_in_turn(Self::create_joint_from_selection);
         }
         let picked = self.picked_joint_id();
         for (id, label) in rows {

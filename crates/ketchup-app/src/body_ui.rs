@@ -759,10 +759,10 @@ impl KetchupApp {
                 });
             }
             Some(BodyUiAction::Create) => {
-                self.in_turn(Self::preview_new_body_feature);
+                self.choice_in_turn(Self::preview_new_body_feature);
             }
             Some(BodyUiAction::Combine) => {
-                self.in_turn(Self::preview_multibody_boolean);
+                self.choice_in_turn(Self::preview_multibody_boolean);
             }
             None => {}
         }

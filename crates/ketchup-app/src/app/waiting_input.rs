@@ -2,15 +2,19 @@
 //! in the order given, one thing per frame (R1223og-PP-17). A key or a click used to wait
 //! behind the blocked window; now the window goes on and they wait here. One rule for all:
 //! what edits the document or the tool waits, from a command, a list or a dialog alike
-//! ([`KetchupApp::in_turn`]); Esc, Undo and what only looks around do not. When the edit is
-//! not made, what was meant for its result (the next tool, a click, a typed value) is left
+//! ([`KetchupApp::in_turn`]); Esc, Undo and what only looks around do not. The status line
+//! says that it waits. Undo takes back what was asked for last, and stops the edit once
+//! nothing waits; Esc stops it at once. When the edit is not made, what was meant for its result (the next tool, a click, a typed value) is left
 //! out and the status line says so; saving, exporting, opening and closing are done all the
 //! same. Each goes where it was meant for when it was asked for, whatever lies over the model
 //! by then: a value to its tool, a name to the dialog asked for before it, and a tool given
-//! before a dialog opened waits until the dialog is closed.
+//! before a dialog opened waits until the dialog is closed. What was meant for the object
+//! chosen then is left out once another one is chosen.
 use super::file_activity::runs_on_files;
 use crate::*;
 use egui::response::Flags;
+use ketchup_model::underlay::UnderlayId;
+use std::any::TypeId;
 use std::collections::VecDeque;
 
 /// One thing asked for meanwhile.
@@ -20,7 +24,9 @@ pub(crate) enum Waiting {
     Edit {
         edit: AskedEdit,
         seen: Seen,
-        opens_dialog: bool,
+        kind: EditKind,
+        /// Which request it is; `None` when nothing tells it from another of its control.
+        request: Option<Request>,
     },
     /// Ctrl+V with what the clipboard held.
     Paste(String),
@@ -37,6 +43,34 @@ pub(crate) enum Waiting {
 }
 
 type AskedEdit = Box<dyn FnOnce(&mut KetchupApp)>;
+
+/// The code a control runs and what it was asked to do.
+type Request = (TypeId, String);
+
+/// What an edit asked for in a dock, a list or a dialog acts on.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum EditKind {
+    /// What it names itself, or the whole document.
+    Named,
+    /// What is selected or picked when it is done.
+    OfTheChoice,
+    /// It opens a dialog, which takes the keys typed after it.
+    OpensDialog,
+}
+
+/// What a command or an edit of the choice acts on: the objects selected, and what is picked
+/// in a list beside them.
+#[derive(PartialEq)]
+struct Choice {
+    occurrences: BTreeSet<InstancePath>,
+    primary: Option<SelectionId>,
+    groups: BTreeSet<GroupId>,
+    underlay: Option<(UnderlayId, BTreeSet<u32>)>,
+    space: Option<(super::spaces_ui::SpaceRow, BTreeSet<InstancePath>)>,
+    dimension: Option<(PersistentDimensionId, BTreeSet<InstancePath>)>,
+    joint: Option<(ketchup_geometry::prismatic::JointId, BTreeSet<InstancePath>)>,
+    annotation: Option<String>,
+}
 
 /// How the model was looked at: the camera, the display switches and the section plane.
 #[derive(Clone, Copy, PartialEq)]
@@ -80,8 +114,10 @@ pub(crate) struct WaitingInput {
     done_in: Option<u64>,
     /// A press in the viewport waits and its release has not come yet.
     press_waits: bool,
-    /// Why the edit was not made, until everything after it is done.
+    /// Why the edit was not made or what was left out, until everything after it is done.
     refusal: Option<String>,
+    /// What was chosen when one of them was asked for or done last.
+    chosen: Option<Choice>,
 }
 
 impl Waiting {
@@ -110,7 +146,7 @@ impl Waiting {
     fn opens_dialog(&self) -> bool {
         use AppCommand as C;
         match self {
-            Self::Edit { opens_dialog, .. } => *opens_dialog,
+            Self::Edit { kind, .. } => *kind == EditKind::OpensDialog,
             Self::Command(command) => matches!(
                 command,
                 C::RenameOccurrence
@@ -140,6 +176,58 @@ impl Waiting {
         }
     }
 
+    /// Whether it acts on what is chosen when it is done.
+    fn acts_on_the_choice(&self) -> bool {
+        use AppCommand as C;
+        match self {
+            Self::Edit { kind, .. } => *kind == EditKind::OfTheChoice,
+            // A tool starts with what is chosen by then.
+            Self::Command(command) if CommandRegistry::spec(*command).tool.is_some() => false,
+            Self::Command(command) => {
+                !self.concerns_the_document()
+                    && !matches!(
+                        command,
+                        C::Undo
+                            | C::Redo
+                            | C::Paste
+                            | C::SelectAll
+                            | C::UnhideAll
+                            | C::PurgeUnused
+                            | C::Ortho
+                            | C::ZoomWindow
+                            | C::DiscardRefusedUnderlayEdit
+                            | C::PrintWindowToPdf
+                            | C::ImportMeshStl
+                            | C::ImportDrawingDxf
+                            | C::ImportDrawingUnderlay
+                            | C::ImportExactStep
+                            | C::ImportExactIges
+                            | C::ImportSketchupScene
+                            | C::ImportBlenderGlb
+                            | C::ExportPresentationImage
+                            | C::ExportProjectDrawings
+                            | C::OpenViewerComments
+                            | C::ReviewCamExport
+                            | C::ReviewLocalPdm
+                    )
+            }
+            // The value of a tool goes to what was clicked for it.
+            Self::Typed(_) => true,
+            Self::Paste(_)
+            | Self::Pointer(_)
+            | Self::Open(_)
+            | Self::Close
+            | Self::TypedForDialog(_) => false,
+        }
+    }
+
+    /// Whether Undo takes it back while it waits. A file is saved, opened or closed all the
+    /// same, and Undo after Undo goes one more step back.
+    fn can_be_taken_back(&self) -> bool {
+        !self.concerns_the_document()
+            && !matches!(self, Self::Command(AppCommand::Undo | AppCommand::Redo))
+    }
+
     /// A value whose Enter has not come yet: the keys after it belong to it.
     fn is_value_being_typed(&self) -> bool {
         matches!(self, Self::Typed(events) if !events.iter().any(confirms))
@@ -147,14 +235,11 @@ impl Waiting {
 }
 
 fn confirms(event: &egui::Event) -> bool {
-    matches!(
-        event,
-        egui::Event::Key {
-            key: keymap::CONFIRM,
-            pressed: true,
-            ..
-        }
-    )
+    presses(event, keymap::CONFIRM)
+}
+
+fn presses(event: &egui::Event, wanted: egui::Key) -> bool {
+    matches!(event, egui::Event::Key { key, pressed: true, .. } if *key == wanted)
 }
 
 /// Whether a text beginning with `first` begins a value for `tool`: no plain key binds a
@@ -171,27 +256,74 @@ fn value_field() -> egui::Id {
     egui::Id::new("value-box-input")
 }
 
+/// The text field that has the keyboard. A button that has it, as after Tab, takes no text.
+fn focused_field(context: &egui::Context) -> Option<egui::Id> {
+    context
+        .memory(|memory| memory.focused())
+        .filter(|id| egui::TextEdit::load_state(context, *id).is_some())
+}
+
 /// Whether a field other than the value box has the keyboard.
 fn typing_elsewhere(context: &egui::Context) -> bool {
-    context.wants_keyboard_input() && !context.memory(|memory| memory.has_focus(value_field()))
+    focused_field(context).is_some_and(|field| field != value_field())
+}
+
+/// Leaves the keyboard where it is, or takes it from a button, though Tab was pressed: egui
+/// has read the key by now, and the next widget it lays out would get the keyboard. One that
+/// is nowhere gets it instead, and gives it back.
+fn hold_focus(context: &egui::Context) {
+    let field = focused_field(context);
+    let nowhere = egui::Id::new("keys-wait");
+    context.memory_mut(|memory| {
+        memory.stop_text_input();
+        memory.interested_in_focus(nowhere, egui::LayerId::background());
+        memory.stop_text_input();
+        if let Some(field) = field {
+            memory.request_focus(field);
+        }
+    });
+}
+
+/// Moves the keyboard to the field after the one that has it, or before it with `back`, as
+/// Tab does.
+fn focus_next(context: &egui::Context, back: bool) {
+    let Some(focused) = context.memory(|memory| memory.focused()) else {
+        return;
+    };
+    let next = context.viewport(|viewport| {
+        let widgets = &viewport.prev_pass.widgets;
+        let (layer, _) = widgets.order(focused)?;
+        let fields = (widgets.get_layer(layer))
+            .filter(|widget| widget.enabled && widget.sense.is_focusable())
+            .map(|widget| widget.id)
+            .collect::<Vec<_>>();
+        let at = fields.iter().position(|field| *field == focused)?;
+        let step = if back { fields.len() - 1 } else { 1 };
+        fields.get((at + step) % fields.len()).copied()
+    });
+    if let Some(next) = next {
+        context.memory_mut(|memory| memory.request_focus(next));
+    }
 }
 
 impl KetchupApp {
     /// Whether what is asked for now has to wait for a confirmed edit, or for what was
     /// asked for before it.
-    fn input_waits(&self) -> bool {
+    pub(crate) fn input_waits(&self) -> bool {
         let waiting = &self.exact.waiting;
         !waiting.replaying && (self.confirmation_running() || !waiting.queue.is_empty())
     }
 
     /// Whether an edit the user confirmed is not in the document yet, whatever it waits
     /// for: its exact solid, the evaluation it was typed before, the check of a hole or a
-    /// pattern, or the areas of a drawing.
+    /// pattern, the program run with other parameters, a plugin, or the areas of a drawing.
     fn confirmed_edit_is_on_its_way(&self) -> bool {
         let tools = &self.solid_tools;
         self.confirmation_running()
             || self.value_awaits_evaluation()
             || self.live.edits.is_running()
+            || self.live.variants.is_running()
+            || self.live.plugin_menu.is_running()
             || self.feature_history_exact_running()
             || tools.drawing_edit_awaits_regions.is_some()
             || tools.area_click_awaits_regions.is_some()
@@ -212,41 +344,145 @@ impl KetchupApp {
     }
 
     fn ask_later(&mut self, input: Waiting) {
-        let asked = Asked {
-            input,
-            over_dialog: self.dialog_open(),
-            document: self.file.generation,
+        self.leave_out_for_another_choice();
+        if !self.asked_last(&input) {
+            let asked = Asked {
+                input,
+                over_dialog: self.dialog_open(),
+                document: self.file.generation,
+            };
+            self.exact.waiting.queue.push_back(asked);
+        }
+        self.note_choice();
+        self.digest = self.waits_text();
+    }
+
+    /// What the status line says once something waits.
+    fn waits_text(&self) -> String {
+        self.catalog.text(if self.confirmation_running() {
+            "digest-waits-for-edit"
+        } else {
+            "digest-waits-its-turn"
+        })
+    }
+
+    fn says_it_waits(&self) -> bool {
+        ["digest-waits-for-edit", "digest-waits-its-turn"]
+            .iter()
+            .any(|key| self.digest == self.catalog.text(key))
+    }
+
+    /// Whether `input` is the edit asked for last, by the same control with the same view: a
+    /// second click because the first showed nothing yet. Commands count each time, since a
+    /// key is pressed twice on purpose.
+    fn asked_last(&self, input: &Waiting) -> bool {
+        let Waiting::Edit {
+            request: Some(request),
+            seen,
+            ..
+        } = input
+        else {
+            return false;
         };
-        self.exact.waiting.queue.push_back(asked);
+        self.exact.waiting.queue.back().is_some_and(|asked| {
+            asked.document == self.file.generation
+                && matches!(
+                    &asked.input,
+                    Waiting::Edit { request: Some(last), seen: then, .. }
+                        if last == request && then == seen
+                )
+        })
+    }
+
+    fn choice(&self) -> Choice {
+        let selection = &self.selection;
+        Choice {
+            occurrences: selection.occurrences.clone(),
+            primary: selection.primary.clone(),
+            groups: selection.groups.clone(),
+            underlay: (selection.underlay()).map(|id| (id, selection.underlay_objects().clone())),
+            space: self.picked_space.clone(),
+            dimension: self.picked_dimension.clone(),
+            joint: self.picked_joint.clone(),
+            annotation: self.picked_annotation.clone(),
+        }
+    }
+
+    /// Notes what is chosen once nothing but the user changes it.
+    fn note_choice(&mut self) {
+        self.exact.waiting.chosen = (!self.nothing_waits()).then(|| self.choice());
+    }
+
+    /// Leaves out what waits for the object chosen when it was asked for, once the user has
+    /// chosen another. Runs before anything in a frame changes the selection itself.
+    pub(crate) fn leave_out_for_another_choice(&mut self) {
+        // The edit being calculated is given up then as well, with what follows it.
+        if self.confirmed_edit_is_given_up()
+            || (self.exact.waiting.chosen.take()).is_none_or(|chosen| chosen == self.choice())
+        {
+            return;
+        }
+        // A click that waits chooses for the value after it.
+        let mut clicked = false;
+        self.leave_out(|input| {
+            clicked |= matches!(input, Waiting::Pointer(_));
+            input.acts_on_the_choice() && !(clicked && matches!(input, Waiting::Typed(_)))
+        });
     }
 
     /// Whether nothing was asked for that is still to be done.
-    pub(crate) fn nothing_waits(&self) -> bool {
+    #[must_use]
+    pub fn nothing_waits(&self) -> bool {
         self.exact.waiting.queue.is_empty()
     }
 
     /// Does `edit`, asked for in a dock, a list or a dialog, now or in its turn after the
     /// edit being calculated.
     pub(crate) fn in_turn<R>(&mut self, edit: impl FnOnce(&mut Self) -> R + 'static) {
-        self.edit_in_turn(edit, false);
+        self.edit_in_turn(EditKind::Named, None, edit);
+    }
+
+    /// As [`Self::in_turn`] for an `edit` that makes something new each time, told from
+    /// another of its control by `what`: asked for twice in a row it is done once.
+    pub(crate) fn once_in_turn<R>(
+        &mut self,
+        what: &impl std::fmt::Debug,
+        edit: impl FnOnce(&mut Self) -> R + 'static,
+    ) {
+        self.edit_in_turn(EditKind::Named, Some(format!("{what:?}")), edit);
+    }
+
+    /// As [`Self::in_turn`] for an `edit` of what is selected or picked: it is left out once
+    /// something else is chosen.
+    pub(crate) fn choice_in_turn<R>(&mut self, edit: impl FnOnce(&mut Self) -> R + 'static) {
+        self.edit_in_turn(EditKind::OfTheChoice, None, edit);
     }
 
     /// As [`Self::in_turn`] for an `edit` that begins with a dialog: the keys typed until
     /// then go to the dialog.
     pub(crate) fn dialog_in_turn<R>(&mut self, edit: impl FnOnce(&mut Self) -> R + 'static) {
-        self.edit_in_turn(edit, true);
+        self.edit_in_turn(EditKind::OpensDialog, None, edit);
     }
 
-    fn edit_in_turn<R>(&mut self, edit: impl FnOnce(&mut Self) -> R + 'static, opens_dialog: bool) {
+    fn edit_in_turn<R, E: FnOnce(&mut Self) -> R + 'static>(
+        &mut self,
+        kind: EditKind,
+        what: Option<String>,
+        edit: E,
+    ) {
         if self.input_waits() {
             let seen = self.seen();
+            // Code that holds nothing does the same each time.
+            let what = what.or_else(|| (size_of::<E>() == 0).then(String::new));
+            let request = what.map(|what| (TypeId::of::<E>(), what));
             let edit = Box::new(move |app: &mut Self| {
                 edit(app);
             });
             self.ask_later(Waiting::Edit {
                 edit,
                 seen,
-                opens_dialog,
+                kind,
+                request,
             });
         } else {
             edit(self);
@@ -282,14 +518,44 @@ impl KetchupApp {
             .any(|asked| matches!(asked.input, Waiting::Close))
             || self.wait_with(Waiting::Close);
         if waits {
-            self.digest = self.catalog.text("digest-close-waits");
+            self.digest = self.catalog.text(if self.confirmation_running() {
+                "digest-close-waits"
+            } else {
+                "digest-close-waits-its-turn"
+            });
         }
         waits
     }
 
-    /// Takes a command given while a confirmed edit is calculated: Esc and Undo stop the
-    /// edit, any other waits for it, so that it finds the edit in the document. Looking
-    /// around does not wait.
+    /// Undo while something waits: takes back what was asked for last, or stops the edit when
+    /// only files wait for it. When neither can be, Undo waits its turn as well.
+    fn undo_what_waits(&mut self) -> bool {
+        let queue = &mut self.exact.waiting.queue;
+        if !(queue.back()).is_some_and(|asked| asked.input.can_be_taken_back()) {
+            let only_files = queue
+                .iter()
+                .all(|asked| asked.input.concerns_the_document());
+            return (only_files && self.cancel_confirmation())
+                || self.wait_with(Waiting::Command(AppCommand::Undo));
+        }
+        // A click is the frames from its press to its release.
+        while let Some(asked) = queue.pop_back() {
+            let click_goes_on = matches!(&asked.input, Waiting::Pointer(frame)
+                if !frame.pointer.button_pressed(egui::PointerButton::Primary));
+            if !click_goes_on
+                || !(queue.back()).is_some_and(|asked| matches!(asked.input, Waiting::Pointer(_)))
+            {
+                break;
+            }
+        }
+        self.exact.waiting.press_waits = false;
+        self.digest = self.catalog.text("digest-waiting-taken-back");
+        true
+    }
+
+    /// Takes a command given while a confirmed edit is calculated: Esc stops the edit, Undo
+    /// takes back what waits for it and then stops it too, any other waits for it, so that it
+    /// finds the edit in the document. Looking around does not wait.
     pub(crate) fn command_waits_for_edit(&mut self, command: AppCommand) -> bool {
         use AppCommand as C;
         match command {
@@ -297,7 +563,8 @@ impl KetchupApp {
                 let input = Waiting::Command(command);
                 input.concerns_the_document() && self.wait_with(input)
             }
-            C::Undo | C::Deselect if self.confirmation_running() => self.cancel_confirmation(),
+            C::Undo => self.undo_what_waits(),
+            C::Deselect if self.confirmation_running() => self.cancel_confirmation(),
             C::View(_)
             | C::ViewIso
             | C::ViewTop
@@ -328,35 +595,53 @@ impl KetchupApp {
     /// The edit was not made and the status line says why: leaves out what was meant to go
     /// on from it, and what followed that and would now hit something else.
     pub(crate) fn drop_waiting_for_the_edit(&mut self) {
-        self.drop_waiting(false);
+        let mut dropped = false;
+        self.leave_out(|input| {
+            dropped |= input.goes_on_from_the_edit();
+            dropped
+        });
+        self.keep_refusal();
     }
 
     /// Another object or tool was chosen in place of the edit: leaves out all that was meant
     /// for the one before it.
     pub(crate) fn drop_waiting_for_the_choice(&mut self) {
-        self.drop_waiting(true);
+        self.leave_out(|input| input.goes_on_from_the_edit() || input.acts_on_the_choice());
+        self.keep_refusal();
     }
 
-    fn drop_waiting(&mut self, all: bool) {
+    /// Leaves out what `meant` holds for, with what was typed for a dialog left out, and says
+    /// so. What concerns the document stays.
+    fn leave_out(&mut self, mut meant: impl FnMut(&Waiting) -> bool) {
         let waiting = &mut self.exact.waiting;
-        let mut dropped = false;
+        let (before, mut without_dialog) = (waiting.queue.len(), false);
         waiting.queue.retain(|Asked { input, .. }| {
-            let keep =
-                input.concerns_the_document() || !(all || dropped || input.goes_on_from_the_edit());
-            dropped |= !keep;
+            let meant =
+                meant(input) || (without_dialog && matches!(input, Waiting::TypedForDialog(_)));
+            let keep = input.concerns_the_document() || !meant;
+            if input.opens_dialog() {
+                without_dialog = !keep;
+            }
             keep
         });
-        waiting.press_waits = false;
-        if dropped {
+        if waiting.queue.len() < before {
+            // The release of a press left out belongs to nothing.
+            waiting.press_waits &= (waiting.queue.back())
+                .is_some_and(|asked| matches!(asked.input, Waiting::Pointer(_)));
             self.say_left_out();
+            self.keep_refusal();
         }
-        let waiting = &mut self.exact.waiting;
-        waiting.refusal = (!waiting.queue.is_empty()).then(|| self.digest.clone());
+    }
+
+    /// Keeps what the status line says until everything that still waits is done.
+    fn keep_refusal(&mut self) {
+        let goes_on = !self.nothing_waits() || self.confirmed_edit_is_on_its_way();
+        self.exact.waiting.refusal = goes_on.then(|| self.digest.clone());
     }
 
     fn say_left_out(&mut self) {
         let left_out = self.catalog.text("digest-waiting-dropped");
-        if self.digest.is_empty() {
+        if self.digest.is_empty() || self.says_it_waits() {
             self.digest = left_out;
         } else if !self.digest.ends_with(&left_out) {
             self.digest = format!("{} · {left_out}", self.digest);
@@ -367,11 +652,15 @@ impl KetchupApp {
     /// was asked for without it, except what was typed for it and what concerns the document.
     fn next_in_turn(&self) -> Option<usize> {
         let dialog = self.dialog_open();
+        // What was typed for a dialog that waits as well is not for the open one.
+        let mut other_dialog = false;
         self.exact.waiting.queue.iter().position(|asked| {
-            !dialog
+            let in_turn = !dialog
                 || asked.over_dialog
                 || asked.input.concerns_the_document()
-                || matches!(asked.input, Waiting::TypedForDialog(_))
+                || (matches!(asked.input, Waiting::TypedForDialog(_)) && !other_dialog);
+            other_dialog |= !in_turn && asked.input.opens_dialog();
+            in_turn
         })
     }
 
@@ -396,6 +685,10 @@ impl KetchupApp {
         }
         self.exact.waiting.done_in = Some(frame);
         let asked = self.exact.waiting.queue.remove(next)?;
+        // It no longer waits; what it does says what it did.
+        if self.says_it_waits() {
+            self.digest = self.catalog.text("status-ready");
+        }
         // A click or an edit was meant for the document it was given in.
         if asked.document != self.file.generation && !asked.input.fits_another_document() {
             self.say_left_out();
@@ -421,6 +714,7 @@ impl KetchupApp {
         // What was done after a refused edit says so; the refusal is still news.
         if self.exact.waiting.queue.is_empty()
             && self.file_activity_idle()
+            && !self.confirmed_edit_is_on_its_way()
             && let Some(refusal) = self.exact.waiting.refusal.take()
             && !self.digest.contains(&refusal)
         {
@@ -471,16 +765,43 @@ impl KetchupApp {
         match next.map(|asked| asked.input) {
             Some(Waiting::Typed(events)) => self.replay_typed_value(context, events),
             Some(Waiting::TypedForDialog(events)) if self.dialog_open() => {
-                context.input_mut(|input| {
-                    let now = std::mem::replace(&mut input.events, events);
-                    input.events.extend(now);
-                });
+                self.type_into_dialog(context, events);
             }
             // The dialog did not open.
             Some(Waiting::TypedForDialog(_)) => self.say_left_out(),
             _ => {}
         }
         self.handle_shortcuts(context);
+        self.note_choice();
+    }
+
+    /// Types `events` into the open dialog up to the next Tab, or presses that Tab. egui moves
+    /// the keyboard once a frame, so the rest follows in the next ones.
+    fn type_into_dialog(&mut self, context: &egui::Context, mut events: Vec<egui::Event>) {
+        let tab = |event: &egui::Event| presses(event, egui::Key::Tab);
+        let rest = match events.iter().position(tab) {
+            Some(0) => {
+                let rest = events.split_off(1);
+                let back =
+                    matches!(events[..], [egui::Event::Key { modifiers, .. }] if modifiers.shift);
+                focus_next(context, back);
+                events.clear();
+                rest
+            }
+            Some(at) => events.split_off(at),
+            None => Vec::new(),
+        };
+        context.input_mut(|input| {
+            let now = std::mem::replace(&mut input.events, events);
+            input.events.extend(now);
+        });
+        if !rest.is_empty() {
+            self.exact.waiting.queue.push_front(Asked {
+                input: Waiting::TypedForDialog(rest),
+                over_dialog: true,
+                document: self.file.generation,
+            });
+        }
     }
 
     /// Does what the keys in `events` did, whatever has the keyboard now.
@@ -516,11 +837,17 @@ impl KetchupApp {
             .unwrap_or(false)
     }
 
-    /// Keeps the keys a field takes, for the dialog that is still to open.
+    /// Keeps the keys a field takes, for the dialog that is still to open or still takes those
+    /// typed before.
     fn hold_keys_for_dialog(&mut self, context: &egui::Context) {
-        if typing_elsewhere(context) {
+        let takes_earlier_keys = self.dialog_open()
+            && (self.next_in_turn())
+                .and_then(|next| self.exact.waiting.queue.get(next))
+                .is_some_and(|asked| matches!(asked.input, Waiting::TypedForDialog(_)));
+        if typing_elsewhere(context) && !takes_earlier_keys {
             return;
         }
+        hold_focus(context);
         let held = context.input_mut(|input| {
             let (held, kept) =
                 (std::mem::take(&mut input.events).into_iter()).partition(|event| match event {
@@ -592,6 +919,9 @@ impl KetchupApp {
             }
             input.events = kept;
         });
+        if !in_value_box && held.iter().any(|event| presses(event, egui::Key::Tab)) {
+            hold_focus(context);
+        }
         match queue.back_mut().map(|asked| &mut asked.input) {
             Some(Waiting::Typed(events)) if goes_on => events.extend(held),
             _ if held.is_empty() => {}
@@ -672,6 +1002,7 @@ impl KetchupApp {
             app.viewport_pointer(ui, &then, false, false);
         });
         self.exact.waiting.replaying = false;
+        self.note_choice();
         ui.input_mut(|input| swap(input, now));
     }
 }

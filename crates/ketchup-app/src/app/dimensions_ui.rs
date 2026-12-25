@@ -181,7 +181,8 @@ impl KetchupApp {
                 ]),
             );
             if ui.button(label).clicked() {
-                self.in_turn(move |app| app.create_dimension(candidate));
+                let asked = (candidate.feature_id, candidate.path.clone());
+                self.once_in_turn(&asked, move |app| app.create_dimension(candidate));
             }
         }
         let picked = self.picked_dimension_id();

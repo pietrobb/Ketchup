@@ -44,7 +44,7 @@ impl KetchupApp {
                         definition,
                         scale: None,
                     };
-                    self.in_turn(move |app| app.give_picked_underlay_linetype(&given));
+                    self.choice_in_turn(move |app| app.give_picked_underlay_linetype(&given));
                     ui.close();
                 }
             }
@@ -308,7 +308,7 @@ impl KetchupApp {
             return;
         }
         if let Some(given) = chosen {
-            self.in_turn(move |app| {
+            self.choice_in_turn(move |app| {
                 // A linetype of a .LIN file or made here is kept for every document.
                 if app.give_picked_underlay_linetype(&given)
                     && let (Some(name), Some(linetype)) = (&given.name, &given.definition)

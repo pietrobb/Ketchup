@@ -2521,7 +2521,7 @@ impl KetchupApp {
             if let Some(depth_mm) =
                 parse_distance_mm(&self.solid_tools.pocket_depth_input, self.window.decimal)
             {
-                self.in_turn(move |app| app.apply_pocket_depth(depth_mm));
+                self.choice_in_turn(move |app| app.apply_pocket_depth(depth_mm));
             } else {
                 self.digest = self.catalog.text("digest-pocket-invalid-depth");
             }

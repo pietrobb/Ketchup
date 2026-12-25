@@ -685,6 +685,28 @@ impl Shell {
     /// The tool rail paints glyphs and the menus paint translated names; both
     /// resolve to the same accessible name, so this works for either.
     pub fn click_command(&mut self, command: AppCommand) {
+        let (open_menu, enabled) = self.press_command(command);
+        self.run_idle();
+        if let Some(menu) = open_menu
+            && !enabled
+            && egui::Popup::is_any_open(&self.harness.ctx)
+        {
+            // Disabled items do not dismiss menus. Close the menu explicitly
+            // before the next gesture, without sending Escape to the CAD tool.
+            self.click_at(menu.center());
+        }
+    }
+
+    /// As [`Self::click_command`], and the one frame that handles the click, even while a
+    /// confirmed edit is calculated.
+    pub fn click_command_once(&mut self, command: AppCommand) {
+        self.press_command(command);
+        self.harness.step();
+    }
+
+    /// Clicks the control of `command`; the menu it hangs from, if one was open, and
+    /// whether it was enabled.
+    fn press_command(&mut self, command: AppCommand) -> (Option<Rect>, bool) {
         self.gap();
         let display = format!("{} ⏵", self.catalog().text("menu-display"));
         let submenus = (self.harness).query_all_by_role_and_label(Role::Button, &display);
@@ -726,15 +748,7 @@ impl Shell {
             node.click();
         }
         self.open_menu = None;
-        self.run_idle();
-        if let Some(menu) = open_menu
-            && !enabled
-            && egui::Popup::is_any_open(&self.harness.ctx)
-        {
-            // Disabled items do not dismiss menus. Close the menu explicitly
-            // before the next gesture, without sending Escape to the CAD tool.
-            self.click_at(menu.center());
-        }
+        (open_menu, enabled)
     }
 
     /// Activate a node through AccessKit rather than a synthetic pointer.

@@ -110,14 +110,14 @@ impl KetchupApp {
                 .add_enabled(!selected.is_empty(), egui::Button::new(from_selection))
                 .clicked()
             {
-                self.in_turn(Self::create_space_from_selection);
+                self.choice_in_turn(Self::create_space_from_selection);
             }
             let in_front = self.catalog.text("spaces-create-clearance-in-front");
             if ui
                 .add_enabled(selected.len() == 1, egui::Button::new(in_front))
                 .clicked()
             {
-                self.in_turn(Self::create_clearance_in_front);
+                self.choice_in_turn(Self::create_clearance_in_front);
             }
         });
         let picked = self.picked_space_row().map(|(row, _)| row);

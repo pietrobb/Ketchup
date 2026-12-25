@@ -306,7 +306,7 @@ impl KetchupApp {
                     &self.catalog.text("tags-isolate-selection"),
                 );
                 if isolate_selection.clicked() {
-                    self.in_turn(Self::isolate_selected_tags);
+                    self.choice_in_turn(Self::isolate_selected_tags);
                 }
                 let hide_selection_enabled = self.can_hide_selected_tags();
                 let hide_selection = icon_button(
@@ -316,7 +316,7 @@ impl KetchupApp {
                     &self.catalog.text("tags-hide-selection"),
                 );
                 if hide_selection.clicked() {
-                    self.in_turn(Self::hide_selected_tags);
+                    self.choice_in_turn(Self::hide_selected_tags);
                 }
                 let show_selection_enabled = self.can_show_selected_tags();
                 let show_selection = icon_button(
@@ -326,7 +326,7 @@ impl KetchupApp {
                     &self.catalog.text("tags-show-selection"),
                 );
                 if show_selection.clicked() {
-                    self.in_turn(Self::show_selected_tags);
+                    self.choice_in_turn(Self::show_selected_tags);
                 }
                 let invert_selection_enabled = self.can_invert_selected_tags();
                 let invert_selection = icon_button(
@@ -336,7 +336,7 @@ impl KetchupApp {
                     &self.catalog.text("tags-invert-selection"),
                 );
                 if invert_selection.clicked() {
-                    self.in_turn(Self::invert_selected_tags);
+                    self.choice_in_turn(Self::invert_selected_tags);
                 }
                 let select_matching_enabled = self.can_select_matching_tags();
                 let select_matching = icon_button(
@@ -469,7 +469,7 @@ impl KetchupApp {
                 label("tags-assign-selection"),
                 self.can_assign_selection_to_tag(id),
                 |app, id| {
-                    app.in_turn(move |app| app.assign_selection_to_tag(id));
+                    app.choice_in_turn(move |app| app.assign_selection_to_tag(id));
                 },
             ),
             (
@@ -477,7 +477,7 @@ impl KetchupApp {
                 label("tags-remove-selection"),
                 self.can_remove_selection_from_tag(id),
                 |app, id| {
-                    app.in_turn(move |app| app.remove_selection_from_tag(id));
+                    app.choice_in_turn(move |app| app.remove_selection_from_tag(id));
                 },
             ),
             (

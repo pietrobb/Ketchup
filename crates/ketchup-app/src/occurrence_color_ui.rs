@@ -343,7 +343,7 @@ impl KetchupApp {
                         .clicked()
                     {
                         let color = Some(draft.rgb);
-                        self.in_turn(move |app| app.set_selected_occurrence_color(color));
+                        self.choice_in_turn(move |app| app.set_selected_occurrence_color(color));
                     }
                     if ui
                         .add_enabled(
@@ -352,7 +352,7 @@ impl KetchupApp {
                         )
                         .clicked()
                     {
-                        self.in_turn(|app| app.set_selected_occurrence_color(None));
+                        self.choice_in_turn(|app| app.set_selected_occurrence_color(None));
                     }
                 });
             });

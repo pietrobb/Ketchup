@@ -142,7 +142,8 @@ impl KetchupApp {
         ui.ctx().data_mut(|data| data.insert_temp(key, fields));
         if let Some((annotations, hole_callouts)) = placed {
             let (context, id) = (ui.ctx().clone(), sheet.id());
-            self.in_turn(move |app| {
+            let asked = (id, annotations.clone(), hole_callouts);
+            self.once_in_turn(&asked, move |app| {
                 let done = app.annotate_drawing_sheet(id, &annotations, hole_callouts);
                 context.data_mut(|data| {
                     let fields = data.get_temp_mut_or_default::<Fields>(key);
