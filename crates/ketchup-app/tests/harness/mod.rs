@@ -607,6 +607,11 @@ impl Shell {
             .rect()
     }
 
+    /// Where the one visible node named `label` is painted.
+    pub fn label_rect(&self, label: &str) -> Rect {
+        self.harness.get_by_label(label).rect()
+    }
+
     /// Bounding boxes of all visible nodes published to assistive technology.
     /// Nodes wholly outside the window are scrolled out of the dock, not visible.
     pub fn visible_accesskit_rects(&self) -> Vec<(String, Rect)> {

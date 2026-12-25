@@ -75,6 +75,11 @@ impl KetchupApp {
         }
     }
 
+    /// Whether the window of a conversion that runs or waits for an answer is open.
+    pub(crate) const fn mesh_conversion_waits(&self) -> bool {
+        self.mesh_conversion_state.task.is_some() || self.mesh_conversion_state.pending.is_some()
+    }
+
     pub(super) fn cancel_mesh_conversion(&mut self) {
         if let Some(task) = self.mesh_conversion_state.task.take() {
             task.cancel();

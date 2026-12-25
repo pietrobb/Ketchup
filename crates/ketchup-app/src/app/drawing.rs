@@ -2726,14 +2726,8 @@ impl KetchupApp {
     }
 
     pub(crate) fn handle_shortcuts(&mut self, context: &egui::Context) {
-        // Escape in a scene name field keeps the old name; the field, drawn
-        // later in this frame, would otherwise save what was typed.
-        if self.saved_views_ui.renaming.is_some()
-            && context
-                .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-        {
-            self.saved_views_ui.renaming = None;
-        }
+        self.escape_scene_name(context);
+        let typing = context.wants_keyboard_input() || self.dialog_takes_keys();
         let command_modifier = context.input(|input| input.modifiers.command);
         let command_chord = context.input(|input| {
             input.events.iter().any(|event| {
@@ -2750,7 +2744,7 @@ impl KetchupApp {
                 )
             })
         });
-        let transform_input_enabled = !context.wants_keyboard_input()
+        let transform_input_enabled = !typing
             && match self.active_tool {
                 ActiveTool::Move => self.move_session().is_some(),
                 ActiveTool::Rotate => self.rotate_session().is_some(),
@@ -2762,7 +2756,7 @@ impl KetchupApp {
             command_modifier,
             command_chord,
         );
-        let alt_pick_through = !context.wants_keyboard_input()
+        let alt_pick_through = !typing
             && context.input(|input| input.modifiers.alt)
             && self
                 .hover
@@ -2771,7 +2765,6 @@ impl KetchupApp {
                 .is_some_and(|pick| pick.overlapping.len() > 1);
         let cycle_with_alt = self.face_workflow.update_alt_pick_through(alt_pick_through);
         self.face_workflow.set_xray_preview(alt_pick_through);
-        let typing = context.wants_keyboard_input();
         // Read before the keymap consumes the paste event.
         let pasted = context.input(|input| {
             input.events.iter().rev().find_map(|event| match event {
@@ -2870,7 +2863,8 @@ impl KetchupApp {
                         egui::Key::Z,
                     ))
             });
-        let command = if undo_typed_value || typed_value.dropped {
+        let value_dropped = undo_typed_value || typed_value.dropped;
+        let command = if value_dropped {
             Some(AppCommand::Deselect)
         } else {
             context.input_mut(|input| keymap::pressed(input, typing))
@@ -2879,7 +2873,7 @@ impl KetchupApp {
             || (!typing
                 && context.input_mut(|input| input.consume_shortcut(&keymap::CYCLE_OVERLAP)));
         let confirm = !typing && context.input(|input| input.key_pressed(keymap::CONFIRM));
-        if !context.wants_keyboard_input() && !typed_value.dropped {
+        if !typing && !typed_value.dropped {
             let typed = if starts_value {
                 typed_value.text.clone()
             } else {
@@ -2940,7 +2934,7 @@ impl KetchupApp {
                 | ActiveTool::Ellipse
                 | ActiveTool::Spline
                 | ActiveTool::Measure
-        ) && (!context.wants_keyboard_input()
+        ) && (!typing
             || context.memory(|memory| memory.has_focus(egui::Id::new("value-box-input"))))
         {
             let requested = keymap::AXIS_LOCKS.into_iter().find(|(key, _)| {
@@ -2993,8 +2987,9 @@ impl KetchupApp {
 
         if let Some(command) = command {
             match command {
-                // Esc first cancels whatever is in progress; only with nothing
-                // left to cancel does it deselect.
+                // Esc first closes what lies over the model, then cancels whatever is in
+                // progress; only with nothing left to cancel does it deselect.
+                AppCommand::Deselect if !value_dropped && self.escape_closes_dialog(context) => {}
                 AppCommand::Deselect => {
                     if typing_value {
                         context.memory_mut(|memory| memory.surrender_focus(value_field));

@@ -878,7 +878,7 @@ impl KetchupApp {
     }
 
     /// The command search: Ctrl+K focuses it, arrows move the highlight,
-    /// Enter runs it, Escape clears. Each row shows its shortcut, and a
+    /// Enter runs it, Escape clears (`escape_closes_dialog`). Each row shows its shortcut, and a
     /// command that cannot run now says why.
     pub(crate) fn show_command_search(&mut self, ui: &mut egui::Ui) {
         let label = self.catalog.text("command-search");
@@ -902,17 +902,16 @@ impl KetchupApp {
         }
         let matches = self.command_search_matches(&query);
         let typing = response.has_focus() || response.lost_focus();
-        let (down, up, enter, escape) = if typing {
+        let (down, up, enter) = if typing {
             ui.input_mut(|input| {
                 (
                     input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
                     input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
                     input.key_pressed(egui::Key::Enter),
-                    input.key_pressed(egui::Key::Escape),
                 )
             })
         } else {
-            (false, false, false, false)
+            (false, false, false)
         };
         let count = matches.len().max(1);
         let mut highlight = self.command_search.highlight.min(count - 1);
@@ -923,11 +922,6 @@ impl KetchupApp {
             highlight = (highlight + count - 1) % count;
         }
         self.command_search.highlight = highlight;
-        if escape {
-            self.command_search.query.clear();
-            response.surrender_focus();
-            return;
-        }
         let rows = matches
             .iter()
             .map(|(command, label, enabled)| {

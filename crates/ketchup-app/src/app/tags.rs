@@ -1,5 +1,6 @@
 //! Tags and classification: creating, renaming, deleting, assigning, selecting by and showing or hiding tags.
 
+use crate::app::dialog_keys::dialog_text_field;
 use crate::*;
 
 /// One row of the Layers list.
@@ -1554,13 +1555,10 @@ impl KetchupApp {
             .collapsible(false)
             .resizable(false)
             .show(context, |ui| {
-                let input_label = self.catalog.text("dialog-create-tag-name");
-                ui.label(&input_label);
-                let input = ui.add(egui::TextEdit::singleline(&mut name));
-                input.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, &input_label)
-                });
-                let can_create = self.tag_creation_plan(&pending.source, &name).is_some();
+                let label = self.catalog.text("dialog-create-tag-name");
+                let can_create =
+                    |name: &str| self.tag_creation_plan(&pending.source, name).is_some();
+                let entered = dialog_text_field(ui, &label, &mut name, true, can_create);
                 ui.separator();
                 ui.horizontal(|ui| {
                     let confirm_key = if pending.source.occurrence_ids.is_some() {
@@ -1568,12 +1566,9 @@ impl KetchupApp {
                     } else {
                         "dialog-create-tag-confirm"
                     };
-                    create = ui
-                        .add_enabled(
-                            can_create,
-                            egui::Button::new(self.catalog.text(confirm_key)),
-                        )
-                        .clicked();
+                    let confirm = egui::Button::new(self.catalog.text(confirm_key));
+                    let confirm = ui.add_enabled(can_create(&name), confirm);
+                    create = confirm.clicked() || (entered && confirm.enabled());
                     cancel = ui
                         .button(self.catalog.text("dialog-create-tag-cancel"))
                         .clicked();
@@ -1696,21 +1691,14 @@ impl KetchupApp {
             .collapsible(false)
             .resizable(false)
             .show(context, |ui| {
-                let input_label = self.catalog.text("dialog-rename-tag-name");
-                ui.label(&input_label);
-                let input = ui.add(egui::TextEdit::singleline(&mut name));
-                input.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, &input_label)
-                });
-                let can_rename = self.tag_rename_plan(&pending.source, &name).is_some();
+                let label = self.catalog.text("dialog-rename-tag-name");
+                let can_rename = |name: &str| self.tag_rename_plan(&pending.source, name).is_some();
+                let entered = dialog_text_field(ui, &label, &mut name, true, can_rename);
                 ui.separator();
                 ui.horizontal(|ui| {
-                    rename = ui
-                        .add_enabled(
-                            can_rename,
-                            egui::Button::new(self.catalog.text("dialog-rename-tag-confirm")),
-                        )
-                        .clicked();
+                    let confirm = egui::Button::new(self.catalog.text("dialog-rename-tag-confirm"));
+                    let confirm = ui.add_enabled(can_rename(&name), confirm);
+                    rename = confirm.clicked() || (entered && confirm.enabled());
                     cancel = ui
                         .button(self.catalog.text("dialog-rename-tag-cancel"))
                         .clicked();

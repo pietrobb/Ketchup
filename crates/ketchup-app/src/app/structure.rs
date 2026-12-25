@@ -1,5 +1,6 @@
 //! Model structure: occurrences, definitions, groups, components, renaming, replacing and visibility.
 
+use crate::app::dialog_keys::dialog_text_field;
 use crate::*;
 use ketchup_application::unused_definitions::unused_definitions;
 
@@ -1180,24 +1181,18 @@ impl KetchupApp {
             .collapsible(false)
             .resizable(false)
             .show(context, |ui| {
-                let input_label = self.catalog.text("dialog-rename-definition-name");
-                ui.label(&input_label);
-                let input = ui.add(egui::TextEdit::singleline(&mut name));
-                input.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, &input_label)
-                });
+                let label = self.catalog.text("dialog-rename-definition-name");
+                let can_rename = |name: &str| {
+                    let mut candidate = pending.clone();
+                    name.clone_into(&mut candidate.name);
+                    self.definition_rename_plan(&candidate).is_some()
+                };
+                let entered = dialog_text_field(ui, &label, &mut name, true, can_rename);
                 ui.separator();
                 ui.horizontal(|ui| {
-                    let mut candidate = pending.clone();
-                    candidate.name = name.clone();
-                    rename = ui
-                        .add_enabled(
-                            self.definition_rename_plan(&candidate).is_some(),
-                            egui::Button::new(
-                                self.catalog.text("dialog-rename-definition-confirm"),
-                            ),
-                        )
-                        .clicked();
+                    let confirm = self.catalog.text("dialog-rename-definition-confirm");
+                    let confirm = ui.add_enabled(can_rename(&name), egui::Button::new(confirm));
+                    rename = confirm.clicked() || (entered && confirm.enabled());
                     cancel = ui
                         .button(self.catalog.text("dialog-rename-definition-cancel"))
                         .clicked();

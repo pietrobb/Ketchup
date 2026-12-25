@@ -15,6 +15,7 @@ mod command_line;
 mod component_pose_ui;
 mod connect_ai_e2e;
 mod copy_again_ui;
+mod dialog_keys_ui;
 mod drawing_planes_ui;
 mod drawing_tools_ui;
 mod exact_house_xray;
