@@ -31,6 +31,7 @@ mod group_shapes_ui;
 mod harness;
 mod headless_shell;
 mod helix_thread_tools;
+mod imported_solids_ui;
 mod instanced_rendering;
 mod line_spatial_ui;
 mod live_bridge_bootstrap;

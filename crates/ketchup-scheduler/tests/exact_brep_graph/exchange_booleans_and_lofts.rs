@@ -32,7 +32,7 @@ fn exact_worker_converts_verified_step_to_iges_and_reinspects_exact_evidence() {
     assert!((evidence.volume_mm3 - 6_000.0).abs() <= 1.0e-7);
     assert_eq!(evidence.topology_counts, [8, 12, 6, 1, 1]);
     let mesh_path = directory.path().join("box.mesh");
-    let mesh = supervisor
+    let body = supervisor
         .tessellate_iges_import_with_cancellation(
             &iges,
             &sha256_hex(&bytes),
@@ -41,8 +41,9 @@ fn exact_worker_converts_verified_step_to_iges_and_reinspects_exact_evidence() {
             &cancelled,
         )
         .unwrap();
-    assert!(!mesh.vertices_mm.is_empty());
-    assert!(!mesh.triangles.is_empty());
+    assert!(!body.mesh.vertices_mm.is_empty());
+    assert!(!body.mesh.triangles.is_empty());
+    assert_eq!((body.faces.len(), body.edges.len()), (6, 12));
     assert!(mesh_path.is_file());
 
     std::fs::write(&iges, b"not an IGES model").unwrap();

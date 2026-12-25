@@ -1123,7 +1123,7 @@ mod tests {
             &snapshot,
             scene_occurrence.definition_id,
             source.to_vec(),
-            &mesh,
+            mesh,
         )
         .unwrap();
         let package = Arc::new(ExactBodyPackage::Imported(imported.clone()));

@@ -170,6 +170,14 @@ pub(crate) struct PlacedSolid {
 
 /// Every solid of the document, parts inside components included.
 pub(crate) fn placed_solids(snapshot: &Snapshot) -> Result<Vec<PlacedSolid>, String> {
+    placed_solids_of(snapshot, &ContainerData::default())
+}
+
+/// [`placed_solids`] of a document that keeps imported files in `container`.
+pub(crate) fn placed_solids_of(
+    snapshot: &Snapshot,
+    container: &ContainerData,
+) -> Result<Vec<PlacedSolid>, String> {
     let mut document = DocumentStore::from_snapshot(snapshot).unwrap();
     let (mut render, mut topology) = (
         ExactResultRegistry::default(),
@@ -177,7 +185,7 @@ pub(crate) fn placed_solids(snapshot: &Snapshot) -> Result<Vec<PlacedSolid>, Str
     );
     let task = start_exact_evaluation(
         snapshot.clone(),
-        &ContainerData::default(),
+        container,
         &render,
         &topology,
         Some(worker()),
