@@ -223,6 +223,30 @@ fn a_view_from_below_turns_by_what_is_dragged() {
     }
 }
 
+/// An older Kečup orbited past the view from above, and scenes were saved there (review
+/// 2026-12-23). The first point of an orbit turned such a view by as much as it was past.
+#[test]
+fn an_orbit_of_a_view_past_the_top_does_not_jump() {
+    let mut app = KetchupApp::new();
+    let saved = app.saved_camera();
+    let looks = |app: &KetchupApp| app.camera_basis().2;
+    for (pitch, drag) in [(0.3, -1.0), (0.3, 1.0), (2.8, 1.0), (2.8, -1.0)] {
+        app.set_saved_camera(&ketchup_model::document::SavedCamera {
+            pitch_rad: pitch,
+            ..saved
+        });
+        for _ in 0..400 {
+            let before = looks(&app);
+            app.orbit(Vec2::new(0.0, drag));
+            let turned = dot(before, looks(&app)).min(1.0).acos();
+            assert!(turned < 0.0065, "{pitch} by {drag}: {turned}");
+        }
+        // Dragged on, it comes to the views Orbit keeps to; dragged back, it stays.
+        let back = (pitch < 1.5) == (drag > 0.0);
+        assert_eq!(app.camera_basis().1.z < 0.0, back, "{pitch} by {drag}");
+    }
+}
+
 #[test]
 fn zoom_selection_preserves_camera_basis_projection_and_document() {
     let mut app = KetchupApp::new();

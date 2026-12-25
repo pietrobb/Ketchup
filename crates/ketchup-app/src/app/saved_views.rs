@@ -47,8 +47,27 @@ impl KetchupApp {
             .map(SavedView::id)
     }
 
-    /// The camera as a saved view keeps it.
+    /// The camera as a saved view keeps it. A saved view nobody has moved since it was shown
+    /// is kept as it was saved: fitted to this window and saved again, its frame would grow
+    /// with every window of another shape.
     pub(crate) fn saved_camera(&self) -> SavedCamera {
+        let camera = self.window_camera();
+        match self.camera.saved_view_shown {
+            Some([saved, shown])
+                if shown
+                    == (SavedCamera {
+                        viewport: shown.viewport,
+                        ..camera
+                    }) =>
+            {
+                saved
+            }
+            _ => camera,
+        }
+    }
+
+    /// The camera as it is, with the size of the window it draws into.
+    fn window_camera(&self) -> SavedCamera {
         let camera = &self.camera;
         SavedCamera {
             parallel: camera.projection_mode == ProjectionMode::Parallel,
@@ -243,11 +262,11 @@ impl KetchupApp {
 
     /// Point the camera as `camera` describes; display state is unchanged. In a window of
     /// another size the whole saved frame is shown, once the window is laid out.
-    pub(crate) fn set_saved_camera(&mut self, camera: &SavedCamera) {
+    pub(crate) fn set_saved_camera(&mut self, saved: &SavedCamera) {
         let window = self.camera.viewport_rect;
-        self.camera.saved_view_pending = window.is_none().then_some(*camera);
-        let camera = &window.map_or(*camera, |rect| {
-            camera.in_viewport([rect.width(), rect.height()].map(f64::from))
+        self.camera.saved_view_pending = window.is_none().then_some(*saved);
+        let camera = &window.map_or(*saved, |rect| {
+            saved.in_viewport([rect.width(), rect.height()].map(f64::from))
         });
         self.camera.projection_mode = if camera.parallel {
             ProjectionMode::Parallel
@@ -266,6 +285,9 @@ impl KetchupApp {
         self.camera.target_z = camera.target_z_mm;
         self.camera.zoom = camera.zoom as f32;
         self.camera.pan = Vec2::new(camera.pan[0] as f32, camera.pan[1] as f32);
+        // A view of an older file does not know its window; it learns this one when saved.
+        self.camera.saved_view_shown =
+            (saved.viewport.is_some()).then(|| [*saved, self.window_camera()]);
     }
 
     /// The scene tab stays highlighted only while the layers show what the
@@ -594,6 +616,49 @@ mod tests {
         let turned = opened.saved_camera();
         opened.refresh_camera_distance();
         assert_eq!(opened.saved_camera(), turned);
+    }
+
+    /// Review 2026-12-23: the frame grew each time a file or a scene went from a window of
+    /// one shape to one of another and was saved there, although nobody moved the camera.
+    #[test]
+    fn a_view_nobody_moved_is_saved_again_as_it_was() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join("plan.ketchup");
+        let mut app = KetchupApp::new();
+        app.camera.pan = Vec2::new(-260.0, 90.0);
+        window(&mut app, 2400.0, 1000.0);
+        let first = app.saved_camera();
+        let id = app.save_view("Corner").expect("the scene is saved");
+        assert!(app.save_document_to(&path), "{}", app.digest);
+        for (width, height) in [(1500.0, 940.0), (2400.0, 1000.0), (700.0, 980.0)] {
+            // The opening view, before and after the first layout, and the scene.
+            let mut opened = KetchupApp::new();
+            assert!(opened.open_document_from(&path), "{}", opened.digest);
+            window(&mut opened, width, height);
+            assert!(opened.save_document_to(&path), "{}", opened.digest);
+            assert_eq!(opened.saved_camera(), first, "{width} x {height}");
+            assert!(opened.activate_saved_view(id));
+            assert!(opened.update_saved_view(id));
+            let snapshot = opened.document.current();
+            assert_eq!(snapshot.saved_view(id).expect("the scene").camera, first);
+            assert!(opened.save_document_to(&path), "{}", opened.digest);
+        }
+        let mut opened = KetchupApp::new();
+        assert!(opened.open_document_from(&path), "{}", opened.digest);
+        window(&mut opened, 2400.0, 1000.0);
+        assert_eq!(opened.saved_camera(), first);
+
+        // Moved, it is a view of this window.
+        window(&mut opened, 1500.0, 940.0);
+        opened.camera.pan.x += 5.0;
+        assert_eq!(opened.saved_camera().viewport, Some([1500.0, 940.0]));
+        // A view of an older file learns the window it is saved in.
+        let old = SavedCamera {
+            viewport: None,
+            ..first
+        };
+        opened.set_saved_camera(&old);
+        assert_eq!(opened.saved_camera().viewport, Some([1500.0, 940.0]));
     }
 
     /// The Viewer shows the frame of the scene, not its pan in points of the export window.

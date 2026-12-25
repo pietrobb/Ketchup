@@ -189,6 +189,7 @@ impl KetchupApp {
                 wheel_active: false,
                 viewport_rect: None,
                 saved_view_pending: None,
+                saved_view_shown: None,
                 zoom_fit_pending: false,
                 zoom_fit_pending_quiet: false,
             },
