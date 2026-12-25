@@ -21,8 +21,17 @@ pub(super) struct MotionBody {
     enclosure: Option<Vec<pieces::Piece>>,
 }
 
-/// The visible solids of a snapshot and why others are missing.
-pub(super) type MotionScene = (Vec<MotionBody>, Vec<Value>);
+/// The solids a motion is checked with: every part of the program, shown or
+/// hidden, and what is shown beside it. Hiding a layer is a matter of display
+/// and must not decide whether a door can open.
+#[derive(Default)]
+pub(super) struct MotionScene {
+    pub(super) bodies: Vec<MotionBody>,
+    /// Why solids that belong to it are missing.
+    pub(super) unavailable: Vec<Value>,
+    /// Hidden geometry the program did not make, left out: `ignore=` cannot name it.
+    pub(super) hidden_outside_program: BTreeSet<String>,
+}
 
 /// What a motion is held to and which parts do not take part.
 pub(super) struct MotionRules<'a> {
@@ -64,9 +73,17 @@ fn selection<'a>(
 }
 
 /// Far bodies cost a motion no native query, so a large model fits.
-pub(super) fn bodies(snapshot: &Snapshot, cancelled: &AtomicBool) -> MotionScene {
-    let mut bodies = Vec::new();
-    let mut unavailable = Vec::new();
+pub(super) fn bodies(
+    snapshot: &Snapshot,
+    model: &ProgramModel,
+    cancelled: &AtomicBool,
+) -> MotionScene {
+    let stopped = |reason: Value| MotionScene {
+        unavailable: vec![reason],
+        ..MotionScene::default()
+    };
+    let mut found = MotionScene::default();
+    let program_parts = model.parts_by_name();
     let scene = match snapshot.scene_query_bounded(
         MAX_SCOPED_COLLISION_OCCURRENCES,
         limits::INSTANCE_PATH_STEPS,
@@ -74,27 +91,33 @@ pub(super) fn bodies(snapshot: &Snapshot, cancelled: &AtomicBool) -> MotionScene
     ) {
         Ok(scene) => scene,
         Err(error) => {
-            return (
-                bodies,
-                vec![json!({"reason": "motion_scene_limit", "cause": error.to_string()})],
-            );
+            return stopped(json!({"reason": "motion_scene_limit", "cause": error.to_string()}));
         }
     };
     let preparation = match ExactSnapshotPreparation::new(snapshot) {
         Ok(preparation) => preparation,
         Err(error) => {
-            return (
-                bodies,
-                vec![
-                    json!({"reason": "invalid_exact_dependency_graph", "cause": error.to_string()}),
-                ],
+            return stopped(
+                json!({"reason": "invalid_exact_dependency_graph", "cause": error.to_string()}),
             );
         }
     };
-    for occurrence in scene.into_iter().filter(|p| p.visible) {
+    let MotionScene {
+        bodies,
+        unavailable,
+        hidden_outside_program,
+    } = &mut found;
+    for occurrence in scene {
         if cancelled.load(Ordering::Acquire) {
             unavailable.push(json!({"reason": "motion_cancelled"}));
             break;
+        }
+        let name = crate::rule_program_part_name(snapshot, &occurrence.instance_path);
+        if !occurrence.visible
+            && !(name.as_deref()).is_some_and(|name| program_parts.contains_key(name))
+        {
+            hidden_outside_program.insert(name.unwrap_or(occurrence.occurrence_name));
+            continue;
         }
         let terminals = match preparation.terminal_features(occurrence.definition_id) {
             Ok(terminals) => terminals,
@@ -113,7 +136,7 @@ pub(super) fn bodies(snapshot: &Snapshot, cancelled: &AtomicBool) -> MotionScene
             }
             if bodies.len() >= MAX_SCOPED_COLLISION_BODIES {
                 unavailable.push(json!({"reason": "motion_geometry_resource_limit"}));
-                return (bodies, unavailable);
+                return found;
             }
             match preparation.graph(occurrence.definition_id, producer) {
                 Ok(graph) => {
@@ -121,20 +144,23 @@ pub(super) fn bodies(snapshot: &Snapshot, cancelled: &AtomicBool) -> MotionScene
                         unavailable.push(json!({"reason": "invalid_exact_graph", "cause": error.to_string()}));
                         continue;
                     }
-                    let name = crate::rule_program_part_name(snapshot, &occurrence.instance_path);
                     let enclosure = planes::enclosure(&graph, occurrence.transform);
-                    bodies.push(MotionBody { name, occurrence: occurrence.clone(), body_id, graph, enclosure });
+                    bodies.push(MotionBody { name: name.clone(), occurrence: occurrence.clone(), body_id, graph, enclosure });
                 }
                 Err(error) => unavailable.push(json!({"reason": "exact_graph_unavailable", "instance_path": path_json(&occurrence.instance_path), "cause": error.to_string()})),
             }
         }
     }
-    (bodies, unavailable)
+    found
 }
 
 pub(super) fn body_identity(body: &MotionBody) -> Value {
-    json!({"name": body.name.as_ref().unwrap_or(&body.occurrence.occurrence_name),
-        "instance_path": path_json(&body.occurrence.instance_path), "body_id": body.body_id.0})
+    let mut identity = json!({"name": body.name.as_ref().unwrap_or(&body.occurrence.occurrence_name),
+        "instance_path": path_json(&body.occurrence.instance_path), "body_id": body.body_id.0});
+    if !body.occurrence.visible {
+        identity["hidden"] = json!(true);
+    }
+    identity
 }
 
 /// Check one named motion, with all other joints held at their current poses.
@@ -151,7 +177,7 @@ pub fn verify_rule_program_motion(
     let started = Instant::now();
     verify_motion_in_scene(
         snapshot,
-        &bodies(snapshot, &cancelled),
+        &bodies(snapshot, model, &cancelled),
         model,
         request,
         &MotionRules {
@@ -193,7 +219,7 @@ fn clear_of(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn verify_motion_in_scene(
     snapshot: &Snapshot,
-    (bodies, missing): &MotionScene,
+    scene: &MotionScene,
     model: &ProgramModel,
     request: &ProgramMotionCheck,
     rules: &MotionRules<'_>,
@@ -204,8 +230,9 @@ pub(super) fn verify_motion_in_scene(
     let started = Instant::now();
     let mut report = json!({"state": "incomplete", "complete": false, "name": request.name,
         "requested_interval": [request.from, request.to], "pairs": [], "not_evaluated": [],
-        "scope": "moving_visible_solids_against_stationary_visible_solids",
-        "assumptions": ["Other joints stay at their current positions; this is not simultaneous motion.",
+        "scope": "moving_solids_against_stationary_solids",
+        "assumptions": ["Parts of the program count shown or hidden; hidden_outside_program names hidden geometry that was left out.",
+            "Other joints stay at their current positions; this is not simultaneous motion.",
             "Internal pairs of the rigid moving set are checked by static validation, not this motion check."]});
     let (motion, moving, inverse) = match selection(model, request) {
         Ok(selection) => selection,
@@ -214,7 +241,8 @@ pub(super) fn verify_motion_in_scene(
             return report;
         }
     };
-    let mut unavailable = missing.clone();
+    let mut unavailable = scene.unavailable.clone();
+    report["hidden_outside_program"] = json!(scene.hidden_outside_program);
     report["absent_parts"] = json!(rules.absent);
     if started.elapsed() >= timeout || cancelled.load(Ordering::Acquire) {
         unavailable.push(json!({"reason": "motion_timeout_or_cancellation"}));
@@ -222,12 +250,12 @@ pub(super) fn verify_motion_in_scene(
     let named = |body: &MotionBody, names: &BTreeSet<String>| {
         body.name.as_ref().is_some_and(|name| names.contains(name))
     };
-    let (movers, obstacles): (Vec<_>, Vec<_>) = bodies
+    let (movers, obstacles): (Vec<_>, Vec<_>) = (scene.bodies)
         .iter()
         .filter(|body| !named(body, rules.absent))
         .partition(|body| named(body, &moving));
     if movers.is_empty() {
-        unavailable.push(json!({"reason": "no_visible_moving_solids"}));
+        unavailable.push(json!({"reason": "no_moving_solids"}));
     }
     let mut pairs = Vec::new();
     let mut failed = false;

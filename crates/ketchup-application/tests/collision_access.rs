@@ -1,7 +1,7 @@
 use ketchup_application::{
     DocumentSession, SaveOptions, SessionSettings, verify_rule_program_tool_access,
 };
-use ketchup_model::document::RuleProgramSource;
+use ketchup_model::document::{CanonicalCommand, CommandBatch, RuleProgramSource};
 use std::{
     collections::BTreeMap,
     sync::{Arc, atomic::AtomicBool},
@@ -172,4 +172,27 @@ fn cancelled_access_is_not_success() {
         Arc::new(AtomicBool::new(true)),
     );
     assert_eq!(report["state"], "incomplete");
+}
+
+/// Review run 1747: hiding the layer of what is in the way cleared the way.
+#[test]
+fn a_hidden_part_still_stands_in_the_way_of_the_tool() {
+    let _turn = crate::integration_support::file_turn();
+    let mut session = DocumentSession::default();
+    apply(
+        &mut session,
+        &format!("{SOURCE}box('lip',(2,4,2),at=(1,-2,14),tags=['fittings'])"),
+    );
+    let id = session.snapshot().tags().next().unwrap().id();
+    let hide = CommandBatch::new(vec![CanonicalCommand::SetTagVisibility {
+        id,
+        visible: false,
+    }]);
+    let proposal = session.plan_commands(hide).unwrap();
+    session.apply_proposal(&proposal).unwrap();
+    let blocked = check(&session);
+    assert_eq!(blocked["state"], "failed", "{blocked}");
+    let obstacle = &blocked["checks"][0]["pairs"][0]["obstacle"];
+    assert_eq!(obstacle["name"], "lip", "{blocked}");
+    assert_eq!(obstacle["hidden"], true, "{blocked}");
 }

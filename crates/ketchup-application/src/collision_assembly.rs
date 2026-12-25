@@ -69,7 +69,7 @@ pub fn verify_rule_program_assembly(
         }
     };
     let mut absent: BTreeSet<_> = members.iter().flatten().cloned().collect();
-    let scene = motion_program::bodies(snapshot, &cancelled);
+    let scene = motion_program::bodies(snapshot, model, &cancelled);
     let mut steps = Vec::new();
     for (index, (step, moving)) in model.assembly_steps.iter().zip(&members).enumerate() {
         if cancelled.load(Ordering::Acquire) || started.elapsed() >= timeout {

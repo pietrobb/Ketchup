@@ -22,7 +22,7 @@ pub(super) fn catalog() -> Value {
     validators.extend([
         json!({
             "id":"program_geometry", "kind":"program_default",
-            "checks":"Native geometry and collisions of visible program parts, declared expectations including minimum distances, motions stated by expect_motion() over their whole travel, and declared joint/machining rules.",
+            "checks":"Native geometry and collisions of visible program parts, declared expectations including minimum distances, motions stated by expect_motion() over their whole travel against every part shown or hidden, and declared joint/machining rules.",
             "required_inputs":["A document owned by a program; declare expectations for intended dimensions/distances."],
             "run":{"tool":"program", "arguments":{"action":"validate"}},
             "result_path":"result.validation", "requires_program":true,
@@ -30,7 +30,7 @@ pub(super) fn catalog() -> Value {
         }),
         json!({
             "id":"motion", "kind":"program_motion",
-            "checks":"Continuous native clearance over a named joint's translation or rotation interval.",
+            "checks":"Continuous native clearance over a named joint's translation or rotation interval, to every other part of the program, shown or hidden.",
             "required_inputs":["A named motion joint in the program.", "motion.name, motion.from and motion.to within declared limits: mm for slide, degrees for rotation."],
             "run":{"tool":"program", "arguments":{"action":"validate", "motion":{"name":"travel", "from":0, "to":100}}},
             "example_arguments":true,
@@ -39,7 +39,7 @@ pub(super) fn catalog() -> Value {
         }),
         json!({
             "id":"assembly_path", "kind":"program",
-            "checks":"Declared insertion paths in source order against previously installed parts.",
+            "checks":"Declared insertion paths in source order against previously installed parts, shown or hidden.",
             "required_inputs":["Named motion joints and assembly_step declarations in intended source order.", "Each inserted rigid part/group appears once; end equals modeled position; motion reference is already installed."],
             "run":{"tool":"program", "arguments":{"action":"validate", "validators":["assembly_path"]}},
             "result_path":"result.validation.assembly_path", "requires_program":true,
@@ -47,7 +47,7 @@ pub(super) fn catalog() -> Value {
         }),
         json!({
             "id":"tool_access", "kind":"program",
-            "checks":"Clearance of the entire declared auxiliary tool/holder envelope along its approach.",
+            "checks":"Clearance of the entire declared auxiliary tool/holder envelope along its approach, to every part of the program, shown or hidden.",
             "required_inputs":["An auxiliary tool=True solid and tool_access declaration with envelope, motion and start.", "World-space axis/pivot; end=0 is the modeled working pose."],
             "run":{"tool":"program", "arguments":{"action":"validate", "validators":["tool_access"]}},
             "result_path":"result.validation.tool_access", "requires_program":true,

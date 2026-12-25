@@ -2603,7 +2603,9 @@ def slot_profile(name, designation, length, section = None, section_source = Non
 #                 name=None, hint=None)
 #     "swing" names a joint(a, b, kind="motion", name="swing", motion=...);
 #     start/end in its unit (mm or degrees), by default its limits. The moving
-#     parts keep `clearance` mm (met within 0.01 mm) to every other visible part;
+#     parts keep `clearance` mm (met within 0.01 mm) to every other part, shown or
+#     hidden: hiding a layer never frees a door; a part that is not really there
+#     (a concept volume) goes to ignore=.
 #     clearance=0 lets a slide touch what it runs on but hit nothing. ignore= parts or
 #     groups that touch the moving ones by design (hinges, runners); list the
 #     whole hardware, it is then not checked at all. Copies of the motion in

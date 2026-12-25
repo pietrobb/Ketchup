@@ -1115,7 +1115,8 @@ pub(crate) fn settled_exact_check(wire: &mut Wire, result: &Value) -> (Value, Ve
 #[test]
 fn a_stated_motion_condition_is_checked_by_apply_validate_and_dry_run_without_being_asked() {
     let source = "a=box('side',(18,500,700),grounded=True)\nd=box('door',(600,18,700),at=(0,-20,0))\njoint(a,d,kind='motion',name='swing',motion=rotate_motion((0,0,1),-110,0,pivot=(0,-20,0)))\nexpect_motion('swing',clearance=2)\n";
-    let blocked = format!("{source}box('post',(50,50,700),at=(300,-420,0),grounded=True)\n");
+    let blocked =
+        format!("{source}box('post',(50,50,700),at=(300,-420,0),grounded=True,tags=['site'])\n");
     let mut wire = Wire::new();
     let first = wire
         .call_within(apply(source, true), Duration::from_secs(60))
@@ -1138,4 +1139,24 @@ fn a_stated_motion_condition_is_checked_by_apply_validate_and_dry_run_without_be
     assert_eq!(motions(&second)[0]["state"], "failed", "{second}");
     assert!(blocked_by_post(&second), "{second}");
     assert_eq!(second["validation"]["declared_intent"]["state"], "failed");
+    // Hiding the post does not take it away (review run 1747).
+    let hide = Request::TagVisibility {
+        expected: None,
+        name: "site".into(),
+        visible: false,
+    };
+    let hidden = wire.call_within(hide, Duration::from_secs(60));
+    assert_eq!(hidden.result.unwrap()["changed"], true);
+    let validate = Request::ValidateProgram {
+        expected: None,
+        validators: None,
+        motion: None,
+    };
+    let third = wire
+        .call_within(validate, Duration::from_secs(60))
+        .result
+        .unwrap();
+    assert!(blocked_by_post(&third), "{third}");
+    assert_eq!(motions(&third)[0]["state"], "failed", "{third}");
+    assert_eq!(third["validation"]["declared_intent"]["state"], "failed");
 }

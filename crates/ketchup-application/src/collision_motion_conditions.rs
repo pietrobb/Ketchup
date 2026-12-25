@@ -21,7 +21,7 @@ pub(crate) fn settle_motion_conditions(
     if covered.is_empty() {
         return None;
     }
-    let scene = bodies(snapshot, &cancelled);
+    let scene = bodies(snapshot, model, &cancelled);
     let mut issues = std::mem::take(&mut report.issues);
     issues.retain(|issue| issue.kind != MOTION_UNVERIFIED);
     let mut results = Vec::new();
@@ -99,6 +99,16 @@ fn name(body: &Value) -> String {
     body["name"].as_str().unwrap_or("").to_owned()
 }
 
+/// The name in a message; what is hidden is not seen in the way.
+fn shown_name(body: &Value) -> String {
+    let hidden = if body["hidden"] == true {
+        " (hidden)"
+    } else {
+        ""
+    };
+    format!("{}{hidden}", name(body))
+}
+
 /// Three decimals, as the other measured values of a report.
 fn round(value: f64) -> f64 {
     (value * 1000.0).round() / 1000.0 + 0.0
@@ -113,7 +123,7 @@ fn blocked(covered: &CoveredMotion<'_>, result: &Value) -> Vec<Issue> {
             let hits = pair["issues"].as_array()?;
             let depth = |hit: &Value| hit["distance_mm"].as_f64().unwrap_or(0.0);
             let hit = hits.iter().min_by(|a, b| depth(a).total_cmp(&depth(b)))?;
-            let (moving, obstacle) = (name(&pair["moving"]), name(&pair["obstacle"]));
+            let (moving, obstacle) = (shown_name(&pair["moving"]), shown_name(&pair["obstacle"]));
             let measured = if hit["kind"] == "clearance" {
                 format!(
                     "{moving} comes within {} mm of {obstacle}",
@@ -137,7 +147,7 @@ fn blocked(covered: &CoveredMotion<'_>, result: &Value) -> Vec<Issue> {
                     covered.motion.name,
                     covered.requirement()
                 ),
-                parts: vec![moving, obstacle],
+                parts: vec![name(&pair["moving"]), name(&pair["obstacle"])],
                 where_mm: serde_json::from_value(hit["where_mm"].clone()).ok(),
                 hint: covered.condition.hint.clone(),
             })
@@ -158,9 +168,9 @@ fn unverified(covered: &CoveredMotion<'_>, result: &Value) -> Issue {
     let reason = first(result)
         .or_else(|| {
             let pair = open?;
-            let (moving, obstacle) = (name(&pair["moving"]), name(&pair["obstacle"]));
+            let (moving, obstacle) = (shown_name(&pair["moving"]), shown_name(&pair["obstacle"]));
             let reason = format!("{moving} and {obstacle}: {}", first(pair)?);
-            parts = Some(vec![moving, obstacle]);
+            parts = Some(vec![name(&pair["moving"]), name(&pair["obstacle"])]);
             Some(reason)
         })
         .unwrap_or_else(|| "motion_check_incomplete".to_owned());

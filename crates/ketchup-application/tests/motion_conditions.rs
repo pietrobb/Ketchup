@@ -4,7 +4,9 @@ use ketchup_application::{
     DocumentSession, SaveOptions, SessionSettings, program_isolation::CheckDeadline,
     verify_rule_program_exact,
 };
-use ketchup_model::document::RuleProgramSource;
+use ketchup_model::document::{
+    CanonicalCommand, CommandBatch, OccurrenceId, RuleProgramSource, Transform,
+};
 use ketchup_program::Issue;
 use serde_json::Value;
 use std::sync::{Arc, atomic::AtomicBool};
@@ -191,4 +193,117 @@ fn every_copy_of_a_cabinet_is_held_to_the_condition_where_it_stands() {
     );
     assert_eq!(issues.len(), 1, "{issues:?}");
     assert_eq!(issues[0].parts, ["second/door", "column"]);
+}
+
+/// Shows or hides the layer `tag` as the layer panel does; the program stays.
+fn show_layer(session: &mut DocumentSession, tag: &str, visible: bool) {
+    let id = (session.snapshot().tags())
+        .find(|item| item.name() == tag)
+        .expect("the program tags a part with it")
+        .id();
+    let batch = CommandBatch::new(vec![CanonicalCommand::SetTagVisibility { id, visible }]);
+    let proposal = session.plan_commands(batch).unwrap();
+    session.apply_proposal(&proposal).unwrap();
+}
+
+/// Review run 1747: with the layer of the post hidden, the door that hits it
+/// passed and nothing named the post.
+#[test]
+fn hiding_a_layer_does_not_change_whether_the_door_is_free() {
+    let _turn = crate::integration_support::file_turn();
+    let post = "box('post',(50,50,700),at=(300,-420,0),grounded=True,tags=['site'])\n";
+    let mut session = DocumentSession::new(SessionSettings::default());
+    session
+        .apply_rule_program(program(format!("{DOOR}{TWO_MM}{post}")), false)
+        .unwrap();
+    for visible in [true, false, true] {
+        show_layer(&mut session, "site", visible);
+        let (issues, motions) = checked(&session);
+        assert_eq!(issues.len(), 1, "shown {visible}: {issues:?} {motions}");
+        assert_eq!(issues[0].kind, "motion_blocked");
+        assert_eq!(issues[0].parts, ["door", "post"]);
+        // Nobody sees what is in the way, so the message says why.
+        assert_eq!(
+            issues[0].message.contains("post (hidden)"),
+            !visible,
+            "{issues:?}"
+        );
+    }
+}
+
+/// A moving group is checked whole: the shown door is free, its hidden handle
+/// is not.
+#[test]
+fn a_hidden_member_of_a_moving_group_is_checked_with_it() {
+    let _turn = crate::integration_support::file_turn();
+    let leaf = DOOR.replace(
+        "joint(side,door,",
+        "handle=box('handle',(20,60,100),at=(500,-80-gap,300),tags=['fittings'])\nleaf=group('leaf',[door,handle])\njoint(side,leaf,",
+    );
+    // 35 mm in front of the open door, where the handle comes to stand.
+    let stop = "box('stop',(20,20,100),at=(-230,-495,300),grounded=True)\n";
+    let mut session = DocumentSession::new(SessionSettings::default());
+    session
+        .apply_rule_program(program(format!("{leaf}{TWO_MM}{stop}")), false)
+        .unwrap();
+    for visible in [true, false] {
+        show_layer(&mut session, "fittings", visible);
+        let (issues, motions) = checked(&session);
+        assert_eq!(issues.len(), 1, "shown {visible}: {issues:?} {motions}");
+        assert_eq!(issues[0].kind, "motion_blocked");
+        assert_eq!(issues[0].parts, ["handle", "stop"], "{motions}");
+    }
+}
+
+/// What is not there can be said in the program; hidden geometry the program
+/// did not make cannot be named in it, so it is left out and listed.
+#[test]
+fn a_hidden_part_is_let_off_by_ignore_and_foreign_hidden_geometry_is_named() {
+    let _turn = crate::integration_support::file_turn();
+    let post = "post=box('post',(50,50,700),at=(300,-420,0),grounded=True,tags=['site'])\n";
+    let ignored = TWO_MM.replace("[hinge]", "[hinge,post]");
+    let mut session = DocumentSession::new(SessionSettings::default());
+    session
+        .apply_rule_program(program(format!("{DOOR}{post}{ignored}")), false)
+        .unwrap();
+    show_layer(&mut session, "site", false);
+    let (issues, motions) = checked(&session);
+    assert!(issues.is_empty(), "{issues:?} {motions}");
+    assert_eq!(motions[0]["state"], "passed", "{motions}");
+    assert_eq!(
+        motions[0]["ignored_parts"],
+        serde_json::json!(["hinge", "post"])
+    );
+    assert_eq!(motions[0]["hidden_outside_program"], serde_json::json!([]));
+
+    let mut session = DocumentSession::new(SessionSettings::default());
+    session
+        .apply_rule_program(program(format!("{DOOR}{TWO_MM}")), false)
+        .unwrap();
+    let source = session.rule_program().unwrap().clone();
+    let snapshot = session.snapshot();
+    let side = (snapshot.occurrences())
+        .find(|part| part.name() == "side")
+        .unwrap();
+    for (id, name, visible) in [(900, "old side", false), (901, "crate", true)] {
+        let batch = CommandBatch::new(vec![CanonicalCommand::CreateOccurrence {
+            id: OccurrenceId(id),
+            definition_id: side.definition_id(),
+            name: name.into(),
+            transform: Transform::from_translation(300., -620., 0.).unwrap(),
+            parent: None,
+            tags: Default::default(),
+            visible,
+        }]);
+        session
+            .apply_rule_commands_with_source(batch, source.clone())
+            .unwrap();
+        let (issues, motions) = checked(&session);
+        assert_eq!(
+            motions[0]["hidden_outside_program"],
+            serde_json::json!(["old side"])
+        );
+        let state = if visible { "failed" } else { "passed" };
+        assert_eq!(motions[0]["state"], state, "{name}: {issues:?} {motions}");
+    }
 }
