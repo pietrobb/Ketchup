@@ -78,7 +78,7 @@ FROZEN_MODULES = {
     # Past FREEZE_AT_LINES when the check began to require it (review 2026-11-08 TST-253);
     # live_bridge.rs and exact_worker.rs are the ones that review found growing.
     "crates/ketchup-app/src/app/drawing.rs": 3351,
-    "crates/ketchup-app/src/app/structure.rs": 3096,
+    "crates/ketchup-app/src/app/structure.rs": 2900,
     "crates/ketchup-app/src/app/transform.rs": 3639,
     "crates/ketchup-app/src/app/viewport.rs": 4314,
     "crates/ketchup-app/src/assembly_ui.rs": 3174,
@@ -86,7 +86,7 @@ FROZEN_MODULES = {
     "crates/ketchup-app/src/live_bridge.rs": 3113,
     "crates/ketchup-application/src/planner.rs": 3970,
     "crates/ketchup-application/src/validation.rs": 4044,
-    "crates/ketchup-assistant/src/sidecar.rs": 3824,
+    "crates/ketchup-assistant/src/sidecar.rs": 3797,
     "crates/ketchup-geometry/src/sketch.rs": 3055,
     "crates/ketchup-headless/src/protocol.rs": 2935,
     "crates/ketchup-model/src/drawing.rs": 4442,
