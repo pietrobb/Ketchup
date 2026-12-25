@@ -718,8 +718,6 @@ impl KetchupApp {
             .close::<super::underlay_grips::UnderlayGripDrag>();
         self.clear_clicked_points();
         self.gesture.underlay_text = None;
-        self.gesture.underlay_elevation_datum = None;
-        self.gesture.underlay_quick_points = None;
         self.gesture.mirror = None;
         self.gesture.planar_offset_mm = None;
     }

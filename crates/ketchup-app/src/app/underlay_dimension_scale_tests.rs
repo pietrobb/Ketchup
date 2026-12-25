@@ -145,8 +145,8 @@ fn a_turned_drawing_keeps_plain_numbers_and_a_later_scale_changes_them() {
     app.undo();
     app.undo();
     assert_eq!(shown(&app), ["200"]);
-    // From where the one undone ended, 260 along the wall.
-    assert_eq!(onward(&mut app, 550.), "290");
+    // From the wall's end, 200 along it: the one undone is gone on from no more.
+    assert_eq!(onward(&mut app, 550.), "350");
 }
 
 /// A drawing of `dimensions`, each the length it measures and the text it shows, one above

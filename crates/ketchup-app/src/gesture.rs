@@ -64,9 +64,8 @@ pub(crate) struct Gesture {
     /// The centre and radius of the circle or arc of a drawing the Radius or Diameter
     /// dimension tool measures, in the millimetres of its lines, until its text is placed.
     pub(crate) underlay_circle: Option<([f64; 2], f64)>,
-    /// The point of the ±0,000 level the Elevation mark tool measures from, in the
-    /// millimetres of the lines of the drawing drawn into, once it is clicked.
-    pub(crate) underlay_elevation_datum: Option<[f64; 2]>,
+    /// The ±0,000 level the Elevation mark tool measures from, once it is clicked.
+    pub(crate) underlay_elevation_datum: Option<ElevationDatum>,
     /// The point a leader points at and its bends, in the millimetres of the lines of the
     /// drawing drawn into, as the Leader tool clicked them, until Enter draws it.
     pub(crate) underlay_leader: Vec<[f64; 2]>,
@@ -75,9 +74,27 @@ pub(crate) struct Gesture {
     pub(crate) underlay_quick_points: Option<(ketchup_model::underlay::UnderlayId, Vec<[f64; 2]>)>,
     /// The first corner the Print window tool marked, in the document, until the second.
     pub(crate) print_window_from: Option<Vec3>,
-    /// The dimension last drawn into a drawing, which the Continued dimension tool goes on
-    /// from; kept when a tool is left.
-    pub(crate) underlay_dimension_chain: Option<DimensionChain>,
+    /// The dimensions drawn into a drawing, the last of which the Continued dimension tool
+    /// goes on from; kept when a tool is left.
+    pub(crate) underlay_dimension_chain: Vec<DimensionLink>,
+}
+
+/// The ±0,000 level clicked with the Elevation mark tool.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ElevationDatum {
+    pub(crate) underlay: ketchup_model::underlay::UnderlayId,
+    /// A point of it, in the millimetres of the lines of that drawing.
+    pub(crate) at: [f64; 2],
+    /// The Undo steps there were when it was clicked: with no more of them no mark is
+    /// drawn from it.
+    pub(crate) undo_steps: usize,
+}
+
+/// A dimension the next one can go on from, and the revision that drew it: once Undo
+/// takes it back, the one before it is gone on from.
+pub(crate) struct DimensionLink {
+    pub(crate) revision: u64,
+    pub(crate) chain: DimensionChain,
 }
 
 /// A point on a picked face and the face's outward normal; the Mirror tool

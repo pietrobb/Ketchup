@@ -637,13 +637,18 @@ impl KetchupApp {
         if !self.ephemeral_edit_active() {
             return false;
         }
-        let helix = self.active_tool == ActiveTool::Helix;
         self.clear_ephemeral_edit_state();
         self.cancel_rectangle_sketch();
-        if helix {
-            self.active_tool = ActiveTool::Select;
-        }
         self.digest = self.catalog.text("digest-cancelled");
+        // Neither has anything to go on with.
+        if matches!(
+            self.active_tool,
+            ActiveTool::Helix | ActiveTool::UnderlayQuickDimension
+        ) {
+            self.active_tool = ActiveTool::Select;
+            self.status_key = "status-ready";
+        }
+        self.ask_for_the_first_click();
         true
     }
 

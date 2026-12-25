@@ -418,6 +418,10 @@ impl ToolGesture for PointsTool {
             || !clicked.underlay_dimension.is_empty()
             || !clicked.underlay_angle_lines.is_empty()
             || !clicked.underlay_leader.is_empty()
+            || clicked.underlay_quick_points.is_some()
+            // Once a mark is drawn from it, Undo takes the mark back.
+            || (clicked.underlay_elevation_datum)
+                .is_some_and(|datum| app.undo_step_count() <= datum.undo_steps)
             || clicked.underlay_circle.is_some()
             || clicked.underlay_offset.is_some()
             || clicked.underlay_mirror_from.is_some()
@@ -484,6 +488,8 @@ impl KetchupApp {
         self.gesture.underlay_angle_lines.clear();
         self.gesture.underlay_circle = None;
         self.gesture.underlay_leader.clear();
+        self.gesture.underlay_elevation_datum = None;
+        self.gesture.underlay_quick_points = None;
         self.gesture.print_window_from = None;
     }
 

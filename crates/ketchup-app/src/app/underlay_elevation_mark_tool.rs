@@ -5,6 +5,7 @@
 
 use crate::app::underlay_draw::UnderlayDrawTarget;
 use crate::app::underlay_edit::{FindRegions, UnderlayEditError};
+use crate::gesture::ElevationDatum;
 use crate::*;
 use ketchup_model::underlay::UnderlayId;
 use ketchup_model::underlay::elevation_mark::{ElevationMark, plan_underlay_elevation_mark};
@@ -24,7 +25,11 @@ impl KetchupApp {
             let Some(underlay) = snapshot.underlay(target.underlay) else {
                 return;
             };
-            self.gesture.underlay_elevation_datum = Some(underlay.to_local([point.x, point.y]));
+            self.gesture.underlay_elevation_datum = Some(ElevationDatum {
+                underlay: target.underlay,
+                at: underlay.to_local([point.x, point.y]),
+                undo_steps: self.undo_step_count(),
+            });
             self.status_key = "status-underlay-elevation-point";
             return;
         }
@@ -45,7 +50,7 @@ impl KetchupApp {
         let underlay = snapshot.underlay(target.underlay)?;
         let style = self.window.dimension.style(underlay.scale());
         let at = underlay.to_local([point.x, point.y]);
-        let mark = ElevationMark::beside(at, datum, 0.0, style);
+        let mark = ElevationMark::beside(at, datum.at, 0.0, style);
         mark.is_valid().then_some((target, mark))
     }
 

@@ -61,7 +61,7 @@ fn the_datum_and_a_click_on_each_level_draw_its_mark_in_metres() {
     click_apart(&mut harness, Vec3::new(700.0, -100.0, 0.0));
     let app = harness.state();
     let datum = app.gesture.underlay_elevation_datum.unwrap();
-    assert!((datum[1] + 100.0).abs() < 2.0, "{datum:?}");
+    assert!((datum.at[1] + 100.0).abs() < 2.0, "{datum:?}");
     assert_eq!(app.undo_step_count(), undo, "the datum only");
 
     // A level 300 above it, then one 150 below it: one step each.
