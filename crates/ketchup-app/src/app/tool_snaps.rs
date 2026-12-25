@@ -34,6 +34,24 @@ pub(crate) fn is_flat_shape(snapshot: &Snapshot, definition_id: DefinitionId) ->
 }
 
 impl KetchupApp {
+    /// The marked point Move grabs. Where parts share it, it is that of a selected one, so
+    /// the corner of a neighbour does not take the selection away (R1223og-MV-2).
+    pub(crate) fn grabbed_snap(&self, pointer: Pos2, rect: Rect) -> Option<SnapResult> {
+        let marked = (self.hover.snap.clone()).filter(|snap| snap.kind != SnapKind::Face)?;
+        let selected = |snap: &SnapResult| self.selection.contains(&snap.reference.instance_path);
+        if selected(&marked) {
+            return Some(marked);
+        }
+        let shared = (self.scene_snaps_near(pointer, rect, 8.0).into_iter())
+            .map(|(_, snap)| snap)
+            .find(|snap| {
+                snap.kind != SnapKind::Face
+                    && selected(snap)
+                    && length(snap.position_mm - marked.position_mm) <= APPROXIMATION
+            });
+        Some(shared.unwrap_or(marked))
+    }
+
     /// The axis an arrow key pinned the point being placed to, and the point it goes
     /// through: the start of the line, the first point measured or the point grabbed.
     pub(crate) fn locked_axis(&self) -> Option<(Vec3, Axis)> {

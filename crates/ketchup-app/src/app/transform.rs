@@ -1556,7 +1556,7 @@ impl KetchupApp {
             .then(|| self.circular_cut_profile_target_at_screen(&snapshot, pointer, rect))
             .flatten()
             .filter(|(hole, ..)| self.is_own_object(&hole.instance_path));
-        let snap = (self.hover.snap.clone()).filter(|snap| snap.kind != SnapKind::Face);
+        let snap = self.grabbed_snap(pointer, rect);
         let Some(selection) = circular_profile
             .as_ref()
             .map(|(selection, _, _)| selection.clone())
