@@ -10,8 +10,9 @@ use ketchup_model::document::{
 use ketchup_rejection::Rejection;
 
 /// The UI evaluates each saved camera in the export viewport and supplies its
-/// actual scale/distance, including scene clearance. Old saved views contain
-/// pixel pan but no capture viewport; this cannot recover that missing history.
+/// actual scale/distance, including scene clearance. A view that knows the window
+/// it was saved in shows the same frame here; an older one does not know it, and
+/// its pan is read as points of this viewport.
 #[derive(Clone, Copy, Debug)]
 pub struct DesktopCameraContext {
     pub viewport_points: [f64; 2],
@@ -41,6 +42,7 @@ impl DesktopCameraContext {
                 "A saved scene needs a finite positive viewport, evaluated scale and eye distance.",
             ));
         }
+        let saved = saved.in_viewport(self.viewport_points);
         let (sy, cy) = saved.yaw_rad.sin_cos();
         let (sp, cp) = saved.pitch_rad.sin_cos();
         let right = Vec3::new(cy, -sy, 0.0);

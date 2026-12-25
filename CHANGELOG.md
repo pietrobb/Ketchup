@@ -39,6 +39,7 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 - The command search (Ctrl+K) also finds commands by the words other programs use, such as extrude, erase, tape or ungroup, in every language. **View > Cut the model open** opens and closes the section.
 - A greyed-out command, tool or button says what to select or do first, such as which faces, edges or drawing it needs.
 - Orbit stops at the view from above and the view from below, so the model no longer turns upside down.
+- A scene, the view a file opens in and the Viewer show the whole frame that was saved, also in a window of another size; the model used to move off the screen. A file with such a scene needs this version of Kečup; scenes of older files show as before until you save them again.
 
 **DXF and DWG drawings**
 

@@ -31,9 +31,8 @@ fn export_viewer_reference_packages() {
 /// set KETCHUP_TEST_SOURCE_DOCUMENT=C:\path\kuchyna-HPL-12-rozdelene.ketchup
 /// set KETCHUP_TEST_REPORT_DIR=C:\some\dir
 /// cargo test -p ketchup-app --test integration export_kitchen_sample -- --ignored --nocapture
-/// Its scene keeps a pan in points of a window of another size, which moves
-/// the view off the kitchen in this one; it is framed on the whole model
-/// again and saved, as Zoom Fit and Update scene do, before the export.
+/// Its scene is of an older Kečup and does not know the window it was saved in,
+/// so it is framed and saved again first.
 #[test]
 #[ignore = "needs the kitchen source document outside the repository"]
 fn export_kitchen_sample() {

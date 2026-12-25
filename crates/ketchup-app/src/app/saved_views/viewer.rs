@@ -7,7 +7,8 @@ use ketchup_rejection::RejectionPhase;
 
 impl KetchupApp {
     /// Evaluate selected scenes without activating them or changing document layers.
-    /// Legacy scene pan is interpreted in this export viewport, not an unknown capture viewport.
+    /// A scene of an older file does not know the window it was saved in; its pan is read as
+    /// points of this one.
     pub fn viewer_saved_view_contexts(
         &self,
         ids: &[SavedViewId],
@@ -91,7 +92,7 @@ impl KetchupApp {
         }
         let mut contexts = BTreeMap::new();
         for saved in selected {
-            let camera = &saved.camera;
+            let camera = &saved.camera.in_viewport(viewport_points);
             let target = Vec3::new(BOX_WIDTH_MM * 0.5, BOX_DEPTH_MM * 0.5, camera.target_z_mm);
             let radius = world_bounds
                 .iter()

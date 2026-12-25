@@ -170,6 +170,9 @@ pub(crate) struct CameraState {
     pub(crate) orbit_anchor: Option<(Vec3, Pos2)>,
     pub(crate) wheel_active: bool,
     pub(crate) viewport_rect: Option<Rect>,
+    /// A saved view shown before the viewport was laid out; it is fitted to the window by the
+    /// next frame.
+    pub(crate) saved_view_pending: Option<ketchup_model::document::SavedCamera>,
     /// Zoom Fit was requested before the viewport was laid out or had anything
     /// to frame (e.g. right after launch); it is applied on the next frame that can.
     pub(crate) zoom_fit_pending: bool,

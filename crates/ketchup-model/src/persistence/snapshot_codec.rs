@@ -55,7 +55,8 @@
 //! (`ProductModel::assembly_ground_contacts`, mechanism check A3); 135 a dimension whose line is
 //! set off along a way of its own (`AnnotationMark::Dimension::across`, R1223og-SN-4); 136 a
 //! dimension of an underlay's drawing whose value is written as its drawing writes it, in metres or
-//! to another scale (`DimensionStyle::value`, R1223og-AN-5). Older files have no generated ownership and need no
+//! to another scale (`DimensionStyle::value`, R1223og-AN-5); 137 a saved view with the size of the
+//! window it was saved in (`SavedCamera::viewport`, R1223og-SE-5). Older files have no generated ownership and need no
 //! conversion; they retain their original encoding and canonical digest. An older
 //! file has none, so it reads
 //! without a conversion, and a document without them is still written as 103 when
@@ -73,7 +74,7 @@ use crate::underlay::drawn::{AddedObject, DrawnShape};
 use std::collections::BTreeMap;
 
 /// The newest format number written after the magic.
-pub(super) const SNAPSHOT_FORMAT: u16 = 136;
+pub(super) const SNAPSHOT_FORMAT: u16 = 137;
 
 /// The oldest format this version writes. A snapshot is written in the oldest format
 /// that holds it ([`format_of`]), so Kečup 0.2.0, which reads 103, opens a document
@@ -82,6 +83,8 @@ pub(super) const SNAPSHOT_FORMAT: u16 = 136;
 /// 103 document with a `program.json`, for damage (review 2026-11-01 DOC-100).
 pub(super) const OLDEST_WRITTEN_FORMAT: u16 = 103;
 
+/// 137 with a saved view that knows its window, which a Kečup that writes 136 would show moved
+/// off the model in another window, else
 /// 136 with a dimension of an underlay's drawing whose value is written in its drawing's own form, which
 /// a Kečup that writes 135 would write in millimetres, else
 /// 135 with a dimension set off along a way of its own, which a Kečup that writes 134 would drop, else
@@ -211,8 +214,10 @@ fn format_of(product: &ProductModel) -> u16 {
             }
         )
     };
-    if (product.underlays.values()).any(|underlay| styled(&underlay.edits, valued)) {
+    if (product.saved_views.values()).any(|view| view.camera.viewport.is_some()) {
         SNAPSHOT_FORMAT
+    } else if (product.underlays.values()).any(|underlay| styled(&underlay.edits, valued)) {
+        136
     } else if product.annotations.iter().any(set_off) {
         135
     } else if !product.assembly_springs.is_empty() || !product.assembly_ground_contacts.is_empty() {

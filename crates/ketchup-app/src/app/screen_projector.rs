@@ -163,6 +163,11 @@ impl KetchupApp {
 
     /// Recompute the eye distance for the current scene. Once per frame.
     pub(crate) fn refresh_camera_distance(&mut self) {
+        if self.camera.viewport_rect.is_some()
+            && let Some(view) = self.camera.saved_view_pending.take()
+        {
+            self.set_saved_camera(&view);
+        }
         let nominal = 420.0 / f64::from(self.camera.zoom);
         let target = self.camera_target();
         let radius = self
