@@ -166,6 +166,30 @@ impl KetchupApp {
             .map(|(grip, _)| (grip, bounds))
     }
 
+    /// Scales `drag` so that its grip lies under `pointer`; a drag begun beside the grips
+    /// scales by how much farther from the centre the pointer is. Where neither can be read,
+    /// as along a line pointing at the eye, the factors stay (R1223og-MV-10).
+    pub(crate) fn advance_scale(&self, drag: &mut ScaleDrag, pointer: Pos2) {
+        let Some(rect) = self.camera.viewport_rect else {
+            return;
+        };
+        let factor = match drag.reference {
+            ScaleReference::Grip(way) => {
+                let reach = length(way);
+                self.view_ray(pointer, rect)
+                    .and_then(|ray| travel_along(&ray, drag.centre_mm, way * (1.0 / reach)))
+                    .map(|travel| travel / reach)
+            }
+            ScaleReference::Free(reach) => {
+                let away = pointer.distance(self.project(drag.centre_mm, rect));
+                Some(f64::from(away / reach))
+            }
+        };
+        if let Some(factor) = factor.filter(|factor| factor.is_finite()) {
+            drag.drive(factor.clamp(0.01, 1_000.0));
+        }
+    }
+
     /// Follows `pointer` with an open Scale gesture and reports its factors,
     /// leaving the value box alone while it is being `typing` into.
     pub(crate) fn advance_scale_session(
@@ -175,7 +199,7 @@ impl KetchupApp {
         pointer: Pos2,
         typing: bool,
     ) {
-        Self::advance_scale(&mut drag, pointer);
+        self.advance_scale(&mut drag, pointer);
         let mut arguments = self.scale_digest_arguments(drag.factors);
         self.set_scale_session(phase, drag);
         self.digest = self.catalog.format("digest-scale-live", &arguments);
@@ -197,7 +221,8 @@ impl KetchupApp {
         }
         let palette = self.palette();
         if let Some((drag, _)) = self.scale_session() {
-            painter.circle_filled(drag.centre_screen, 4.0, palette.accent);
+            let centre = self.project(drag.centre_mm, rect);
+            painter.circle_filled(centre, 4.0, palette.accent);
             return;
         }
         let Some(bounds) = self.scale_bounds() else {

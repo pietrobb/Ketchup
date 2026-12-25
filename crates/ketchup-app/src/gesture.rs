@@ -262,12 +262,19 @@ pub(crate) struct ScaleDrag {
     pub(crate) selection: SelectionId,
     pub(crate) objects: ObjectSet,
     pub(crate) centre_mm: Vec3,
-    pub(crate) centre_screen: Pos2,
-    pub(crate) reference_screen: Vec2,
-    pub(crate) along_reference: bool,
+    pub(crate) reference: ScaleReference,
     pub(crate) drives: [bool; 3],
     pub(crate) factors: [f64; 3],
     pub(crate) extent_mm: [f64; 3],
+}
+
+/// What the pointer of a Scale gesture is held against.
+#[derive(Clone, Copy)]
+pub(crate) enum ScaleReference {
+    /// The way from the centre to the grip, which stays under the pointer.
+    Grip(Vec3),
+    /// How far from the centre the pointer began, in points on the screen.
+    Free(f32),
 }
 
 /// One in-progress Rotate gesture.

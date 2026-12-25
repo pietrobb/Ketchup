@@ -84,9 +84,7 @@ fn scale_drag(app: &KetchupApp, axis: Axis) -> ScaleDrag {
             .rotation_centre_for(&|path| occurrence_paths.contains(path))
             .unwrap(),
         objects: ObjectSet::loose(occurrence_paths),
-        centre_screen: Pos2::ZERO,
-        reference_screen: Vec2::ZERO,
-        along_reference: false,
+        reference: ScaleReference::Free(0.0),
         drives,
         factors: [1.0; 3],
         extent_mm: size.to_array(),

@@ -8,7 +8,7 @@ use crate::harness::contract::{
 };
 use crate::harness::{Shell, ctrl};
 use eframe::egui::{Key, Modifiers, Pos2};
-use ketchup_app::AppCommand;
+use ketchup_app::{AppCommand, ProjectionMode};
 use ketchup_interaction::Vec3;
 use std::path::PathBuf;
 
@@ -42,11 +42,10 @@ fn screen(shell: &Shell, point: Vec3) -> Pos2 {
     shell.app().project_to_screen(point, shell.viewport_rect())
 }
 
-/// Where the pointer must go for the grip at `grip` to scale by `factor`
-/// about `pivot`, measured along the screen line between them.
-fn scaled_pointer(shell: &Shell, pivot: Vec3, grip: Vec3, factor: f32) -> Pos2 {
-    let (pivot, grip) = (screen(shell, pivot), screen(shell, grip));
-    pivot + (grip - pivot) * factor
+/// Where the pointer must go for the grip at `grip` to scale by `factor` about `pivot`:
+/// onto the place the grip has then.
+fn scaled_pointer(shell: &Shell, pivot: Vec3, grip: Vec3, factor: f64) -> Pos2 {
+    screen(shell, pivot + (grip - pivot) * factor)
 }
 
 /// The box `origin` + `size` stretched by `factors` about `pivot`.
@@ -115,7 +114,7 @@ fn drag_grip(shell: &mut Shell, side: [f64; 3], pivot: Vec3, modifiers: Modifier
 
 fn assert_factors(actual: [f64; 3], expected: [f64; 3]) {
     assert!(
-        (0..3).all(|axis| (actual[axis] - expected[axis]).abs() < 0.02),
+        (0..3).all(|axis| (actual[axis] - expected[axis]).abs() < 0.005),
         "factors {actual:?}, expected {expected:?}"
     );
 }
@@ -369,5 +368,36 @@ fn a_grip_scale_with_a_half_typed_length_is_dropped_whole_by_esc_ctrl_z_or_a_too
         assert!(shell.app().scale_preview_factors().is_none(), "{how}");
         assert_eq!(shell.app().value_input(), "", "{how}");
         assert_eq!(shell.app().selected_occurrence_count(), 1, "{how}");
+    }
+}
+
+/// In a strong perspective the grip stays under the pointer and the part is as large as the
+/// view shows it: equal steps in space are not equal on the screen (R1223og-MV-10).
+#[test]
+fn the_grip_stays_under_the_pointer_in_a_strong_perspective() {
+    for side in [[1.0, -1.0, 1.0], [1.0, -1.0, 0.0], [1.0, 0.0, 0.0]] {
+        for away in [0.3, 2.2] {
+            let (mut shell, origin, size) = armed_scale_shell();
+            if shell.app().projection_mode() != ProjectionMode::Perspective {
+                shell.click_menu_command("menu-view", AppCommand::ViewProjection);
+                shell.close_menu("menu-view");
+            }
+            let pivot = box_point(origin, size, side.map(|value: f64| -value));
+            let from = screen(&shell, box_point(origin, size, side));
+            let to = scaled_pointer(&shell, pivot, box_point(origin, size, side), away);
+            shell.move_pointer(from);
+            shell.set_primary_button(from, Modifiers::NONE, true);
+            shell.move_pointer(to);
+            let factors = shell.app().scale_preview_factors().unwrap();
+            shell.set_primary_button(to, Modifiers::NONE, false);
+            shell.settle();
+            let what = format!("{side:?} {away}: {factors:?}");
+            let bounds = stretched_about(origin, size, pivot, factors);
+            let [low, high] = bounds.map(Vec3::from);
+            let grip = screen(&shell, box_point(low, high - low, side));
+            assert!(grip.distance(to) < 1.0, "{what}: {grip:?} not at {to:?}");
+            assert!((factors[0] - away).abs() < 0.01, "{what}");
+            assert_exact_bounds(&mut shell, bounds);
+        }
     }
 }

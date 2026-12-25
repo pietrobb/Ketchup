@@ -1893,9 +1893,7 @@ impl KetchupApp {
             selection,
             objects,
             centre_mm: (minimum + maximum) * 0.5,
-            centre_screen: Pos2::ZERO,
-            reference_screen: Vec2::ZERO,
-            along_reference: false,
+            reference: ScaleReference::Free(0.0),
             drives,
             factors: [1.0; 3],
             extent_mm: (maximum - minimum).to_array(),
@@ -1932,37 +1930,23 @@ impl KetchupApp {
         let Some(mut drag) = self.new_scale_drag(selection, drives) else {
             return false;
         };
-        let reference = match grip {
-            Some((grip, bounds)) => {
-                drag.centre_mm = grip.pivot(bounds, about_centre);
-                drag.along_reference = true;
-                self.project(grip.point(bounds), rect)
-            }
-            None => pointer,
-        };
-        drag.centre_screen = self.project(drag.centre_mm, rect);
-        drag.reference_screen = reference - drag.centre_screen;
-        if drag.reference_screen.length() < 2.0 {
+        let mut from = pointer;
+        if let Some((grip, bounds)) = grip {
+            drag.centre_mm = grip.pivot(bounds, about_centre);
+            drag.reference = ScaleReference::Grip(grip.point(bounds) - drag.centre_mm);
+            from = self.project(grip.point(bounds), rect);
+        }
+        let reach = from.distance(self.project(drag.centre_mm, rect));
+        if grip.is_none() {
+            drag.reference = ScaleReference::Free(reach);
+        }
+        if reach < 2.0 {
             self.digest = self.catalog.text("digest-scale-start-too-close");
             return false;
         }
         self.value_box.input = "1".to_owned();
         self.set_scale_session(ToolSessionPhase::Gesture, drag);
         true
-    }
-
-    pub(crate) fn advance_scale(drag: &mut ScaleDrag, pointer: Pos2) {
-        let offset = pointer - drag.centre_screen;
-        let reference = drag.reference_screen;
-        let factor = if drag.along_reference {
-            offset.dot(reference) / reference.length_sq()
-        } else {
-            offset.length() / reference.length()
-        };
-        let factor = f64::from(factor);
-        if factor.is_finite() {
-            drag.drive(factor.clamp(0.01, 1_000.0));
-        }
     }
 
     pub(crate) fn commit_scale_drag(&mut self, drag: &ScaleDrag) -> bool {
@@ -2352,7 +2336,11 @@ pub(crate) const fn alignment_axis_label(axis: Axis) -> &'static str {
 /// axis points almost straight at the eye, where the reading would be noise
 /// anyway.
 pub(crate) fn axis_travel_along(ray: &Ray, anchor: Vec3, axis: Axis) -> Option<f64> {
-    let unit = axis_direction(axis);
+    travel_along(ray, anchor, axis_direction(axis))
+}
+
+/// [`axis_travel_along`] for the line through `anchor` in the direction `unit`.
+pub(crate) fn travel_along(ray: &Ray, anchor: Vec3, unit: Vec3) -> Option<f64> {
     let separation = anchor - ray.origin;
     let ray_length_squared = dot(ray.direction, ray.direction);
     let alignment = dot(unit, ray.direction);
@@ -2684,7 +2672,7 @@ impl ScaleDrag {
     }
 
     /// Sets every driven axis to `factor` and leaves the others at 1.
-    fn drive(&mut self, factor: f64) {
+    pub(crate) fn drive(&mut self, factor: f64) {
         self.factors = self.drives.map(|driven| if driven { factor } else { 1.0 });
     }
 }

@@ -79,7 +79,7 @@ FROZEN_MODULES = {
     # live_bridge.rs and exact_worker.rs are the ones that review found growing.
     "crates/ketchup-app/src/app/drawing.rs": 2799,
     "crates/ketchup-app/src/app/structure.rs": 1278,
-    "crates/ketchup-app/src/app/transform.rs": 2690,
+    "crates/ketchup-app/src/app/transform.rs": 2678,
     "crates/ketchup-app/src/app/viewport.rs": 4218,
     "crates/ketchup-app/src/assembly_ui.rs": 3166,
     "crates/ketchup-app/src/feature_history_ui.rs": 3257,

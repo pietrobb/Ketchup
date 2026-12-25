@@ -1712,7 +1712,7 @@ impl KetchupApp {
             }
         } else if self.active_tool == ActiveTool::Scale {
             if let Some(mut anchor) = self.take_scale_session(Some(ToolSessionPhase::Anchor)) {
-                Self::advance_scale(&mut anchor, pointer);
+                self.advance_scale(&mut anchor, pointer);
                 self.commit_scale_drag(&anchor);
             } else {
                 self.begin_scale_drag_at(
