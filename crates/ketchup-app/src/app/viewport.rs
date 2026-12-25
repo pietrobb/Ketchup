@@ -977,17 +977,12 @@ impl KetchupApp {
         rect: Rect,
     ) -> Option<Vec3> {
         if self.active_tool == ActiveTool::Line
-            && let (Some(start), Some(axis)) =
-                (self.gesture.sketch.start, self.gesture.sketch.axis_lock)
+            && let Some(way) = self.locked_way()
         {
             return self
                 .scene_snap_at_screen(pointer, rect, 8.0, None)
-                .map(|snap| Self::on_locked_axis((start, axis), snap.position_mm))
-                .or_else(|| {
-                    let ray = self.view_ray(pointer, rect)?;
-                    let travel = axis_travel_along(&ray, start, axis)?;
-                    Some(start + axis_direction(axis) * travel)
-                });
+                .map(|snap| way.foot(snap.position_mm))
+                .or_else(|| way.under(&self.view_ray(pointer, rect)?));
         }
         self.drawing_input_point(pointer, rect)
     }
@@ -2815,31 +2810,8 @@ impl KetchupApp {
         if let (Some(start), Some(cursor)) = (self.gesture.sketch.start, self.gesture.sketch.cursor)
         {
             if self.active_tool == ActiveTool::Line {
-                let from = self.project(start, response.rect);
-                let to = self.project(cursor, response.rect);
-                let color = super::measure_axis::axis_color(self.gesture.sketch.axis_lock)
-                    .unwrap_or(Color32::from_rgb(255, 199, 68));
-                painter.line_segment([from, to], Stroke::new(2.5_f32, color));
-                let axis_label = self
-                    .gesture
-                    .sketch
-                    .axis_lock
-                    .map(|axis| format!("{} · ", self.catalog.text(axis_name_key(axis))))
-                    .unwrap_or_default();
-                painter.text(
-                    from.lerp(to, 0.5) - Vec2::new(0.0, 14.0),
-                    egui::Align2::CENTER_CENTER,
-                    format!(
-                        "{axis_label}{} mm",
-                        format_height(length(Vec3::new(
-                            cursor.x - start.x,
-                            cursor.y - start.y,
-                            cursor.z - start.z,
-                        )))
-                    ),
-                    egui::FontId::proportional(14.0),
-                    Color32::WHITE,
-                );
+                let color = Color32::from_rgb(255, 199, 68);
+                self.paint_named_line(painter, response.rect, [start, cursor], color);
             } else if self.active_tool == ActiveTool::Arc {
                 let chord = [start, self.gesture.sketch.end.unwrap_or(cursor)];
                 painter.line_segment(
@@ -2949,7 +2921,7 @@ impl KetchupApp {
         }
 
         self.paint_plane_mark(painter, response.hover_pos(), response.rect);
-        self.paint_axis_guide(painter, response.rect);
+        self.paint_level_guide(painter, response.rect);
         self.paint_origin_snap(painter, response.hover_pos(), response.rect);
         self.paint_rotation_guide(painter, response.rect);
         self.paint_scale_grips(painter, response.rect, response.hover_pos());

@@ -1,18 +1,16 @@
-//! The point a tool takes is the one its mark shows. With an axis locked a point beside the
-//! axis counts by how far along the axis it lies, so a post is drawn as tall as another one
+//! The point a tool takes is the one its mark shows. Held to a way, a point beside the way
+//! counts by how far along it lies, so a post is drawn as tall as another one
 //! (R1223og-SN-6, MV-4); Rotate, Hole and Dimension use only the points that make sense for
 //! them, and only those are marked (MV-6, PP-10, SN-9).
+use super::directions::Way;
 use super::flat_face::SurfaceHit;
 use super::underlay_snapping::underlay_of;
 use crate::*;
 
-/// The dashes of the guide from a point to where it falls on the locked axis, in points.
-const GUIDE_DASH: f32 = 5.0;
-const GUIDE_GAP: f32 = 4.0;
-/// How near the locked axis, in points, the pointer goes along it: the edges and faces it
-/// crosses there lie behind the axis by chance and would throw the point far off. Farther
+/// How near the locked way, in points, the pointer goes along it: the edges and faces it
+/// crosses there lie behind the way by chance and would throw the point far off. Farther
 /// away it points at them.
-const ALONG_AXIS_PIXELS: f32 = 16.0;
+const ALONG_WAY_PIXELS: f32 = 16.0;
 
 /// The way from `centre` to `point` in the plane square to `axis`.
 fn arm_in_plane(point: Vec3, centre: Vec3, axis: Axis) -> Vec3 {
@@ -52,44 +50,19 @@ impl KetchupApp {
         Some(shared.unwrap_or(marked))
     }
 
-    /// The axis an arrow key pinned the point being placed to, and the point it goes
-    /// through: the start of the line, the first point measured or the point grabbed.
-    pub(crate) fn locked_axis(&self) -> Option<(Vec3, Axis)> {
-        match self.active_tool {
-            ActiveTool::Line => {
-                let sketch = &self.gesture.sketch;
-                sketch.start.zip(sketch.axis_lock)
-            }
-            ActiveTool::Measure => self.measure_anchor().zip(self.measure_axis_lock()),
-            ActiveTool::Move => self
-                .move_session()
-                .and_then(|(drag, _)| Some((drag.pointer_start_world, drag.axis?))),
-            _ => None,
-        }
-    }
-
     /// Whether the point being placed may be taken from a snap at `point`: anywhere without
-    /// a locked axis. With one, off it, only from a point that says how far to go: not one
+    /// a locked way. With one, off it, only from a point that says how far to go: not one
     /// level with the start, and on an edge only when all of the edge lies as far, which
-    /// `level` tells for the direction of the axis.
-    pub(crate) fn snap_fits_locked_axis(
-        locked: Option<(Vec3, Axis)>,
+    /// `level` tells for the direction of the way.
+    pub(crate) fn snap_fits_locked_way(
+        locked: Option<Way>,
         point: Vec3,
         level: impl Fn(Vec3) -> bool,
     ) -> bool {
-        let Some((start, axis)) = locked else {
-            return true;
-        };
-        let way = axis_direction(axis);
-        let travel = dot(point - start, way);
-        let on_axis = length(point - start - way * travel) <= DEFAULT_LINEAR_TOLERANCE_MM;
-        on_axis || (travel.abs() > limits::MIN_LENGTH_MM && level(way))
-    }
-
-    /// Where `point` falls on the locked axis.
-    pub(crate) fn on_locked_axis((start, axis): (Vec3, Axis), point: Vec3) -> Vec3 {
-        let way = axis_direction(axis);
-        start + way * dot(point - start, way)
+        locked.is_none_or(|way| {
+            way.runs_through(point)
+                || (way.travel(point).abs() > limits::MIN_LENGTH_MM && level(way.unit))
+        })
     }
 
     /// The point the mark shows and the tool takes, if it shows one.
@@ -193,28 +166,18 @@ impl KetchupApp {
                 || !self.rotate_drag_applies_to_path(drag, &reference.instance_path))
     }
 
-    /// Whether the pointer is off the locked axis, so that it points at what is there.
-    fn points_beside_axis(&self, pointer: Pos2, rect: Rect, (start, axis): (Vec3, Axis)) -> bool {
-        self.view_ray(pointer, rect)
-            .and_then(|ray| axis_travel_along(&ray, start, axis))
-            // None: the axis points into the view.
-            .is_none_or(|travel| {
-                let on_axis = start + axis_direction(axis) * travel;
-                self.project(on_axis, rect).distance(pointer) > ALONG_AXIS_PIXELS
-            })
+    /// Whether the pointer is off the locked way, so that it points at what is there.
+    fn points_beside_way(&self, pointer: Pos2, rect: Rect, way: Way) -> bool {
+        (self.view_ray(pointer, rect).and_then(|ray| way.under(&ray)))
+            // None: the way points into the view.
+            .is_none_or(|on_way| self.project(on_way, rect).distance(pointer) > ALONG_WAY_PIXELS)
     }
 
-    /// Whether an edge or a face at `point` says how far along the axis to go: pointed at
-    /// beside the axis, or where the axis meets its level.
-    pub(crate) fn gives_level(
-        &self,
-        pointer: Pos2,
-        rect: Rect,
-        locked: (Vec3, Axis),
-        point: Vec3,
-    ) -> bool {
-        let end = self.project(Self::on_locked_axis(locked, point), rect);
-        end.distance(pointer) <= ALONG_AXIS_PIXELS || self.points_beside_axis(pointer, rect, locked)
+    /// Whether an edge or a face at `point` says how far along the way to go: pointed at
+    /// beside the way, or where the way meets its level.
+    pub(crate) fn gives_level(&self, pointer: Pos2, rect: Rect, way: Way, point: Vec3) -> bool {
+        let end = self.project(way.foot(point), rect);
+        end.distance(pointer) <= ALONG_WAY_PIXELS || self.points_beside_way(pointer, rect, way)
     }
 
     /// The arm of a turn about `centre` the pointer gives, in the plane square to `axis`,
@@ -268,24 +231,5 @@ impl KetchupApp {
             .pick
             .as_ref()
             .is_some_and(|pick| underlay_of(&pick.primary.reference).is_none())
-    }
-
-    /// With an axis locked and a point beside it marked, the dashed way from the point to
-    /// where it falls on the axis.
-    pub(crate) fn paint_axis_guide(&self, painter: &egui::Painter, rect: Rect) {
-        let (Some(locked), Some(point)) = (self.locked_axis(), self.marked_point()) else {
-            return;
-        };
-        let ends = [point, Self::on_locked_axis(locked, point)].map(|end| self.project(end, rect));
-        if ends[0].distance(ends[1]) < 1.0 {
-            return;
-        }
-        let color = measure_axis::axis_color(Some(locked.1)).unwrap_or(Color32::WHITE);
-        painter.extend(egui::Shape::dashed_line(
-            &ends,
-            Stroke::new(1.0_f32, color),
-            GUIDE_DASH,
-            GUIDE_GAP,
-        ));
     }
 }

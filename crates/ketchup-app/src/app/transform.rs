@@ -1,5 +1,6 @@
 //! Moving, rotating, scaling, copying, pasting, Push/Pull, patterns and alignment of the selection.
 
+use crate::app::directions::Way;
 use crate::app::scale_shape::scaled_shapes;
 use crate::app::underlay_snapping::{underlay_of, underlay_reference};
 use crate::*;
@@ -1676,17 +1677,17 @@ impl KetchupApp {
             }
             return;
         };
-        let (way, start) = (axis_direction(axis), drag.pointer_start_world);
+        let way = Way::along(drag.pointer_start_world, axis);
         // A marked point says how far along the axis the grabbed one goes. From then on the
         // part keeps level with the pointer too, or it would leap back beside the mark.
         if let Some(snap) = target {
             drag.axis_reference = Some(0.0);
-            drag.delta_mm = way * dot(snap.position_mm - start, way);
+            drag.delta_mm = way.unit * way.travel(snap.position_mm);
         } else if let Some(travel) = self
             .view_ray(pointer, rect)
-            .and_then(|ray| axis_travel_along(&ray, start, axis))
+            .and_then(|ray| axis_travel_along(&ray, way.start, axis))
         {
-            drag.delta_mm = way * (travel - *drag.axis_reference.get_or_insert(travel));
+            drag.delta_mm = way.unit * (travel - *drag.axis_reference.get_or_insert(travel));
         }
     }
 

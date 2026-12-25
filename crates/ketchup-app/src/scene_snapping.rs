@@ -1434,7 +1434,7 @@ impl KetchupApp {
                 })
                 .flatten()
         });
-        let locked_axis = self.locked_axis();
+        let locked_way = self.locked_way();
         let move_drag = self.move_session().map(|(drag, _)| drag);
         let mut candidates = Vec::new();
         let mut add = |reference: &SelectionId,
@@ -1443,7 +1443,7 @@ impl KetchupApp {
                        order: [usize; 4],
                        underlay: Option<usize>,
                        level: &dyn Fn(Vec3) -> bool| {
-            if !Self::snap_fits_locked_axis(locked_axis, point, level)
+            if !Self::snap_fits_locked_way(locked_way, point, level)
                 || move_drag.is_some_and(|drag| {
                     self.move_drag_applies_to_path(drag, &reference.instance_path)
                 })
@@ -1460,8 +1460,7 @@ impl KetchupApp {
             let locked = retained.is_some_and(|s| s.reference == *reference && s.kind == kind);
             if distance <= tolerance_px * if locked { 1.5 } else { 1.0 }
                 && (kind != SnapKind::Edge
-                    || locked_axis
-                        .is_none_or(|locked| self.gives_level(pointer, rect, locked, point)))
+                    || locked_way.is_none_or(|way| self.gives_level(pointer, rect, way, point)))
                 && self.tool_takes_snap(reference, kind, point, drilled.as_ref())
             {
                 if underlay.is_none()
@@ -1597,8 +1596,16 @@ impl KetchupApp {
                 .into_iter()
                 .enumerate()
             {
-                // The lines of a plan are level; which way one runs in it is not known here.
-                let level = |way: Vec3| kind != SnapKind::Edge || way.z.abs() > 0.5;
+                // The lines of a plan are level, so all of them lie as far up as this point.
+                let level = |way: Vec3| {
+                    kind != SnapKind::Edge
+                        || way.z.abs() >= 1.0 - APPROXIMATION
+                        || self
+                            .segment_of_drawing(&reference)
+                            .is_some_and(|[from, to]| {
+                                dot(to - from, way).abs() <= DEFAULT_LINEAR_TOLERANCE_MM
+                            })
+                };
                 add(
                     &reference,
                     kind,

@@ -13,7 +13,7 @@ use ketchup_interaction::{SnapKind, Vec3};
 use ketchup_model::document::{FeatureKind, OccurrenceId};
 
 /// A 100 x 60 x 40 box at the origin and 80 x 60 ones of the heights at the places given.
-fn scene(others: &[([f64; 3], f64)]) -> (Shell, OccurrenceId) {
+pub(crate) fn scene(others: &[([f64; 3], f64)]) -> (Shell, OccurrenceId) {
     let mut shell = boxed_with(ScriptedFileDialogs::new());
     let mut parts = vec![BoxPart {
         name: "A",
@@ -35,7 +35,7 @@ fn scene(others: &[([f64; 3], f64)]) -> (Shell, OccurrenceId) {
 }
 
 #[track_caller]
-fn assert_near(actual: Vec3, expected: Vec3, what: &str) {
+pub(crate) fn assert_near(actual: Vec3, expected: Vec3, what: &str) {
     let away = (actual - expected).length();
     assert!(away < 1e-6, "{what}: {actual:?} instead of {expected:?}");
 }
@@ -65,7 +65,7 @@ fn click_near(shell: &mut Shell, corner: Vec3) {
 }
 
 /// Both ends of the one line drawn.
-fn line_ends(shell: &Shell) -> [Vec3; 2] {
+pub(crate) fn line_ends(shell: &Shell) -> [Vec3; 2] {
     let snapshot = shell.app().document_snapshot();
     snapshot
         .occurrences()

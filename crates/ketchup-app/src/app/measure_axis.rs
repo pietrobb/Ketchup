@@ -6,13 +6,12 @@
 
 use crate::*;
 
-/// The colour of a locked axis, as on the axis lines of the view.
-pub(crate) const fn axis_color(axis: Option<Axis>) -> Option<Color32> {
+/// The colour of what runs along an axis, a line as well as its name.
+pub(crate) const fn axis_color(axis: Axis) -> Color32 {
     match axis {
-        Some(Axis::X) => Some(Color32::from_rgb(230, 80, 80)),
-        Some(Axis::Y) => Some(Color32::from_rgb(80, 205, 120)),
-        Some(Axis::Z) => Some(Color32::from_rgb(80, 145, 255)),
-        None => None,
+        Axis::X => Color32::from_rgb(230, 80, 80),
+        Axis::Y => Color32::from_rgb(80, 205, 120),
+        Axis::Z => Color32::from_rgb(80, 145, 255),
     }
 }
 
@@ -70,22 +69,20 @@ impl KetchupApp {
                 .or_else(|| self.surface_point_at_screen(pointer, rect));
         }
         let surface = || self.face_hit_at_screen(pointer, rect);
-        if let Some((start, axis)) = self.locked_axis() {
-            let way = axis_direction(axis);
+        if let Some(way) = self.locked_way() {
             let square = || {
                 surface()
                     .filter(|hit| {
-                        dot(hit.normal, way).abs() >= 1.0 - APPROXIMATION
-                            && dot(hit.point - start, way).abs() > limits::MIN_LENGTH_MM
-                            && self.gives_level(pointer, rect, (start, axis), hit.point)
+                        dot(hit.normal, way.unit).abs() >= 1.0 - APPROXIMATION
+                            && way.travel(hit.point).abs() > limits::MIN_LENGTH_MM
+                            && self.gives_level(pointer, rect, way, hit.point)
                     })
                     .map(|hit| hit.point)
             };
             if let Some(point) = snap.or_else(square) {
-                return Some(Self::on_locked_axis((start, axis), point));
+                return Some(way.foot(point));
             }
-            let travel = axis_travel_along(&self.view_ray(pointer, rect)?, start, axis)?;
-            return Some(start + way * travel);
+            return way.under(&self.view_ray(pointer, rect)?);
         }
         snap.or_else(|| surface().map(|hit| hit.point))
             .or_else(|| {
@@ -98,33 +95,15 @@ impl KetchupApp {
             .or_else(|| self.surface_point_at_screen(pointer, rect))
     }
 
-    /// The measured segment with its length; in the axis colour, the axis
-    /// named before the length, when it was measured along the locked axis.
+    /// The measured segment with its length; in the colour of the axis it runs along, the
+    /// axis named before the length.
     pub(crate) fn paint_measure_span(&self, painter: &egui::Painter, rect: Rect) {
         let Some((start, end)) = self.measure_span() else {
             return;
         };
-        let delta = end - start;
-        let along = self.measure_axis_lock().filter(|axis| {
-            let direction = axis_direction(*axis);
-            length(delta - direction * dot(delta, direction)) <= ROUNDING
-        });
-        let color = axis_color(along).unwrap_or(MEASURE_COLOR);
-        let from = self.project(start, rect);
-        let to = self.project(end, rect);
-        painter.line_segment([from, to], Stroke::new(2.0_f32, color));
-        painter.circle_filled(from, 3.5, color);
-        painter.circle_filled(to, 3.5, color);
-        let distance = format_height(length(delta));
-        painter.text(
-            from.lerp(to, 0.5) - Vec2::new(0.0, 14.0),
-            egui::Align2::CENTER_CENTER,
-            match along {
-                Some(axis) => format!("{} · {distance} mm", self.catalog.text(axis_name_key(axis))),
-                None => format!("{distance} mm"),
-            },
-            egui::FontId::proportional(14.0),
-            Color32::WHITE,
-        );
+        let color = self.paint_named_line(painter, rect, [start, end], MEASURE_COLOR);
+        for point in [start, end] {
+            painter.circle_filled(self.project(point, rect), 3.5, color);
+        }
     }
 }

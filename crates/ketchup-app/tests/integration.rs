@@ -18,6 +18,7 @@ mod confirm_queue_ui;
 mod connect_ai_e2e;
 mod copy_again_ui;
 mod dialog_keys_ui;
+mod directions_ui;
 mod drawing_planes_ui;
 mod drawing_tool_stays_ready_ui;
 mod drawing_tools_ui;

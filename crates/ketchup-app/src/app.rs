@@ -33,6 +33,8 @@ pub(crate) mod dimensions_ui;
 #[cfg(test)]
 #[path = "app/dimensions_ui_tests.rs"]
 mod dimensions_ui_tests;
+mod direction_paint;
+pub(crate) mod directions;
 pub(crate) mod display_settings;
 pub(crate) mod dock;
 mod dock_fold;

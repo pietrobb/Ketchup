@@ -210,6 +210,23 @@ impl KetchupApp {
         })
     }
 
+    /// The ends of the straight line of a drawing `reference` names, where the drawing lies;
+    /// `None` on an arc.
+    pub(crate) fn segment_of_drawing(&self, reference: &SelectionId) -> Option<[Vec3; 2]> {
+        let ElementId::Underlay { underlay, segment } = reference.element else {
+            return None;
+        };
+        let height = self.document.current().underlay(underlay)?.plan_height()?;
+        let piece = self.underlay_piece(underlay, usize::try_from(segment).ok()?)?;
+        let [[from_x, from_y], [to_x, to_y]] = piece.points_mm[..] else {
+            return None;
+        };
+        Some([
+            Vec3::new(from_x, from_y, height),
+            Vec3::new(to_x, to_y, height),
+        ])
+    }
+
     /// Where the pointer meets the plane of plans at `height_mm`, and how far from there a
     /// point of that plane may lie to be within `tolerance_px` of the pointer: up and down
     /// the screen as far as that reaches, but at most [`MAX_SNAP_WINDOW_STRETCH`] times its
