@@ -2,7 +2,7 @@
 //! boxes, as many as move in one Undo step. Only what is visible counts to a box.
 
 use super::object_pick::PickedObject;
-use crate::transform_operation::{local_part, moved};
+use crate::transform_operation::{MovedCopies, local_part, moved};
 use crate::*;
 
 /// What the selected objects are brought to.
@@ -308,10 +308,10 @@ impl KetchupApp {
             }
             let delta_mm = axis_vector(axis, offset_mm);
             let shift = Transform::from_translation(delta_mm.x, delta_mm.y, delta_mm.z).map_err(
-                |error| (self.catalog.refusal("digest-local-placed-by-copy")).caused_by(error),
+                |error| (self.catalog.refusal("digest-arrange-no-place")).caused_by(error),
             )?;
             let Some((placed, overrides)) = moved(&snapshot, &set, shift) else {
-                return Err(self.catalog.refusal("digest-local-placed-by-copy"));
+                return Err(self.catalog.refusal("digest-arrange-no-place"));
             };
             commands.extend(placed);
             plan.overrides.extend(overrides);
@@ -445,7 +445,7 @@ impl KetchupApp {
         if committed {
             self.status_key = "status-ready";
             self.digest = self.catalog.text(plan.committed_digest_key());
-            self.note_changed_copies();
+            self.note_changed_copies(MovedCopies::of(&plan.batch));
         }
         Some(committed)
     }

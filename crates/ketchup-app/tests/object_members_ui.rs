@@ -1,6 +1,7 @@
 //! A selected group stands for everything in it: also for what a layer or Hide keeps out of
 //! sight, for the joints that hold its parts, and after Undo and Redo.
 
+use crate::assembly_ui::{confirm_preview, open_assembly_editor};
 use crate::harness::{ctrl, ctrl_shift, shift};
 use crate::object_selection_ui::{
     BOARD, CABINET, HOLDER, INNER, LOGICAL, OUTER, Scene, door, part, paths, root, side,
@@ -130,6 +131,24 @@ fn a_group_is_deleted_with_the_joints_that_hold_its_parts() {
     assert_eq!(scene.app().canonical_digest(), before);
 }
 
+/// The limit of one selector of a client is not one of what the user may delete.
+#[test]
+fn a_group_of_more_than_a_hundred_parts_is_deleted_with_a_joint_in_it() {
+    let mut commands = (100..200)
+        .map(|id| part(id, BOARD, [0.0, 0.0], Some(INNER)))
+        .collect::<Vec<_>>();
+    commands.push(fixed_joint(1, root(10), root(14)));
+    let mut scene = Scene::with(false, commands);
+    scene.click(&root(12), Modifiers::NONE);
+    assert_eq!(scene.selected().len(), 103);
+    scene.key(Key::Delete, Modifiers::NONE);
+    let snapshot = scene.snapshot();
+    let said = scene.app().action_digest();
+    assert_eq!(snapshot.occurrences().count(), 4, "{said}");
+    assert!(snapshot.group(OUTER).is_none() && snapshot.group(INNER).is_none());
+    assert_eq!(snapshot.assembly_joints().count(), 0);
+}
+
 /// What Delete does not take is named, on the key and on the disabled button.
 #[test]
 fn delete_of_a_group_names_what_keeps_it() {
@@ -195,6 +214,25 @@ fn commands_on_a_group_take_its_hidden_members() {
     for id in [10, 11, 12] {
         assert!(scene.visible(&root(id)), "board {id}");
     }
+}
+
+/// Unhide takes back the Hide before it, and only then reaches what was hidden earlier.
+#[test]
+fn unhide_after_hide_leaves_what_was_hidden_on_its_own() {
+    let hidden = CanonicalCommand::SetOccurrenceVisibility {
+        id: OccurrenceId(11),
+        visible: false,
+    };
+    let mut scene = Scene::with(true, vec![hidden]);
+    scene.click(&root(10), Modifiers::NONE);
+    assert_eq!(scene.groups(), [OUTER]);
+    let shown = |scene: &Scene| [10, 11, 12].map(|id| scene.visible(&root(id)));
+    scene.click_menu_command("menu-view", AppCommand::Hide);
+    assert_eq!(shown(&scene), [false, false, false]);
+    scene.click_menu_command("menu-view", AppCommand::Unhide);
+    assert_eq!(shown(&scene), [true, false, true]);
+    scene.click_menu_command("menu-view", AppCommand::Unhide);
+    assert_eq!(shown(&scene), [true, true, true]);
 }
 
 /// A subgroup hidden in an open group stays selected, as one does at the top.
@@ -310,6 +348,51 @@ fn a_layer_for_a_group_leaves_its_hidden_member_hidden() {
     assert_eq!(layers(10), BTreeSet::from([TagId(2)]));
     assert_eq!(layers(11), BTreeSet::from([HARDWARE, TagId(2)]));
     assert!(!scene.visible(&root(11)));
+}
+
+/// The commands for the layers of the selection read what is seen of a group; only the one
+/// that shows them reaches the layer of a hidden member.
+#[test]
+fn a_layer_of_a_hidden_member_is_not_isolated_with_its_group() {
+    let layer = |id, name: &str| CanonicalCommand::CreateTag {
+        id: TagId(id),
+        name: name.to_owned(),
+        visible: true,
+    };
+    let on = |id, tag| CanonicalCommand::SetOccurrenceTags {
+        id: OccurrenceId(id),
+        tags: BTreeSet::from([TagId(tag)]),
+    };
+    let more = vec![layer(2, "Front"), layer(3, "Rest"), on(10, 2), on(14, 3)];
+    let mut scene = hardware_hidden(11, more);
+    scene.click(&root(10), Modifiers::NONE);
+    let on = |scene: &Scene| {
+        let snapshot = scene.snapshot();
+        [1, 2, 3].map(|id| snapshot.tag(TagId(id)).unwrap().visible())
+    };
+    assert!(scene.app_mut().isolate_selected_tags());
+    assert_eq!(on(&scene), [false, true, false]);
+    assert!(scene.app_mut().show_selected_tags());
+    assert_eq!(on(&scene), [true, true, false]);
+}
+
+/// The two parts of a group that are seen are the two a joint and its motion study take.
+#[test]
+fn two_visible_parts_of_a_group_get_a_joint_and_a_motion_study() {
+    let mut scene = hardware_hidden(11, Vec::new());
+    scene.click(&root(10), Modifiers::NONE);
+    assert_eq!(scene.selected(), paths([10, 12]));
+    open_assembly_editor(&mut scene);
+    for label in ["assembly-preview-joint", "assembly-preview-motion-study"] {
+        let label = scene.catalog().text(label);
+        scene.click_button_label(&label);
+        confirm_preview(&mut scene);
+    }
+    let snapshot = scene.snapshot();
+    let joint = snapshot.assembly_joints().next().unwrap();
+    let held = [joint.parent_occurrence_id(), joint.child_occurrence_id()];
+    assert_eq!(held, [10, 12].map(OccurrenceId));
+    assert_eq!(snapshot.assembly_motion_studies().count(), 1);
 }
 
 #[test]

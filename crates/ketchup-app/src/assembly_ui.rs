@@ -835,11 +835,7 @@ impl KetchupApp {
                 selected_occurrences,
                 editing,
             } => {
-                if self
-                    .selected_occurrence_ids()
-                    .into_iter()
-                    .collect::<Vec<_>>()
-                    != selected_occurrences.to_vec()
+                if self.assembly_kinematic_selection() != Some(*selected_occurrences)
                     || snapshot.occurrence(selected_occurrences[0]).is_none()
                     || snapshot.occurrence(selected_occurrences[1]).is_none()
                     || *editing != snapshot.assembly_joint(joint.id()).is_some()
@@ -955,11 +951,7 @@ impl KetchupApp {
                 selected_occurrences,
                 editing,
             } => {
-                if self
-                    .selected_occurrence_ids()
-                    .into_iter()
-                    .collect::<Vec<_>>()
-                    != selected_occurrences.to_vec()
+                if self.assembly_kinematic_selection() != Some(*selected_occurrences)
                     || *editing != snapshot.assembly_motion_study(study.id()).is_some()
                     || study
                         .drivers()

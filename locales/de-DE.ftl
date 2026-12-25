@@ -1895,9 +1895,10 @@ digest-local-deleted = Gelöschte Teile der Komponente: { $count } · geänderte
 digest-local-colored = Umgefärbte Teile der Komponente: { $count } · geänderte Kopien: { $copies } · 1 Rückgängig-Schritt
 digest-local-colored-under-copy = Umgefärbte Teile der Komponente: { $count } · Kopien: { $copies }. Diese Kopie hat eine eigene Farbe, die sie überdeckt; setze die Farbe der ganzen Komponente zurück, um sie zu sehen
 digest-local-copies-follow = geänderte Kopien: { $copies }
+digest-local-one-copy-follows = nur diese Kopie wurde geändert: das Teil hatte in ihr einen eigenen Platz
 digest-local-delete-would-empty = Nicht gelöscht: Eine Komponente braucht mindestens ein Teil. Verlasse sie mit Esc und lösche die ganze Komponente
 digest-open-part-does-not-move = Nicht bewegt: Die Form dieses Teils ist zum Bearbeiten geöffnet. Verlasse es mit Esc und bewege das ganze Teil
-digest-local-placed-by-copy = Nicht bewegt: Diese Kopie der Komponente platziert das Teil auf ihre eigene Weise, die Änderung wäre hier nicht zu sehen. Öffne eine andere Kopie und bewege das Teil dort
+digest-arrange-no-place = Nicht bewegt: Der neue Platz lässt sich nicht setzen. Das Teil liegt in einer flach gedrückten Gruppe oder Komponente, oder es läge zu weit entfernt
 digest-exited-edit-context = Einen Bearbeitungskontext verlassen
 digest-grouped = { $count ->
         [one] { $count } Vorkommen gruppiert, ohne es zu verschieben

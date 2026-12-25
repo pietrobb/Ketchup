@@ -88,9 +88,9 @@ impl TransformRequest {
     }
 }
 
-/// The command that places the part or component at `path` where `world_edit` takes it.
-/// `None` for a part of a component that one copy of the component places in its own way:
-/// there the edit would not show.
+/// The command that places the part or component at `path` where `world_edit` takes it. A part
+/// of a component is moved in the component, for every copy of it; one that this copy places
+/// in its own way, as an opened door, is moved in this copy, where alone the edit shows.
 fn placed(
     snapshot: &Snapshot,
     path: &InstancePath,
@@ -110,14 +110,36 @@ fn placed(
     }
     let key = local_part(snapshot, path)?;
     let local = snapshot.local_occurrence(key)?.transform();
-    let placed = resolved(snapshot, path)?;
-    if placed.local_transform != local {
-        return None;
+    let around = resolved(snapshot, path)?.parent_world_transform;
+    let mut poses = snapshot.instance_poses(path.root_occurrence());
+    if let Some((_, pose)) = poses.find(|(posed, _)| *posed == path) {
+        return Some(CanonicalCommand::SetInstancePose {
+            path: path.clone(),
+            transform: rotation_in_parent_space(world_edit, around, pose)?,
+        });
     }
     Some(CanonicalCommand::SetLocalOccurrenceTransform {
         key,
-        transform: rotation_in_parent_space(world_edit, placed.parent_world_transform, local)?,
+        transform: rotation_in_parent_space(world_edit, around, local)?,
     })
+}
+
+/// Which copies of the open component a move of its parts changes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct MovedCopies {
+    pub every: bool,
+    /// The open one, for a part that stood elsewhere in it.
+    pub this: bool,
+}
+
+impl MovedCopies {
+    pub(crate) fn of(batch: &CommandBatch) -> Self {
+        let any = |made: fn(&CanonicalCommand) -> bool| batch.commands().iter().any(made);
+        Self {
+            every: any(|c| matches!(c, CanonicalCommand::SetLocalOccurrenceTransform { .. })),
+            this: any(|c| matches!(c, CanonicalCommand::SetInstancePose { .. })),
+        }
+    }
 }
 
 /// Where the part, component or group at `path` is and what it shows; `None` when the

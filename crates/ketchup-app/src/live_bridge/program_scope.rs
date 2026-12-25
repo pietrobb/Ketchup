@@ -7,13 +7,22 @@ use ketchup_model::document::GroupId;
 
 impl LiveBridge {
     /// `program` as it is planned: refused when it names what it may not, and with the
-    /// groups the user selected as whole objects where it copies or deletes the selection.
+    /// groups and parts the user selected named where it copies or deletes the selection.
     pub(super) fn scoped_program(
         app: &KetchupApp,
         program: AssistantCadEditProgram,
         requester: busy::Requester,
     ) -> Result<AssistantCadEditProgram, &'static str> {
         for operation in &program.operations {
+            // As Delete of the window: nobody loses what neither they nor the client see.
+            if let AssistantCadEditOperation::Delete {
+                selector: AssistantCadEntitySelector::CurrentSelection {},
+                ..
+            } = operation
+                && app.hidden_selected_count() > 0
+            {
+                return Err("selection_hidden");
+            }
             let selector = match operation {
                 AssistantCadEditOperation::Delete { selector, .. }
                 | AssistantCadEditOperation::Transform { selector, .. }
@@ -88,7 +97,7 @@ impl LiveBridge {
                 }
             }
         }
-        Ok(app.with_selected_groups_named(program))
+        Ok(app.with_selection_named(program))
     }
 
     /// Whether a group lies directly in the open context, or there in groups that

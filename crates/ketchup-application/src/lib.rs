@@ -77,6 +77,7 @@ pub use collision::{
     verify_rule_program_assembly, verify_rule_program_motion, verify_rule_program_tool_access,
 };
 pub use ketchup_program::SourceLines;
+pub use planner::deletion::plan_delete_selected;
 pub use planner::{
     AssistantCadProgramPlan, AssistantCadResolvedProgramOutput, plan_assistant_cad_edit_program,
     plan_assistant_cad_edit_program_with_outputs, plan_part_batch, plan_rule_part_batch,

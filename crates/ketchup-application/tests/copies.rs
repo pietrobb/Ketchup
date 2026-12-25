@@ -676,6 +676,36 @@ fn joints_between_copied_parts_are_counted_and_stay_with_the_original() {
     assert_eq!(document.current().assembly_joints().count(), 2);
 }
 
+/// The places in a component are the copy's own, so its joints are not in the copy either.
+#[test]
+fn a_joint_within_a_component_is_counted_and_stays_with_the_original() {
+    let mut document = cabinet();
+    let made = document
+        .convert_group_to_component(CABINET, "Cabinet")
+        .unwrap();
+    let id = made.component_occurrence_id;
+    let snapshot = document.current();
+    let inside: Vec<_> = (snapshot.scene_query().into_iter())
+        .map(|part| part.instance_path)
+        .filter(|path| path.root_occurrence() == id && !path.is_root())
+        .take(2)
+        .collect();
+    let joint = AssemblyJoint::new_at_paths(
+        AssemblyJointId(1),
+        inside[0].clone(),
+        inside[1].clone(),
+        AssemblyJointKind::Fixed,
+    );
+    apply(
+        &mut document,
+        vec![CanonicalCommand::CreateAssemblyJoint(joint)],
+    );
+    let picked = source(&document, of_part(id));
+    assert_eq!(picked.joints_left_with_original(), 1);
+    copy(&mut document, &picked, &[shift(0.0, 0.0, 900.0)]);
+    assert_eq!(document.current().assembly_joints().count(), 1);
+}
+
 #[test]
 fn a_copy_of_a_numbered_group_takes_the_next_free_number() {
     let mut document = cabinet();

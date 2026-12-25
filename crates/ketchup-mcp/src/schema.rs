@@ -203,7 +203,7 @@ pub fn tools() -> Value {
             "name": "model",
             "description": "edit_context returns the editable features, parameters and faces of 1 to 8 parts. \
     apply_and_verify applies one typed CAD program ({\"operations\": [...]}, catalog in inspect action=operations), evaluates exact geometry, runs collision (plus validators) and publishes one Undo step. \
-    copy, delete, linear_pattern, circular_pattern and mirror also take whole groups with everything in them, hidden parts too: selector {\"type\": \"roots\", \"group_ids\": [...], \"occurrence_ids\": [...]}; the copy of a group is a new group. \
+    copy, delete, linear_pattern, circular_pattern and mirror also take whole groups with everything in them, hidden parts too: selector {\"type\": \"roots\", \"group_ids\": [...], \"occurrence_ids\": [...]}; the copy of a group is a new group; a delete of current_selection is refused while a part of it is hidden. \
     Issues are reported in validation.issues and the edit stays; fix them with a follow-up edit, or pass strict=true to reject instead. One user request = one apply_and_verify. \
     On a document owned by a program the edit detaches the program (result program_detached=true with a warning; strict=true rejects it instead with program_owned_document); prefer program action=apply there. \
     A transform, delete, set_color, mirror or set_feature_parameter of parts the program makes is instead written into the program and the program keeps owning the document: \

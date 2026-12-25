@@ -40,15 +40,16 @@ impl KetchupApp {
         )
     }
 
-    /// `program` with every selected group named as one where it copies or deletes the
-    /// current selection, so that the copy is a group with the hidden parts too, and no
-    /// empty group is left, as the window does it.
-    pub(crate) fn with_selected_groups_named(
+    /// `program` with what is selected named by ID where it copies or deletes the current
+    /// selection: every selected group as one, so that the copy is a group with the hidden
+    /// parts too and no empty group is left, as the window does it, and a part the way a
+    /// program of the document can take the edit.
+    pub(crate) fn with_selection_named(
         &self,
         mut program: AssistantCadEditProgram,
     ) -> AssistantCadEditProgram {
         let objects = self.selected_objects();
-        if objects.groups.is_empty() {
+        if objects.is_empty() || !self.component_is_closed() {
             return program;
         }
         let named = (program.operations.iter_mut())

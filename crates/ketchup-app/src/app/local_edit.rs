@@ -133,31 +133,25 @@ impl KetchupApp {
         else {
             return false;
         };
-        let snapshot = self.document.current();
-        let objects = self.selected_objects();
-        let placed_by_copy = |path: &InstancePath| {
-            let local = local_part(&snapshot, path).and_then(|key| snapshot.local_occurrence(key));
-            let shown = snapshot.resolve_instance_path(path);
-            local.is_none_or(|part| shown.is_ok_and(|at| at.local_transform != part.transform()))
-        };
-        let reason = if objects.occurrences.contains(instance_path) {
-            "digest-open-part-does-not-move"
-        } else if objects.occurrences.iter().any(placed_by_copy) {
-            "digest-local-placed-by-copy"
-        } else {
+        if !self.selected_objects().occurrences.contains(instance_path) {
             return false;
-        };
-        self.digest = self.catalog.text(reason);
+        }
+        self.digest = self.catalog.text("digest-open-part-does-not-move");
         true
     }
 
     /// Adds to the digest of a Move or Rotate inside an open component how many copies of
-    /// the component changed with it.
-    pub(crate) fn note_changed_copies(&mut self) {
-        if let Some(EditContext::Definition { definition_id, .. }) =
-            self.selection.edit_context.last()
+    /// the component changed with it, or that only the open one did.
+    pub(crate) fn note_changed_copies(&mut self, moved: MovedCopies) {
+        if moved.every
+            && let Some(EditContext::Definition { definition_id, .. }) =
+                self.selection.edit_context.last()
         {
             self.note_changed_copies_of(&[*definition_id]);
+        }
+        if moved.this {
+            let note = self.catalog.text("digest-local-one-copy-follows");
+            self.digest = format!("{} · {note}", self.digest);
         }
     }
 

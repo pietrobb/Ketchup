@@ -198,6 +198,44 @@ fn a_client_moves_the_selected_group_whole() {
     }
 }
 
+/// Delete of the window refuses to take what nobody sees, and so does that of a client that
+/// names only "the current selection". One that names the group takes it whole.
+#[test]
+fn a_client_does_not_delete_hidden_parts_with_the_selection() {
+    let mut app = app();
+    let client = busy::Requester::Client { ui_busy: false };
+    let delete = |selector| AssistantCadEditProgram {
+        operations: vec![AssistantCadEditOperation::Delete {
+            selector,
+            dependency_policy:
+                ketchup_assistant::sidecar::AssistantCadDeletePolicy::RemoveReferences,
+        }],
+    };
+    let selection = || delete(AssistantCadEntitySelector::CurrentSelection {});
+    app.select_group(CABINET);
+    let scoped = LiveBridge::scoped_program(&app, selection(), client);
+    assert_eq!(scoped.map(drop), Err("selection_hidden"));
+    let named = delete(AssistantCadEntitySelector::Roots {
+        occurrence_ids: Vec::new(),
+        group_ids: vec![CABINET.0],
+    });
+    let scoped = LiveBridge::scoped_program(&app, named, client);
+    assert_eq!(scoped.map(drop), Ok(()));
+
+    let show = CanonicalCommand::SetOccurrenceVisibility {
+        id: OccurrenceId(3),
+        visible: true,
+    };
+    let shown = CommandBatch::new(vec![show]);
+    app.document.apply_batch(&shown).unwrap();
+    commit(&mut app, selection());
+    let after = app.document.current();
+    assert_eq!(
+        (after.occurrences().count(), after.groups().count()),
+        (1, 0)
+    );
+}
+
 /// Proposes and commits `program` as a client that names no selection.
 fn commit(app: &mut KetchupApp, program: AssistantCadEditProgram) {
     let mut bridge = transport::start(egui::Context::default()).unwrap();

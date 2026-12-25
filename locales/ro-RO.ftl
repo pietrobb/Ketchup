@@ -1911,9 +1911,10 @@ digest-local-deleted = Piese șterse din componentă: { $count } · copii ale ei
 digest-local-colored = Piese recolorate din componentă: { $count } · copii ale ei schimbate: { $copies } · 1 pas de anulare
 digest-local-colored-under-copy = Piese recolorate din componentă: { $count } · copii: { $copies }. Această copie are o culoare proprie care le acoperă; resetează culoarea întregii componente ca să le vezi
 digest-local-copies-follow = copii schimbate: { $copies }
+digest-local-one-copy-follows = s-a schimbat numai această copie: piesa avea în ea un loc al ei
 digest-local-delete-would-empty = Nu s-a șters: o componentă are nevoie de cel puțin o piesă. Ieși cu Esc și șterge toată componenta
 digest-open-part-does-not-move = Nu s-a mutat: forma acestei piese este deschisă pentru editare. Ieși cu Esc și mută toată piesa
-digest-local-placed-by-copy = Nu s-a mutat: această copie a componentei așază piesa în felul ei, așa că schimbarea nu s-ar vedea aici. Deschide altă copie și mută piesa acolo
+digest-arrange-no-place = Nu s-a mutat: noul loc nu poate fi stabilit. Piesa se află într-un grup sau într-o componentă turtită complet, sau ar ajunge prea departe
 digest-exited-edit-context = S-a ieșit dintr-un context de editare
 digest-grouped = { $count ->
         [one] { $count } instanță a fost grupată fără a fi mutată

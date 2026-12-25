@@ -1895,9 +1895,10 @@ digest-local-deleted = Deleted parts of the component: { $count } · copies of i
 digest-local-colored = Coloured parts of the component: { $count } · copies of it that changed: { $copies } · 1 Undo step
 digest-local-colored-under-copy = Coloured parts of the component: { $count } · copies: { $copies }. This copy has a colour of its own that covers it; reset the colour of the whole component to see it
 digest-local-copies-follow = copies that changed: { $copies }
+digest-local-one-copy-follows = only this copy changed: the part had a place of its own in it
 digest-local-delete-would-empty = Not deleted: a component needs at least one part. Leave it with Esc and delete the whole component
 digest-open-part-does-not-move = Not moved: the shape of this part is open for editing. Leave it with Esc and move the whole part
-digest-local-placed-by-copy = Not moved: this copy of the component places the part in its own way, so the change would not show here. Open another copy and move the part there
+digest-arrange-no-place = Not moved: the new place cannot be set. The part lies in a group or component that is squeezed flat, or it would lie too far away
 digest-exited-edit-context = Exited one edit context
 digest-grouped = Grouped { $count ->
         [one] { $count } occurrence without moving it

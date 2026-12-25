@@ -201,16 +201,14 @@ impl CopySource {
         }
     }
 
-    /// How many joints, mates and springs hold two of the copied parts together.
+    /// How many joints, mates and springs hold two of the copied parts together,
+    /// two parts of one component too.
     /// The copies do not get them, which the user has to be told.
     #[must_use]
     pub fn joints_left_with_original(&self) -> usize {
         let members = self.members().collect::<BTreeSet<_>>();
         let copied = |path: &InstancePath| members.contains(&path.root_occurrence());
-        // A joint within one component is copied with the component.
-        let inside = |a: &InstancePath, b: &InstancePath| {
-            copied(a) && copied(b) && a.root_occurrence() != b.root_occurrence()
-        };
+        let inside = |a: &InstancePath, b: &InstancePath| copied(a) && copied(b);
         let snapshot = &self.snapshot;
         let declared = snapshot.joints().filter(|joint| {
             let parts = (joint.participant_a().part(), joint.participant_b().part());

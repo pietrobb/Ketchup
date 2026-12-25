@@ -532,6 +532,28 @@ fn mirroring_a_group_the_program_cannot_copy_detaches_with_the_whole_copy() {
     assert!(group_named(&app, "both 2").is_none());
 }
 
+/// "The current selection" is the part selected, as when a client names it by ID.
+#[test]
+fn a_client_mirrors_the_selected_part_of_a_program_in_the_program() {
+    let mut app = grouped();
+    select(&mut app, "c");
+    let program = AssistantCadEditProgram {
+        operations: vec![AssistantCadEditOperation::Mirror {
+            selector: AssistantCadEntitySelector::CurrentSelection {},
+            plane_origin_mm: [0.0; 3],
+            plane_normal: [1.0, 0.0, 0.0],
+        }],
+    };
+    let program = app.with_selection_named(program);
+    let written = app.program_edit_source(&program).unwrap().unwrap();
+    let line = "mirrored(\"c\", \"c mirrored\", point=(0, 0, 0), normal=(1, 0, 0))\n";
+    assert!(
+        written.source.source.contains(line),
+        "{}",
+        written.source.source
+    );
+}
+
 fn delete_group(app: &KetchupApp, name: &str, more: &[&str]) -> AssistantCadEditProgram {
     let parts = more.iter().map(|name| occurrence(app, name).unwrap().0);
     AssistantCadEditProgram {

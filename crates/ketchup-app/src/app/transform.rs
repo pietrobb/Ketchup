@@ -448,12 +448,12 @@ impl KetchupApp {
         }) {
             return true;
         }
+        let copies = MovedCopies::of(plan.batch());
         let Some(target) = self.commit_transform_plan(plan) else {
             return false;
         };
         // An underlay stays selected; a typed value after it starts a new move.
-        let selection = self.reselect_moved(target, primary_selection);
-        match selection {
+        match self.reselect_moved(target, primary_selection) {
             Some(selection) => self.record_transform_correction(
                 selection,
                 CorrectionOperation::Move(MoveCorrection {
@@ -469,7 +469,7 @@ impl KetchupApp {
             "digest-move-committed",
             &BTreeMap::from([("distance", format_height(distance_mm))]),
         );
-        self.note_changed_copies();
+        self.note_changed_copies(copies);
         true
     }
 
@@ -540,11 +540,11 @@ impl KetchupApp {
         }) {
             return true;
         }
+        let copies = MovedCopies::of(plan.batch());
         let Some(target) = self.commit_transform_plan(plan) else {
             return false;
         };
-        let selection = self.reselect_moved(target, primary_selection);
-        match selection {
+        match self.reselect_moved(target, primary_selection) {
             Some(selection) => self.record_transform_correction(
                 selection,
                 CorrectionOperation::Rotate(RotateCorrection {
@@ -557,7 +557,7 @@ impl KetchupApp {
             None => self.end_transform_correction(),
         }
         self.say_rotated(axis, angle_degrees);
-        self.note_changed_copies();
+        self.note_changed_copies(copies);
         true
     }
 

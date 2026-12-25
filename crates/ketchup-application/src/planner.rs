@@ -59,7 +59,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod assembly_relations;
 mod cam_kinds;
 mod copies;
-mod deletion;
+pub(crate) mod deletion;
 mod program_rejections;
 mod surface_body_references;
 use program_rejections::{

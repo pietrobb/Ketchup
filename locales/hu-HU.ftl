@@ -1895,9 +1895,10 @@ digest-local-deleted = A komponens törölt részei: { $count } · módosult má
 digest-local-colored = A komponens átszínezett részei: { $count } · módosult másolatok: { $copies } · 1 visszavonási lépés
 digest-local-colored-under-copy = A komponens átszínezett részei: { $count } · másolatok: { $copies }. Ennek a másolatnak saját színe van, amely elfedi; az egész komponens színének visszaállítása után látszik
 digest-local-copies-follow = módosult másolatok: { $copies }
+digest-local-one-copy-follows = csak ez a másolat módosult: a résznek saját helye volt benne
 digest-local-delete-would-empty = Nincs törölve: egy komponensnek legalább egy rész kell. Lépj ki az Esc billentyűvel, és töröld az egész komponenst
 digest-open-part-does-not-move = Nem mozdult: ennek a résznek az alakja szerkesztésre van megnyitva. Lépj ki az Esc billentyűvel, és mozgasd az egész részt
-digest-local-placed-by-copy = Nem mozdult: a komponensnek ez a másolata a maga módján helyezi el a részt, ezért a változás itt nem látszana. Nyiss meg egy másik másolatot, és ott mozgasd a részt
+digest-arrange-no-place = Nem mozdult: az új hely nem állítható be. A rész egy laposra nyomott csoportban vagy komponensben van, vagy túl messzire kerülne
 digest-exited-edit-context = Kiléptél egy szerkesztési környezetből
 digest-grouped = Csoportba foglaltál { $count ->
         [one] { $count } előfordulást mozgatás nélkül

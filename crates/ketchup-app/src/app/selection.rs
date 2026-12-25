@@ -712,10 +712,19 @@ impl KetchupApp {
             .iter()
             .map(|id| Some((*id, snapshot.occurrence(*id)?.visible())))
             .collect::<Option<BTreeMap<_, _>>>()?;
-        let changed_occurrence_ids = source_visibility
+        let mut changed_occurrence_ids = source_visibility
             .iter()
             .filter_map(|(id, visible)| (*visible != target_visible).then_some(*id))
             .collect::<BTreeSet<_>>();
+        // A part hidden while it was selected still is: Unhide takes that Hide back first and
+        // reaches what was hidden in a selected group before only when nothing else is left.
+        let just_hidden: BTreeSet<_> = (occurrence_paths.iter())
+            .map(InstancePath::root_occurrence)
+            .filter(|id| changed_occurrence_ids.contains(id))
+            .collect();
+        if target_visible && !just_hidden.is_empty() {
+            changed_occurrence_ids = just_hidden;
+        }
         let commands = changed_occurrence_ids
             .iter()
             .map(|id| CanonicalCommand::SetOccurrenceVisibility {
@@ -755,6 +764,13 @@ impl KetchupApp {
         let count = plan.changed_occurrence_ids.len();
         if !self.commit_batch(&CommandBatch::new(plan.commands)) {
             return false;
+        }
+        if !plan.target_visible {
+            // What a layer kept out of sight and this Hide took too comes back with Unhide.
+            let hidden = plan.changed_occurrence_ids.into_iter();
+            let hidden = hidden.map(InstancePath::root);
+            self.selection.occurrences.extend(hidden);
+            self.refresh_selected_groups(&self.document.current());
         }
         self.digest = self.catalog.format(
             if plan.target_visible {
@@ -879,63 +895,27 @@ impl KetchupApp {
         Ok(parts)
     }
 
-    /// Whether a pin joint, an assembly joint or a spring holds one of the parts `occurrence_ids`,
-    /// so their delete is planned with the joints that hold them, as the assistant's
-    /// remove_references plans it (review 2026-10-29 MD-62).
-    pub(crate) fn held_by_joints(&self, occurrence_ids: &BTreeSet<OccurrenceId>) -> bool {
-        let snapshot = self.document.current();
-        snapshot.pin_joints().any(|joint| {
-            [&joint.first, &joint.second]
-                .into_iter()
-                .any(|face| occurrence_ids.contains(&face.instance_path.root_occurrence()))
-        }) || snapshot.assembly_joints().any(|joint| {
-            occurrence_ids.contains(&joint.parent_occurrence_id())
-                || occurrence_ids.contains(&joint.child_occurrence_id())
-        }) || snapshot.assembly_springs().any(|spring| {
-            [spring.end_a(), spring.end_b()]
-                .iter()
-                .any(|end| occurrence_ids.contains(&end.instance_path().root_occurrence()))
-        })
-    }
-
     /// Deletes `parts` with the selected groups and every joint and spring that holds one of
     /// them, as one undo step; a refusal is in the status line.
     fn delete_parts(&mut self, parts: &BTreeSet<OccurrenceId>) -> bool {
-        let snapshot = self.document.current();
         let roots = CopyRoots {
             parts: parts.clone(),
             groups: self.selection.groups.clone(),
         };
-        let selected = roots.groups.clone();
-        let groups = snapshot
-            .groups()
-            .map(Group::id)
-            .filter(|id| object_pick::lies_in(&snapshot, &selected, Some(*id)));
-        if let Some(deleted) = self.delete_groups_in_program(roots) {
+        let in_program = if roots.groups.is_empty() {
+            let deleted = parts.iter().copied();
+            let deleted = deleted.map(|id| CanonicalCommand::DeleteOccurrence { id });
+            self.publish_commands(&deleted.collect::<Vec<_>>())
+        } else {
+            self.delete_groups_in_program(roots.clone())
+        };
+        if let Some(deleted) = in_program {
             return self.refused(deleted).is_some();
         }
-        if !self.held_by_joints(parts) {
-            let commands = delete_commands(&snapshot, parts.iter().copied(), groups);
-            return self.commit_part_batch(CommandBatch::new(commands));
-        }
-        let delete = AssistantCadEditOperation::Delete {
-            selector: AssistantCadEntitySelector::Occurrences {
-                occurrence_ids: parts.iter().map(|id| id.0).collect(),
-            },
-            dependency_policy:
-                ketchup_assistant::sidecar::AssistantCadDeletePolicy::RemoveReferences,
-        };
-        let planned = self
-            .plan_assistant_cad_edit_program(&AssistantCadEditProgram {
-                operations: vec![delete],
-            })
+        let planned = ketchup_application::plan_delete_selected(&self.document.current(), roots)
             .map_err(|diagnostic| Rejection::from(*diagnostic));
-        let commands = planned.map(|batch| {
-            let emptied = delete_commands(&snapshot, std::iter::empty(), groups);
-            batch.commands().iter().cloned().chain(emptied).collect()
-        });
-        self.refused(commands)
-            .is_some_and(|commands| self.commit_batch(&CommandBatch::new(commands)))
+        self.refused(planned)
+            .is_some_and(|batch| self.commit_batch(&batch))
     }
 
     fn delete_selected_parts(&mut self, parts: &BTreeSet<OccurrenceId>) -> bool {

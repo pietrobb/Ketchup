@@ -1026,9 +1026,18 @@ impl KetchupApp {
         true
     }
 
+    /// The layers of the selected parts. Of a selected group these are the parts seen in it:
+    /// what is hidden there says nothing about the layers the user looks at.
     pub(crate) fn selected_tag_ids(&self) -> BTreeSet<TagId> {
+        let seen = self.selected_instance_paths();
+        let mut parts = self.selected_occurrence_ids();
+        parts.retain(|id| seen.contains(&InstancePath::root(*id)));
+        self.tags_of(parts)
+    }
+
+    fn tags_of(&self, parts: BTreeSet<OccurrenceId>) -> BTreeSet<TagId> {
         let snapshot = self.document.current();
-        self.selected_occurrence_ids()
+        parts
             .into_iter()
             .filter_map(|id| snapshot.occurrence(id))
             .flat_map(|occurrence| occurrence.tags().iter().copied())
@@ -1039,7 +1048,12 @@ impl KetchupApp {
         &self,
         visible: bool,
     ) -> Option<(usize, Vec<CanonicalCommand>)> {
-        let selected_tags = self.selected_tag_ids();
+        // To show the layers also reaches those that hide a part of a selected group.
+        let selected_tags = if visible {
+            self.tags_of(self.selected_occurrence_ids())
+        } else {
+            self.selected_tag_ids()
+        };
         if selected_tags.is_empty() {
             return None;
         }

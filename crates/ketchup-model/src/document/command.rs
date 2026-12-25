@@ -374,7 +374,7 @@ pub enum CanonicalCommand {
         instance_transforms: Vec<(InstancePath, Transform)>,
     },
     /// Gives the part at `path` a placement of its own in this one copy of its component,
-    /// as an assembly solve gives it.
+    /// as an assembly solve gives it. The place it has in the component takes that away.
     SetInstancePose {
         path: InstancePath,
         transform: Transform,

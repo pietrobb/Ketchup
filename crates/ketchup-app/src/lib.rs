@@ -186,7 +186,7 @@ pub use native_document_inspection::{
     NativeDocumentInspection, NativeDocumentInspectionError, inspect_native_document,
 };
 use transform_operation::{
-    ObjectSet, TransformPlan, TransformRequest, TransformTarget, local_part,
+    MovedCopies, ObjectSet, TransformPlan, TransformRequest, TransformTarget, local_part,
 };
 mod drawing_plane;
 mod line_geometry;

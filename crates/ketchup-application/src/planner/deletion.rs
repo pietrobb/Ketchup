@@ -23,6 +23,23 @@ pub(super) fn plan_delete(
     Ok(true)
 }
 
+/// The delete of `roots` with everything in them and with the joints, springs and mates that
+/// hold a part of them, as [`AssistantCadDeletePolicy::RemoveReferences`] has it. The window
+/// deletes what the user selected, however many parts that are.
+///
+/// # Errors
+/// What has to be deleted by hand first, such as a motion study of one of the joints.
+pub fn plan_delete_selected(
+    snapshot: &Snapshot,
+    roots: CopyRoots,
+) -> Result<CommandBatch, Box<AssistantRejectionDiagnostic>> {
+    let mut staged = StagedPlanningContext::new(snapshot);
+    let document_target = format!("document:{}", snapshot.document_id().0);
+    let policy = AssistantCadDeletePolicy::RemoveReferences;
+    plan_delete_roots(roots, policy, &mut staged, "delete", &document_target)?;
+    Ok(staged.into_final_batch())
+}
+
 /// Stages the delete of `roots` with everything in the groups, hidden parts too, and by
 /// `policy` of what holds one of the parts.
 fn plan_delete_roots(

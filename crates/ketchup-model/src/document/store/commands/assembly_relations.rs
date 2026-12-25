@@ -427,6 +427,8 @@ fn apply_mechanism_element(
     Ok(())
 }
 
+/// Places the part at `path` in this copy of its component alone. Where the component itself
+/// has it is no place of its own: there the part goes with the component again.
 fn set_instance_pose(
     product: &mut ProductModel,
     path: &InstancePath,
@@ -439,8 +441,12 @@ fn set_instance_pose(
     {
         return Err(CanonicalError::InvalidInstancePath);
     }
-    product
-        .instance_transform_overrides
-        .insert(path.clone(), transform);
+    let place = place_in_component(product, path);
+    let poses = &mut product.instance_transform_overrides;
+    if place.is_some_and(|place| transforms_equivalent(place, transform)) {
+        poses.remove(path);
+    } else {
+        poses.insert(path.clone(), transform);
+    }
     Ok(())
 }

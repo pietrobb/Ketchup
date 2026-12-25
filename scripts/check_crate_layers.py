@@ -81,7 +81,7 @@ FROZEN_MODULES = {
     "crates/ketchup-app/src/app/structure.rs": 1278,
     "crates/ketchup-app/src/app/transform.rs": 3171,
     "crates/ketchup-app/src/app/viewport.rs": 4223,
-    "crates/ketchup-app/src/assembly_ui.rs": 3174,
+    "crates/ketchup-app/src/assembly_ui.rs": 3166,
     "crates/ketchup-app/src/feature_history_ui.rs": 3257,
     "crates/ketchup-app/src/live_bridge.rs": 3113,
     "crates/ketchup-application/src/planner.rs": 3844,
