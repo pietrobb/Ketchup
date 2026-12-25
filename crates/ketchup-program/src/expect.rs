@@ -8,6 +8,7 @@
 use crate::certain_overlap::{certain_overlap_mm3, facing_mm2};
 use crate::contact::contact;
 use crate::exact::{ExactShapes, box_is_solid};
+use crate::extent::finished_reach;
 use crate::frame;
 use crate::model::{Part, ProgramModel};
 use crate::relations::polygon_area;
@@ -17,6 +18,10 @@ use serde::{Deserialize, Serialize};
 
 /// A stated condition the measurements at hand do not settle.
 pub const EXPECTATION_UNVERIFIED: &str = "expectation_unverified";
+
+/// The advice for a condition the exact check settles once it has run.
+pub const MEASURE_THE_SOLIDS: &str = "Do not move the parts for this: the Kečup window (program \
+     apply or validate) measures the exact solids; a box-only check cannot.";
 
 /// A world direction, fixed or following a face of a part wherever the part
 /// ends up.
@@ -30,7 +35,8 @@ pub enum Direction {
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(tag = "measure", rename_all = "snake_case")]
 pub enum Measure {
-    /// How far `part` reaches along `direction` (see `reach()`).
+    /// How far the finished `part` reaches along `direction`, its cuts and
+    /// booleans taken off.
     Reach { part: String, direction: Direction },
     /// Clearance between the parts; negative: how deep they overlap.
     Distance { a: String, b: String },
@@ -186,7 +192,8 @@ fn shared_mm3(exact: &ExactShapes, a: &Part, b: &Part) -> Option<(f64, bool)> {
 fn measure(model: &ProgramModel, exact: &ExactShapes, measure: &Measure) -> Option<Known> {
     Some(match measure {
         Measure::Reach { part, direction: d } => {
-            Known::exactly(find(model, part)?.reach(direction(model, d)?))
+            let (low, high) = finished_reach(find(model, part)?, direction(model, d)?);
+            Known { low, high }
         }
         Measure::Distance { a, b } => {
             let (a, b) = (find(model, a)?, find(model, b)?);
@@ -274,10 +281,10 @@ fn found(
     let unit = &expectation.unit;
     let text = if known.low == known.high {
         format!("measured {} {unit}", round(known.low))
-    } else if known.low.is_finite() {
-        format!("at least {} {unit} by the bounding boxes", round(known.low))
-    } else {
+    } else if known.high <= expectation.value + expectation.tolerance {
         format!("at most {} {unit} by the bounding boxes", round(known.high))
+    } else {
+        format!("at least {} {unit} by the bounding boxes", round(known.low))
     };
     (text, None)
 }
@@ -289,8 +296,19 @@ fn unverified(model: &ProgramModel, exact: &ExactShapes, expectation: &Expectati
                 .decides(a, b)
                 .is_none_or(|pair| pair.gap_mm().is_none())
     });
-    let what = match open {
-        Some((a, b)) if exact.decides(a, b).is_none() => format!(
+    // A part whose end a cut shaped: no check measures how far it reaches.
+    let cut = expectation.terms.iter().find_map(|(_, term)| {
+        let Measure::Reach { part, .. } = term else {
+            return None;
+        };
+        let known = measure(model, exact, term)?;
+        (known.low < known.high).then_some(part)
+    });
+    let what = match (open, cut) {
+        (None, Some(part)) => format!(
+            "how far {part} reaches once its cuts, booleans and edge finishes are made is not known"
+        ),
+        (Some((a, b)), _) if exact.decides(a, b).is_none() => format!(
             "the exact solids of {} and {} were not measured, and their bounding boxes do not \
              settle it",
             a.name, b.name
@@ -305,12 +323,14 @@ fn unverified(model: &ProgramModel, exact: &ExactShapes, expectation: &Expectati
         parts: expectation.parts.clone(),
         message: format!("{}: {what}", expectation.name),
         where_mm: None,
-        hint: if tool {
+        hint: if open.is_none() && cut.is_some() {
+            "Do not move the parts for this, and validate does not settle it. State it between \
+             the finished solids, which are measured: expect_contact() or expect_gap()."
+        } else if tool {
             "Do not move the parts for this. A tool is never measured: state the condition \
              between parts."
         } else {
-            "Do not move the parts for this: the Kečup window (program apply or validate) \
-             measures the exact solids; a box-only check cannot."
+            MEASURE_THE_SOLIDS
         }
         .to_owned(),
     }

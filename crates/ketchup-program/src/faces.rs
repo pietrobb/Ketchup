@@ -785,7 +785,7 @@ impl Part {
 
     /// Where a world box placed before operation `index` ends up on the
     /// finished part: [`Self::after_operation`] of its centre and axes.
-    fn obb_after_operation(&self, index: usize, obb: Obb) -> Obb {
+    pub(crate) fn obb_after_operation(&self, index: usize, obb: Obb) -> Obb {
         let mirrored = self.operations[index + 1..]
             .iter()
             .any(|operation| matches!(operation, ProgramOperation::Mirror(_)));

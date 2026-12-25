@@ -2583,12 +2583,17 @@ def slot_profile(name, designation, length, section = None, section_source = Non
 # final model (after every move), so write them anywhere; one that does not
 # hold is an `expectation_failed` error naming the measured and required mm.
 # Faces follow the same rule as on(): the target's own frame, or a world
-# direction. Measures use the body before cuts and booleans, except that
+# direction. reach (flush, symmetric, inside) is how far the finished part goes:
+# a trim(), split() or step across the whole end is taken off, a hole or recess
+# that leaves some of the end does not count. An end shaped otherwise (by a
+# curved tool) that leaves the condition open is an `expectation_unverified`
+# warning no check settles: state expect_gap or expect_contact instead.
+# distance and contact_area use the boxes, except that
 # the Kečup window (program apply) takes distance and contact_area
 # of a pair from the exact solids when a part of it is not its box (profile
 # body, push_pull, subtract/intersect); the same holds for collisions,
 # floating parts, joints and the relation map (relations lose "approx").
-# Until they are measured such a condition is an `expectation_unverified`
+# Until they are measured such a condition is also an `expectation_unverified`
 # warning, unless the boxes settle it: validate, do not move parts for it.
 #   expect_contact(part, target, face=None, tolerance=0.1)  touching, not
 #     apart or overlapping; with face, face to face against that target face

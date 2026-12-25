@@ -23,7 +23,7 @@ const MIN_CERTAIN_MM3: f64 = 1.0;
 const MIN_FACING_MM2: f64 = 1.0;
 
 /// Axis-aligned bounds `(min, max)` in one part's frame.
-type Bounds = ([f64; 3], [f64; 3]);
+pub(crate) type Bounds = ([f64; 3], [f64; 3]);
 
 /// The least volume the solids of `a` and `b` share when their boxes alone
 /// prove they overlap: both are plain boxes of one orientation whose holes,
@@ -93,17 +93,9 @@ fn removable_mm3(part: &Part, region: Obb) -> Option<f64> {
             };
             let radius = hole.diameter_mm / 2.0;
             let whole = PI * radius.powi(2) * length;
-            let Some(direction) = frame::normalized(inward) else {
-                return whole;
-            };
-            let end: [f64; 3] = std::array::from_fn(|i| entry[i] + direction[i] * length);
-            let reach: [f64; 3] =
-                std::array::from_fn(|i| radius * (1.0 - direction[i].powi(2)).max(0.0).sqrt());
-            let cylinder = (
-                std::array::from_fn(|i| entry[i].min(end[i]) - reach[i]),
-                std::array::from_fn(|i| entry[i].max(end[i]) + reach[i]),
-            );
-            whole.min(volume(clipped(cylinder, within)))
+            hole_bounds(radius, (entry, inward), length).map_or(whole, |cylinder| {
+                whole.min(volume(clipped(cylinder, within)))
+            })
         })
         .sum();
     let pockets: f64 = part
@@ -126,7 +118,24 @@ fn removable_mm3(part: &Part, region: Obb) -> Option<f64> {
     Some(holes + pockets + tools)
 }
 
-fn bounds_of(points: [[f64; 3]; 8]) -> Bounds {
+/// Bounds of a drilled cylinder `length` long from its entry point inward;
+/// `None` when it has no direction.
+pub(crate) fn hole_bounds(
+    radius: f64,
+    (entry, inward): ([f64; 3], [f64; 3]),
+    length: f64,
+) -> Option<Bounds> {
+    let direction = frame::normalized(inward)?;
+    let end: [f64; 3] = std::array::from_fn(|i| entry[i] + direction[i] * length);
+    let reach: [f64; 3] =
+        std::array::from_fn(|i| radius * (1.0 - direction[i].powi(2)).max(0.0).sqrt());
+    Some((
+        std::array::from_fn(|i| entry[i].min(end[i]) - reach[i]),
+        std::array::from_fn(|i| entry[i].max(end[i]) + reach[i]),
+    ))
+}
+
+pub(crate) fn bounds_of(points: [[f64; 3]; 8]) -> Bounds {
     points.iter().fold(
         ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]),
         |(min, max), point| {

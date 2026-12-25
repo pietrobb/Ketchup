@@ -444,3 +444,96 @@ fn a_check_out_of_time_leaves_a_stated_gap_unverified_not_failed() {
     assert_eq!(exact["state"], "verified", "{exact}");
     assert_eq!(stated, [], "{exact}");
 }
+
+/// Review run 1753: what a reach condition takes for the end of a cut part is
+/// where the built solid ends, read off its measured distance to a lid above.
+#[test]
+fn a_reach_condition_ends_a_cut_part_where_its_solid_ends() {
+    let _turn = crate::integration_support::file_turn();
+    let post = "p{i} = box('p{i}', (60, 60, 800), at = ({x}, 0, 0), grounded = True)\n";
+    let turned = "p{i} = revolve('p{i}', profile = [(0, 0), (30, 0), (20, 800), (0, 800)], axis = [(0, 0), (0, 1)], grounded = True)\n\
+         place(p{i}, origin = ({x}, 0, 0), z = (0, -1, 0), x = (1, 0, 0))\n";
+    let round = "p{i} = extrude('p{i}', profile = [['side', (30, 0), (-30, 0), {'center': (0, 0)}], ['back', (-30, 0), (30, 0), {'center': (0, 0)}]], distance = 800, at = ({x}, 0, 0), grounded = True)\n";
+    let cases = [
+        (post, "trim(p{i}, (0, 0, 700), (0, 0, 1))", 700.0),
+        (post, "trim(p{i}, ({x}, 0, 750), (1, 0, 1))", 750.0),
+        (
+            post,
+            "trim(p{i}, ({x}, 0, 750), (1, 0, 1))\ntrim(p{i}, ({x} + 20, 0, 0), (-1, 0, 0))",
+            730.0,
+        ),
+        (
+            post,
+            "pocket(p{i}, 'z+', rect = (0, 0, 60, 60), depth = 25)",
+            775.0,
+        ),
+        (
+            post,
+            "pocket(p{i}, 'z+', rect = (0, 0, 30, 60), depth = 25)",
+            800.0,
+        ),
+        (
+            post,
+            "hole(p{i}, 'z+', at = (30, 30), diameter = 40, depth = 50)",
+            800.0,
+        ),
+        (
+            post,
+            "fillet(p{i}, edges = [('x+', 'z+'), ('x-', 'z+')], radius = 20)",
+            800.0,
+        ),
+        (
+            post,
+            "union(p{i}, box('t{i}', (20, 20, 90), at = ({x} + 20, 20, 790), tool = True))\n\
+             trim(p{i}, (0, 0, 850), (0, 0, 1))",
+            850.0,
+        ),
+        (round, "trim(p{i}, (0, 0, 640), (0, 0, 1))", 640.0),
+        (turned, "trim(p{i}, (0, 0, 640), (0, 0, 1))", 640.0),
+    ];
+    let mut source = String::new();
+    for (index, (body, cut, top)) in cases.iter().enumerate() {
+        let gap = 1000.0 - top;
+        source += &format!(
+            "{body}{cut}\n\
+             lid{{i}} = box('lid{{i}}', (200, 200, 20), at = ({{x}} - 70, -70, 1000), grounded = True)\n\
+             expect_gap(p{{i}}, lid{{i}}, {gap}, name = 'solid {{i}}')\n\
+             expect('reach {{i}}', terms = [(1, ('reach', p{{i}}, (0, 0, 1)))], value = {top})\n"
+        )
+        .replace("{i}", &index.to_string())
+        .replace("{x}", &(index * 1000).to_string());
+    }
+    let deadline =
+        ketchup_application::program_isolation::CheckDeadline::after(Duration::from_secs(600));
+    let mut session = DocumentSession::new(SessionSettings::default());
+    let applied = session
+        .apply_rule_program_by(
+            RuleProgramSource {
+                variants: Default::default(),
+                file_name: "ends.star".into(),
+                source,
+                overrides: Default::default(),
+            },
+            false,
+            deadline,
+        )
+        .unwrap();
+    let mut report = applied.report.clone();
+    let exact = verify_rule_program_all(
+        &applied.snapshot,
+        &applied.model,
+        &mut report,
+        &ContainerData::default(),
+        None,
+        deadline,
+        Arc::new(AtomicBool::new(false)),
+    )
+    .unwrap();
+    assert_eq!(exact["measurements_total"], cases.len(), "{exact}");
+    assert_eq!(exact["distance_measurements_state"], "verified", "{exact}");
+    let stated: Vec<_> = (report.issues.iter())
+        .filter(|issue| issue.kind.starts_with("expectation"))
+        .map(|issue| &issue.message)
+        .collect();
+    assert_eq!(stated, Vec::<&String>::new());
+}

@@ -97,7 +97,9 @@ pub fn apply_exact_pairs(
     let mut issues = std::mem::take(&mut report.issues);
     for issue in &mut issues {
         if issue.kind == COLLISION_UNVERIFIED
-            || (!complete && issue.kind == ketchup_program::expect::EXPECTATION_UNVERIFIED)
+            || (!complete
+                && issue.kind == ketchup_program::expect::EXPECTATION_UNVERIFIED
+                && issue.hint == ketchup_program::expect::MEASURE_THE_SOLIDS)
         {
             issue.hint =
                 format!("The exact shape check did not finish ({reason}); validate again.");

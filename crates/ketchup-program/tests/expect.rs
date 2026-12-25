@@ -156,3 +156,86 @@ fn raw_expect_compares_any_sum_of_measures() {
         error.message
     );
 }
+
+fn stated(source: &str) -> Vec<(String, String, String)> {
+    run("test.star", source, &BTreeMap::new())
+        .unwrap_or_else(|error| panic!("{error}"))
+        .1
+        .issues
+        .into_iter()
+        .filter(|issue| issue.kind.starts_with("expectation"))
+        .map(|issue| (issue.kind.to_owned(), issue.message, issue.hint))
+        .collect()
+}
+
+/// Review run 1753: a post trimmed 100 mm short of the panel was level with
+/// it by its uncut body, and one trimmed level stuck out by 200 mm.
+#[test]
+fn how_far_a_trimmed_part_reaches_is_measured_after_the_trim() {
+    let post = |height: u32, cut: &str| {
+        format!(
+            "panel = box('panel', (600, 18, 800))\n\
+             post = box('post', (60, 60, {height}), at = (700, 0, 0))\n\
+             {cut}\n\
+             expect_flush(post, panel, 'z+')\n"
+        )
+    };
+    let short = "post flush with panel z+: measured -100 mm, required == 0 mm (tolerance 0.1 mm)";
+    for cut in [
+        "trim(post, (0, 0, 700), (0, 0, 1))",
+        "split(post, (0, 0, 700), (0, 0, 1))",
+        "pocket(post, 'z+', rect = (0, 0, 60, 60), depth = 100)",
+        "intersect(post, box('keep', (100, 100, 700), at = (690, -10, 0), tool = True))",
+    ] {
+        assert_eq!(messages(&post(800, cut)), [short], "{cut}");
+    }
+    for cut in [
+        "trim(post, (0, 0, 800), (0, 0, 1))",
+        // The other piece is the one above.
+        "split(post, (0, 0, 800), (0, 0, 1))",
+        // Two trims whose second only spans what the first left.
+        "trim(post, (0, 0, 900), (0, 0, 1))\ntrim(post, (0, 0, 800), (0, 0, 1))",
+        // A slanted end whose upper edge is level.
+        "trim(post, (700, 0, 800), (1, 0, 1))",
+    ] {
+        assert_eq!(stated(&post(1000, cut)), [], "{cut}");
+    }
+    // A cut that leaves part of the end leaves the reach.
+    for cut in [
+        "hole(post, 'z+', at = (30, 30), diameter = 20, depth = 50)",
+        "pocket(post, 'z+', rect = (0, 0, 30, 60), depth = 100)",
+        "trim(post, (700, 0, 40), (0, 0, -1))",
+        "trim(post, (760, 0, 780), (1, 0, 1))",
+        "fillet(post, edges = [('x+', 'z+'), ('x-', 'z+')], radius = 10)",
+        "mirror(post, axis = 'z')\ntrim(post, (0, 0, 10), (0, 0, -1))",
+    ] {
+        assert_eq!(stated(&post(800, cut)), [], "{cut}");
+    }
+}
+
+/// What the program cannot follow is neither met nor failed, and the advice
+/// names conditions that are measured.
+#[test]
+fn an_end_shaped_by_a_curved_tool_leaves_its_reach_unverified() {
+    let source = "panel = box('panel', (600, 18, 800))\n\
+         post = box('post', (60, 60, 800), at = (700, 0, 0))\n\
+         bite = extrude('bite', profile = [(-5, 0), (35, -40), (75, 0)], distance = 80, tool = True)\n\
+         place(bite, origin = (695, 70, 800), z = (0, -1, 0), x = (1, 0, 0))\n\
+         subtract(post, bite)\n";
+    let level = format!("{source}expect_flush(post, panel, 'z+')\n");
+    let found = stated(&level);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "expectation_unverified", "{found:?}");
+    assert!(found[0].1.contains("how far post reaches"), "{found:?}");
+    assert!(found[0].2.contains("expect_gap"), "{found:?}");
+    // The body never reaches further than before it was cut.
+    let higher = format!(
+        "{source}expect('high', terms = [(1, ('reach', post, (0, 0, 1)))], op = '>=', value = 900)\n\
+         expect('low', terms = [(1, ('reach', post, (0, 0, 1)))], op = '<=', value = 800)\n"
+    );
+    assert_eq!(
+        messages(&higher),
+        ["high: at most 800 mm by the bounding boxes, required >= 900 mm (tolerance 0.1 mm)"]
+    );
+    assert_eq!(stated(&higher).len(), 1);
+}

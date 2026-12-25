@@ -28,6 +28,7 @@ pub mod eval;
 pub mod exact;
 mod execution_budget;
 pub mod expect;
+mod extent;
 mod face_at;
 pub mod faces;
 pub mod frame;
