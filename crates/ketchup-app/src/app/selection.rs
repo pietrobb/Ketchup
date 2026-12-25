@@ -174,12 +174,7 @@ impl KetchupApp {
                     axis: Axis::Z,
                     side: Side::Maximum,
                 }),
-            TopologicalElementKind::Edge => {
-                let Ok(ordinal) = u8::try_from(locator.ordinal) else {
-                    return false;
-                };
-                ElementId::Edge(ordinal)
-            }
+            TopologicalElementKind::Edge => ElementId::Edge(locator.ordinal),
             TopologicalElementKind::Vertex => {
                 let Ok(ordinal) = u8::try_from(locator.ordinal) else {
                     return false;
@@ -1146,10 +1141,12 @@ impl KetchupApp {
         // So is a hole, draft or pattern still being checked, and those
         // confirmed after it: none of them is published.
         let cancelled_edit = self.live.edits.cancel();
-        if matches!(
-            self.active_tool,
-            ActiveTool::Move | ActiveTool::Rotate | ActiveTool::Scale
-        ) {
+        if self.draws_shape()
+            || matches!(
+                self.active_tool,
+                ActiveTool::Move | ActiveTool::Rotate | ActiveTool::Scale
+            )
+        {
             self.end_transform_correction();
         }
         self.face_workflow.set_xray_preview(false);

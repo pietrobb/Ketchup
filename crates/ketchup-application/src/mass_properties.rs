@@ -12,7 +12,9 @@ use crate::rule_program_part_name;
 use crate::validation_rules::{ValidationRules, occurrence_materials};
 use ketchup_geometry::linalg::Affine3;
 use ketchup_geometry::mass::Mass;
-use ketchup_model::document::{Definition, InstancePath, ScaledPlacement, Snapshot};
+use ketchup_model::document::{
+    Definition, DefinitionId, FeatureKind, InstancePath, ScaledPlacement, Snapshot,
+};
 use ketchup_model::exact_product::{ExactBodyPackage, ExactResultRegistry};
 use ketchup_model::tolerance::ROUNDING;
 use ketchup_program::ProgramModel;
@@ -115,6 +117,7 @@ fn mass_json(mass: &Mass) -> Value {
 pub mod missing {
     pub const HIDDEN: &str = "the part is hidden (itself or its layer): show it to weigh it";
     pub const NO_SOLID: &str = "the part has no exact solid yet: re-evaluate the model";
+    pub const MESH: &str = "a mesh has no mass properties";
     pub const IMPORTED: &str = "imported solids carry no mass properties yet";
     pub const NOT_MEASURED: &str =
         "the solid was measured before mass properties existed: re-evaluate the model";
@@ -122,6 +125,30 @@ pub mod missing {
     pub const NO_MATERIAL: &str = "the part has no material";
     /// Begins what is said of a material without a density.
     pub const NO_DENSITY: &str = "no density for material ";
+}
+
+/// What a definition holds instead of a solid, which it never gets.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WithoutSolid {
+    /// Only lines and outlines, whether they close or not.
+    Drawn,
+    Mesh,
+}
+
+/// Why `definition` has no exact solid and none is being computed; `None` for one whose
+/// features make a body.
+#[must_use]
+pub fn without_solid(snapshot: &Snapshot, definition: DefinitionId) -> Option<WithoutSolid> {
+    let features = snapshot.definition(definition)?.feature_ids();
+    let mut without = (!features.is_empty()).then_some(WithoutSolid::Drawn)?;
+    for feature in features {
+        match snapshot.feature(*feature)?.kind() {
+            FeatureKind::Workplane(_) | FeatureKind::Sketch(_) | FeatureKind::Profile { .. } => {}
+            FeatureKind::MeshBody(_) => without = WithoutSolid::Mesh,
+            _ => return None,
+        }
+    }
+    Some(without)
 }
 
 /// One part as weighed: its report row and its mass, or the status and reason
@@ -149,6 +176,8 @@ pub(crate) fn weigh_parts(
         scope.is_none_or(|scope| scope.iter().any(|of| of.is_prefix_of(path)))
             && !(snapshot.definition(occurrence.definition_id))
                 .is_some_and(Definition::is_only_parts)
+            // Lines and outlines weigh nothing: the sum is whole without them.
+            && without_solid(snapshot, occurrence.definition_id) != Some(WithoutSolid::Drawn)
     });
     for occurrence in occurrences {
         // The document classifies whole occurrences; what a part of a component is made of
@@ -173,7 +202,15 @@ pub(crate) fn weigh_parts(
         }
         let package = exact.and_then(|exact| exact.get_render(snapshot, occurrence.definition_id));
         let solid = match package.map(AsRef::as_ref) {
-            None => Err(("not_computed", missing::NO_SOLID.to_owned())),
+            None => {
+                let mesh = without_solid(snapshot, occurrence.definition_id).is_some();
+                let reason = if mesh {
+                    missing::MESH
+                } else {
+                    missing::NO_SOLID
+                };
+                Err(("not_computed", reason.to_owned()))
+            }
             Some(ExactBodyPackage::Imported(_)) => {
                 Err(("not_computed", missing::IMPORTED.to_owned()))
             }
@@ -237,7 +274,7 @@ pub(crate) fn weigh_parts(
 }
 
 /// Mass properties of the visible parts (or of those under `scope`) and of
-/// them together. Hidden parts are listed as missing, so the sum is then partial. `exact` is the registry bound to `snapshot`, `program` the
+/// them together, without the lines and outlines among them. Hidden parts are listed as missing, so the sum is then partial. `exact` is the registry bound to `snapshot`, `program` the
 /// evaluated program when one owns the document.
 #[must_use]
 pub fn mass_report(

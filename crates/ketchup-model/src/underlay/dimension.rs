@@ -10,18 +10,20 @@
 //! points measured move freely (along the line the dimension grows, across it the extension
 //! lines lengthen); the text moves only along the line.
 
+use std::cell::OnceCell;
+
 use ketchup_geometry::linalg::{dot2 as dot, sub2 as sub};
 
 use super::dimension_value::ValueFormat;
 use super::drawn::AddedObject;
-use super::edits::{UnderlayObjectError, drawable_layer, top_level, with_edits, with_edits_on};
+use super::edits::{UnderlayEdits, UnderlayObjectError, drawable_layer, with_edits_on};
 use super::objects::{Affine, ObjectDetail, apply};
-use super::read_dimension::ReadDimension;
+use super::read_dimension::{Children, KeptDimension, ReadDimension, plan_redimension};
 use super::retext::{TextFace, TextFont};
 use super::text::{TextHorizontal, TextVertical, UnderlayText};
 use super::{UnderlayId, UnderlayLines, UnderlayPlanError};
 use crate::document::{CommandBatch, Snapshot};
-use crate::tolerance::{APPROXIMATION, NEGLIGIBLE};
+use crate::tolerance::{APPROXIMATION, NEGLIGIBLE, same_coordinate_mm};
 
 /// What marks the ends of the dimension line.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -484,10 +486,46 @@ impl LinearDimension {
                 | DimensionGrip::SecondEnd
         );
         if measures {
-            let measured = [self.measurement(), moved.measurement()];
-            drop_untrue(&mut moved.text_override, measured);
+            let same = self.measures_as(&moved);
+            drop_untrue(&mut moved.text_override, same);
         }
         moved
+    }
+
+    /// The same measuring from `first` to `second` instead, its line where it was. An aligned
+    /// one, whose line runs aslant along its points, stays along them, its line as far from
+    /// them as before; one that runs level or upright stays so.
+    #[must_use]
+    pub(super) fn measuring(&self, [first, second]: [[f64; 2]; 2]) -> Self {
+        let mut moved = Self {
+            first_mm: first,
+            second_mm: second,
+            ..self.clone()
+        };
+        let (u, n) = self.axes();
+        let was = sub(self.second_mm, self.first_mm);
+        let quarter = self.angle_deg.rem_euclid(90.0);
+        let aslant = quarter.min(90.0 - quarter) > APPROXIMATION;
+        if aslant && same_coordinate_mm(dot(was, n), 0.0) && apart(first, second) {
+            let along = scaled(sub(second, first), dot(was, u).signum());
+            moved.angle_deg = along[1].atan2(along[0]).to_degrees();
+            let away = dot(sub(self.line_mm, self.first_mm), n);
+            moved.line_mm = add(first, scaled(moved.axes().1, away));
+        }
+        let same = self.measures_as(&moved);
+        drop_untrue(&mut moved.text_override, same);
+        moved
+    }
+
+    /// Whether `other` measures the same length, but for the rounding of its points.
+    fn measures_as(&self, other: &Self) -> bool {
+        let points = [
+            self.first_mm,
+            self.second_mm,
+            other.first_mm,
+            other.second_mm,
+        ];
+        same_length([self.measurement(), other.measurement()], &points)
     }
 
     /// `wanted`, where the dimension line would lie across it, held back so the line comes
@@ -617,49 +655,13 @@ pub fn plan_underlay_dimension_edit(
     object: u32,
     dimension: LinearDimension,
 ) -> Result<CommandBatch, UnderlayObjectError> {
-    let underlay = snapshot
-        .underlay(id)
-        .ok_or(UnderlayObjectError::Plan(UnderlayPlanError::NotFound(id)))?;
-    if !dimension.is_valid() {
-        return Err(UnderlayObjectError::InvalidDimension);
-    }
-    let found = top_level(&lines.objects().objects, object)?;
-    if lines.linear_dimension(&underlay.edits, object).is_none() {
-        return Err(UnderlayObjectError::NotADimension(object));
-    }
-    let mut edits = underlay.edits.clone();
-    redimension(&mut edits, found.added_by, object, dimension)?;
-    Ok(with_edits(underlay, edits))
-}
-
-/// Makes the linear dimension `object`, added by `added_by` of `edits` or read, `dimension`
-/// in `edits`.
-pub(super) fn redimension(
-    edits: &mut super::edits::UnderlayEdits,
-    added_by: Option<u32>,
-    object: u32,
-    dimension: LinearDimension,
-) -> Result<(), UnderlayObjectError> {
-    match added_by {
-        Some(added_by) => match edits.added.get_mut(super::index(added_by)) {
-            Some(
-                AddedObject::Dimension { dimension: own, .. }
-                | AddedObject::Redimensioned {
-                    dimension: ReadDimension::Linear(own),
-                    ..
-                },
-            ) => *own = dimension,
-            _ => return Err(UnderlayObjectError::NotADimension(object)),
-        },
-        None => edits.place_read(
-            object,
-            &AddedObject::Redimensioned {
-                of: object,
-                dimension: ReadDimension::Linear(dimension),
-            },
-        ),
-    }
-    Ok(())
+    plan_redimension(
+        snapshot,
+        id,
+        lines,
+        object,
+        ReadDimension::Linear(dimension),
+    )
 }
 
 impl super::UnderlayLines {
@@ -670,61 +672,65 @@ impl super::UnderlayLines {
     /// and for one whose text Kečup would write otherwise than the drawing does
     /// ([`super::dimension_value`]).
     #[must_use]
-    pub fn linear_dimension(
+    pub fn linear_dimension(&self, edits: &UnderlayEdits, id: u32) -> Option<LinearDimension> {
+        self.linear_dimension_with(edits, id, &OnceCell::new())
+    }
+
+    pub(super) fn linear_dimension_with(
         &self,
-        edits: &super::edits::UnderlayEdits,
+        edits: &UnderlayEdits,
         id: u32,
+        children: &Children,
     ) -> Option<LinearDimension> {
-        let object = self.objects.objects.get(super::index(id))?;
-        if object.removed {
-            return None;
-        }
-        if let Some(added_by) = object.added_by {
-            return match edits.added.get(super::index(added_by))? {
-                AddedObject::Dimension { dimension, .. }
-                | AddedObject::Redimensioned {
-                    dimension: ReadDimension::Linear(dimension),
-                    ..
-                } => Some(dimension.clone()),
-                _ => None,
-            };
-        }
-        match edits.redimensioned_objects.get(&id) {
-            Some(ReadDimension::Linear(dimension)) => Some(dimension.clone()),
-            Some(_) => None,
-            None => {
-                let (style, shown) = self.read_dimension_style(id);
-                let scale = edits.moved_scale(id);
-                let mut detail = object.detail.with_plain_override();
-                if let ObjectDetail::Dimension { measurement, .. } = &mut detail {
-                    // Kept as read, while its points are where it was moved.
-                    *measurement = measurement.map(|value| value * scale);
-                }
-                let mut read = LinearDimension::from_detail(&detail, style)?;
-                let numbers = self.dimension_numbers();
-                let own = read.read(scale).with_own(self.own_factor(id));
-                read.style = own.style(read.style, &shown, numbers)?;
-                let ObjectDetail::Dimension { measurement, .. } = &detail else {
-                    return None;
-                };
-                // A text given instead of the value does not show that the points were
-                // understood; what the drawing says it measures does.
-                let agrees = read.read(scale).is_valued()
-                    || (measurement.filter(|value| *value > 0.0))
-                        .is_none_or(|value| read.style.length_text(value) == read.value_text());
-                agrees.then_some(read)
+        let scale = match self.kept_dimension(edits, id)? {
+            KeptDimension::Drawn(AddedObject::Dimension { dimension, .. })
+            | KeptDimension::Redimensioned(ReadDimension::Linear(dimension)) => {
+                return Some(dimension.clone());
             }
-        }
+            KeptDimension::Drawn(_) | KeptDimension::Redimensioned(_) => return None,
+            KeptDimension::AsRead { scale } => scale,
+        };
+        let object = self.objects.objects.get(super::index(id))?;
+        let mut detail = object.detail.with_plain_override();
+        let ObjectDetail::Dimension {
+            dimension_type: 0 | 1,
+            measurement,
+            ..
+        } = &mut detail
+        else {
+            return None;
+        };
+        // Kept as read, while its points are where it was moved.
+        *measurement = measurement.map(|value| value * scale);
+        let measured = *measurement;
+        let (style, shown) = self.read_dimension_style(id, children);
+        let mut read = LinearDimension::from_detail(&detail, style)?;
+        let numbers = self.dimension_numbers();
+        let own = read.read(scale).with_own(self.own_factor(edits, id));
+        read.style = own.style(read.style, &shown, numbers)?;
+        // A text given instead of the value does not show that the points were
+        // understood; what the drawing says it measures does.
+        let agrees = read.read(scale).is_valued()
+            || (measured.filter(|value| *value > 0.0))
+                .is_none_or(|value| read.style.length_text(value) == read.value_text());
+        agrees.then_some(read)
     }
 }
 
-/// Takes away the text a dimension is given instead of its value once what it measures
-/// changes from `before` to `after`: it shows its true value again (Peťo #16414 bod 9). A
-/// text naming the value by `<>` follows it.
-pub(super) fn drop_untrue(text_override: &mut String, [before, after]: [f64; 2]) {
-    if !text_override.contains("<>") && (after - before).abs() > NEGLIGIBLE {
+/// Takes away the text a dimension is given instead of its value unless it measures the
+/// `same` still: it shows its true value again (Peťo #16414 bod 9). A text naming the value by
+/// `<>` follows it.
+pub(super) fn drop_untrue(text_override: &mut String, same: bool) {
+    if !text_override.contains("<>") && !same {
         text_override.clear();
     }
+}
+
+/// Whether two lengths between `points` are the same: they are as exact as the coordinates
+/// they are worked out from.
+pub(super) fn same_length([a, b]: [f64; 2], points: &[[f64; 2]]) -> bool {
+    let size = (points.iter().flatten()).fold(0.0_f64, |size, value| size.max(value.abs()));
+    same_coordinate_mm(size + a, size + b)
 }
 
 /// Whether two points lie apart by more than the rounding of their coordinates.

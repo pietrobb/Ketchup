@@ -46,7 +46,7 @@ fn placements() -> [(&'static str, Transform, Transform); 7] {
 
 /// Two boxes sharing a definition, at x = 0 and 150 in a group placed by `inner` in one
 /// placed by `outer`; and where the group puts a point.
-fn grouped(inner: Transform, outer: Transform) -> (tempfile::TempDir, Shell, Transform) {
+pub(crate) fn grouped(inner: Transform, outer: Transform) -> (tempfile::TempDir, Shell, Transform) {
     let inside = [([0.0, 0.0], INNER), ([150.0, 0.0], INNER)];
     boards(inner, outer, &inside)
 }
@@ -205,7 +205,10 @@ pub(crate) fn drawn_outlines(shell: &Shell) -> Vec<(f64, Bounds, OccurrenceId)> 
             return None;
         };
         let world = snapshot.world_transform_for_occurrence(occurrence.id())?;
-        let outline = segments.iter().flat_map(along).collect::<Vec<_>>();
+        let ends = segments.last().map(ProfileSegment::end_mm);
+        let outline = (segments.iter().flat_map(along))
+            .chain(ends)
+            .collect::<Vec<_>>();
         let area = (0..outline.len())
             .map(|index| {
                 let ([ax, ay], [bx, by]) = (outline[index], outline[(index + 1) % outline.len()]);
@@ -390,7 +393,7 @@ fn a_shape_outside_the_opened_component_is_named_as_the_reason() {
 }
 
 /// Opens as many `levels` of groups as the part at `at` lies in, one by a double-click.
-fn open_groups(shell: &mut Shell, at: Vec3, levels: usize) {
+pub(crate) fn open_groups(shell: &mut Shell, at: Vec3, levels: usize) {
     for depth in 1..=levels {
         let position = shell.app().viewport_position(at).unwrap();
         shell.double_click_at(position);

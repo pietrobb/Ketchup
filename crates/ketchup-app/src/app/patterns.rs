@@ -689,6 +689,21 @@ impl KetchupApp {
             .collect())
     }
 
+    /// The parts the pattern in preview copies, and the motion to each of its copies.
+    pub(crate) fn previewed_pattern(&self) -> Option<(BTreeSet<OccurrenceId>, Vec<Transform>)> {
+        let Some(OccurrenceCanonicalPreviewPlan::Pattern(plan)) =
+            &self.operation_preview()?.canonical_plan
+        else {
+            return None;
+        };
+        let source = CopySource::new(&self.document.current(), plan.source.roots.clone());
+        // One that cannot be made shows no copies; its dialog says why.
+        let (Ok(source), Ok(motions)) = (source, plan.spec.maps()) else {
+            return None;
+        };
+        Some((source.members().collect(), motions))
+    }
+
     pub(crate) fn preview_pattern_plan(&mut self, plan: PatternPlan) -> bool {
         let planned = self.pattern_plan(&plan.source, plan.spec);
         if !planned.is_ok_and(|planned| planned == plan) {

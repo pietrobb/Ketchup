@@ -2,6 +2,7 @@ use super::*;
 use ketchup_model::tolerance::APPROXIMATION;
 
 const HOVER_FILL: Color32 = Color32::from_rgba_premultiplied(24, 94, 120, 120);
+const HOVERED_OUTLINE: Color32 = Color32::from_rgb(76, 156, 216);
 const SELECTED_FILL: Color32 = Color32::from_rgba_premultiplied(128, 66, 18, 140);
 
 impl KetchupApp {
@@ -233,7 +234,7 @@ impl KetchupApp {
         };
         let size = maximum - minimum;
         let corners = box_corners(size.x, size.y, size.z).map(|corner| corner + minimum);
-        let stroke = Stroke::new(1.6_f32, Color32::from_rgb(76, 156, 216));
+        let stroke = Stroke::new(1.6_f32, HOVERED_OUTLINE);
         // Box corners differ in one coordinate along each of the 12 edges.
         for from in 0..8_usize {
             for bit in [1, 2, 4] {
@@ -242,6 +243,20 @@ impl KetchupApp {
                     painter.line_segment(ends.map(|corner| self.project(corner, rect)), stroke);
                 }
             }
+        }
+    }
+
+    /// The edge drawn on its own that a click would take.
+    pub(super) fn paint_hovered_edge(&self, painter: &egui::Painter, edges: &[ProjectedEdge]) {
+        let Some(hovered) = (self.painted_hover_target())
+            .filter(|hovered| matches!(hovered.element, ElementId::Edge(_)))
+            .filter(|_| self.transform_tool.session.is_none())
+        else {
+            return;
+        };
+        let stroke = Stroke::new(3.0_f32, HOVERED_OUTLINE);
+        for edge in edges.iter().filter(|edge| edge.selection == *hovered) {
+            painter.line_segment(edge.points, stroke);
         }
     }
 

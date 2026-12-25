@@ -210,7 +210,7 @@ status-sketch-created = Rechteckkörper erstellt
 status-line-start = Klicken Sie auf den Startpunkt der Linie
 status-line-end = Klicken Sie auf den Endpunkt der Linie oder geben Sie die genaue Länge ein
 status-line-created = Exakte offene Linie erstellt
-status-line-closed = Geschlossenes Linienprofil erstellt
+status-line-closed = Umriss geschlossen
 status-circle-center = Klicken Sie auf den Kreismittelpunkt
 status-circle-radius = Klicken Sie auf einen Radiuspunkt oder geben Sie den genauen Radius ein
 status-circle-created = Exaktes Kreisprofil erstellt
@@ -229,9 +229,9 @@ status-mirror-face = Klicken Sie auf die Fläche, deren Ebene die Auswahl spiege
 status-hole-face = Geben Sie die Bohrung ein (6, 6 10 oder M8 12), dann klicken Sie auf die Fläche, wo sie hinkommt
 status-draft-neutral = Wählen Sie die zu neigenden Flächen, geben Sie den Winkel ein, dann klicken Sie auf die neutrale Fläche
 status-arc-start = Klicken Sie auf den Startpunkt des Bogens
-status-arc-end = Klicken Sie auf den Endpunkt des Bogens
+status-arc-end = Klicken Sie auf den Endpunkt des Bogens oder geben Sie seinen genauen Abstand ein
 status-arc-bulge = Klicken Sie auf den Wölbungspunkt oder geben Sie die genaue Wölbung ein
-status-arc-created = Exaktes Bogenprofil erstellt
+status-arc-created = Bogen gezeichnet
 status-pocket-created = Tasche erstellt
 status-revolve-axis-start = Klicken Sie auf den ersten Achspunkt in der Ebene des ausgewählten Profils
 status-revolve-axis-end = Klicken Sie auf einen davon verschiedenen zweiten Achspunkt
@@ -729,6 +729,8 @@ selection-position-hint = Die tiefste Ecke des Quaders um die Auswahl. Geben Sie
 selection-position-axis = Tiefste Ecke { $axis }
 selection-measures-volume = Volumen: { $litres } dm³ ({ $cubic } m³)
 selection-measures-volume-pending = Volumen: wird berechnet…
+selection-measures-volume-none = Volumen: keines, eine Linie oder ein Umriss ist kein Körper
+selection-measures-volume-mesh = Volumen: nicht gemessen, das Teil ist ein Netz
 selection-measures-volume-refused = Volumen: nicht gemessen, die Platzierung von Vorkommen { $occurrence } skaliert oder schert das Teil; Platzierungen dürfen nur verschieben und drehen
 selection-mass = Masse: { $kg } kg
 selection-mass-partial = Masse (unvollständig, { $counted } von { $total } Teilen): { $kg } kg
@@ -740,6 +742,7 @@ selection-mass-missing = Ohne Masse: { $name } – { $reason }
 selection-mass-hidden = das Teil ist ausgeblendet; blenden Sie es ein, um es zu wiegen
 selection-mass-no-solid = sein Körper ist noch nicht berechnet
 selection-mass-imported = ein importierter Körper wird nicht gewogen
+selection-mass-mesh = ein Netz wird nicht gewogen
 selection-mass-not-closed = sein Körper ist nicht geschlossen
 selection-mass-no-material = das Teil hat kein Material
 selection-mass-no-density = die Dichte seines Materials ist nicht bekannt
@@ -1698,6 +1701,10 @@ dimension-card-text = Text statt des Werts
 dimension-card-text-hint = Leer: die wahre Länge; <> steht für sie
 dimension-card-place = Text auf dem Maß
 dimension-card-apply = Auf das Maß anwenden
+dimension-card-first-loose = Sein erster Punkt liegt auf nichts in der Zeichnung: Ziehen Sie ihn auf das, was das Maß messen soll
+dimension-card-second-loose = Sein zweiter Punkt liegt auf nichts in der Zeichnung: Ziehen Sie ihn auf das, was das Maß messen soll
+dimension-card-both-loose = Seine beiden Punkte liegen auf nichts in der Zeichnung: Ziehen Sie sie auf das, was das Maß messen soll
+dimension-card-loose = Was dieses Maß gemessen hat, ist nicht mehr in der Zeichnung: Ringe zeigen, wo
 digest-underlay-dimension-changed = Das Maß wurde geändert; Rückgängig stellt es wieder her
 hatch-card-title = Schraffur
 hatch-card-pattern = Muster
@@ -1794,12 +1801,12 @@ context-close-context = Gruppe / Komponente schließen
 tooltip-delete = Auswahl löschen
 hint-select = Klicken Sie, um ein Objekt auszuwählen. Ziehen Sie von links nach rechts, um nur ganze Objekte im blauen Fenster auszuwählen; ziehen Sie von rechts nach links, und das grüne Fenster wählt auch berührte Objekte aus. Umschalt fügt zur Auswahl hinzu. Mit rechter Maustaste ziehen verschiebt die Ansicht, mit mittlerer Maustaste ziehen zum Orbiten, Mausrad zum Zoomen.
 hint-select-flat = Klicken Sie, um ein Objekt auszuwählen. Ziehen Sie von links nach rechts, um nur ganze Objekte im blauen Fenster auszuwählen; ziehen Sie von rechts nach links, und das grüne Fenster wählt auch berührte Objekte aus. Umschalt fügt zur Auswahl hinzu. Mit rechter Maustaste ziehen verschiebt die Zeichnung, mit mittlerer Maustaste ziehen zum Orbiten, Mausrad zum Zoomen.
-hint-line = Klicken Sie auf Start- und Endpunkt. Pfeiltasten sperren die Richtung: → rot X, ← grün Y, ↑ blau Z, ↓ hebt sie auf. Geben Sie die genaue Länge, einen Versatz wie 300;400 oder eine Länge mit Winkel wie 1000<45 ein und drücken Sie Enter; schließen Sie eine koplanare Kette mit einem Klick auf ihren ersten Punkt.
-hint-rectangle = Klicken Sie auf die erste Ecke, dann auf die gegenüberliegende. Oder geben Sie „3000;2000“ + Enter für ein exaktes Rechteck ein.
-hint-circle = Klicken Sie auf den Mittelpunkt, dann auf einen Radiuspunkt. Endpunkte und vorhandene Kreismittelpunkte rasten ein; geben Sie einen Radius + Enter für einen exakten Kreis ein.
-hint-arc = Klicken Sie auf Start, Ende, dann auf einen Wölbungspunkt. Endpunkte, Mittelpunkte, Kreismittelpunkte und Tangentenpunkte rasten ein; geben Sie die genaue Wölbung + Enter ein.
-hint-polygon = Geben Sie die Seitenzahl + Enter ein, klicken Sie auf den Mittelpunkt, dann auf eine Ecke (oder ziehen Sie vom Mittelpunkt zur Ecke). Punkte rasten ein; geben Sie den genauen Radius + Enter ein.
-hint-ellipse = Klicken Sie auf den Mittelpunkt, das Ende einer Halbachse (oder ziehen Sie dorthin), dann darauf, wie weit die andere reicht. Punkte rasten ein; geben Sie jede Halbachse + Enter ein.
+hint-line = Klicken Sie auf Start- und Endpunkt. Pfeiltasten sperren die Richtung: → rot X, ← grün Y, ↑ blau Z, ↓ hebt sie auf. Geben Sie die genaue Länge, einen Versatz wie 300;400 oder eine Länge mit Winkel wie 1000<45 ein und drücken Sie Enter. Schließt eine Linie mit bereits gezeichneten Linien und Bögen einen Umriss in einer Ebene, entsteht eine Fläche. Eingegeben, bevor der Zeiger sich wegbewegt, korrigiert eine Länge die gerade geklickte Linie.
+hint-rectangle = Klicken Sie auf die erste Ecke, dann auf die gegenüberliegende. Oder geben Sie „3000;2000“ + Enter für ein exaktes Rechteck ein. Direkt nach dem Zeichnen eingegeben, korrigiert ein Maß die Form.
+hint-circle = Klicken Sie auf den Mittelpunkt, dann auf einen Radiuspunkt. Endpunkte und vorhandene Kreismittelpunkte rasten ein; geben Sie einen Radius + Enter für einen exakten Kreis ein. Direkt nach dem Zeichnen eingegeben, korrigiert ein Maß die Form.
+hint-arc = Klicken Sie auf Start, Ende, dann auf einen Wölbungspunkt, oder geben Sie den genauen Abstand der Enden und die genaue Wölbung + Enter ein. Endpunkte, Mittelpunkte, Kreismittelpunkte und Tangentenpunkte rasten ein. Ein Bogen ist eine Kante: Schließen Sie ihn in seiner Ebene mit Linien und weiteren Bögen, entsteht eine Fläche. Eine begonnene Kette setzen Linie und Bogen von ihrem letzten Punkt aus fort. Direkt nach dem Zeichnen eingegeben, korrigiert ein Maß die Form.
+hint-polygon = Geben Sie die Seitenzahl + Enter ein, klicken Sie auf den Mittelpunkt, dann auf eine Ecke (oder ziehen Sie vom Mittelpunkt zur Ecke). Punkte rasten ein; geben Sie den genauen Radius + Enter ein. Direkt nach dem Zeichnen eingegeben, korrigiert ein Maß die Form. Esc und dann eine Zahl bestimmt die Seitenzahl des nächsten.
+hint-ellipse = Klicken Sie auf den Mittelpunkt, das Ende einer Halbachse (oder ziehen Sie dorthin), dann darauf, wie weit die andere reicht. Punkte rasten ein; geben Sie jede Halbachse + Enter ein. Direkt nach dem Zeichnen eingegeben, korrigiert ein Maß die Form.
 hint-spline = Klicken Sie auf die Punkte, durch die die Kurve verläuft (ziehen Sie vom ersten, um den zweiten zu setzen). Geben Sie einen Abstand + Enter für den nächsten Punkt in Zeigerrichtung ein. Klicken Sie auf den ersten Punkt oder drücken Sie Enter, um sie zu schließen; Esc verwirft sie.
 hint-mirror = Wählen Sie Teile, dann klicken Sie auf eine Fläche: Gespiegelte Kopien landen auf ihrer anderen Seite. Geben Sie einen Versatz der Ebene von der Fläche + Enter ein. Esc bricht ab.
 hint-revolve = Wählen Sie ein geschlossenes Profil, klicken Sie auf zwei Punkte für seine Achse in der Ebene, dann geben Sie einen genauen Winkel von 0° bis 360° ein.
@@ -2023,12 +2030,15 @@ digest-purged-unused = { $count ->
 digest-cancelled = Abgebrochen
 digest-exact-rectangle = Exaktes Rechteck { $width } × { $depth } mm — als Nächstes Drücken/Ziehen
 digest-exact-line = Exakte offene Linie { $length } mm · 1 Rückgängig-Schritt
-digest-line-closed = Geschlossenes Linienprofil mit { $count ->
-        [one] { $count } Segment
-       *[other] { $count } Segmenten
+digest-line-closed = Geschlossener Umriss mit { $count ->
+        [one] { $count } Kante
+       *[other] { $count } Kanten
     } — bereit für Drücken/Ziehen · 1 Rückgängig-Schritt
+digest-edge-loop-crosses = { $edge } — keine Fläche: Die Kanten, die sie schließt, kreuzen oder berühren sich zwischen ihren Enden. Zeichnen Sie sie so, dass sie sich nur an den Enden treffen
+digest-edge-loop-not-flat = { $edge } — keine Fläche: Die Kanten, die sie schließt, liegen nicht in einer Ebene. Zeichnen Sie sie in einer Ebene, dann entsteht eine Fläche
+digest-edge-loop-too-many = { $edge } — keine Fläche: Hier schließen sich mehr als { $count } Kanten. Zeichnen Sie den Umriss mit weniger
 digest-exact-circle = Exakter Kreis R { $radius } mm — als Nächstes Drücken/Ziehen · 1 Rückgängig-Schritt
-digest-exact-arc = Exakter Bogen mit { $bulge } mm Wölbung — als Nächstes Drücken/Ziehen · 1 Rückgängig-Schritt
+digest-exact-arc = Exakter Bogen mit { $bulge } mm Wölbung — eine Linie zwischen seinen Enden macht daraus eine Fläche · 1 Rückgängig-Schritt
 digest-exact-polygon = Exaktes { $sides }-seitiges Polygon R { $radius } mm — als Nächstes Drücken/Ziehen · 1 Rückgängig-Schritt
 digest-polygon-sides = Nächstes Polygon: { $sides } Seiten
 digest-polygon-invalid-sides = Ein Polygon braucht eine ganze Seitenzahl von 3 bis { $max }
@@ -2039,6 +2049,7 @@ digest-shape-no-area = Nichts gezeichnet: Alle Punkte liegen auf einer Geraden, 
 digest-shape-crosses = Der Umriss lässt sich nicht schließen: Er würde sich selbst kreuzen. Drücken Sie Esc und zeichnen Sie ihn noch einmal ohne Kreuzung
 digest-shape-not-flat = Der Umriss lässt sich nicht schließen: Seine Punkte liegen nicht in einer Ebene. Drücken Sie Esc und zeichnen Sie ihn noch einmal mit allen Punkten in einer Ebene
 digest-shape-too-few-points = Eine geschlossene Form braucht mindestens { $count } Punkte. Klicken Sie weitere Punkte, bevor Sie sie schließen
+digest-shape-too-many-edges = Der Umriss lässt sich nicht schließen: Er hat mehr als { $count } Kanten. Drücken Sie Esc und zeichnen Sie ihn mit weniger
 digest-rectangle-invalid-size = Geben Sie Breite und Tiefe als zwei Längen größer null ein, etwa 80;60 oder 8 cm x 6 cm
 digest-exact-ellipse = Exakte Ellipse mit Halbachsen { $radius_x } × { $radius_y } mm — als Nächstes Drücken/Ziehen · 1 Rückgängig-Schritt
 digest-exact-spline = Exakter geschlossener Spline durch { $count ->
@@ -2309,6 +2320,22 @@ digest-underlay-objects-removed = { $count } Objekte aus der Zeichnung entfernt
 digest-underlay-objects-cut = Zeichnungsobjekte in die Zwischenablage ausgeschnitten: { $count } · 1 Rückgängig-Schritt
 digest-underlay-objects-duplicated = Zeichnungsobjekte dupliziert: { $count } · 1 Rückgängig-Schritt
 digest-underlay-area-followed = { $name } folgt der Zeichnung und hat sich geändert: { $now } (vorher { $was })
+digest-underlay-dimensions-followed = { $count ->
+        [one] { $count } Maß ist mitgegangen
+       *[other] { $count } Maße sind mitgegangen
+    }
+digest-underlay-leaders-followed = { $count ->
+        [one] Die Spitze von { $count } Hinweislinie ist mitgegangen
+       *[other] Die Spitzen von { $count } Hinweislinien sind mitgegangen
+    }
+digest-underlay-dimensions-kept-as-read = { $count ->
+        [one] { $count } Maß aus der Datei konnte nicht mitgehen: Es bleibt, wie es in der Datei steht; prüfen Sie seine Zahl
+       *[other] { $count } Maße aus der Datei konnten nicht mitgehen: Sie bleiben, wie sie in der Datei stehen; prüfen Sie ihre Zahlen
+    }
+digest-underlay-dimensions-loose = { $count ->
+        [one] Was { $count } Maß gemessen hat, ist weg: Ein Ring zeigt, wo
+       *[other] Was { $count } Maße gemessen haben, ist weg: Ringe zeigen, wo
+    }
 digest-areas-unlinked = Die hochgezogenen Bereiche behalten ihre Umrisse und folgen der Zeichnung nicht mehr
 menu-unlink-pulled-areas = Hochgezogene Bereiche von der Zeichnung lösen
 menu-assign-production-codes = Fertigungscodes zuweisen
@@ -2515,6 +2542,7 @@ viewport-context-unique = Eindeutige Komponente · { $count ->
 viewport-context-up = Eine Ebene höher
 viewport-next-target = Nächstes Ziel
 viewport-snap-origin = Ursprung [0, 0, 0]
+hover-edge = { $name } · Kante
 hover-face = { $name } · Fläche { $face }
 hover-inference = { $name } · Fläche { $face } · { $snap } · Wahl { $index }/{ $count }
 face-workflow-title = FLÄCHEN-ARBEITSABLAUF

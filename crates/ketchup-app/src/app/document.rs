@@ -139,7 +139,6 @@ impl KetchupApp {
         self.gesture.sketch.cursor = None;
         self.gesture.sketch.chain_origin = None;
         self.gesture.sketch.chain_points.clear();
-        self.gesture.sketch.chain_items.clear();
         self.gesture.sketch.axis_lock = None;
         self.clear_measurement();
         self.value_box.input.clear();

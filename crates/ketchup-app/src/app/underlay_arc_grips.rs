@@ -92,7 +92,7 @@ impl KetchupApp {
                 );
             }
         }
-        let anew = self.underlay_object_count(underlay) > next;
+        let anew = !self.has_underlay_object(underlay, object);
         self.keep_object_picked(underlay, if anew { next } else { object });
     }
 

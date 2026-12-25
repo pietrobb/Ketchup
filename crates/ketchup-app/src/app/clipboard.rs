@@ -1,7 +1,8 @@
 //! Platform clipboard: only selected geometry, no document, source paths or commands.
 use super::selection::delete_commands;
 use super::underlay_draw::UnderlayDrawTarget;
-use super::underlay_edit::{FindRegions, FollowedChange, UnderlayEditError};
+use super::underlay_edit::{FindRegions, UnderlayEditError};
+use super::underlay_loose_dimensions::DrawingEdited;
 use crate::*;
 use ketchup_application::copies::{CopyRoots, CopySource, FreeNames, NewIds};
 use ketchup_model::document::PartHolder;
@@ -843,7 +844,7 @@ impl KetchupApp {
         underlay: UnderlayId,
         copied: &CopiedObjects,
         [x, y]: [f64; 2],
-    ) -> Result<Vec<FollowedChange>, UnderlayEditError> {
+    ) -> Result<DrawingEdited, UnderlayEditError> {
         let snapshot = self.document.current();
         let found = snapshot.underlay(underlay).ok_or(UnderlayEditError::Plan(
             UnderlayObjectError::Plan(UnderlayPlanError::NotFound(underlay)),

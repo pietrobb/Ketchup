@@ -349,3 +349,42 @@ fn a_client_draws_a_quick_chain_of_the_objects_it_names_in_one_undo_step() {
     }
     assert_eq!(app.canonical_digest(), digest);
 }
+
+#[test]
+fn an_edit_answers_how_many_dimensions_went_along_and_how_many_measure_nothing_now() {
+    let (mut app, mut bridge, _) = imported(DRAWING);
+    let mut send = |app: &mut KetchupApp, what: &str, parameters: Value| {
+        bridge.execute(app, ask(what, parameters), false).unwrap()
+    };
+    let line = send(
+        &mut app,
+        "drawing_draw",
+        json!({"layer": "dims", "shapes": [
+            {"shape": "polyline", "points_mm": [[0, 9000], [3000, 9000]]},
+        ]}),
+    )["object_ids"][0]
+        .clone();
+    let long = send(
+        &mut app,
+        "drawing_dimension",
+        json!({"layer": "dims", "kind": "horizontal",
+               "points_mm": [[0, 9000], [3000, 9000]], "at_mm": [0, 9500]}),
+    );
+    assert!(long.get("dimensions").is_none(), "{long}");
+    let moved = send(
+        &mut app,
+        "drawing_move",
+        json!({"object_ids": [line], "scale": 2, "about_mm": [0, 9000]}),
+    );
+    assert_eq!(
+        moved["dimensions"],
+        json!({"followed": 1, "leaders": 0, "kept_as_read": 0, "loose": 0}),
+        "{moved}"
+    );
+    let gone = send(&mut app, "drawing_remove", json!({"object_ids": [line]}));
+    assert_eq!(
+        gone["dimensions"],
+        json!({"followed": 0, "leaders": 0, "kept_as_read": 0, "loose": 1}),
+        "{gone}"
+    );
+}

@@ -210,7 +210,7 @@ status-sketch-created = Solid dreptunghiular creat
 status-line-start = Faceți clic pe punctul de început al liniei
 status-line-end = Faceți clic pe punctul final al liniei sau tastați lungimea exactă
 status-line-created = Linie deschisă exactă creată
-status-line-closed = Profil de linie închis creat
+status-line-closed = Contur închis
 status-circle-center = Faceți clic pe centrul cercului
 status-circle-radius = Faceți clic pe un punct al razei sau tastați raza exactă
 status-circle-created = Profil de cerc exact creat
@@ -229,9 +229,9 @@ status-mirror-face = Faceți clic pe fața al cărei plan oglindește selecția 
 status-hole-face = Tastați gaura (6, 6 10 sau M8 12), apoi faceți clic pe fața unde merge
 status-draft-neutral = Selectați fețele de înclinat, tastați unghiul, apoi faceți clic pe fața neutră
 status-arc-start = Faceți clic pe capătul de început al arcului
-status-arc-end = Faceți clic pe capătul final al arcului
+status-arc-end = Faceți clic pe capătul final al arcului sau tastați distanța exactă până la el
 status-arc-bulge = Faceți clic pe punctul de bombare sau tastați bombarea exactă
-status-arc-created = Profil de arc exact creat
+status-arc-created = Arc desenat
 status-pocket-created = Buzunar creat
 status-revolve-axis-start = Faceți clic pe primul punct al axei în planul profilului selectat
 status-revolve-axis-end = Faceți clic pe un al doilea punct distinct al axei
@@ -732,6 +732,8 @@ selection-position-hint = Colțul cel mai de jos al cutiei din jurul selecției.
 selection-position-axis = Colțul cel mai de jos { $axis }
 selection-measures-volume = Volum: { $litres } dm³ ({ $cubic } m³)
 selection-measures-volume-pending = Volum: se calculează…
+selection-measures-volume-none = Volum: niciunul, o linie sau un contur nu este un solid
+selection-measures-volume-mesh = Volum: nemăsurat, piesa este o plasă
 selection-measures-volume-refused = Volum: nemăsurat, plasarea instanței { $occurrence } scalează sau forfecă piesa; plasările pot doar muta și roti
 selection-mass = Masă: { $kg } kg
 selection-mass-partial = Masă (incompletă, { $counted } din { $total } piese): { $kg } kg
@@ -743,6 +745,7 @@ selection-mass-missing = Fără masă: { $name } – { $reason }
 selection-mass-hidden = piesa este ascunsă; afișați-o pentru a o cântări
 selection-mass-no-solid = solidul ei nu este încă calculat
 selection-mass-imported = un solid importat nu este cântărit
+selection-mass-mesh = o plasă nu este cântărită
 selection-mass-not-closed = corpul ei nu este închis
 selection-mass-no-material = piesa nu are material
 selection-mass-no-density = densitatea materialului ei nu este cunoscută
@@ -1709,6 +1712,10 @@ dimension-card-text = Text în locul valorii
 dimension-card-text-hint = Gol: lungimea reală; <> o reprezintă
 dimension-card-place = Textul pe cotă
 dimension-card-apply = Aplică cotei
+dimension-card-first-loose = Primul ei punct nu se află pe nimic din desen: trageți-l pe ceea ce trebuie să măsoare cota
+dimension-card-second-loose = Al doilea ei punct nu se află pe nimic din desen: trageți-l pe ceea ce trebuie să măsoare cota
+dimension-card-both-loose = Niciunul dintre punctele ei nu se află pe ceva din desen: trageți-le pe ceea ce trebuie să măsoare cota
+dimension-card-loose = Ce măsura această cotă nu mai este în desen: inelele arată unde
 digest-underlay-dimension-changed = Cota a fost modificată; Anulează o readuce
 hatch-card-title = Hașură
 hatch-card-pattern = Model
@@ -1805,12 +1812,12 @@ context-close-context = Închide grupul / componenta
 tooltip-delete = Șterge selecția
 hint-select = Faceți clic pentru a selecta un obiect. Trageți de la stânga la dreapta pentru a selecta doar obiectele întregi din fereastra albastră; trageți de la dreapta la stânga și fereastra verde selectează și obiectele atinse. Shift adaugă la selecție. Trageți cu butonul drept pentru a muta vederea, cu cel din mijloc pentru orbitare, rotița pentru zoom.
 hint-select-flat = Faceți clic pentru a selecta un obiect. Trageți de la stânga la dreapta pentru a selecta doar obiectele întregi din fereastra albastră; trageți de la dreapta la stânga și fereastra verde selectează și obiectele atinse. Shift adaugă la selecție. Trageți cu butonul drept pentru a muta desenul, cu cel din mijloc pentru orbitare, rotița pentru zoom.
-hint-line = Faceți clic pe punctele de început și de sfârșit. Tastele săgeți blochează direcția: → X roșu, ← Y verde, ↑ Z albastru, ↓ o eliberează. Tastați lungimea exactă, un pas ca 300;400 sau o lungime și un unghi ca 1000<45 și apăsați Enter; închideți un lanț coplanar făcând clic pe primul său punct.
-hint-rectangle = Faceți clic pe primul colț, apoi pe cel opus. Sau tastați „3000;2000” + Enter pentru un dreptunghi exact.
-hint-circle = Faceți clic pe centru, apoi pe un punct al razei. Capetele și centrele cercurilor existente atrag cursorul; tastați o rază + Enter pentru un cerc exact.
-hint-arc = Faceți clic pe început, sfârșit, apoi pe un punct de bombare. Capetele, mijloacele, centrele cercurilor și punctele de tangență atrag cursorul; tastați bombarea exactă + Enter.
-hint-polygon = Tastați numărul de laturi + Enter, faceți clic pe centru, apoi pe un colț (sau trageți de la centru la colț). Punctele atrag cursorul; tastați raza exactă + Enter.
-hint-ellipse = Faceți clic pe centru, pe capătul unei semiaxe (sau trageți până la el), apoi cât de departe ajunge cealaltă. Punctele atrag cursorul; tastați fiecare semiaxă + Enter.
+hint-line = Faceți clic pe punctele de început și de sfârșit. Tastele săgeți blochează direcția: → X roșu, ← Y verde, ↑ Z albastru, ↓ o eliberează. Tastați lungimea exactă, un pas ca 300;400 sau o lungime și un unghi ca 1000<45 și apăsați Enter. O linie care închide un contur cu linii și arce deja desenate în același plan creează o față. Tastată înainte de a muta cursorul, o lungime corectează linia abia trasată.
+hint-rectangle = Faceți clic pe primul colț, apoi pe cel opus. Sau tastați „3000;2000” + Enter pentru un dreptunghi exact. Tastată imediat după desenare, o dimensiune corectează forma.
+hint-circle = Faceți clic pe centru, apoi pe un punct al razei. Capetele și centrele cercurilor existente atrag cursorul; tastați o rază + Enter pentru un cerc exact. Tastată imediat după desenare, o dimensiune corectează forma.
+hint-arc = Faceți clic pe început, sfârșit, apoi pe un punct de bombare, sau tastați distanța exactă dintre capete și bombarea exactă + Enter. Capetele, mijloacele, centrele cercurilor și punctele de tangență atrag cursorul. Un arc este o muchie: închideți-l în planul lui cu linii și alte arce ca să obțineți o față. Un lanț început continuă cu Linie și cu Arc de la ultimul său punct. Tastată imediat după desenare, o dimensiune corectează forma.
+hint-polygon = Tastați numărul de laturi + Enter, faceți clic pe centru, apoi pe un colț (sau trageți de la centru la colț). Punctele atrag cursorul; tastați raza exactă + Enter. Tastată imediat după desenare, o dimensiune corectează forma. Esc, apoi un număr, stabilește laturile următorului poligon.
+hint-ellipse = Faceți clic pe centru, pe capătul unei semiaxe (sau trageți până la el), apoi cât de departe ajunge cealaltă. Punctele atrag cursorul; tastați fiecare semiaxă + Enter. Tastată imediat după desenare, o dimensiune corectează forma.
 hint-spline = Faceți clic pe punctele prin care trece curba (trageți de la primul pentru a-l plasa pe al doilea). Tastați o distanță + Enter pentru următorul punct spre indicator. Faceți clic pe primul punct sau apăsați Enter pentru a o închide; Esc o renunță.
 hint-mirror = Selectați piese, apoi faceți clic pe o față: copiile oglindite ajung de cealaltă parte a ei. Tastați un decalaj al planului față de față + Enter. Esc anulează.
 hint-revolve = Selectați un profil închis, faceți clic pe două puncte pentru axa sa din plan, apoi tastați un unghi exact între 0° și 360°.
@@ -2049,13 +2056,16 @@ digest-purged-unused = { $count ->
 digest-cancelled = Anulat
 digest-exact-rectangle = Dreptunghi exact { $width } × { $depth } mm — urmează Împinge/Trage
 digest-exact-line = Linie deschisă exactă { $length } mm · 1 pas de anulare
-digest-line-closed = Profil de linie închis cu { $count ->
-        [one] { $count } segment
-        [few] { $count } segmente
-       *[other] { $count } de segmente
+digest-line-closed = Contur închis cu { $count ->
+        [one] { $count } muchie
+        [few] { $count } muchii
+       *[other] { $count } de muchii
     } — gata pentru Împinge/Trage · 1 pas de anulare
+digest-edge-loop-crosses = { $edge } — nu s-a creat nicio față: muchiile pe care le închide se intersectează sau se ating între capete. Desenați-le astfel încât să se întâlnească doar la capete
+digest-edge-loop-not-flat = { $edge } — nu s-a creat nicio față: muchiile pe care le închide nu sunt într-un singur plan. Desenați-le într-un singur plan ca să obțineți o față
+digest-edge-loop-too-many = { $edge } — nu s-a creat nicio față: aici se închid mai mult de { $count } de muchii. Desenați conturul cu mai puține
 digest-exact-circle = Cerc exact R { $radius } mm — urmează Împinge/Trage · 1 pas de anulare
-digest-exact-arc = Arc exact cu bombare de { $bulge } mm — urmează Împinge/Trage · 1 pas de anulare
+digest-exact-arc = Arc exact cu bombare de { $bulge } mm — o linie între capetele lui creează o față · 1 pas de anulare
 digest-exact-polygon = Poligon exact cu { $sides } laturi R { $radius } mm — urmează Împinge/Trage · 1 pas de anulare
 digest-polygon-sides = Următorul poligon: { $sides } laturi
 digest-polygon-invalid-sides = Un poligon necesită un număr întreg de laturi de la 3 la { $max }
@@ -2066,6 +2076,7 @@ digest-shape-no-area = Nu s-a desenat nimic: toate punctele sunt pe o singură d
 digest-shape-crosses = Conturul nu poate fi închis: s-ar intersecta cu el însuși. Apăsați Esc și desenați-l din nou fără intersecție
 digest-shape-not-flat = Conturul nu poate fi închis: punctele lui nu sunt într-un singur plan. Apăsați Esc și desenați-l din nou cu toate punctele într-un singur plan
 digest-shape-too-few-points = O formă închisă are nevoie de cel puțin { $count } puncte. Faceți clic pe mai multe puncte înainte de a o închide
+digest-shape-too-many-edges = Conturul nu poate fi închis: are mai mult de { $count } de muchii. Apăsați Esc și desenați-l cu mai puține
 digest-rectangle-invalid-size = Tastați lățimea și adâncimea ca două lungimi mai mari decât zero, de ex. 80;60 sau 8 cm x 6 cm
 digest-exact-ellipse = Elipsă exactă cu semiaxele { $radius_x } × { $radius_y } mm — urmează Împinge/Trage · 1 pas de anulare
 digest-exact-spline = Spline închis exact prin { $count ->
@@ -2352,6 +2363,26 @@ digest-underlay-objects-removed = { $count } obiecte scoase din desen
 digest-underlay-objects-cut = Obiecte ale desenului decupate în clipboard: { $count } · 1 pas de anulare
 digest-underlay-objects-duplicated = Obiecte ale desenului duplicate: { $count } · 1 pas de anulare
 digest-underlay-area-followed = { $name } urmează desenul și s-a schimbat: { $now } (era { $was })
+digest-underlay-dimensions-followed = { $count ->
+        [one] { $count } cotă s-a mutat odată cu obiectele
+        [few] { $count } cote s-au mutat odată cu obiectele
+       *[other] { $count } de cote s-au mutat odată cu obiectele
+    }
+digest-underlay-leaders-followed = { $count ->
+        [one] { $count } linie de indicație și-a mutat vârful odată cu obiectele
+        [few] { $count } linii de indicație și-au mutat vârful odată cu obiectele
+       *[other] { $count } de linii de indicație și-au mutat vârful odată cu obiectele
+    }
+digest-underlay-dimensions-kept-as-read = { $count ->
+        [one] { $count } cotă din fișier nu s-a putut muta: rămâne așa cum este în fișier; verificați-i valoarea
+        [few] { $count } cote din fișier nu s-au putut muta: rămân așa cum sunt în fișier; verificați-le valorile
+       *[other] { $count } de cote din fișier nu s-au putut muta: rămân așa cum sunt în fișier; verificați-le valorile
+    }
+digest-underlay-dimensions-loose = { $count ->
+        [one] Ce măsura { $count } cotă nu mai există: un inel arată unde
+        [few] Ce măsurau { $count } cote nu mai există: inelele arată unde
+       *[other] Ce măsurau { $count } de cote nu mai există: inelele arată unde
+    }
 digest-areas-unlinked = Zonele ridicate își păstrează contururile și nu mai urmează desenul
 menu-unlink-pulled-areas = Deconectează zonele ridicate de desen
 menu-assign-production-codes = Atribuie coduri de producție
@@ -2570,6 +2601,7 @@ viewport-context-unique = Componentă unică · { $count ->
 viewport-context-up = Un nivel mai sus
 viewport-next-target = Ținta următoare
 viewport-snap-origin = Origine [0, 0, 0]
+hover-edge = { $name } · muchie
 hover-face = { $name } · fața { $face }
 hover-inference = { $name } · fața { $face } · { $snap } · alegerea { $index }/{ $count }
 face-workflow-title = FLUX PE FEȚE

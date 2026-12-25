@@ -210,7 +210,7 @@ status-sketch-created = Rectangle solid created
 status-line-start = Click the line start point
 status-line-end = Click the line end point or type the exact length
 status-line-created = Exact open line created
-status-line-closed = Closed line profile created
+status-line-closed = Outline closed
 status-circle-center = Click the circle centre
 status-circle-radius = Click a radius point or type the exact radius
 status-circle-created = Exact circle profile created
@@ -229,9 +229,9 @@ status-mirror-face = Click the face whose plane mirrors the selection, or type i
 status-hole-face = Type the hole (6, 6 10 or M8 12), then click the face where it goes
 status-draft-neutral = Select the faces to draft, type the angle, then click the neutral face
 status-arc-start = Click the arc start endpoint
-status-arc-end = Click the arc end endpoint
+status-arc-end = Click the arc end point or type its exact distance
 status-arc-bulge = Click the bulge point or type the exact bulge
-status-arc-created = Exact arc profile created
+status-arc-created = Arc drawn
 status-pocket-created = Pocket created
 status-revolve-axis-start = Click the first axis point in the selected profile plane
 status-revolve-axis-end = Click a distinct second axis point
@@ -729,6 +729,8 @@ selection-position-hint = The lowest corner of the box around the selection. Typ
 selection-position-axis = Lowest corner { $axis }
 selection-measures-volume = Volume: { $litres } dm³ ({ $cubic } m³)
 selection-measures-volume-pending = Volume: being computed…
+selection-measures-volume-none = Volume: none, a line or an outline is no solid
+selection-measures-volume-mesh = Volume: not measured, the part is a mesh
 selection-measures-volume-refused = Volume: not measured, the placement of occurrence { $occurrence } scales or shears the part; placements may only move and rotate
 selection-mass = Mass: { $kg } kg
 selection-mass-partial = Mass (incomplete, { $counted } of { $total } parts): { $kg } kg
@@ -740,6 +742,7 @@ selection-mass-missing = Without mass: { $name } – { $reason }
 selection-mass-hidden = the part is hidden; show it to weigh it
 selection-mass-no-solid = its solid is not computed yet
 selection-mass-imported = an imported solid is not weighed
+selection-mass-mesh = a mesh is not weighed
 selection-mass-not-closed = its body is not closed
 selection-mass-no-material = the part has no material
 selection-mass-no-density = the density of its material is not known
@@ -1698,6 +1701,10 @@ dimension-card-text = Text instead of the value
 dimension-card-text-hint = Empty: the true length; <> stands for it
 dimension-card-place = Text on the dimension
 dimension-card-apply = Apply to the dimension
+dimension-card-first-loose = Its first point lies on nothing in the drawing: drag it onto what the dimension measures
+dimension-card-second-loose = Its second point lies on nothing in the drawing: drag it onto what the dimension measures
+dimension-card-both-loose = Both its points lie on nothing in the drawing: drag them onto what the dimension measures
+dimension-card-loose = What this dimension measured is no longer in the drawing: rings mark where
 digest-underlay-dimension-changed = The dimension has been changed; Undo puts it back
 hatch-card-title = Hatch
 hatch-card-pattern = Pattern
@@ -1794,12 +1801,12 @@ context-close-context = Close group / component
 tooltip-delete = Delete selection
 hint-select = Click to select an object. Drag left-to-right to select only whole objects inside the blue window; drag right-to-left and the green window also selects touched objects. Shift adds to the selection. Right-drag to pan, middle-drag to orbit, wheel to zoom.
 hint-select-flat = Click to select an object. Drag left-to-right to select only whole objects inside the blue window; drag right-to-left and the green window also selects touched objects. Shift adds to the selection. Right-drag to move the drawing, middle-drag to orbit, wheel to zoom.
-hint-line = Click the start and end points. Arrow keys lock the direction: → red X, ← green Y, ↑ blue Z, ↓ releases it. Type the exact length, a step such as 300;400, or a length and an angle such as 1000<45, and press Enter; close a coplanar chain by clicking its first point.
-hint-rectangle = Click the first corner, then the opposite one. Or type “3000;2000” + Enter for an exact rectangle.
-hint-circle = Click the centre, then a radius point. Endpoints and existing circle centres snap; type a radius + Enter for an exact circle.
-hint-arc = Click start, end, then a bulge point. Endpoints, midpoints, circle centres and tangent points snap; type the exact bulge + Enter.
-hint-polygon = Type the number of sides + Enter, click the centre, then a corner (or drag from centre to corner). Points snap; type the exact radius + Enter.
-hint-ellipse = Click the centre, the end of one half-axis (or drag to it), then how far the other one reaches. Points snap; type each half-axis + Enter.
+hint-line = Click the start and end points. Arrow keys lock the direction: → red X, ← green Y, ↑ blue Z, ↓ releases it. Type the exact length, a step such as 300;400, or a length and an angle such as 1000<45, and press Enter. A line that closes a loop with lines and arcs already drawn, in one plane, makes a face. Typed before the pointer moves away, a length corrects the line just clicked.
+hint-rectangle = Click the first corner, then the opposite one. Or type “3000;2000” + Enter for an exact rectangle. Typed right after drawing, a size corrects the shape.
+hint-circle = Click the centre, then a radius point. Endpoints and existing circle centres snap; type a radius + Enter for an exact circle. Typed right after drawing, a size corrects the shape.
+hint-arc = Click start, end, then a bulge point, or type the exact distance of the ends and the exact bulge + Enter. Endpoints, midpoints, circle centres and tangent points snap. An arc is an edge: close it with lines and other arcs in its plane to get a face. Line and Arc both continue a chain being drawn from its last point. Typed right after drawing, a size corrects the shape.
+hint-polygon = Type the number of sides + Enter, click the centre, then a corner (or drag from centre to corner). Points snap; type the exact radius + Enter. Typed right after drawing, a size corrects the shape. Esc, then a number, sets the sides of the next one.
+hint-ellipse = Click the centre, the end of one half-axis (or drag to it), then how far the other one reaches. Points snap; type each half-axis + Enter. Typed right after drawing, a size corrects the shape.
 hint-spline = Click the points the curve passes through (drag from the first one to place the second). Type a distance + Enter for the next point toward the pointer. Click the first point or press Enter to close it; Esc drops it.
 hint-mirror = Select parts, then click a face: mirrored copies land on its other side. Type an offset of the plane from the face + Enter. Esc cancels.
 hint-revolve = Select a closed profile, click two points for its in-plane axis, then type an exact angle from 0° through 360°.
@@ -2023,12 +2030,15 @@ digest-purged-unused = Purged { $count ->
 digest-cancelled = Cancelled
 digest-exact-rectangle = Exact rectangle { $width } × { $depth } mm — Push/Pull it next
 digest-exact-line = Exact open line { $length } mm · 1 undo step
-digest-line-closed = Closed line profile with { $count ->
-        [one] { $count } segment
-       *[other] { $count } segments
+digest-line-closed = Closed outline with { $count ->
+        [one] { $count } edge
+       *[other] { $count } edges
     } — ready for Push/Pull · 1 undo step
+digest-edge-loop-crosses = { $edge } — no face: the edges it closes cross or touch between their ends. Draw them so that they meet only at their ends
+digest-edge-loop-not-flat = { $edge } — no face: the edges it closes do not lie in one plane. Draw them in one plane to get a face
+digest-edge-loop-too-many = { $edge } — no face: more than { $count } edges close here. Draw the outline with fewer
 digest-exact-circle = Exact circle R { $radius } mm — Push/Pull it next · 1 undo step
-digest-exact-arc = Exact arc with { $bulge } mm bulge — Push/Pull it next · 1 undo step
+digest-exact-arc = Exact arc with { $bulge } mm bulge — a line between its ends makes a face · 1 undo step
 digest-exact-polygon = Exact { $sides }-sided polygon R { $radius } mm — Push/Pull it next · 1 undo step
 digest-polygon-sides = Next polygon: { $sides } sides
 digest-polygon-invalid-sides = A polygon needs a whole number of sides from 3 to { $max }
@@ -2039,6 +2049,7 @@ digest-shape-no-area = Nothing drawn: all points lie on one line, so the shape h
 digest-shape-crosses = The outline cannot be closed: it would cross itself. Press Esc and draw it again without a crossing
 digest-shape-not-flat = The outline cannot be closed: its points do not lie in one plane. Press Esc and draw it again with all points in one plane
 digest-shape-too-few-points = A closed shape needs at least { $count } points. Click more points before you close it
+digest-shape-too-many-edges = The outline cannot be closed: it has more than { $count } edges. Press Esc and draw it with fewer
 digest-rectangle-invalid-size = Type the width and depth as two lengths greater than zero, such as 80;60 or 8 cm x 6 cm
 digest-exact-ellipse = Exact ellipse { $radius_x } × { $radius_y } mm half-axes — Push/Pull it next · 1 undo step
 digest-exact-spline = Exact closed spline through { $count ->
@@ -2315,6 +2326,22 @@ digest-underlay-objects-duplicated = Duplicated { $count ->
        *[other] { $count } objects
     } of the drawing · 1 undo step
 digest-underlay-area-followed = { $name } follows the drawing and changed: { $now } (was { $was })
+digest-underlay-dimensions-followed = { $count ->
+        [one] { $count } dimension went along
+       *[other] { $count } dimensions went along
+    }
+digest-underlay-leaders-followed = { $count ->
+        [one] The tip of { $count } leader went along
+       *[other] The tips of { $count } leaders went along
+    }
+digest-underlay-dimensions-kept-as-read = { $count ->
+        [one] { $count } dimension of the file could not go along: it stays as the file has it, so check its number
+       *[other] { $count } dimensions of the file could not go along: they stay as the file has them, so check their numbers
+    }
+digest-underlay-dimensions-loose = { $count ->
+        [one] What { $count } dimension measured is gone: a ring marks where
+       *[other] What { $count } dimensions measured is gone: rings mark where
+    }
 digest-areas-unlinked = The pulled areas keep their outlines and no longer follow the drawing
 menu-unlink-pulled-areas = Unlink pulled areas from the drawing
 menu-assign-production-codes = Assign production codes
@@ -2521,6 +2548,7 @@ viewport-context-unique = Unique component · { $count ->
 viewport-context-up = Up one level
 viewport-next-target = Next target
 viewport-snap-origin = Origin [0, 0, 0]
+hover-edge = { $name } · edge
 hover-face = { $name } · { $face } face
 hover-inference = { $name } · { $face } face · { $snap } · choice { $index }/{ $count }
 face-workflow-title = FACE WORKFLOW

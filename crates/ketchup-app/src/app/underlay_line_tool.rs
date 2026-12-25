@@ -106,9 +106,22 @@ impl KetchupApp {
     fn trim_click(&mut self, id: UnderlayId, object: u32, pick: [f64; 2]) {
         let boundaries = self.gesture.trim_boundaries.clone();
         let before = self.underlay_object_count(id);
-        match self.edit_underlay_drawing(id, FindRegions::OffUiThread, |snapshot, lines| {
-            ketchup_model::underlay::trim::plan_trim(snapshot, id, lines, object, pick, &boundaries)
-        }) {
+        let trimmed = Some(&[object][..]);
+        match self.edit_underlay_objects(
+            id,
+            trimmed,
+            FindRegions::OffUiThread,
+            |snapshot, lines| {
+                ketchup_model::underlay::trim::plan_trim(
+                    snapshot,
+                    id,
+                    lines,
+                    object,
+                    pick,
+                    &boundaries,
+                )
+            },
+        ) {
             Err(UnderlayEditError::FindingRegions(batch)) => {
                 self.await_followed_regions(batch, move |app| {
                     if app.active_tool == ActiveTool::TrimUnderlayLine
@@ -142,6 +155,16 @@ impl KetchupApp {
             .and_then(|underlay| self.cached_underlay_lines(underlay))
             .map_or(0, |lines| {
                 u32::try_from(lines.objects().objects.len()).unwrap_or(u32::MAX)
+            })
+    }
+
+    /// Whether the drawing of `id` has `object`, not taken out.
+    pub(super) fn has_underlay_object(&self, id: UnderlayId, object: u32) -> bool {
+        (self.document.current().underlay(id))
+            .and_then(|underlay| self.cached_underlay_lines(underlay))
+            .zip(usize::try_from(object).ok())
+            .is_some_and(|(lines, at)| {
+                (lines.objects().objects.get(at)).is_some_and(|object| !object.removed)
             })
     }
 

@@ -64,6 +64,7 @@ mod underlay_attribute_texts;
 mod underlay_colors;
 mod underlay_curves;
 mod underlay_dimensions;
+mod underlay_dimensions_follow;
 mod underlay_dxf_draw_order;
 mod underlay_dxf_write;
 mod underlay_edits;

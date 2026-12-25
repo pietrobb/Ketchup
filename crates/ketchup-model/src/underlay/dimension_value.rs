@@ -435,7 +435,7 @@ impl Numbers {
                 (.., Some(angular)) => angular.read(),
                 _ => continue,
             }
-            .with_own(lines.own_factor(id));
+            .with_own(lines.read_factor(id));
             let [shown] = &shown[..] else {
                 continue;
             };

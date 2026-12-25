@@ -11,7 +11,7 @@ use crate::app::new_outline::ShapeRefusal;
 use crate::program_evaluation::Lookup;
 use crate::program_transform::PlannedProgramEdit;
 use ketchup_geometry::linalg::{dot, dot2};
-use ketchup_model::document::{Occurrence, RuleProgramSource};
+use ketchup_model::document::{Occurrence, RuleProgramSource, TipReplacementProposalError};
 use ketchup_model::exact_product::ExactBodyPackage;
 use ketchup_model::tolerance::{APPROXIMATION, ROUNDING};
 use ketchup_program::source_edit::{
@@ -276,7 +276,7 @@ fn inverse_of(placement: Transform) -> Option<Transform> {
 
 /// `placement` without its scale, and the scale it had in every direction; `None` when it
 /// scales the axes unevenly or skews them.
-fn without_scale(placement: Transform) -> Option<(Transform, f64)> {
+pub(crate) fn without_scale(placement: Transform) -> Option<(Transform, f64)> {
     if placement.is_rigid() {
         return Some((placement, 1.0));
     }
@@ -332,18 +332,32 @@ fn scaled_segments(segments: &[ProfileSegment], scale: f64) -> Vec<ProfileSegmen
         .collect()
 }
 
-/// Commands that remove the drawn shape once it is used.
-fn consumed(snapshot: &Snapshot, drawn: &Occurrence) -> Vec<CanonicalCommand> {
-    let mut commands = vec![CanonicalCommand::DeleteOccurrence { id: drawn.id() }];
-    if snapshot
+/// Commands that remove the drawn shapes `used`, with the definitions nothing else shows.
+pub(crate) fn consumed(
+    snapshot: &Snapshot,
+    used: &BTreeSet<OccurrenceId>,
+) -> Vec<CanonicalCommand> {
+    let placed = snapshot
         .occurrences()
-        .all(|other| other.id() == drawn.id() || other.definition_id() != drawn.definition_id())
+        .filter(|part| used.contains(&part.id()));
+    let mut definitions = placed
+        .map(Occurrence::definition_id)
+        .collect::<BTreeSet<_>>();
+    for kept in snapshot
+        .occurrences()
+        .filter(|part| !used.contains(&part.id()))
     {
-        commands.push(CanonicalCommand::DeleteDefinition {
-            id: drawn.definition_id(),
-        });
+        definitions.remove(&kept.definition_id());
     }
-    commands
+    for kept in snapshot.local_occurrences() {
+        definitions.remove(&kept.definition_id());
+    }
+    let parts = used
+        .iter()
+        .map(|id| CanonicalCommand::DeleteOccurrence { id: *id });
+    parts
+        .chain((definitions.into_iter()).map(|id| CanonicalCommand::DeleteDefinition { id }))
+        .collect()
 }
 
 /// The drawn loop as a polygon in its own plane, fine enough to tell which
@@ -565,7 +579,7 @@ fn free_shape_program_edit(
     Ok(DrawnShapeEdit {
         change: DrawnShapeChange::Program {
             source: program,
-            consumed: consumed(snapshot, drawn),
+            consumed: consumed(snapshot, &BTreeSet::from([drawn.id()])),
         },
         part: name,
         kind: DrawnShapeKind::Part,
@@ -627,25 +641,37 @@ impl DrawnShapeRefusal {
 }
 
 impl KetchupApp {
-    /// Commits a batch that only adds a drawn shape. A program that owns the
+    /// Commits a batch that only adds a drawn shape, in place of the last step while a typed
+    /// size corrects the shape that step drew. With `keeps_program` a program that owns the
     /// document keeps owning it: the shape is construction, not a part, and
     /// is used up by the Push/Pull that writes it into the program.
-    pub(super) fn apply_drawing_batch(&mut self, batch: &CommandBatch) -> bool {
-        let program = self.document.current_rule_program().cloned();
+    pub(super) fn apply_drawing_batch(
+        &mut self,
+        batch: &CommandBatch,
+        keeps_program: bool,
+    ) -> bool {
+        let replaces_last = self.gesture.sketch.replaces_last;
         let applied = self.complete_mutation_with_work_recovery(|document| {
-            document.apply_batch(batch)?;
-            if let Some(program) = program {
-                document.bind_rule_program(program)?;
+            if replaces_last {
+                document.tip_replacement_parent()?;
+                document.undo();
             }
-            Ok::<(), CanonicalError>(())
+            let program = document.current_rule_program().filter(|_| keeps_program);
+            let program = program.cloned();
+            (document.apply_batch(batch)).map_err(TipReplacementProposalError::Canonical)?;
+            if let Some(program) = program {
+                (document.bind_rule_program(program))
+                    .map_err(TipReplacementProposalError::Canonical)?;
+            }
+            Ok(())
         });
         match applied {
             Ok(()) => true,
             // The window already says that the recovery copy could not be written.
             Err(WorkRecoveryMutationError::Recovery(_)) => false,
-            Err(WorkRecoveryMutationError::Mutation(CanonicalError::InvalidProfile)) => {
-                self.refuse_shape(ShapeRefusal::Crosses)
-            }
+            Err(WorkRecoveryMutationError::Mutation(TipReplacementProposalError::Canonical(
+                CanonicalError::InvalidProfile,
+            ))) => self.refuse_shape(ShapeRefusal::Crosses),
             Err(refused) => {
                 self.digest = failed("drawing.shape", refused).reason_text().to_owned();
                 false
@@ -881,7 +907,7 @@ impl KetchupApp {
         Some(Ok(DrawnShapeEdit {
             change: DrawnShapeChange::Program {
                 source: rewritten,
-                consumed: consumed(snapshot, occurrence),
+                consumed: consumed(snapshot, &BTreeSet::from([occurrence.id()])),
             },
             part,
             kind,
@@ -1083,7 +1109,7 @@ impl KetchupApp {
                 by_feature_id: boolean,
             },
         ];
-        commands.extend(consumed(snapshot, drawn));
+        commands.extend(consumed(snapshot, &BTreeSet::from([drawn.id()])));
         let batch = CommandBatch::new(commands);
         // The result must be one the exact evaluator can build.
         let buildable = self

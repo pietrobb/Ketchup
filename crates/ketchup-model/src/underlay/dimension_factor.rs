@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use super::dimension::{DimensionStyle, LinearDimension};
 use super::dimension_value::{Factor, Read, Seen};
+use super::edits::UnderlayEdits;
 use super::elevation_mark::ElevationMark;
 use super::objects::{ObjectDetail, UnderlayObjects};
 use super::radial_dimension::RadialDimension;
@@ -52,8 +53,18 @@ impl UnderlayLines {
                 .is_some_and(|radial| by_it(radial.read(1.0)))
     }
 
+    /// The factor the drawing names for its dimension `id`, or for the one `id` is a copy of,
+    /// where it is unusual.
+    pub(super) fn own_factor(&self, edits: &UnderlayEdits, id: u32) -> Option<f64> {
+        let of = match self.objects.objects.get(super::index(id))?.added_by {
+            Some(added_by) => edits.added.get(super::index(added_by))?.copy_of()?,
+            None => id,
+        };
+        self.read_factor(of)
+    }
+
     /// The factor the drawing names for its dimension `id` as read, where it is unusual.
-    pub(super) fn own_factor(&self, id: u32) -> Option<f64> {
+    pub(super) fn read_factor(&self, id: u32) -> Option<f64> {
         self.dimension_factors.get(&id).copied()
     }
 }

@@ -1128,6 +1128,19 @@ impl Shell {
         self.run_idle();
     }
 
+    /// Draws the arc from `start` to `end` through `bulge` and the line that closes it.
+    pub fn draw_closed_arc(&mut self, start: Vec3, end: Vec3, bulge: Vec3) {
+        for (tool, points) in [
+            (AppCommand::Arc, &[start, end, bulge][..]),
+            (AppCommand::Line, &[start, end]),
+        ] {
+            self.click_command(tool);
+            for point in points {
+                self.click_at(self.app().viewport_position(*point).unwrap());
+            }
+        }
+    }
+
     /// Press at `from` and reach `to` within the same frame, as a quick flick
     /// does: no frame shows the pointer resting on the pressed point. The
     /// button stays down.

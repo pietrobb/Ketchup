@@ -20,6 +20,8 @@ const MEASURE_COLOR: Color32 = Color32::from_rgb(120, 205, 255);
 
 impl KetchupApp {
     pub(crate) fn set_line_axis_lock(&mut self, axis: Option<Axis>) {
+        // The direction chosen is that of the next line, and so is the length typed.
+        self.end_transform_correction();
         self.gesture.sketch.axis_lock = axis;
         self.digest = self.catalog.format(
             "digest-line-axis-locked",

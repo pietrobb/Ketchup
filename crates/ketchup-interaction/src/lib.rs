@@ -108,8 +108,8 @@ pub enum ElementId {
         feature_id: ketchup_model::document::FeatureId,
         index: u32,
     },
-    Edge(u8),
-    EdgeMidpoint(u8),
+    Edge(u32),
+    EdgeMidpoint(u32),
     Endpoint(u8),
     Intersection {
         primary_edge: u8,
@@ -550,7 +550,7 @@ fn filtered_element(
         .map(|candidate| ElementId::Endpoint(candidate.0));
     let edge = nearest_edge
         .filter(|candidate| candidate.1 <= tolerance + SNAP_EPSILON)
-        .map(|candidate| ElementId::Edge(candidate.0));
+        .map(|candidate| ElementId::Edge(u32::from(candidate.0)));
     match filter {
         SelectionFilter::Face => Some(face),
         SelectionFilter::Edge => edge,
@@ -655,13 +655,13 @@ fn resolve_snap(primary: &ExactHit, occurrence: &Occurrence, tolerance: f64) -> 
         .geometry
         .edge_midpoints
         .iter()
-        .enumerate()
-        .map(|(index, point)| {
+        .zip(0..)
+        .map(|(point, index)| {
             snap_candidate(
                 primary,
                 occurrence,
                 *point,
-                ElementId::EdgeMidpoint(index as u8),
+                ElementId::EdgeMidpoint(index),
                 SnapKind::Midpoint,
             )
         });

@@ -1,8 +1,11 @@
 //! An arc of an underlay's drawing as its grips take it (R1223og-UL-12): its centre, radius
 //! and ends, read back from the chords a drawing keeps it by or as it was drawn in Kečup.
 
+use std::collections::BTreeSet;
+
 use super::drawn::{AddedObject, DrawnShape, whole_turn};
 use super::edits::{IDENTITY, UnderlayEdits, UnderlayObjectError, with_edits};
+use super::follow_dimensions::{Moved, follow_dimensions};
 use super::object_query::ObjectIndex;
 use super::trim::{Arc, replace_with_drawn};
 use super::{Underlay, UnderlayLines};
@@ -126,7 +129,7 @@ impl UnderlayLines {
 
 /// The arc `object_id` of `underlay` with its end nearer `end_mm` turned toward `to_mm`. One
 /// drawn in Kečup keeps its id; one of the drawing is drawn anew on its layer in its color,
-/// linetype and weight, as the last object of the drawing.
+/// linetype and weight, as the last object of the drawing. The dimensions of the end go along.
 pub(super) fn plan_arc_end(
     underlay: &Underlay,
     lines: &UnderlayLines,
@@ -135,10 +138,10 @@ pub(super) fn plan_arc_end(
     arc: &ArcShape,
     [end_mm, to_mm]: [[f64; 2]; 2],
 ) -> Result<CommandBatch, UnderlayObjectError> {
-    let shape = arc
+    let turned = arc
         .with_end_toward(end_mm, to_mm)
-        .ok_or(UnderlayObjectError::InvalidShape(0))?
-        .shape();
+        .ok_or(UnderlayObjectError::InvalidShape(0))?;
+    let shape = turned.shape();
     let mut edits = underlay.edits.clone();
     let added = (index.object(object_id))
         .and_then(|object| object.added_by)
@@ -148,5 +151,12 @@ pub(super) fn plan_arc_end(
     } else {
         edits = replace_with_drawn(underlay, lines, index, object_id, vec![shape])?;
     }
+    let ends = |arc: &ArcShape| [arc.point_at(0.0), arc.point_at(1.0)];
+    let moved = Moved::Ends {
+        before: ends(arc),
+        after: ends(&turned),
+    };
+    let ids = BTreeSet::from([object_id]);
+    follow_dimensions(&mut edits, underlay, (lines, index), &ids, &moved)?;
     Ok(with_edits(underlay, edits))
 }

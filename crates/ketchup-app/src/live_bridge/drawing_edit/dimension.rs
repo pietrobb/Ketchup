@@ -131,7 +131,7 @@ impl LiveBridge {
                     if index.object(*object).is_none() {
                         return Err(Recorded("entity_not_found"));
                     }
-                    points.extend(dimensioned_points(&index, &underlay.edits, *object));
+                    points.extend(dimensioned_points(&index, &lines, &underlay.edits, *object));
                 }
                 let mut chain = quick_dimensions(&points, at, style);
                 if chain.is_empty() {

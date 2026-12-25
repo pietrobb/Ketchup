@@ -491,6 +491,7 @@ impl KetchupApp {
         self.paint_open_underlay_group(painter, rect);
         self.paint_preselected_underlay_objects(painter, rect);
         self.paint_picked_underlay_objects(painter, rect);
+        self.paint_loose_dimension_ends(painter, rect);
         self.paint_underlay_grips(painter, rect);
         self.paint_underlay_dimension_preview(painter, rect);
         self.paint_print_window_preview(painter, rect);

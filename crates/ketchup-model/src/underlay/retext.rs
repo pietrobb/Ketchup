@@ -403,9 +403,13 @@ pub(crate) fn placing_insert(objects: &[UnderlayObject], object_id: u32) -> Opti
 /// in the drawing, in that order.
 pub(crate) fn attribute_ids(objects: &[UnderlayObject], object: u32) -> Vec<u32> {
     ((0_u32..).zip(objects))
-        .filter(|(_, child)| child.parent == Some(object) && child.kind.name() == "ATTRIB")
+        .filter(|(_, child)| is_attribute_of(child, object))
         .map(|(id, _)| id)
         .collect()
+}
+
+fn is_attribute_of(child: &UnderlayObject, object: u32) -> bool {
+    child.parent == Some(object) && child.kind.name() == "ATTRIB"
 }
 
 /// The text changes `edits` hold of the attributes of `object`, each moved by `map`, by how
@@ -416,11 +420,9 @@ pub(super) fn attribute_edits(
     object: u32,
     map: &Affine,
 ) -> Vec<(u32, TextEdit)> {
-    (attribute_ids(objects, object).into_iter())
-        .filter_map(|attribute| {
-            let edit = edits.retexted_objects.get(&attribute)?;
-            Some((attribute.saturating_sub(object), edit.transformed(map)))
-        })
+    (edits.retexted_objects.iter())
+        .filter(|(id, _)| (objects.get(index(**id))).is_some_and(|it| is_attribute_of(it, object)))
+        .map(|(id, edit)| (id.saturating_sub(object), edit.transformed(map)))
         .collect()
 }
 

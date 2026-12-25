@@ -1071,8 +1071,9 @@ impl KetchupApp {
                 let shown = (self.gesture.sketch.cursor)
                     .map(|cursor| cursor - from)
                     .filter(|way| length(*way) > limits::MIN_LENGTH_MM)
-                    .unwrap_or_else(|| {
-                        self.drawing_world_delta(from, Vec3::new(1.0, 0.0, 0.0)) - from
+                    .unwrap_or_else(|| match self.gesture.sketch.axis_lock {
+                        Some(axis) => axis_direction(axis),
+                        None => self.drawing_world_delta(from, Vec3::new(1.0, 0.0, 0.0)) - from,
                     });
                 from + shown * (distance_mm / length(shown))
             }
@@ -1169,19 +1170,38 @@ impl KetchupApp {
         let Some(&last) = self.gesture.sketch.chain_points.last() else {
             return false;
         };
-        let Some(next) = self.typed_next_point(last) else {
+        let Some(next) = self.typed_flat_point(last) else {
             return false;
         };
-        // A spline is flat, and a point off its plane would be laid into it.
-        if self.drawing_local_delta(last, next).z.abs() > limits::MIN_LENGTH_MM {
-            return self.refuse_shape(ShapeRefusal::NotFlat);
-        }
         self.add_spline_point(next)
     }
 
-    pub(crate) fn complete_exact_arc(&mut self) -> bool {
-        let (Some(start), Some(end)) = (self.gesture.sketch.start, self.gesture.sketch.end) else {
+    /// The typed distance, offset or length and angle places the end of the arc.
+    fn typed_end_of_arc(&mut self, start: Vec3) -> bool {
+        let Some(end) = self.typed_flat_point(start) else {
             return false;
+        };
+        self.place_sketch_point(end);
+        true
+    }
+
+    /// [`Self::typed_next_point`] of a shape that lies in the plane it is drawn in: a point
+    /// off it would be laid into it.
+    fn typed_flat_point(&mut self, from: Vec3) -> Option<Vec3> {
+        let next = self.typed_next_point(from)?;
+        if self.drawing_local_delta(from, next).z.abs() > limits::MIN_LENGTH_MM {
+            self.refuse_shape(ShapeRefusal::NotFlat);
+            return None;
+        }
+        Some(next)
+    }
+
+    pub(crate) fn complete_exact_arc(&mut self) -> bool {
+        let Some(start) = self.gesture.sketch.start else {
+            return false;
+        };
+        let Some(end) = self.gesture.sketch.end else {
+            return self.typed_end_of_arc(start);
         };
         // A negative bulge bows the arc to the other side of the pointer.
         let Some(bulge_mm) = parse_distance_mm(&self.value_box.input, self.window.decimal)
@@ -1193,8 +1213,8 @@ impl KetchupApp {
         let chord = end - start;
         let local_chord = self.drawing_local_delta(start, end);
         let chord_length = length(local_chord);
-        if chord_length <= 0.01 {
-            return false;
+        if chord_length <= limits::MIN_LENGTH_MM {
+            return self.refuse_shape(ShapeRefusal::TooSmall);
         }
         let midpoint = (start + end) * 0.5;
         let normal = self.drawing_world_delta(

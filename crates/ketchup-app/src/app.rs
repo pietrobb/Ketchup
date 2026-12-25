@@ -55,6 +55,7 @@ pub(crate) mod dwg_import;
 #[cfg(test)]
 #[path = "app/dwg_import_tests.rs"]
 mod dwg_import_tests;
+mod edge_drawing;
 mod exact;
 pub(crate) mod exact_candidate;
 pub(crate) mod exact_confirmation;
@@ -70,6 +71,7 @@ pub(crate) mod file_activity;
 mod file_menu;
 mod finish_commit;
 pub(crate) mod flat_face;
+pub(crate) mod frame_bounds;
 mod grouping;
 #[cfg(test)]
 #[path = "app/hidden_selection_tests.rs"]
@@ -96,6 +98,7 @@ mod lineweights_tests;
 mod local_edit;
 mod local_outliner;
 pub(crate) mod local_time;
+pub(crate) mod loose_edges;
 pub(crate) mod measure_axis;
 pub(crate) mod mesh_export_activity;
 pub(crate) mod mesh_overlay;
@@ -164,6 +167,7 @@ mod section;
 mod selection;
 pub(crate) mod selection_history;
 pub(crate) mod selection_position_ui;
+mod shape_correction;
 mod shaper_export;
 mod sheet_annotations;
 #[cfg(test)]
@@ -289,6 +293,10 @@ pub(crate) mod underlay_linetypes;
 #[cfg(test)]
 #[path = "app/underlay_linetypes_tests.rs"]
 mod underlay_linetypes_tests;
+pub(crate) mod underlay_loose_dimensions;
+#[cfg(test)]
+#[path = "app/underlay_loose_dimensions_tests.rs"]
+mod underlay_loose_dimensions_tests;
 mod underlay_preselect;
 #[cfg(test)]
 #[path = "app/underlay_preselect_tests.rs"]

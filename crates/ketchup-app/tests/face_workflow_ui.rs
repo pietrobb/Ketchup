@@ -934,7 +934,7 @@ fn line_shortcut_keeps_a_surface_line_visible_and_snappable_after_commit() {
 
     assert_eq!(shell.app().document_revision(), revision + 1);
     assert_eq!(shell.app().undo_step_count(), undo_steps + 1);
-    let visible_lines = shell.app().open_profile_line_segments();
+    let visible_lines = shell.app().open_profile_edges();
     let stored_line = visible_lines
         .iter()
         .find(|(_, points)| {
@@ -1578,10 +1578,7 @@ fn semicircular_arc_profile_negative_push_pull_creates_exact_through_cut_atomica
     let end = Vec3::new(40.0, 20.0, 20.0);
     let bulge = Vec3::new(30.0, 30.0, 20.0);
 
-    shell.click_command(AppCommand::Arc);
-    shell.click_at(shell.app().viewport_position(start).unwrap());
-    shell.click_at(shell.app().viewport_position(end).unwrap());
-    shell.click_at(shell.app().viewport_position(bulge).unwrap());
+    shell.draw_closed_arc(start, end, bulge);
     assert_eq!(shell.app().arc_profile_count(), 1);
     let profile_digest = shell.app().canonical_digest();
 
@@ -1717,10 +1714,7 @@ fn semicircular_arc_profile_negative_push_pull_creates_exact_depth_limited_pocke
     let end = Vec3::new(40.0, 20.0, 20.0);
     let bulge = Vec3::new(30.0, 30.0, 20.0);
 
-    shell.click_command(AppCommand::Arc);
-    shell.click_at(shell.app().viewport_position(start).unwrap());
-    shell.click_at(shell.app().viewport_position(end).unwrap());
-    shell.click_at(shell.app().viewport_position(bulge).unwrap());
+    shell.draw_closed_arc(start, end, bulge);
     assert_eq!(shell.app().arc_profile_count(), 1);
     let profile_digest = shell.app().canonical_digest();
 
@@ -2026,10 +2020,7 @@ fn semicircular_arc_profile_positive_push_pull_creates_exact_extrusion_atomicall
     let normal = Vec3::new(-chord.y / chord_length, chord.x / chord_length, 0.0);
     let bulge = midpoint + normal * (chord_length * 0.5);
 
-    shell.click_command(AppCommand::Arc);
-    shell.click_at(shell.app().viewport_position(start).unwrap());
-    shell.click_at(shell.app().viewport_position(end).unwrap());
-    shell.click_at(shell.app().viewport_position(bulge).unwrap());
+    shell.draw_closed_arc(start, end, bulge);
     assert_eq!(shell.app().arc_profile_count(), 1);
     shell.settle();
     assert!(

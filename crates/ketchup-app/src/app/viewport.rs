@@ -1,6 +1,7 @@
 //! The 3D viewport: drawing, picking at screen positions, projection, inference and measurement.
 
 use super::copy_selection::moved_box;
+use super::overlay_edges::{is_open_profile, open_edges};
 use super::screen_projector::mesh_index;
 use super::viewport_paint::facing;
 pub(crate) use super::viewport_paint::paint_dashed_segment;
@@ -129,9 +130,14 @@ impl KetchupApp {
                 |path| reach.contains(path) && !exact.contains_occurrence(path),
                 &self.hover.mesh_share,
             );
+            // Edges drawn on their own have no surface; they are pointed at as edges.
+            let is_open = |occurrence: &ketchup_interaction::projection::ProjectedOccurrence| {
+                (occurrence.body.profile_feature_id).is_some_and(|id| is_open_profile(snapshot, id))
+            };
             let boxes = canonical
                 .scene_where(|occurrence| {
                     reach.contains(&occurrence.instance_path)
+                        && !is_open(occurrence)
                         && !exact.contains_occurrence(&occurrence.instance_path)
                         && !mesh.contains_occurrence(&occurrence.instance_path)
                         && !Self::definition_is_imported_exact_body(
@@ -143,7 +149,9 @@ impl KetchupApp {
                 .expect("canonical visible box projections are valid");
             let proxies = canonical
                 .scene_where(|occurrence| {
-                    reach.contains(&occurrence.instance_path) && occurrence.local_box.is_some()
+                    reach.contains(&occurrence.instance_path)
+                        && occurrence.local_box.is_some()
+                        && !is_open(occurrence)
                 })
                 .expect("canonical visible proxy projections are valid");
             if let Ok(mut cache) = self.hover.projection_cache.try_borrow_mut() {
@@ -159,8 +167,9 @@ impl KetchupApp {
                     mesh,
                     boxes,
                     proxies,
+                    open_edges: open_edges(snapshot),
                     render_boxes: std::cell::OnceCell::new(),
-                    frame_bounds: std::cell::OnceCell::new(),
+                    frame: app::frame_bounds::FrameCache::default(),
                     selection_measures: Default::default(),
                     snap_geometry: scene_snapping::SnapGeometrySlot::new(
                         snapshot,
@@ -200,80 +209,6 @@ impl KetchupApp {
                 }))
             })
             .collect()
-    }
-
-    pub(crate) fn active_frame_bounds(&self) -> Vec<(Vec3, Vec3)> {
-        let snapshot = self.document.current();
-        self.refresh_interaction_projection_cache(&snapshot);
-        if let Some(bounds) = self
-            .hover
-            .projection_cache
-            .borrow()
-            .as_ref()
-            .and_then(|cache| cache.frame_bounds.get())
-        {
-            return bounds.clone();
-        }
-        let mut bounds = self
-            .active_boxes()
-            .into_iter()
-            .map(|item| (item.origin_mm, item.size_mm))
-            .collect::<Vec<_>>();
-        for occurrence in self.active_scene_query() {
-            let Some(definition) = snapshot.definition(occurrence.definition_id) else {
-                continue;
-            };
-            let matrix = occurrence.transform.matrix();
-            let mut mesh_vertices = definition
-                .feature_ids()
-                .iter()
-                .filter_map(|feature_id| snapshot.feature(*feature_id))
-                .filter_map(|feature| match feature.kind() {
-                    FeatureKind::MeshBody(mesh) => Some(mesh.vertices_mm.iter()),
-                    _ => None,
-                })
-                .flatten()
-                .map(|vertex| {
-                    Vec3::new(
-                        matrix[0] * vertex[0]
-                            + matrix[1] * vertex[1]
-                            + matrix[2] * vertex[2]
-                            + matrix[3],
-                        matrix[4] * vertex[0]
-                            + matrix[5] * vertex[1]
-                            + matrix[6] * vertex[2]
-                            + matrix[7],
-                        matrix[8] * vertex[0]
-                            + matrix[9] * vertex[1]
-                            + matrix[10] * vertex[2]
-                            + matrix[11],
-                    )
-                });
-            let Some(first) = mesh_vertices.next() else {
-                continue;
-            };
-            let (minimum, maximum) =
-                mesh_vertices.fold((first, first), |(minimum, maximum), point| {
-                    (
-                        Vec3::new(
-                            minimum.x.min(point.x),
-                            minimum.y.min(point.y),
-                            minimum.z.min(point.z),
-                        ),
-                        Vec3::new(
-                            maximum.x.max(point.x),
-                            maximum.y.max(point.y),
-                            maximum.z.max(point.z),
-                        ),
-                    )
-                });
-            bounds.push((minimum, maximum - minimum));
-        }
-        bounds.extend(self.shown_underlay_bounds(&snapshot));
-        if let Some(cache) = self.hover.projection_cache.borrow().as_ref() {
-            cache.frame_bounds.get_or_init(|| bounds.clone());
-        }
-        bounds
     }
 
     pub(crate) fn render_boxes_from_projection(
@@ -951,11 +886,7 @@ impl KetchupApp {
         }
         boxes.retain(|item| {
             if item.extrusion_feature_id.is_none()
-                && snapshot
-                    .feature(item.profile_feature_id)
-                    .is_some_and(|feature| {
-                        matches!(feature.kind(), FeatureKind::Profile { closed: false, .. })
-                    })
+                && is_open_profile(snapshot, item.profile_feature_id)
             {
                 return false;
             }
@@ -1988,75 +1919,7 @@ impl KetchupApp {
                 self.finish_push_pull_drag(drag);
             }
         }
-        if self.draws_shape()
-            && self.gesture.sketch.start.is_some()
-            && response.hovered()
-            && let Some(pointer) = ui.input(|input| input.pointer.hover_pos())
-        {
-            self.gesture.sketch.cursor = self.sketch_point_at_screen(pointer, response.rect);
-            // Once the user starts typing, the value box owns the value: the
-            // focus request only takes effect next frame, so the freshly typed
-            // text would otherwise be overwritten by the hovered dimensions.
-            if !ui.ctx().wants_keyboard_input()
-                && !self.value_box.focus
-                && let (Some(start), Some(cursor)) =
-                    (self.gesture.sketch.start, self.gesture.sketch.cursor)
-            {
-                let reading = match self.active_tool {
-                    ActiveTool::Line => format_height(length(Vec3::new(
-                        cursor.x - start.x,
-                        cursor.y - start.y,
-                        cursor.z - start.z,
-                    ))),
-                    ActiveTool::Spline => self
-                        .gesture
-                        .sketch
-                        .chain_points
-                        .last()
-                        .map_or_else(String::new, |last| format_height(length(cursor - *last))),
-                    ActiveTool::Ellipse => self.gesture.sketch.end.map_or_else(
-                        || format_height(length(cursor - start)),
-                        |end| {
-                            self.ellipse_axes(start, end, cursor)
-                                .map_or_else(String::new, |(_, radius_y, _)| {
-                                    format_height(radius_y)
-                                })
-                        },
-                    ),
-                    ActiveTool::Circle | ActiveTool::Polygon => format_height(length(Vec3::new(
-                        cursor.x - start.x,
-                        cursor.y - start.y,
-                        cursor.z - start.z,
-                    ))),
-                    ActiveTool::Arc => self.gesture.sketch.end.map_or_else(
-                        || format_height(length(cursor - start)),
-                        |end| format_height(self.drawing_bulge(start, end, cursor).abs()),
-                    ),
-                    ActiveTool::Rectangle => {
-                        let frame = self.drawing_frame(Some(start));
-                        let frame_x = Vec3::new(frame.x_axis[0], frame.x_axis[1], frame.x_axis[2]);
-                        let frame_y = Vec3::new(frame.y_axis[0], frame.y_axis[1], frame.y_axis[2]);
-                        format!(
-                            "{};{}",
-                            format_height(dot(cursor - start, frame_x).abs()),
-                            format_height(dot(cursor - start, frame_y).abs())
-                        )
-                    }
-                    _ => format!(
-                        "{};{}",
-                        format_height((cursor.x - start.x).abs()),
-                        format_height((cursor.y - start.y).abs())
-                    ),
-                };
-                // As with Move and Rotate, a still pointer has nothing new to
-                // show, so a refused typed value stays until the pointer moves.
-                let shown = (start, reading);
-                if self.gesture.sketch.shown_reading.as_ref() != Some(&shown) {
-                    self.value_box.input.clone_from(&shown.1);
-                    self.gesture.sketch.shown_reading = Some(shown);
-                }
-            }
-        }
+        self.follow_drawing_pointer(ui, response);
         if self.active_tool == ActiveTool::Mirror
             && response.hovered()
             && let Some(pointer) = ui.input(|input| input.pointer.hover_pos())
@@ -2212,23 +2075,10 @@ impl KetchupApp {
             .collect::<BTreeMap<_, _>>();
         let mut faces = Vec::new();
         let mut feedback_faces = Vec::new();
-        let mut edges = self
-            .open_profile_line_segments()
-            .into_iter()
-            .filter_map(|(selection, points_mm)| {
-                let points_mm = self.section_edge(points_mm)?;
-                Some(ProjectedEdge {
-                    selection,
-                    points: points_mm.map(|point| self.project(point, rect)),
-                    depth: points_mm
-                        .into_iter()
-                        .map(|point| point_depth(point, forward))
-                        .sum::<f64>()
-                        / 2.0,
-                    dominant_axis: dominant_edge_axis(points_mm),
-                })
-            })
-            .collect::<Vec<_>>();
+        let mut edges = (interaction_projection_cache.as_ref()).map_or_else(Vec::new, |cache| {
+            let view = (rect, forward);
+            self.projected_open_edges(&cache.open_edges, view, &move_transform_overrides, &copies)
+        });
         let viewport_boxes = self.viewport_boxes(&snapshot, exact_projection);
         let frame = ViewportProjectionFrame {
             rect,
@@ -2943,6 +2793,7 @@ impl KetchupApp {
         self.paint_annotations(painter, response.rect);
         self.paint_face_feedback(painter, faces.iter().chain(&feedback_faces));
         self.paint_hovered_object(painter, response.rect);
+        self.paint_hovered_edge(painter, &edges);
         self.paint_projected_selection(painter, &edges);
         self.paint_selected_topological_edges(painter, response.rect);
         self.paint_picked_space(painter, response.rect);
@@ -2990,6 +2841,11 @@ impl KetchupApp {
                     Color32::WHITE,
                 );
             } else if self.active_tool == ActiveTool::Arc {
+                let chord = [start, self.gesture.sketch.end.unwrap_or(cursor)];
+                painter.line_segment(
+                    chord.map(|point| self.project(point, response.rect)),
+                    Stroke::new(1.0_f32, Color32::from_rgb(160, 160, 170)),
+                );
                 if let Some(end) = self.gesture.sketch.end
                     && let Some(arc) = self.drawing_arc(start, end, cursor)
                 {
@@ -3001,13 +2857,6 @@ impl KetchupApp {
                         })
                         .collect();
                     painter.add(egui::Shape::line(points, stroke));
-                    painter.line_segment(
-                        [
-                            self.project(start, response.rect),
-                            self.project(end, response.rect),
-                        ],
-                        Stroke::new(1.0_f32, Color32::from_rgb(160, 160, 170)),
-                    );
                     painter.text(
                         self.project(cursor, response.rect),
                         egui::Align2::CENTER_CENTER,
@@ -3539,7 +3388,7 @@ impl KetchupApp {
                             instance_path: selection.instance_path.clone(),
                             producer_feature_id,
                             kind: TopologicalElementKind::Edge,
-                            ordinal: u32::from(ordinal),
+                            ordinal,
                         },
                     )
                     .ok()
@@ -3603,12 +3452,10 @@ impl KetchupApp {
     }
 
     pub(crate) fn refresh_hover_choice(&mut self) {
-        self.hover.target = self
-            .hover
-            .pick
-            .as_ref()
-            .and_then(|pick| pick.overlap_choice(self.hover.overlap_index))
-            .map(|hit| hit.reference.clone());
+        let choice = (self.hover.pick.as_ref())
+            .and_then(|pick| pick.overlap_choice(self.hover.overlap_index));
+        self.hover.target =
+            (self.hovered_open_edge()).or_else(|| choice.map(|hit| hit.reference.clone()));
         self.hover.object = self.hovered_object();
         if self.active_tool == ActiveTool::Select
             && self.face_workflow.snaps_enabled()
@@ -3983,7 +3830,7 @@ fn projected_bounds(points: &[Vec3], project: impl Fn(Vec3) -> Pos2) -> Rect {
         .unwrap_or(Rect::ZERO)
 }
 
-fn arc_polyline(arc: ArcGeometry, segments: usize) -> Vec<Vec3> {
+pub(crate) fn arc_polyline(arc: ArcGeometry, segments: usize) -> Vec<Vec3> {
     let radius = length(arc.start - arc.center);
     let start_angle = (arc.start.y - arc.center.y).atan2(arc.start.x - arc.center.x);
     let end_angle = (arc.end.y - arc.center.y).atan2(arc.end.x - arc.center.x);

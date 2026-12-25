@@ -16,7 +16,7 @@ fn enter(shell: &mut Shell, value: &str) {
 }
 
 /// Every open line of the model from its start to its end, in the order drawn.
-fn lines(shell: &Shell) -> Vec<[Vec3; 2]> {
+pub(crate) fn lines(shell: &Shell) -> Vec<[Vec3; 2]> {
     let snapshot = shell.app().document_snapshot();
     (snapshot.occurrences())
         .filter_map(|occurrence| {
@@ -157,8 +157,12 @@ fn two_boards() -> Shell {
     };
     replace_scene_with_boxes(&mut app, &[board("a", 10.0), board("b", 510.0)]);
     let mut shell = Shell::from_app(app);
-    // A part is picked by its exact solid.
-    crate::solids_by_hand::idle(&mut shell);
+    // Until their solids are there, the boards cannot be clicked.
+    let ready = shell.wait_until(|shell| {
+        shell.settle();
+        shell.app().exact_render_body_count() == 2
+    });
+    assert!(ready, "both boards are shown");
     shell
 }
 

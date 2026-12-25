@@ -66,6 +66,10 @@ impl KetchupApp {
         if name.is_empty() {
             return self.catalog.text("hover-none");
         }
+        if matches!(hovered.element, ElementId::Edge(_)) {
+            let name = BTreeMap::from([("name", name)]);
+            return self.catalog.format("hover-edge", &name);
+        }
         let face = self.catalog.text(match hovered.element {
             ElementId::Face {
                 axis: Axis::Z,

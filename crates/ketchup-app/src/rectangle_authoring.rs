@@ -54,8 +54,9 @@ impl KetchupApp {
                     self.digest = self.catalog.text("error-preview-stale");
                     return false;
                 };
-                let created = self.commit_batch(&batch);
+                let created = self.apply_drawing_batch(&batch, false);
                 if created {
+                    self.reconcile_selection();
                     self.clear_ephemeral_edit_state();
                 }
                 created
@@ -71,7 +72,7 @@ impl KetchupApp {
         if created {
             self.gesture.sketch.start = None;
             self.gesture.sketch.cursor = None;
-            self.value_box.input.clear();
+            self.value_box.input = [width, depth].map(format_height).join(";");
             self.status_key = "status-sketch-first-point";
             self.digest = self.catalog.format(
                 "digest-exact-rectangle",
@@ -93,7 +94,7 @@ impl KetchupApp {
         frame: WorkplaneFrame,
         [a, c]: [[f64; 2]; 2],
     ) -> Option<CommandBatch> {
-        let snapshot = self.document.current();
+        let snapshot = self.drawing_base();
         let (width, depth) = ((c[0] - a[0]).abs(), (c[1] - a[1]).abs());
         let workplane = FeatureId(
             snapshot

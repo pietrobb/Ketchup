@@ -3,7 +3,7 @@
 //! drag. Pointer drags share one [`crate::slot::Slot`], so starting a zoom
 //! window, a selection window or a push/pull ends whichever drag was running.
 //! Also the Move, Rotate and Scale sessions and the corrections a finished
-//! transform or push/pull leaves open to a typed value.
+//! transform, push/pull or drawn shape leaves open to a typed value.
 
 use std::sync::Arc;
 
@@ -109,7 +109,7 @@ pub(crate) struct MirrorPlane {
 }
 
 /// A line, rectangle, circle, arc, polygon or ellipse being drawn.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct SketchGesture {
     pub(crate) start: Option<Vec3>,
     /// The plane the shape begun at `start` is drawn in; the pinned one or the ground
@@ -124,7 +124,6 @@ pub(crate) struct SketchGesture {
     pub(crate) cursor: Option<Vec3>,
     pub(crate) chain_origin: Option<Vec3>,
     pub(crate) chain_points: Vec<Vec3>,
-    pub(crate) chain_items: Vec<(DefinitionId, OccurrenceId)>,
     pub(crate) axis_lock: Option<Axis>,
     /// Corners of the next polygon, typed before its centre is placed; kept
     /// between polygons like the rest of the tool's settings.
@@ -136,6 +135,8 @@ pub(crate) struct SketchGesture {
     /// an unchanged reading of the same shape leaves the box alone, so a
     /// refused typed value stays readable.
     pub(crate) shown_reading: Option<(Vec3, String)>,
+    /// The shape in progress takes the place of the last step instead of adding one.
+    pub(crate) replaces_last: bool,
 }
 
 /// Corners of a polygon until the user types another count.
@@ -461,6 +462,17 @@ pub(crate) enum CorrectionOperation {
     MoveCopy(MoveCopyCorrection),
     Rotate(RotateCorrection),
     Scale(ScaleCorrection),
+    Shape(Box<ShapeCorrection>),
+}
+
+/// The shape just drawn, for a typed value that draws it again in another size.
+#[derive(Clone)]
+pub(crate) struct ShapeCorrection {
+    /// The shape as it was just before the click or the value that finished it, with the
+    /// pointer at the point clicked.
+    pub(crate) drawn: SketchGesture,
+    /// Of a line of a chain: where the pointer rested after the click, once it was seen.
+    pub(crate) resting: Option<Pos2>,
 }
 
 #[derive(Clone)]

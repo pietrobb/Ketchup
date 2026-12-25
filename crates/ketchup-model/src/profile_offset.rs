@@ -3,9 +3,13 @@
 //! and arcs stay exact; the offset of a cubic is no cubic and is fitted with several.
 mod side;
 
-use crate::cam_offset::{LOOP_TOLERANCE_MM, Point, Segment, distance, right_of, signed_area};
+use crate::cam_offset::{
+    LOOP_TOLERANCE_MM, Point, Segment, distance, right_of, same_curve, self_intersects, signed_area,
+};
 use crate::document::ProfileSegment;
-use crate::tolerance::{CURVE_OFFSET_APPROXIMATION_MM, NEGLIGIBLE, limits};
+use crate::tolerance::{
+    CURVE_OFFSET_APPROXIMATION_MM, DEFAULT_LINEAR_TOLERANCE_MM, NEGLIGIBLE, limits,
+};
 use ketchup_geometry::linalg::{cross2 as cross, dot2 as dot};
 use side::{Moved, Place, Side};
 
@@ -74,6 +78,43 @@ fn double_area(sides: &[Side]) -> f64 {
 /// `sides` the other way round.
 fn turned(sides: &[Side]) -> Vec<Side> {
     sides.iter().rev().map(Side::reversed).collect()
+}
+
+/// The box a line or an arc of a profile fits in; `None` for any other curve.
+#[must_use]
+pub fn segment_bounds(segment: &ProfileSegment) -> Option<[Point; 2]> {
+    match Side::of(segment)? {
+        Side::Exact(segment) => Some(segment.bounds()),
+        Side::Cubic(_) => None,
+    }
+}
+
+/// Why lines and arcs that lead back to where they began make no outline.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OutlineFault {
+    /// Two of them cross, touch or run along each other away from where they join.
+    Crosses,
+    /// Nothing lies between them.
+    NoArea,
+}
+
+/// What is wrong with the closed outline `segments` of lines and arcs. A document may hold
+/// such an outline, written before it was asked; a stored spline is not looked at.
+#[must_use]
+pub fn closed_outline_fault(segments: &[ProfileSegment]) -> Option<OutlineFault> {
+    let sides = (segments.iter().map(Side::of)).collect::<Option<Vec<_>>>()?;
+    let traced = (sides.iter().flat_map(Side::traced)).collect::<Vec<_>>();
+    let round = traced.iter().map(Segment::length).sum::<f64>();
+    // Twice the area of a strip is its width times the way round it.
+    let empty = signed_area(&traced).abs() <= limits::MIN_LENGTH_MM * round;
+    // There and back on one line or arc. Two loops of a figure of eight cancel out too.
+    if empty && traced.iter().all(|side| same_curve(&traced[0], side)) {
+        return Some(OutlineFault::NoArea);
+    }
+    if self_intersects(&traced, DEFAULT_LINEAR_TOLERANCE_MM) {
+        return Some(OutlineFault::Crosses);
+    }
+    empty.then_some(OutlineFault::NoArea)
 }
 
 /// The arc about the corner the offset opens between two sides, or `None` where it closes
@@ -400,6 +441,86 @@ mod tests {
             line([length, radius], [0.0, radius]),
             arc([0.0, radius], [0.0, -radius], [0.0, 0.0]),
         ]
+    }
+
+    /// A line running into an arc it is tangent to is no crossing, whichever way the arc
+    /// then goes, though a rounding makes their line and circle meet twice.
+    #[test]
+    fn a_closed_outline_is_faulted_only_where_it_crosses_or_holds_nothing() {
+        let line = |start_mm, end_mm| ProfileSegment::Line { start_mm, end_mm };
+        for turn in (0..90).map(|step| f64::from(step) * 0.071) {
+            let (sin, cos) = turn.sin_cos();
+            let turned = |[x, y]: [f64; 2]| [x * cos - y * sin + 912.3, x * sin + y * cos - 77.7];
+            for radius in [0.37, 13.7, 9_321.7] {
+                let far = 3.0 * radius;
+                // Tangent on both sides: a tab, whose sides go on into its round end, and
+                // what is left of a square corner outside a quarter circle.
+                let quarter =
+                    |clockwise, start: [f64; 2], end: [f64; 2]| ProfileSegment::CircularArc {
+                        start_mm: turned(start),
+                        end_mm: turned(end),
+                        center_mm: turned([radius, radius]),
+                        clockwise,
+                    };
+                let tab = [
+                    quarter(false, [0.0, radius], [radius, 0.0]),
+                    line(turned([radius, 0.0]), turned([far, 0.0])),
+                    line(turned([far, 0.0]), turned([far, far])),
+                    line(turned([far, far]), turned([0.0, far])),
+                    line(turned([0.0, far]), turned([0.0, radius])),
+                ];
+                let corner = [
+                    line(turned([0.0, radius]), turned([0.0, 0.0])),
+                    line(turned([0.0, 0.0]), turned([radius, 0.0])),
+                    quarter(true, [radius, 0.0], [0.0, radius]),
+                ];
+                assert_eq!(closed_outline_fault(&tab), None, "{turn} {radius}");
+                assert_eq!(closed_outline_fault(&corner), None, "{turn} {radius}");
+            }
+        }
+        for whole in [slot(40.0, 10.0), circle_segments([3.0, 4.0], 5.0)] {
+            assert_eq!(closed_outline_fault(&whole), None);
+        }
+        let through_the_side = ProfileSegment::CircularArc {
+            start_mm: [40.0, 0.0],
+            end_mm: [0.0, 0.0],
+            center_mm: [20.0, 0.0],
+            clockwise: false,
+        };
+        let crossing: [&[ProfileSegment]; 4] = [
+            &polygon_segments(&[[0.0, 0.0], [10.0, 10.0], [10.0, 0.0], [0.0, 20.0]]),
+            &polygon_segments(&[[0.0, 0.0], [10.0, 10.0], [10.0, 0.0], [0.0, 10.0]]),
+            // An arc 20 high over a corner 10 high.
+            &[
+                line([0.0, 0.0], [20.0, 10.0]),
+                line([20.0, 10.0], [20.0, 30.0]),
+                line([20.0, 30.0], [40.0, 0.0]),
+                through_the_side.clone(),
+            ],
+            // Back along its own side.
+            &polygon_segments(&[
+                [0.0, 0.0],
+                [30.0, 0.0],
+                [30.0, 20.0],
+                [30.0, 5.0],
+                [0.0, 5.0],
+            ]),
+        ];
+        for segments in crossing {
+            assert_eq!(closed_outline_fault(segments), Some(OutlineFault::Crosses));
+        }
+        for segments in [
+            polygon_segments(&[[0.0, 0.0], [10.0, 0.0], [30.0, 0.0]]),
+            vec![
+                through_the_side.clone(),
+                Side::of(&through_the_side)
+                    .unwrap()
+                    .reversed()
+                    .profile_segment(),
+            ],
+        ] {
+            assert_eq!(closed_outline_fault(&segments), Some(OutlineFault::NoArea));
+        }
     }
 
     #[test]

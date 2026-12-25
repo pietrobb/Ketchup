@@ -210,7 +210,7 @@ status-sketch-created = Obdĺžnikové teleso bolo vytvorené
 status-line-start = Kliknite na začiatočný bod čiary
 status-line-end = Kliknite na koncový bod čiary alebo zadajte presnú dĺžku
 status-line-created = Vytvorená presná otvorená čiara
-status-line-closed = Vytvorený uzavretý čiarový profil
+status-line-closed = Obrys uzavretý
 status-circle-center = Kliknite na stred kruhu
 status-circle-radius = Kliknite na bod polomeru alebo zadajte presný polomer
 status-circle-created = Vytvorený presný kruhový profil
@@ -229,9 +229,9 @@ status-mirror-face = Kliknite na stenu, ktorej rovina zrkadlí výber, alebo zad
 status-hole-face = Zadajte dieru (6, 6 10 alebo M8 12) a kliknite na stenu, kam patrí
 status-draft-neutral = Vyberte steny na úkos, zadajte uhol a kliknite na neutrálnu stenu
 status-arc-start = Kliknite na počiatočný bod oblúka
-status-arc-end = Kliknite na koncový bod oblúka
+status-arc-end = Kliknite na koncový bod oblúka alebo zadajte jeho presnú vzdialenosť
 status-arc-bulge = Kliknite na bod vzopätia alebo zadajte presné vzopätie
-status-arc-created = Vytvorený presný oblúkový profil
+status-arc-created = Oblúk nakreslený
 status-pocket-created = Slepá drážka bola vytvorená
 status-revolve-axis-start = Kliknite na prvý bod osi v rovine vybraného profilu
 status-revolve-axis-end = Kliknite na odlišný druhý bod osi
@@ -732,6 +732,8 @@ selection-position-hint = Najnižší roh kvádra okolo výberu. Napíšte súra
 selection-position-axis = Najnižší roh { $axis }
 selection-measures-volume = Objem: { $litres } dm³ ({ $cubic } m³)
 selection-measures-volume-pending = Objem: počíta sa…
+selection-measures-volume-none = Objem: žiadny, čiara ani obrys nie je teleso
+selection-measures-volume-mesh = Objem: nemeria sa, diel je sieť
 selection-measures-volume-refused = Objem: nemeria sa, umiestnenie dielu { $occurrence } mení jeho mierku alebo ho skosí; diel sa smie len posunúť a otočiť
 selection-mass = Hmotnosť: { $kg } kg
 selection-mass-partial = Hmotnosť (neúplná, { $counted } z { $total } dielcov): { $kg } kg
@@ -743,6 +745,7 @@ selection-mass-missing = Bez hmotnosti: { $name } – { $reason }
 selection-mass-hidden = diel je skrytý; zobraz ho, aby sa odvážil
 selection-mass-no-solid = jeho teleso ešte nie je vypočítané
 selection-mass-imported = importované teleso sa neváži
+selection-mass-mesh = sieť sa neváži
 selection-mass-not-closed = jeho teleso nie je uzavreté
 selection-mass-no-material = diel nemá materiál
 selection-mass-no-density = hustota jeho materiálu nie je známa
@@ -1700,6 +1703,10 @@ dimension-card-text = Text namiesto hodnoty
 dimension-card-text-hint = Prázdne: skutočná dĺžka; <> je jej hodnota
 dimension-card-place = Text na kóte
 dimension-card-apply = Použiť na kótu
+dimension-card-first-loose = Jej prvý bod neleží vo výkrese na ničom: potiahni ho na to, čo má kóta merať
+dimension-card-second-loose = Jej druhý bod neleží vo výkrese na ničom: potiahni ho na to, čo má kóta merať
+dimension-card-both-loose = Ani jeden jej bod neleží vo výkrese na ničom: potiahni ich na to, čo má kóta merať
+dimension-card-loose = To, čo táto kóta merala, už vo výkrese nie je: krúžky ukazujú kde
 digest-underlay-dimension-changed = Kóta je zmenená; Späť ju vráti
 hatch-card-title = Šrafa
 hatch-card-pattern = Vzor
@@ -1796,12 +1803,12 @@ context-close-context = Zavrieť skupinu / komponent
 tooltip-delete = Odstrániť výber
 hint-select = Kliknutím vyberte objekt. Potiahnutie zľava doprava vyberie iba celé objekty v modrom rámiku; sprava doľava zelený rámik vyberie aj dotknuté objekty. Shift pridáva k výberu. Pravé tlačidlo posúva pohľad, stredné ho otáča, koliesko približuje.
 hint-select-flat = Kliknutím vyberte objekt. Potiahnutie zľava doprava vyberie iba celé objekty v modrom rámiku; sprava doľava zelený rámik vyberie aj dotknuté objekty. Shift pridáva k výberu. Pravé tlačidlo posúva výkres, stredné otáča pohľad, koliesko približuje.
-hint-line = Kliknite na začiatočný a koncový bod. Šípky zamknú smer: → červená X, ← zelená Y, ↑ modrá Z, ↓ zámok uvoľní. Zadajte presnú dĺžku, posun 300;400 alebo dĺžku a uhol 1000<45 a stlačte Enter; koplanárny reťazec uzavrite kliknutím na prvý bod.
-hint-rectangle = Kliknite na prvý a potom protiľahlý roh. Alebo zadajte „3000;2000“ + Enter pre presný obdĺžnik.
-hint-circle = Kliknite na stred a potom na bod polomeru. Koncové body a stredy kruhov sa prichytávajú; pre presný kruh zadajte polomer + Enter.
-hint-arc = Kliknite na začiatok, koniec a bod vzopätia. Prichytávajú sa koncové, stredové, kruhové stredy aj dotyčnicové body; presné vzopätie potvrďte Enterom.
-hint-polygon = Zadajte počet strán + Enter, kliknite na stred a potom na roh (alebo ťahajte od stredu k rohu). Body sa prichytávajú; presný polomer potvrďte Enterom.
-hint-ellipse = Kliknite na stred, na koniec jednej poloosi (alebo ťahajte k nemu) a potom kam siaha druhá. Body sa prichytávajú; každú poloos potvrďte Enterom.
+hint-line = Kliknite na začiatočný a koncový bod. Šípky zamknú smer: → červená X, ← zelená Y, ↑ modrá Z, ↓ zámok uvoľní. Zadajte presnú dĺžku, posun 300;400 alebo dĺžku a uhol 1000<45 a stlačte Enter. Keď čiara uzavrie obrys s čiarami a oblúkmi, ktoré už sú nakreslené v tej istej rovine, vznikne plocha. Dĺžka zadaná skôr, než pohnete kurzorom, opraví práve nakreslenú čiaru.
+hint-rectangle = Kliknite na prvý a potom protiľahlý roh. Alebo zadajte „3000;2000“ + Enter pre presný obdĺžnik. Rozmer zadaný hneď po nakreslení tvar opraví.
+hint-circle = Kliknite na stred a potom na bod polomeru. Koncové body a stredy kruhov sa prichytávajú; pre presný kruh zadajte polomer + Enter. Rozmer zadaný hneď po nakreslení tvar opraví.
+hint-arc = Kliknite na začiatok, koniec a bod vzopätia, alebo zadajte presnú vzdialenosť koncov a presné vzopätie a potvrďte Enterom. Prichytávajú sa koncové, stredové, kruhové stredy aj dotyčnicové body. Oblúk je hrana: plocha vznikne, keď ho v jeho rovine uzavriete čiarami a ďalšími oblúkmi. Rozkreslený reťazec pokračuje Čiarou aj Oblúkom od posledného bodu. Rozmer zadaný hneď po nakreslení tvar opraví.
+hint-polygon = Zadajte počet strán + Enter, kliknite na stred a potom na roh (alebo ťahajte od stredu k rohu). Body sa prichytávajú; presný polomer potvrďte Enterom. Rozmer zadaný hneď po nakreslení tvar opraví. Esc a potom číslo určí počet strán ďalšieho.
+hint-ellipse = Kliknite na stred, na koniec jednej poloosi (alebo ťahajte k nemu) a potom kam siaha druhá. Body sa prichytávajú; každú poloos potvrďte Enterom. Rozmer zadaný hneď po nakreslení tvar opraví.
 hint-spline = Kliknite na body, ktorými krivka prechádza (ťahom od prvého položíte druhý). Vzdialenosť + Enter položí ďalší bod smerom ku kurzoru. Klikom na prvý bod alebo Enterom krivku uzavriete; Esc ju zahodí.
 hint-mirror = Vyberte diely a kliknite na stenu: zrkadlové kópie vzniknú na jej druhej strane. Posun roviny od steny potvrďte Enterom. Esc ruší.
 hint-revolve = Vyberte uzavretý profil, kliknite na dva body jeho osi v rovine a zadajte presný uhol od 0° do 360°.
@@ -1996,9 +2003,16 @@ digest-purged-unused = Vyčistených nepoužitých definícií: { $count } · 1 
 digest-cancelled = Zrušené
 digest-exact-rectangle = Presný obdĺžnik { $width } × { $depth } mm — potom použite Tlačiť/ťahať
 digest-exact-line = Presná otvorená čiara { $length } mm · 1 krok späť
-digest-line-closed = Uzavretý čiarový profil s { $count } segmentmi — pripravený na Tlačiť/ťahať · 1 krok späť
+digest-line-closed = Uzavretý obrys s { $count ->
+        [one] { $count } hranou
+        [few] { $count } hranami
+       *[other] { $count } hranami
+    } — pripravený na Tlačiť/ťahať · 1 krok späť
+digest-edge-loop-crosses = { $edge } — plocha nevznikla: hrany, ktoré uzatvára, sa medzi koncami križujú alebo dotýkajú. Nakreslite ich tak, aby sa stretávali iba v koncoch
+digest-edge-loop-not-flat = { $edge } — plocha nevznikla: hrany, ktoré uzatvára, neležia v jednej rovine. Plocha vznikne, keď ich nakreslíte v jednej rovine
+digest-edge-loop-too-many = { $edge } — plocha nevznikla: uzatvára sa tu viac ako { $count } hrán. Nakreslite obrys s menším počtom
 digest-exact-circle = Presný kruh R { $radius } mm — potom použite Tlačiť/ťahať · 1 krok späť
-digest-exact-arc = Presný oblúk so vzopätím { $bulge } mm — potom použite Tlačiť/ťahať · 1 krok späť
+digest-exact-arc = Presný oblúk so vzopätím { $bulge } mm — plochu z neho spraví čiara medzi jeho koncami · 1 krok späť
 digest-exact-polygon = Presný { $sides }-uholník R { $radius } mm — potom použite Tlačiť/ťahať · 1 krok späť
 digest-polygon-sides = Ďalší mnohouholník: { $sides ->
         [one] { $sides } strana
@@ -2013,6 +2027,7 @@ digest-shape-no-area = Nič sa nenakreslilo: všetky body ležia na jednej priam
 digest-shape-crosses = Obrys sa nedá uzavrieť: križoval by sám seba. Stlačte Esc a nakreslite ho znova bez kríženia
 digest-shape-not-flat = Obrys sa nedá uzavrieť: jeho body neležia v jednej rovine. Stlačte Esc a nakreslite ho znova so všetkými bodmi v jednej rovine
 digest-shape-too-few-points = Uzavretý tvar potrebuje aspoň toľkoto bodov: { $count }. Pred uzavretím kliknite ďalšie body
+digest-shape-too-many-edges = Obrys sa nedá uzavrieť: má viac ako { $count } hrán. Stlačte Esc a nakreslite ho s menším počtom
 digest-rectangle-invalid-size = Napíšte šírku a hĺbku ako dve dĺžky väčšie ako nula, napríklad 80;60 alebo 8 cm x 6 cm
 digest-exact-ellipse = Presná elipsa s poloosami { $radius_x } × { $radius_y } mm — potom použite Tlačiť/ťahať · 1 krok späť
 digest-exact-spline = Presný uzavretý spline cez { $count ->
@@ -2263,6 +2278,26 @@ digest-underlay-objects-removed = Z výkresu zmazané objekty: { $count }
 digest-underlay-objects-cut = Objekty výkresu vystrihnuté do schránky: { $count } · 1 krok späť
 digest-underlay-objects-duplicated = Duplikované objekty výkresu: { $count } · 1 krok späť
 digest-underlay-area-followed = { $name } nasleduje výkres a zmenila sa: { $now } (predtým { $was })
+digest-underlay-dimensions-followed = { $count ->
+        [one] { $count } kóta sa posunula spolu s objektmi
+        [few] { $count } kóty sa posunuli spolu s objektmi
+       *[other] { $count } kót sa posunulo spolu s objektmi
+    }
+digest-underlay-leaders-followed = { $count ->
+        [one] { $count } odkaz posunul svoj hrot spolu s objektmi
+        [few] { $count } odkazy posunuli svoj hrot spolu s objektmi
+       *[other] { $count } odkazov posunulo svoj hrot spolu s objektmi
+    }
+digest-underlay-dimensions-kept-as-read = { $count ->
+        [one] { $count } kóta zo súboru sa posunúť nedala: ostáva taká, aká je v súbore, skontroluj jej číslo
+        [few] { $count } kóty zo súboru sa posunúť nedali: ostávajú také, aké sú v súbore, skontroluj ich čísla
+       *[other] { $count } kót zo súboru sa posunúť nedalo: ostávajú také, aké sú v súbore, skontroluj ich čísla
+    }
+digest-underlay-dimensions-loose = { $count ->
+        [one] To, čo merala { $count } kóta, už vo výkrese nie je: krúžok ukazuje kde
+        [few] To, čo merali { $count } kóty, už vo výkrese nie je: krúžky ukazujú kde
+       *[other] To, čo meralo { $count } kót, už vo výkrese nie je: krúžky ukazujú kde
+    }
 digest-areas-unlinked = Vytiahnuté oblasti si nechajú obrys a už nenasledujú výkres
 menu-unlink-pulled-areas = Odviazať vytiahnuté oblasti od výkresu
 menu-assign-production-codes = Priradiť výrobné kódy
@@ -2444,6 +2479,7 @@ viewport-context-unique = Jedinečný komponent · { $count ->
 viewport-context-up = O úroveň vyššie
 viewport-next-target = Ďalší cieľ
 viewport-snap-origin = Počiatok [0, 0, 0]
+hover-edge = { $name } · hrana
 hover-face = { $name } · plocha { $face }
 hover-inference = { $name } · plocha { $face } · { $snap } · voľba { $index }/{ $count }
 face-workflow-title = PRACOVNÝ POSTUP PLOCHY

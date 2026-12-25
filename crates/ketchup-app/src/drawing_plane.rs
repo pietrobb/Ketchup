@@ -202,7 +202,7 @@ impl KetchupApp {
             let end = local(self, self.gesture.sketch.end);
             let cursor = local(self, self.gesture.sketch.cursor);
             self.face_workflow.set_datum(plane);
-            self.gesture.sketch.plane = self.automatic_plane_through(start);
+            self.gesture.sketch.plane = self.plane_of_next_arc(start);
             self.gesture.sketch.end = end.map(|p| self.drawing_world_delta(start, p));
             self.gesture.sketch.cursor = cursor.map(|p| self.drawing_world_delta(start, p));
             self.hover.snap = None;
@@ -214,7 +214,7 @@ impl KetchupApp {
     }
 }
 
-fn arc_geometry(start: Vec3, end: Vec3, bulge: Vec3) -> Option<ArcGeometry> {
+pub(crate) fn arc_geometry(start: Vec3, end: Vec3, bulge: Vec3) -> Option<ArcGeometry> {
     if (start.z - end.z).abs() > APPROXIMATION || (start.z - bulge.z).abs() > APPROXIMATION {
         return None;
     }

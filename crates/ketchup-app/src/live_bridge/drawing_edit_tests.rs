@@ -424,7 +424,8 @@ fn a_client_trims_extends_and_offsets_lines_of_a_drawing() {
     assert_eq!(top_level(&mut bridge, &mut app), before);
 }
 
-/// `drawing action=export`: a drawing with a door taken out, its wall moved and a line drawn
+/// `drawing action=export`: a drawing with a door taken out, its wall moved with the
+/// dimension beginning at it, which so keeps the block it was read with, and a line drawn
 /// is written as DXF; the file imported again holds the objects of each kind and layer the
 /// edited drawing holds, the file it was imported from is unchanged, and a source that is
 /// not the drawing is refused.
@@ -447,12 +448,12 @@ fn a_client_exports_the_edited_drawing_as_a_dxf_that_imports_as_edited() {
     bridge.execute(&mut app, import(&source), false).unwrap();
     let objects = top_level(&mut bridge, &mut app);
     let door = id_of(&objects, "1F");
-    let wall = id_of(&objects, "2A");
+    let [wall, dimension] = ["2A", "3B"].map(|handle| id_of(&objects, handle));
     for (method, arguments) in [
         ("drawing_remove", json!({"object_ids": [door]})),
         (
             "drawing_move",
-            json!({"object_ids": [wall], "by_mm": [0, 300]}),
+            json!({"object_ids": [wall, dimension], "by_mm": [0, 300]}),
         ),
         (
             "drawing_draw",
@@ -481,7 +482,7 @@ fn a_client_exports_the_edited_drawing_as_a_dxf_that_imports_as_edited() {
         .unwrap();
     assert_eq!(
         answer["changes"],
-        json!({"removed": 1, "moved": 1, "stretched": 0, "reshaped": 0, "added": 1}),
+        json!({"removed": 1, "moved": 2, "stretched": 0, "reshaped": 0, "added": 1}),
         "{answer}"
     );
     // The source is the file imported: no entity read as other lines, none added (review
@@ -625,10 +626,11 @@ fn a_client_exports_the_edited_drawing_as_a_dxf_that_imports_as_edited() {
             false,
         )
         .unwrap();
-    // The removed door and the line drawn are still written; only the move went.
+    // The removed door, the moved dimension and the line drawn are still written; only the
+    // move of the wall went.
     assert_eq!(
         answer["changes"],
-        json!({"removed": 1, "moved": 0, "stretched": 0, "reshaped": 0, "added": 1}),
+        json!({"removed": 1, "moved": 1, "stretched": 0, "reshaped": 0, "added": 1}),
         "{answer}"
     );
     // Named by id, without an export refused before; an object with no edit is refused.

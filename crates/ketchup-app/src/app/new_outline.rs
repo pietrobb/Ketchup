@@ -1,5 +1,4 @@
-//! A drawn outline becoming a part: the edit that adds it, the reason it cannot be added,
-//! and closing a chain of lines into one.
+//! A drawn outline becoming a part: the edit that adds it and the reason it cannot be added.
 
 use crate::*;
 
@@ -16,6 +15,8 @@ pub(crate) enum ShapeRefusal {
     TooFewPoints {
         needed: usize,
     },
+    /// More than [`limits::PLANAR_PROFILE_SEGMENTS`].
+    TooManyEdges,
 }
 
 impl ShapeRefusal {
@@ -31,9 +32,31 @@ impl ShapeRefusal {
                     &BTreeMap::from([("count", needed.to_string())]),
                 );
             }
+            Self::TooManyEdges => {
+                return catalog.format("digest-shape-too-many-edges", &most_edges());
+            }
         };
         catalog.text(key)
     }
+
+    /// `edge`, what is said of an edge just drawn, with why it makes no face with the edges
+    /// it leads back over; edges on one line are not meant to make one.
+    pub(crate) fn beside_edge(self, catalog: &LocaleCatalog, edge: String) -> String {
+        let key = match self {
+            Self::Crosses => "digest-edge-loop-crosses",
+            Self::NotFlat => "digest-edge-loop-not-flat",
+            Self::TooManyEdges => "digest-edge-loop-too-many",
+            Self::NoArea | Self::TooSmall | Self::TooFewPoints { .. } => return edge,
+        };
+        let mut words = most_edges();
+        words.insert("edge", edge);
+        catalog.format(key, &words)
+    }
+}
+
+/// What a text about too many edges names.
+fn most_edges() -> BTreeMap<&'static str, String> {
+    BTreeMap::from([("count", limits::PLANAR_PROFILE_SEGMENTS.to_string())])
 }
 
 /// Whether no point of the outline lies beside the line from its first point to the one
@@ -88,7 +111,7 @@ impl KetchupApp {
         if new.closed && new.outlines.iter().any(|outline| has_no_area(outline)) {
             return self.refuse_shape(ShapeRefusal::NoArea);
         }
-        let snapshot = self.document.current();
+        let snapshot = self.drawing_base();
         // An id space used up is refused by the document as an id already taken.
         let next = |last: Option<u64>| last.unwrap_or(0).saturating_add(1);
         let mut definition_id = next(snapshot.definitions().map(|d| d.id().0).max());
@@ -133,7 +156,7 @@ impl KetchupApp {
                 *id = next(Some(*id));
             }
         }
-        if !self.apply_drawing_batch(&CommandBatch::new(commands)) {
+        if !self.apply_drawing_batch(&CommandBatch::new(commands), true) {
             return false;
         }
         self.clear_ephemeral_edit_state();
@@ -173,59 +196,5 @@ impl KetchupApp {
             self.push_pull.distance_input.clear();
         }
         created
-    }
-
-    /// Makes one closed outline of the lines of the chain being drawn, in their place.
-    pub(crate) fn close_line_chain(&mut self) -> bool {
-        if self.sketch_source_is_stale() {
-            return false;
-        }
-        let sketch = &self.gesture.sketch;
-        if sketch.chain_points.len() < 3 {
-            return self.refuse_shape(ShapeRefusal::TooFewPoints { needed: 3 });
-        }
-        let Some((world, points)) =
-            line_geometry::planar_points(&sketch.chain_points, sketch.plane)
-        else {
-            return self.refuse_shape(ShapeRefusal::NotFlat);
-        };
-        let snapshot = self.document.current();
-        let lines = sketch.chain_items.clone();
-        let lines_are_there = lines.iter().all(|(definition_id, occurrence_id)| {
-            snapshot
-                .occurrence(*occurrence_id)
-                .is_some_and(|occurrence| occurrence.definition_id() == *definition_id)
-        });
-        let placed = self.placed_in_open_group(world);
-        let Some((parent, transform)) = placed.filter(|_| lines_are_there) else {
-            self.digest = self.catalog.text("error-preview-stale");
-            return false;
-        };
-        let replaced = (lines.iter())
-            .map(|(_, id)| CanonicalCommand::DeleteOccurrence { id: *id })
-            .chain((lines.iter()).map(|(id, _)| CanonicalCommand::DeleteDefinition { id: *id }))
-            .collect();
-        let corners = points.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>();
-        if !self.add_outlines(
-            NewOutlines {
-                outlines: vec![polygon_segments(&corners)],
-                closed: true,
-                transform,
-                parent,
-                default_name_key: "model-default-line",
-                profile_name_key: "model-line-profile",
-            },
-            replaced,
-        ) {
-            return false;
-        }
-        self.cancel_rectangle_sketch();
-        self.value_box.input.clear();
-        self.status_key = "status-line-closed";
-        self.digest = self.catalog.format(
-            "digest-line-closed",
-            &BTreeMap::from([("count", corners.len().to_string())]),
-        );
-        true
     }
 }

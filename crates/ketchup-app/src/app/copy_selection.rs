@@ -371,7 +371,9 @@ impl KetchupApp {
         let copied = session.and_then(|session| match &session.operation {
             CorrectionOperation::MoveCopy(copy) => Some(&copy.copied),
             CorrectionOperation::Rotate(turn) => turn.copied.as_ref(),
-            CorrectionOperation::Move(_) | CorrectionOperation::Scale(_) => None,
+            CorrectionOperation::Move(_)
+            | CorrectionOperation::Scale(_)
+            | CorrectionOperation::Shape(_) => None,
         });
         copied.map_or_else(String::new, |copied| self.joints_left_note(&copied.source))
     }

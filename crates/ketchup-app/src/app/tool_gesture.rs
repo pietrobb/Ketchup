@@ -88,17 +88,22 @@ impl ToolGesture for DrawTool {
         app.cancel_rectangle_sketch();
     }
 
-    /// Each line of a chain is a step already, in the model as in a drawing: Undo takes
-    /// back the last one and ends the chain.
+    /// Each line and arc of a chain is a step already, in the model as in a drawing: Undo
+    /// takes back the last one and ends the chain. An arc whose end is placed is dropped
+    /// first.
     fn holds_undo(&self, app: &KetchupApp) -> bool {
-        let drew_lines =
-            app.active_tool == ActiveTool::Line && app.gesture.sketch.chain_points.len() > 1;
-        self.is_current(app) && !drew_lines
+        let sketch = &app.gesture.sketch;
+        let drew_edges = matches!(app.active_tool, ActiveTool::Line | ActiveTool::Arc)
+            && sketch.chain_points.len() > 1
+            && sketch.end.is_none();
+        self.is_current(app) && !drew_edges
     }
 
     fn takes_typed(&self, app: &KetchupApp) -> bool {
         app.draws_shape()
-            && (app.gesture.sketch.start.is_some() || app.active_tool == ActiveTool::Polygon)
+            && (app.gesture.sketch.start.is_some()
+                || app.active_tool == ActiveTool::Polygon
+                || app.shape_on_offer().is_some())
     }
 
     fn apply_typed(&self, app: &mut KetchupApp) -> bool {
@@ -617,22 +622,6 @@ impl KetchupApp {
         self.apply_typed_without_gesture()
     }
 
-    fn apply_typed_drawing(&mut self) -> bool {
-        if self.gesture.sketch.start.is_none() {
-            // Polygon armed: the value is the next polygon's corner count.
-            return self.set_polygon_sides_from_value_box();
-        }
-        match self.active_tool {
-            ActiveTool::Line => self.complete_exact_line(),
-            ActiveTool::Circle => self.complete_exact_circle(),
-            ActiveTool::Arc => self.complete_exact_arc(),
-            ActiveTool::Polygon => self.complete_exact_polygon(),
-            ActiveTool::Ellipse => self.complete_exact_ellipse(),
-            ActiveTool::Spline => self.complete_exact_spline(),
-            _ => self.complete_exact_rectangle(),
-        }
-    }
-
     fn apply_typed_scale(&mut self) -> bool {
         let Some(input) = ScaleInput::parse(&self.value_box.input, self.window.decimal) else {
             self.digest = self.catalog.text("digest-scale-invalid-factor");
@@ -919,7 +908,9 @@ impl KetchupApp {
             CorrectionOperation::MoveCopy(previous) => {
                 (length(previous.delta_mm) > 0.0).then_some(previous.delta_mm)
             }
-            CorrectionOperation::Rotate(_) | CorrectionOperation::Scale(_) => None,
+            CorrectionOperation::Rotate(_)
+            | CorrectionOperation::Scale(_)
+            | CorrectionOperation::Shape(_) => None,
         }
     }
 

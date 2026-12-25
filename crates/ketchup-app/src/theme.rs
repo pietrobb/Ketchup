@@ -85,6 +85,8 @@ pub struct Palette {
     pub accent: Color32,
     /// Text drawn on top of [`Self::accent`].
     pub accent_ink: Color32,
+    /// What needs a look but is no error.
+    pub warning: Color32,
     /// Whether this palette is a dark appearance.
     pub dark: bool,
 }
@@ -108,6 +110,7 @@ impl Palette {
                 grid_major: Color32::from_rgb(58, 58, 70),
                 accent: Color32::from_rgb(255, 90, 54),
                 accent_ink: Color32::from_rgb(26, 11, 6),
+                warning: Color32::from_rgb(255, 200, 70),
                 dark: true,
             },
             ThemeKind::Paper => Self {
@@ -125,6 +128,7 @@ impl Palette {
                 grid_major: Color32::from_rgb(191, 185, 173),
                 accent: Color32::from_rgb(220, 69, 32),
                 accent_ink: Color32::from_rgb(255, 255, 255),
+                warning: Color32::from_rgb(140, 84, 0),
                 dark: false,
             },
             ThemeKind::Blueprint => Self {
@@ -142,6 +146,7 @@ impl Palette {
                 grid_major: Color32::from_rgb(33, 88, 120),
                 accent: Color32::from_rgb(255, 193, 77),
                 accent_ink: Color32::from_rgb(27, 18, 0),
+                warning: Color32::from_rgb(255, 150, 132),
                 dark: true,
             },
             ThemeKind::Ketchup => Self {
@@ -159,6 +164,7 @@ impl Palette {
                 grid_major: Color32::from_rgb(85, 45, 33),
                 accent: Color32::from_rgb(255, 74, 43),
                 accent_ink: Color32::from_rgb(26, 5, 0),
+                warning: Color32::from_rgb(255, 206, 84),
                 dark: true,
             },
         }
@@ -897,6 +903,13 @@ mod tests {
                 contrast(palette.accent, palette.viewport_outer) >= 2.9,
                 "{kind:?} selection is not visible in the viewport"
             );
+            // A warning is written on a panel and drawn over the drawing.
+            for ground in [palette.surface, palette.viewport_inner] {
+                assert!(
+                    contrast(palette.warning, ground) >= 4.5,
+                    "{kind:?} a warning is not legible"
+                );
+            }
             let code = palette.code();
             for (name, color) in [
                 ("keyword", code.keyword),
