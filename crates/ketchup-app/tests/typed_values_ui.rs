@@ -156,7 +156,14 @@ fn two_boards() -> Shell {
         origin_mm: [x, 20.0, 30.0],
     };
     replace_scene_with_boxes(&mut app, &[board("a", 10.0), board("b", 510.0)]);
-    Shell::from_app(app)
+    let mut shell = Shell::from_app(app);
+    // Until their solids are there, the boards cannot be clicked.
+    let ready = shell.wait_until(|shell| {
+        shell.settle();
+        shell.app().exact_render_body_count() == 2
+    });
+    assert!(ready, "both boards are shown");
+    shell
 }
 
 /// The lowest corner of the part made as number `part`.
