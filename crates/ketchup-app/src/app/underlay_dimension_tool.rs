@@ -268,9 +268,9 @@ impl KetchupApp {
             let snapshot = self.document.current();
             let underlay = snapshot.underlay(id)?;
             let lines = self.cached_underlay_lines(underlay)?;
-            let own = lines.objects().objects.get(usize::try_from(object).ok()?)?;
-            let added = own.added_by.and_then(|at| usize::try_from(at).ok());
-            let drawn = added.and_then(|at| underlay.edits.added.get(at));
+            let index = |id: u32| usize::try_from(id).unwrap_or(usize::MAX);
+            let own = lines.objects().objects.get(index(object))?;
+            let drawn = (own.added_by).and_then(|at| underlay.edits.added.get(index(at)));
             Some(DimensionChain {
                 underlay: id,
                 last: lines.linear_dimension(&underlay.edits, object)?,

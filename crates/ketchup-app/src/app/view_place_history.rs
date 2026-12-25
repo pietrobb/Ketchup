@@ -26,6 +26,22 @@ pub(crate) struct ViewPlaceHistory {
 }
 
 impl KetchupApp {
+    /// Undo in the window, or Redo when `redo`: of a view's place or of a step of the
+    /// document, whichever comes next, said in the status line.
+    pub(crate) fn step_in_history(&mut self, redo: bool) {
+        if !self.ephemeral_edit_active() && self.take_back_view_place(redo) {
+            return;
+        }
+        let (changed, said) = if redo {
+            (self.redo(), "digest-redo")
+        } else {
+            (self.undo(), "digest-undo")
+        };
+        if changed {
+            self.digest = self.catalog.text(said);
+        }
+    }
+
     /// Keeps view `view` at `place` in the document's sheet settings, so that every later
     /// export lays it out there, or takes out its kept place; Undo takes that back. Kept
     /// settings that do not read are left as they are, and the error answered.
@@ -57,7 +73,7 @@ impl KetchupApp {
 
     /// Takes back the last place given to a view, or gives it again when `redo`. False when
     /// a step of the document comes first.
-    pub(crate) fn take_back_view_place(&mut self, redo: bool) -> bool {
+    fn take_back_view_place(&mut self, redo: bool) -> bool {
         let Some(index) = self.next_view_place(redo) else {
             return false;
         };
@@ -98,7 +114,9 @@ impl KetchupApp {
         let index = (changes.iter()).rposition(|change| change.revision == revision)?;
         let change = &changes[index];
         let left = if redo { change.before } else { change.after };
-        (self.kept_view_place(change.view).ok()? == left).then_some(index)
+        self.kept_view_place(change.view)
+            .is_ok_and(|kept| kept == left)
+            .then_some(index)
     }
 
     fn kept_view_place(&self, view: ViewId) -> Result<Option<ViewPlace>, serde_json::Error> {

@@ -412,19 +412,8 @@ impl KetchupApp {
             }
             AppCommand::OpenViewerComments => self.open_viewer_comments(),
             AppCommand::ExportPresentationImage => self.open_presentation_dialog(),
-            AppCommand::Undo | AppCommand::Redo
-                if !self.ephemeral_edit_active()
-                    && self.take_back_view_place(id == AppCommand::Redo) => {}
-            AppCommand::Undo => {
-                if self.undo() {
-                    self.digest = self.catalog.text("digest-undo");
-                }
-            }
-            AppCommand::Redo => {
-                if self.redo() {
-                    self.digest = self.catalog.text("digest-redo");
-                }
-            }
+            AppCommand::Undo => self.step_in_history(false),
+            AppCommand::Redo => self.step_in_history(true),
             AppCommand::Copy => {
                 self.clipboard = Default::default();
                 self.copy_selection_to_clipboard();

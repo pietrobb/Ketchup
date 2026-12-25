@@ -2655,7 +2655,7 @@ impl LiveBridge {
         }
     }
 
-    /// `command` is `AppCommand::Undo` or `AppCommand::Redo`.
+    /// `command`, `AppCommand::Undo` or `AppCommand::Redo`, of a step; no view's place is one.
     fn undo_or_redo(
         app: &mut KetchupApp,
         expected: &Option<Stamp>,
@@ -2666,8 +2666,6 @@ impl LiveBridge {
         let undo = command == AppCommand::Undo;
         Self::guard(app, expected)?;
         Self::available(app, ui_busy)?;
-        // A view the user placed on a sheet, which the window's Undo takes back too, is no
-        // step of the document.
         if !(if undo { app.can_undo() } else { app.can_redo() }) {
             return Err(if undo {
                 "undo_unavailable"
