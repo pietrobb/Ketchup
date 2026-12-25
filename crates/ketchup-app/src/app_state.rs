@@ -188,6 +188,9 @@ pub(crate) struct HoverState {
     /// parts the store's thread has answered and wait for none. A click
     /// waits for them before.
     pub(crate) answered_parts_only: std::cell::Cell<bool>,
+    /// The last viewport frame asked for another to snap to parts that had
+    /// not come.
+    pub(crate) awaits_snaps: std::cell::Cell<bool>,
     /// Exact parts missing from `snap_parts` with at least this many
     /// triangles together build their snaps off the UI thread.
     pub(crate) background_snap_triangles: usize,
