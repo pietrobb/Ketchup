@@ -294,7 +294,7 @@ fn occurrence_alignment_plan_rejects_tamper_and_replay_atomically() {
         .get_mut::<OccurrenceOperationPreview>()
         .unwrap()
         .boxes
-        .get_mut(&source.moving_id)
+        .get_mut(&InstancePath::root(source.moving_id))
         .unwrap()
         .origin_mm
         .x += 1.0;
@@ -425,140 +425,71 @@ fn occurrence_distribution_plan_rejects_tamper_and_replay_atomically() {
 }
 
 #[test]
-fn linear_pattern_plan_rejects_tamper_and_replay_atomically() {
-    let mut app = KetchupApp::new();
-    select_initial_top_face(&mut app);
-    let source = app.linear_pattern_source_plan().unwrap();
-    let plan = app.linear_pattern_plan(&source, Axis::X, 25.0, 3).unwrap();
-    assert!(app.preview_linear_pattern_plan(plan.clone()));
-    let revision = app.document_revision();
-    let digest = app.canonical_digest();
-    let undo_steps = app.undo_step_count();
-
-    let mut tampered_commands = plan.clone();
-    if let AssistantCadEditOperation::LinearPattern { step_mm, .. } =
-        &mut tampered_commands.operation
-    {
-        step_mm[0] += 1.0;
-    }
-    assert!(!app.apply_linear_pattern_plan(tampered_commands));
-    let mut tampered_source = plan.clone();
-    tampered_source.source.source_primary = None;
-    assert!(!app.apply_linear_pattern_plan(tampered_source));
-    assert_eq!(app.document_revision(), revision);
-    assert_eq!(app.canonical_digest(), digest);
-    assert_eq!(app.undo_step_count(), undo_steps);
-
-    assert!(app.apply_linear_pattern_plan(plan.clone()));
-    app.finish_window_edit();
-    assert_eq!(app.document_revision(), revision + 1);
-    assert_eq!(app.active_box_count(), 3);
-    assert_eq!(app.undo_step_count(), undo_steps + 1);
-    let patterned_digest = app.canonical_digest();
-    assert!(!app.apply_linear_pattern_plan(plan));
-    assert_eq!(app.canonical_digest(), patterned_digest);
-    assert_eq!(app.undo_step_count(), undo_steps + 1);
-    assert!(app.undo());
-    assert_eq!(app.canonical_digest(), digest);
-    assert_eq!(app.active_box_count(), 1);
-    assert!(app.redo());
-    assert_eq!(app.canonical_digest(), patterned_digest);
-    assert_eq!(app.active_box_count(), 3);
-}
-
-#[test]
-fn rectangular_pattern_plan_rejects_tamper_and_replay_atomically() {
-    let mut app = KetchupApp::new();
-    select_initial_top_face(&mut app);
-    let source = app.rectangular_pattern_source_plan().unwrap();
-    let spec = RectangularPatternSpec {
+fn a_pattern_is_sent_only_as_it_was_previewed_and_only_once() {
+    use crate::app::patterns::PatternSpec;
+    let linear = PatternSpec::Linear {
+        axis: Axis::X,
+        spacing_mm: 25.0,
+        count: 3,
+    };
+    let rectangular = PatternSpec::Rectangular(RectangularPatternSpec {
         primary_axis: Axis::X,
         primary_spacing_mm: 25.0,
         primary_count: 2,
         secondary_axis: Axis::Y,
         secondary_spacing_mm: 30.0,
         secondary_count: 2,
+    });
+    let circular = PatternSpec::Circular {
+        axis: Axis::Z,
+        centre_mm: Vec3::new(100.0, 0.0, 0.0),
+        angle_step_degrees: 90.0,
+        count: 4,
     };
-    let plan = app.rectangular_pattern_plan(&source, spec).unwrap();
-    assert!(app.preview_rectangular_pattern_plan(plan.clone()));
-    let revision = app.document_revision();
-    let digest = app.canonical_digest();
-    let undo_steps = app.undo_step_count();
+    for (spec, parts) in [(linear, 3), (rectangular, 4), (circular, 4)] {
+        let mut app = KetchupApp::new();
+        select_initial_top_face(&mut app);
+        let source = app.pattern_source().unwrap();
+        let plan = app.pattern_plan(&source, spec).unwrap();
+        assert!(app.preview_pattern_plan(plan.clone()));
+        let revision = app.document_revision();
+        let digest = app.canonical_digest();
+        let undo_steps = app.undo_step_count();
 
-    let mut tampered_commands = plan.clone();
-    if let AssistantCadEditOperation::LinearPattern { step_mm, .. } =
-        &mut tampered_commands.operation
-    {
-        step_mm[0] += 1.0;
+        let mut tampered = plan.clone();
+        match &mut tampered.operation {
+            AssistantCadEditOperation::LinearPattern { step_mm, .. } => step_mm[0] += 1.0,
+            AssistantCadEditOperation::CircularPattern {
+                angle_step_degrees, ..
+            } => *angle_step_degrees += 1.0,
+            other => panic!("not a pattern: {other:?}"),
+        }
+        assert!(!app.apply_pattern_plan(&tampered));
+        assert!(!app.preview_pattern_plan(tampered));
+        let selection = app.selection.primary.take();
+        assert!(!app.apply_pattern_plan(&plan), "the selection changed");
+        app.selection.primary = selection;
+        assert_eq!(app.document_revision(), revision);
+        assert_eq!(app.canonical_digest(), digest);
+        assert_eq!(app.undo_step_count(), undo_steps);
+
+        assert!(app.apply_pattern_plan(&plan));
+        app.finish_window_edit();
+        assert_eq!(app.document_revision(), revision + 1);
+        assert_eq!(app.active_box_count(), parts);
+        assert_eq!(app.selected_occurrence_count(), parts - 1, "the copies");
+        assert_eq!(app.undo_step_count(), undo_steps + 1);
+        let patterned_digest = app.canonical_digest();
+        assert!(!app.apply_pattern_plan(&plan));
+        assert_eq!(app.canonical_digest(), patterned_digest);
+        assert_eq!(app.undo_step_count(), undo_steps + 1);
+        assert!(app.undo());
+        assert_eq!(app.canonical_digest(), digest);
+        assert_eq!(app.active_box_count(), 1);
+        assert!(app.redo());
+        assert_eq!(app.canonical_digest(), patterned_digest);
+        assert_eq!(app.active_box_count(), parts);
     }
-    assert!(!app.apply_rectangular_pattern_plan(tampered_commands));
-    let mut tampered_source = plan.clone();
-    tampered_source.source.source_primary = None;
-    assert!(!app.apply_rectangular_pattern_plan(tampered_source));
-    assert_eq!(app.document_revision(), revision);
-    assert_eq!(app.canonical_digest(), digest);
-    assert_eq!(app.undo_step_count(), undo_steps);
-
-    assert!(app.apply_rectangular_pattern_plan(plan.clone()));
-    app.finish_window_edit();
-    assert_eq!(app.document_revision(), revision + 1);
-    assert_eq!(app.active_box_count(), 4);
-    assert_eq!(app.undo_step_count(), undo_steps + 1);
-    let patterned_digest = app.canonical_digest();
-    assert!(!app.apply_rectangular_pattern_plan(plan));
-    assert_eq!(app.canonical_digest(), patterned_digest);
-    assert_eq!(app.undo_step_count(), undo_steps + 1);
-    assert!(app.undo());
-    assert_eq!(app.canonical_digest(), digest);
-    assert_eq!(app.active_box_count(), 1);
-    assert!(app.redo());
-    assert_eq!(app.canonical_digest(), patterned_digest);
-    assert_eq!(app.active_box_count(), 4);
-}
-
-#[test]
-fn circular_pattern_plan_rejects_tamper_and_replay_atomically() {
-    let mut app = KetchupApp::new();
-    select_initial_top_face(&mut app);
-    let source = app.circular_pattern_source_plan().unwrap();
-    let plan = app
-        .circular_pattern_plan(&source, Axis::Z, Vec3::new(100.0, 0.0, 0.0), 90.0, 4)
-        .unwrap();
-    assert!(app.preview_circular_pattern_plan(plan.clone()));
-    let revision = app.document_revision();
-    let digest = app.canonical_digest();
-    let undo_steps = app.undo_step_count();
-
-    let mut tampered_commands = plan.clone();
-    if let AssistantCadEditOperation::CircularPattern {
-        angle_step_degrees, ..
-    } = &mut tampered_commands.operation
-    {
-        *angle_step_degrees += 1.0;
-    }
-    assert!(!app.apply_circular_pattern_plan(tampered_commands));
-    let mut tampered_source = plan.clone();
-    tampered_source.source.source_primary = None;
-    assert!(!app.apply_circular_pattern_plan(tampered_source));
-    assert_eq!(app.document_revision(), revision);
-    assert_eq!(app.canonical_digest(), digest);
-    assert_eq!(app.undo_step_count(), undo_steps);
-
-    assert!(app.apply_circular_pattern_plan(plan.clone()));
-    app.finish_window_edit();
-    assert_eq!(app.document_revision(), revision + 1);
-    assert_eq!(app.active_box_count(), 4);
-    assert_eq!(app.undo_step_count(), undo_steps + 1);
-    let patterned_digest = app.canonical_digest();
-    assert!(!app.apply_circular_pattern_plan(plan));
-    assert_eq!(app.canonical_digest(), patterned_digest);
-    assert_eq!(app.undo_step_count(), undo_steps + 1);
-    assert!(app.undo());
-    assert_eq!(app.canonical_digest(), digest);
-    assert_eq!(app.active_box_count(), 1);
-    assert!(app.redo());
-    assert_eq!(app.canonical_digest(), patterned_digest);
-    assert_eq!(app.active_box_count(), 4);
 }
 
 #[test]
@@ -867,7 +798,7 @@ fn rotate_previews_commits_and_corrects_the_entire_multi_selection_atomically() 
             copy: false,
         },
     );
-    assert_eq!(app.rotation_preview_transforms(false).len(), 2);
+    assert_eq!(app.rotate_preview_transform_overrides().len(), 2);
     assert_eq!(app.canonical_digest(), base_digest);
     app.cancel_preview();
     assert!(app.active_rotate_gesture().is_none());
@@ -923,7 +854,13 @@ fn rotate_copy_copies_the_entire_multi_selection_in_one_undo_step() {
     let base_digest = snapshot.canonical_digest();
     let base_steps = app.undo_step_count();
 
-    assert!(app.rotate_copy_occurrences(&selection, &occurrence_paths, centre_mm, Axis::Z, 90.0,));
+    assert!(app.copy_turned(
+        &ObjectSet::loose(occurrence_paths),
+        &selection,
+        centre_mm,
+        Axis::Z,
+        90.0,
+    ));
     assert_eq!(app.document.current().occurrences().count(), 4);
     assert_eq!(
         app.selected_occurrence_ids(),
@@ -1672,9 +1609,14 @@ fn a_pattern_spacing_reads_with_the_window_rule() {
         app.window.decimal = decimal;
         app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
         app.begin_linear_pattern();
-        app.modal.get_mut::<PendingLinearPattern>().unwrap().spacing = spacing.to_owned();
+        let dialog = app.modal.get_mut::<crate::app::patterns::PendingPattern>();
+        let form = &mut dialog.unwrap().form;
+        let crate::app::patterns::PatternForm::Linear { spacing: typed, .. } = form else {
+            panic!("not the linear pattern dialog");
+        };
+        *typed = spacing.to_owned();
         assert_eq!(
-            app.preview_pending_linear_pattern(),
+            app.preview_pending_pattern(),
             copy_x.is_some(),
             "{spacing:?} {decimal:?}"
         );

@@ -236,7 +236,7 @@ fn rotate_s_copy_of_a_mesh_is_one_more_gpu_instance_not_projected_in_the_frame()
         copy: true,
     };
     app.set_rotate_session(ToolSessionPhase::Anchor, drag);
-    let copy = app.rotation_preview_transforms(true)[&path];
+    let copy = app.copy_preview_transforms()[&path];
     let before = builds(&app);
 
     let scene = app.project_viewport_scene(VIEWPORT, false);

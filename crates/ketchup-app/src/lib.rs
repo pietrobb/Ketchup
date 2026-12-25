@@ -23,7 +23,7 @@ pub use ketchup_application::topology::GeneralFinishKind;
 use ketchup_application::topology::plan_topology_finish_kind;
 use ketchup_application::transforms::{
     moved_in_parent_space, rotation_in_parent_space, translated_transform,
-    world_axis_rotation_transform, world_edit_in_parent_space, world_plane_mirror_transform,
+    world_axis_rotation_transform, world_plane_mirror_transform,
 };
 use ketchup_application::validation::*;
 use ketchup_assistant::sidecar::{
@@ -640,10 +640,8 @@ struct SolidToolPreviewPlan {
 #[derive(Clone, Debug, PartialEq)]
 enum OccurrenceCanonicalPreviewPlan {
     Alignment(Box<OccurrenceAlignmentPlan>),
-    Distribution(OccurrenceDistributionPlan),
-    LinearPattern(LinearPatternPlan),
-    RectangularPattern(RectangularPatternPlan),
-    CircularPattern(CircularPatternPlan),
+    Distribution(Box<OccurrenceDistributionPlan>),
+    Pattern(Box<app::patterns::PatternPlan>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -651,7 +649,8 @@ struct OccurrenceOperationPreview {
     source_revision: u64,
     command_digest: String,
     batch: CommandBatch,
-    boxes: BTreeMap<OccurrenceId, RenderBox>,
+    /// Every part the preview draws, by its place in the document it makes.
+    boxes: BTreeMap<InstancePath, RenderBox>,
     hidden_occurrences: BTreeSet<OccurrenceId>,
     selection_after: Option<SelectionId>,
     committed_digest_key: &'static str,
@@ -1286,50 +1285,6 @@ fn assistant_proposal_prepare_rejection(
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct CopySourcePlan {
-    occurrence_ids: BTreeSet<OccurrenceId>,
-    occurrence_count: usize,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct CutClipboardOccurrence {
-    color: Option<[u8; 3]>,
-    source_occurrence_id: OccurrenceId,
-    definition_id: DefinitionId,
-    transform: Transform,
-    parent: Option<GroupId>,
-    tags: BTreeSet<TagId>,
-    visible: bool,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct CutSourcePlan {
-    source_revision: u64,
-    occurrence_ids: BTreeSet<OccurrenceId>,
-    occurrence_count: usize,
-    clipboard: Vec<CutClipboardOccurrence>,
-    commands: Vec<CanonicalCommand>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct PasteSourcePlan {
-    source_revision: u64,
-    source_occurrence_ids: BTreeSet<OccurrenceId>,
-    source_occurrence_count: usize,
-    commands: Vec<CanonicalCommand>,
-    pasted: Vec<(OccurrenceId, DefinitionId)>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct DuplicateSourcePlan {
-    source_revision: u64,
-    source_occurrence_ids: BTreeSet<OccurrenceId>,
-    source_occurrence_count: usize,
-    commands: Vec<CanonicalCommand>,
-    duplicated: Vec<(OccurrenceId, DefinitionId)>,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 struct DeleteSelectionSourcePlan {
     source_revision: u64,
@@ -1782,7 +1737,7 @@ struct OccurrenceDistributionPlan {
     target_coordinates_mm: Vec<f64>,
     spacing_mm: f64,
     commands: Vec<CanonicalCommand>,
-    preview_boxes: BTreeMap<OccurrenceId, RenderBox>,
+    preview_boxes: BTreeMap<InstancePath, RenderBox>,
 }
 
 #[derive(Clone, Debug)]
@@ -1791,134 +1746,6 @@ struct PendingOccurrenceDistribution {
     axis: Axis,
     mode: DistributionMode,
     preview_plan: Option<OccurrenceDistributionPlan>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct LinearPatternSourcePlan {
-    source_revision: u64,
-    source_digest: String,
-    occurrence_paths: BTreeSet<InstancePath>,
-    occurrence_count: usize,
-    source_primary: Option<SelectionId>,
-    source_groups: BTreeSet<GroupId>,
-    edit_context: Vec<EditContext>,
-    occurrence_id: OccurrenceId,
-    definition_id: DefinitionId,
-    definition_name: String,
-    source_transform: Transform,
-    source_parent: Option<GroupId>,
-    source_tags: BTreeSet<TagId>,
-    source_visible: bool,
-    source_color: Option<[u8; 3]>,
-    next_occurrence_id: OccurrenceId,
-    existing_definition_occurrence_count: usize,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct LinearPatternPlan {
-    source: LinearPatternSourcePlan,
-    axis: Axis,
-    spacing_mm: f64,
-    count: usize,
-    /// The typed CAD operation the window sends, as an MCP client would.
-    operation: AssistantCadEditOperation,
-}
-
-#[derive(Clone, Debug)]
-struct PendingLinearPattern {
-    source: LinearPatternSourcePlan,
-    axis: Axis,
-    spacing: String,
-    count: String,
-    preview_plan: Option<LinearPatternPlan>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct RectangularPatternSourcePlan {
-    source_revision: u64,
-    source_digest: String,
-    occurrence_paths: BTreeSet<InstancePath>,
-    occurrence_count: usize,
-    source_primary: Option<SelectionId>,
-    source_groups: BTreeSet<GroupId>,
-    edit_context: Vec<EditContext>,
-    occurrence_id: OccurrenceId,
-    definition_id: DefinitionId,
-    definition_name: String,
-    source_transform: Transform,
-    source_parent: Option<GroupId>,
-    source_tags: BTreeSet<TagId>,
-    source_visible: bool,
-    source_color: Option<[u8; 3]>,
-    next_occurrence_id: OccurrenceId,
-    existing_definition_occurrence_count: usize,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct RectangularPatternPlan {
-    source: RectangularPatternSourcePlan,
-    primary_axis: Axis,
-    primary_spacing_mm: f64,
-    primary_count: usize,
-    secondary_axis: Axis,
-    secondary_spacing_mm: f64,
-    secondary_count: usize,
-    operation: AssistantCadEditOperation,
-}
-
-#[derive(Clone, Debug)]
-struct PendingRectangularPattern {
-    source: RectangularPatternSourcePlan,
-    primary_axis: Axis,
-    primary_spacing: String,
-    primary_count: String,
-    secondary_axis: Axis,
-    secondary_spacing: String,
-    secondary_count: String,
-    preview_plan: Option<RectangularPatternPlan>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct CircularPatternSourcePlan {
-    source_revision: u64,
-    source_digest: String,
-    occurrence_paths: BTreeSet<InstancePath>,
-    occurrence_count: usize,
-    source_primary: Option<SelectionId>,
-    source_groups: BTreeSet<GroupId>,
-    edit_context: Vec<EditContext>,
-    occurrence_id: OccurrenceId,
-    definition_id: DefinitionId,
-    definition_name: String,
-    source_transform: Transform,
-    source_parent: Option<GroupId>,
-    source_tags: BTreeSet<TagId>,
-    source_visible: bool,
-    source_color: Option<[u8; 3]>,
-    next_occurrence_id: OccurrenceId,
-    existing_definition_occurrence_count: usize,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct CircularPatternPlan {
-    source: CircularPatternSourcePlan,
-    axis: Axis,
-    centre_mm: Vec3,
-    angle_step_degrees: f64,
-    count: usize,
-    operation: AssistantCadEditOperation,
-}
-
-#[derive(Clone, Debug)]
-struct PendingCircularPattern {
-    source: CircularPatternSourcePlan,
-    axis: Axis,
-    centre_x: String,
-    centre_y: String,
-    centre_z: String,
-    angle: String,
-    count: String,
-    preview_plan: Option<CircularPatternPlan>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

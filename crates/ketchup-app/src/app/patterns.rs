@@ -1,353 +1,593 @@
-//! Linear, rectangular and circular patterns and move/copy arrays of the selection.
+//! Linear, rectangular and circular patterns of the selected parts, components and groups.
 
+use super::copy_selection::moved_box;
+use crate::length_input::DecimalSeparator;
 use crate::*;
+use ketchup_application::copies::{CopyRoots, CopySource};
 
-impl KetchupApp {
-    pub(crate) fn linear_pattern_source_plan(&self) -> Option<LinearPatternSourcePlan> {
-        if !self.selection.groups.is_empty() {
-            return None;
-        }
-        let occurrence_paths = self.selected_instance_paths();
-        let occurrence_path = (occurrence_paths.len() == 1)
-            .then(|| occurrence_paths.first().expect("one occurrence exists"))?;
-        let occurrence_id = occurrence_path
-            .is_root()
-            .then(|| occurrence_path.root_occurrence())?;
-        self.linear_pattern_source_plan_for_occurrence(occurrence_id)
-    }
+/// What a pattern repeats, and the document and selection it was read in.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PatternSource {
+    revision: u64,
+    digest: String,
+    roots: CopyRoots,
+    /// The parts one copy makes, those of groups and hidden ones among them.
+    part_count: usize,
+    occurrences: BTreeSet<InstancePath>,
+    groups: BTreeSet<GroupId>,
+    primary: Option<SelectionId>,
+    edit_context: Vec<EditContext>,
+}
 
-    pub(crate) fn rectangular_pattern_source_plan(&self) -> Option<RectangularPatternSourcePlan> {
-        if !self.selection.groups.is_empty() {
-            return None;
-        }
-        let occurrence_paths = self.selected_instance_paths();
-        let occurrence_path = (occurrence_paths.len() == 1)
-            .then(|| occurrence_paths.first().expect("one occurrence exists"))?;
-        let occurrence_id = occurrence_path
-            .is_root()
-            .then(|| occurrence_path.root_occurrence())?;
-        self.rectangular_pattern_source_plan_for_occurrence(occurrence_id)
-    }
-
-    pub(crate) fn circular_pattern_source_plan(&self) -> Option<CircularPatternSourcePlan> {
-        if !self.selection.groups.is_empty() {
-            return None;
-        }
-        let occurrence_paths = self.selected_instance_paths();
-        let occurrence_path = (occurrence_paths.len() == 1)
-            .then(|| occurrence_paths.first().expect("one occurrence exists"))?;
-        let occurrence_id = occurrence_path
-            .is_root()
-            .then(|| occurrence_path.root_occurrence())?;
-        self.circular_pattern_source_plan_for_occurrence(occurrence_id)
-    }
-
-    pub(crate) fn apply_current_move_copy_array(
-        &mut self,
-        mode: MoveCopyArrayMode,
-        count: usize,
-    ) -> bool {
-        let Some((_, previous)) = self.current_move_copy_correction() else {
-            return false;
-        };
-        self.apply_move_copy_array(previous, mode, count)
-    }
-
-    pub(crate) fn apply_move_copy_array(
-        &mut self,
-        previous: MoveCopyCorrection,
-        mode: MoveCopyArrayMode,
-        count: usize,
-    ) -> bool {
-        let copies = count.checked_mul(previous.source_occurrence_ids.len());
-        if count == 0
-            || !copies.is_some_and(|copies| (1..=MAX_CAD_GENERATED_OCCURRENCES).contains(&copies))
-        {
-            return false;
-        }
-        let Ok(parent) = self.document.tip_replacement_parent() else {
-            return false;
-        };
-        let base = parent.snapshot();
-        let Some(expected_first_id) = base
-            .occurrences()
-            .map(|occurrence| occurrence.id().0)
-            .max()
-            .unwrap_or(0)
-            .checked_add(1)
-            .map(OccurrenceId)
-        else {
-            return false;
-        };
-        if expected_first_id != previous.first_copy_occurrence_id {
-            return false;
-        }
-        let source_count = previous.source_occurrence_ids.len();
-        let mut commands = Vec::new();
-        let mut created_per_definition = BTreeMap::<DefinitionId, usize>::new();
-        for copy_index in 1..=count {
-            let factor = match mode {
-                MoveCopyArrayMode::Multiply => copy_index as f64,
-                MoveCopyArrayMode::Divide => copy_index as f64 / count as f64,
-            };
-            let delta_mm = previous.delta_mm * factor;
-            for (source_index, source_id) in
-                previous.source_occurrence_ids.iter().copied().enumerate()
-            {
-                let Some(source) = base.occurrence(source_id) else {
-                    return false;
-                };
-                let Some(definition) = base.definition(source.definition_id()) else {
-                    return false;
-                };
-                let Some(offset) = (copy_index - 1)
-                    .checked_mul(source_count)
-                    .and_then(|offset| offset.checked_add(source_index))
-                else {
-                    return false;
-                };
-                let Some(id) = previous
-                    .first_copy_occurrence_id
-                    .0
-                    .checked_add(offset as u64)
-                    .map(OccurrenceId)
-                else {
-                    return false;
-                };
-                let Some(transform) =
-                    translated_in_parent_space(base, source.parent(), source.transform(), delta_mm)
-                else {
-                    return false;
-                };
-                let existing = base
-                    .scene_query()
-                    .into_iter()
-                    .filter(|item| item.definition_id == source.definition_id())
-                    .count();
-                let created = created_per_definition
-                    .entry(source.definition_id())
-                    .or_default();
-                *created += 1;
-                commands.push(CanonicalCommand::CreateOccurrence {
-                    id,
-                    definition_id: source.definition_id(),
-                    name: self.catalog.format(
-                        "model-copy-occurrence",
-                        &BTreeMap::from([
-                            ("name", definition.name().to_owned()),
-                            ("number", (existing + *created).to_string()),
-                        ]),
-                    ),
-                    transform,
-                    parent: source.parent(),
-                    tags: source.tags().clone(),
-                    visible: source.visible(),
-                });
-                if let Some(color) = source.color() {
-                    commands.push(CanonicalCommand::SetOccurrenceColor {
-                        id,
-                        color: Some(color),
-                    });
-                }
-            }
-        }
-        let Ok(proposal) = self.document.prepare_tip_replacement_proposal(
-            &parent,
-            CommandBatch::new(commands),
-            ProposalContext::canonical_preview(),
-        ) else {
-            return false;
-        };
-        if self
-            .complete_mutation_with_work_recovery(|document| {
-                document.commit_tip_replacement_proposal(&proposal)
-            })
-            .is_err()
-        {
-            return false;
-        }
-        let selected_copy_occurrence_ids = (0..source_count)
-            .map(|source_index| {
-                OccurrenceId(
-                    previous.first_copy_occurrence_id.0
-                        + ((count - 1) * source_count + source_index) as u64,
-                )
-            })
-            .collect::<BTreeSet<_>>();
-        let selected_copy_occurrence_id = OccurrenceId(
-            previous.first_copy_occurrence_id.0
-                + ((count - 1) * source_count + previous.primary_source_index) as u64,
-        );
-        let Some(primary_source) =
-            base.occurrence(previous.source_occurrence_ids[previous.primary_source_index])
-        else {
-            return false;
-        };
-        self.selection.select_exact(
-            SelectionId {
-                definition_id: primary_source.definition_id(),
-                instance_path: InstancePath::root(selected_copy_occurrence_id),
-                element: previous.element.clone(),
-            },
-            false,
-        );
-        self.selection.occurrences.extend(
-            selected_copy_occurrence_ids
-                .iter()
-                .copied()
-                .map(InstancePath::root),
-        );
-        self.record_transform_correction(
-            CorrectionSelection::loose(
-                selected_copy_occurrence_ids,
-                Some(selected_copy_occurrence_id),
-            ),
-            CorrectionOperation::MoveCopy(MoveCopyCorrection {
-                array_mode: mode,
-                array_count: count,
-                ..previous
-            }),
-        );
-        self.status_key = "status-object-copied";
-        self.digest = self.catalog.format(
-            match mode {
-                MoveCopyArrayMode::Multiply => "digest-copy-array-multiplied",
-                MoveCopyArrayMode::Divide => "digest-copy-array-divided",
-            },
-            &BTreeMap::from([("count", count.to_string())]),
-        );
-        true
-    }
-
-    pub(crate) fn linear_pattern_plan(
-        &self,
-        source: &LinearPatternSourcePlan,
+/// Where the copies of a pattern go.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum PatternSpec {
+    Linear {
         axis: Axis,
         spacing_mm: f64,
         count: usize,
-    ) -> Option<LinearPatternPlan> {
-        if self
-            .linear_pattern_source_plan_for_occurrence(source.occurrence_id)
-            .as_ref()
-            != Some(source)
-            || !pattern_places_fit(count)
-            || !spacing_mm.is_finite()
-            || spacing_mm.abs() <= f64::EPSILON
-        {
-            return None;
+    },
+    Rectangular(RectangularPatternSpec),
+    Circular {
+        axis: Axis,
+        centre_mm: Vec3,
+        angle_step_degrees: f64,
+        count: usize,
+    },
+}
+
+/// A pattern as it is previewed and then sent.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PatternPlan {
+    pub(crate) source: PatternSource,
+    pub(crate) spec: PatternSpec,
+    /// The typed CAD operation the window sends, as an MCP client would.
+    pub(crate) operation: AssistantCadEditOperation,
+}
+
+/// The fields of the open pattern dialog. A rectangular pattern has its first direction
+/// first in each pair.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum PatternForm {
+    Linear {
+        axis: Axis,
+        spacing: String,
+        count: String,
+    },
+    Rectangular {
+        axes: [Axis; 2],
+        spacings: [String; 2],
+        counts: [String; 2],
+    },
+    Circular {
+        axis: Axis,
+        centre: [String; 3],
+        angle: String,
+        count: String,
+    },
+}
+
+/// The open pattern dialog.
+#[derive(Clone, Debug)]
+pub(crate) struct PendingPattern {
+    pub(crate) source: PatternSource,
+    pub(crate) form: PatternForm,
+    preview_plan: Option<PatternPlan>,
+}
+
+impl PatternSpec {
+    /// How many places the pattern has, the original's among them.
+    const fn places(&self) -> Option<usize> {
+        match self {
+            Self::Linear { count, .. } | Self::Circular { count, .. } => Some(*count),
+            Self::Rectangular(spec) => spec.primary_count.checked_mul(spec.secondary_count),
         }
-        let step = axis_vector(axis, spacing_mm);
-        Some(LinearPatternPlan {
-            source: source.clone(),
-            axis,
-            spacing_mm,
-            count,
-            operation: AssistantCadEditOperation::LinearPattern {
-                selector: pattern_selector(source.occurrence_id),
-                instances: u32::try_from(count).ok()?,
-                step_mm: [step.x, step.y, step.z],
+    }
+
+    fn is_valid(&self) -> bool {
+        let spacing = |mm: f64| mm.is_finite() && mm.abs() > f64::EPSILON;
+        match *self {
+            Self::Linear {
+                spacing_mm, count, ..
+            } => count >= 2 && spacing(spacing_mm),
+            Self::Rectangular(spec) => {
+                spec.primary_axis != spec.secondary_axis
+                    && spec.primary_count >= 2
+                    && spec.secondary_count >= 2
+                    && spacing(spec.primary_spacing_mm)
+                    && spacing(spec.secondary_spacing_mm)
+            }
+            Self::Circular {
+                centre_mm,
+                angle_step_degrees,
+                count,
+                ..
+            } => {
+                count >= 2
+                    && centre_mm.to_array().iter().all(|value| value.is_finite())
+                    && (0.01..=360.0).contains(&angle_step_degrees.abs())
+            }
+        }
+    }
+
+    /// The motion from the original to each copy, in the order the edit makes them.
+    fn maps(&self) -> Result<Vec<Transform>, CanonicalError> {
+        let moved = |by: Vec3| Transform::from_translation(by.x, by.y, by.z);
+        match *self {
+            Self::Linear {
+                axis,
+                spacing_mm,
+                count,
+            } => (1_u32..)
+                .take(count.saturating_sub(1))
+                .map(|index| moved(axis_vector(axis, spacing_mm * f64::from(index))))
+                .collect(),
+            Self::Rectangular(spec) => (0_u32..)
+                .take(spec.primary_count)
+                .flat_map(|row| {
+                    let columns = (0_u32..).take(spec.secondary_count);
+                    columns.map(move |column| (row, column))
+                })
+                .skip(1)
+                .map(|(row, column)| {
+                    moved(
+                        axis_vector(spec.primary_axis, spec.primary_spacing_mm * f64::from(row))
+                            + axis_vector(
+                                spec.secondary_axis,
+                                spec.secondary_spacing_mm * f64::from(column),
+                            ),
+                    )
+                })
+                .collect(),
+            Self::Circular {
+                axis,
+                centre_mm,
+                angle_step_degrees,
+                count,
+            } => (1_u32..)
+                .take(count.saturating_sub(1))
+                .map(|index| {
+                    world_rotation_transform(centre_mm, axis, angle_step_degrees * f64::from(index))
+                })
+                .collect(),
+        }
+    }
+
+    /// The edit an MCP client would send for it.
+    fn operation(
+        &self,
+        selector: AssistantCadEntitySelector,
+    ) -> Result<AssistantCadEditOperation, std::num::TryFromIntError> {
+        Ok(match *self {
+            Self::Linear {
+                axis,
+                spacing_mm,
+                count,
+            } => AssistantCadEditOperation::LinearPattern {
+                selector,
+                instances: u32::try_from(count)?,
+                step_mm: axis_vector(axis, spacing_mm).to_array(),
                 secondary: None,
+            },
+            // The dialog's first direction is the outer one, so it is the typed
+            // pattern's row direction and the copies keep the dialog's order.
+            Self::Rectangular(spec) => AssistantCadEditOperation::LinearPattern {
+                selector,
+                instances: u32::try_from(spec.secondary_count)?,
+                step_mm: axis_vector(spec.secondary_axis, spec.secondary_spacing_mm).to_array(),
+                secondary: Some(AssistantPatternDirection {
+                    instances: u32::try_from(spec.primary_count)?,
+                    step_mm: axis_vector(spec.primary_axis, spec.primary_spacing_mm).to_array(),
+                }),
+            },
+            Self::Circular {
+                axis,
+                centre_mm,
+                angle_step_degrees,
+                count,
+            } => AssistantCadEditOperation::CircularPattern {
+                selector,
+                instances: u32::try_from(count)?,
+                axis: AssistantAxisSpec::OriginDirection {
+                    origin_mm: centre_mm.to_array(),
+                    direction: axis_vector(axis, 1.0).to_array(),
+                },
+                angle_step_degrees,
             },
         })
     }
 
-    pub(crate) fn begin_linear_pattern(&mut self) {
-        let Some(source) = self.linear_pattern_source_plan() else {
+    const fn committed_key(&self) -> &'static str {
+        match self {
+            Self::Linear { .. } => "digest-linear-pattern-committed",
+            Self::Rectangular(_) => "digest-rectangular-pattern-committed",
+            Self::Circular { .. } => "digest-circular-pattern-committed",
+        }
+    }
+
+    fn live_digest(&self, catalog: &LocaleCatalog) -> String {
+        let count = self.places().unwrap_or(0).to_string();
+        let label = |axis| alignment_axis_label(axis).to_owned();
+        match *self {
+            Self::Linear {
+                axis, spacing_mm, ..
+            } => catalog.format(
+                "digest-linear-pattern-live",
+                &BTreeMap::from([
+                    ("axis", label(axis)),
+                    ("count", count),
+                    ("spacing", format_height(spacing_mm)),
+                ]),
+            ),
+            Self::Rectangular(spec) => catalog.format(
+                "digest-rectangular-pattern-live",
+                &BTreeMap::from([
+                    ("count", count),
+                    ("primary-axis", label(spec.primary_axis)),
+                    ("primary-spacing", format_height(spec.primary_spacing_mm)),
+                    ("secondary-axis", label(spec.secondary_axis)),
+                    (
+                        "secondary-spacing",
+                        format_height(spec.secondary_spacing_mm),
+                    ),
+                ]),
+            ),
+            Self::Circular {
+                axis,
+                centre_mm,
+                angle_step_degrees,
+                ..
+            } => catalog.format(
+                "digest-circular-pattern-live",
+                &BTreeMap::from([
+                    ("angle", format_angle(angle_step_degrees)),
+                    ("axis", label(axis)),
+                    ("count", count),
+                    ("centre", centre_mm.to_array().map(format_height).join(", ")),
+                ]),
+            ),
+        }
+    }
+}
+
+impl PatternForm {
+    /// The start of the text keys of this dialog.
+    const fn key(&self) -> &'static str {
+        match self {
+            Self::Linear { .. } => "dialog-linear-pattern",
+            Self::Rectangular { .. } => "dialog-rectangular-pattern",
+            Self::Circular { .. } => "dialog-circular-pattern",
+        }
+    }
+
+    /// The typed places, the original's among them, when they are numbers at all.
+    fn places(&self, decimal: DecimalSeparator) -> Option<usize> {
+        let whole = |text: &str| crate::length_input::read_whole::<usize>(text, decimal).ok();
+        match self {
+            Self::Linear { count, .. } | Self::Circular { count, .. } => whole(count),
+            Self::Rectangular { counts, .. } => {
+                Some(whole(&counts[0])?.saturating_mul(whole(&counts[1])?))
+            }
+        }
+    }
+
+    /// What the fields say; `None` while one of them cannot be read or makes no pattern.
+    fn spec(&self, decimal: DecimalSeparator) -> Option<PatternSpec> {
+        let length = |text: &str| parse_distance_mm(text, decimal);
+        let whole = |text: &str| crate::length_input::read_whole::<usize>(text, decimal).ok();
+        let spec = match self {
+            Self::Linear {
+                axis,
+                spacing,
+                count,
+            } => PatternSpec::Linear {
+                axis: *axis,
+                spacing_mm: length(spacing)?,
+                count: whole(count)?,
+            },
+            Self::Rectangular {
+                axes,
+                spacings,
+                counts,
+            } => PatternSpec::Rectangular(RectangularPatternSpec {
+                primary_axis: axes[0],
+                primary_spacing_mm: length(&spacings[0])?,
+                primary_count: whole(&counts[0])?,
+                secondary_axis: axes[1],
+                secondary_spacing_mm: length(&spacings[1])?,
+                secondary_count: whole(&counts[1])?,
+            }),
+            Self::Circular {
+                axis,
+                centre: [x, y, z],
+                angle,
+                count,
+            } => PatternSpec::Circular {
+                axis: *axis,
+                centre_mm: Vec3::new(length(x)?, length(y)?, length(z)?),
+                angle_step_degrees: crate::length_input::parse_number(angle, decimal)?,
+                count: whole(count)?,
+            },
+        };
+        spec.is_valid().then_some(spec)
+    }
+
+    fn show(&mut self, ui: &mut egui::Ui, catalog: &LocaleCatalog, decimal: DecimalSeparator) {
+        let key = self.key();
+        let axis_row = |ui: &mut egui::Ui, axis: &mut Axis, name: &str| {
+            ui.label(catalog.text(&format!("{key}-{name}")));
+            ui.horizontal(|ui| {
+                for (candidate, letter) in [(Axis::X, "x"), (Axis::Y, "y"), (Axis::Z, "z")] {
+                    let label = catalog.text(&format!("{key}-axis-{letter}"));
+                    ui.selectable_value(axis, candidate, label);
+                }
+            });
+        };
+        let value = |ui: &mut egui::Ui, text: &mut String, name: &str| {
+            let label = catalog.text(&format!("{key}-{name}"));
+            ui.label(&label);
+            let input = ui.add(egui::TextEdit::singleline(text));
+            input.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, &label)
+            });
+            show_value_refusal(ui, catalog, text, decimal);
+        };
+        match self {
+            Self::Linear {
+                axis,
+                spacing,
+                count,
+            } => {
+                axis_row(ui, axis, "axis");
+                value(ui, spacing, "spacing");
+                value(ui, count, "count");
+            }
+            Self::Rectangular {
+                axes: [first, second],
+                spacings: [first_spacing, second_spacing],
+                counts: [first_count, second_count],
+            } => {
+                axis_row(ui, first, "primary-axis");
+                axis_row(ui, second, "secondary-axis");
+                value(ui, first_spacing, "primary-spacing");
+                value(ui, first_count, "primary-count");
+                value(ui, second_spacing, "secondary-spacing");
+                value(ui, second_count, "secondary-count");
+            }
+            Self::Circular {
+                axis,
+                centre: [x, y, z],
+                angle,
+                count,
+            } => {
+                axis_row(ui, axis, "axis");
+                value(ui, x, "centre-x");
+                value(ui, y, "centre-y");
+                value(ui, z, "centre-z");
+                value(ui, angle, "angle");
+                value(ui, count, "count");
+            }
+        }
+    }
+}
+
+impl KetchupApp {
+    /// The selected parts, components and groups as a pattern repeats them.
+    pub(crate) fn pattern_source(&self) -> Result<PatternSource, Rejection> {
+        Ok(self.pattern_source_of(&self.selected_copy_source()?))
+    }
+
+    fn pattern_source_of(&self, source: &CopySource) -> PatternSource {
+        PatternSource {
+            revision: source.snapshot().revision_id(),
+            digest: source.snapshot().canonical_digest(),
+            roots: source.roots().clone(),
+            part_count: source.part_count(),
+            occurrences: self.selection.occurrences.clone(),
+            groups: self.selection.groups.clone(),
+            primary: self.selection.primary.clone(),
+            edit_context: self.selection.edit_context.clone(),
+        }
+    }
+
+    /// Whether the document and the selection are still those `source` was read in. Asked
+    /// for every box drawn, so it compares and plans nothing.
+    pub(crate) fn pattern_source_is_current(&self, source: &PatternSource) -> bool {
+        let snapshot = self.document.current();
+        source.revision == snapshot.revision_id()
+            && source.primary == self.selection.primary
+            && source.groups == self.selection.groups
+            && source.edit_context == self.selection.edit_context
+            && source.occurrences == self.selection.occurrences
+            && source.digest == snapshot.canonical_digest()
+    }
+
+    pub(crate) fn pattern_plan(
+        &self,
+        source: &PatternSource,
+        spec: PatternSpec,
+    ) -> Result<PatternPlan, Rejection> {
+        if !self.pattern_source_is_current(source) {
+            return Err(self.catalog.refusal("error-preview-stale"));
+        }
+        let copies = spec.places().unwrap_or(usize::MAX).saturating_sub(1);
+        self.check_copy_limit(source.part_count, copies)?;
+        if !spec.is_valid() {
+            return Err(self.catalog.refusal("digest-nothing-to-apply"));
+        }
+        let operation = spec
+            .operation(self.copy_selector(&source.roots)?)
+            .map_err(|error| failed("pattern.count", error))?;
+        Ok(PatternPlan {
+            source: source.clone(),
+            spec,
+            operation,
+        })
+    }
+
+    fn begin_pattern(&mut self, form: PatternForm) {
+        let source = self.pattern_source();
+        let Some(source) = self.refused(source) else {
             return;
         };
         self.tool_preview.close::<OccurrenceOperationPreview>();
-        self.modal.open(PendingLinearPattern {
+        self.modal.open(PendingPattern {
             source,
-            axis: Axis::X,
-            spacing: "100".to_owned(),
-            count: "2".to_owned(),
+            form,
             preview_plan: None,
         });
     }
 
+    pub(crate) fn begin_linear_pattern(&mut self) {
+        self.begin_pattern(PatternForm::Linear {
+            axis: Axis::X,
+            spacing: "100".to_owned(),
+            count: "2".to_owned(),
+        });
+    }
+
+    pub(crate) fn begin_rectangular_pattern(&mut self) {
+        self.begin_pattern(PatternForm::Rectangular {
+            axes: [Axis::X, Axis::Y],
+            spacings: ["100".to_owned(), "100".to_owned()],
+            counts: ["2".to_owned(), "2".to_owned()],
+        });
+    }
+
+    pub(crate) fn begin_circular_pattern(&mut self) {
+        self.begin_pattern(PatternForm::Circular {
+            axis: Axis::Z,
+            centre: ["0".to_owned(), "0".to_owned(), "0".to_owned()],
+            angle: "90".to_owned(),
+            count: "4".to_owned(),
+        });
+    }
+
+    fn pattern_form(&self) -> Option<&PatternForm> {
+        self.modal.get::<PendingPattern>().map(|open| &open.form)
+    }
+
     #[must_use]
     pub fn linear_pattern_visible(&self) -> bool {
-        self.modal.get::<PendingLinearPattern>().is_some()
+        matches!(self.pattern_form(), Some(PatternForm::Linear { .. }))
     }
 
     #[must_use]
     pub fn linear_pattern_inputs(&self) -> Option<(Axis, &str, &str)> {
-        self.modal.get::<PendingLinearPattern>().map(|pending| {
-            (
-                pending.axis,
-                pending.spacing.as_str(),
-                pending.count.as_str(),
-            )
-        })
-    }
-
-    pub(crate) fn linear_pattern_binding_is_current(&self, pending: &PendingLinearPattern) -> bool {
-        self.linear_pattern_source_plan_for_occurrence(pending.source.occurrence_id)
-            .as_ref()
-            == Some(&pending.source)
+        match self.pattern_form()? {
+            PatternForm::Linear {
+                axis,
+                spacing,
+                count,
+            } => Some((*axis, spacing, count)),
+            _ => None,
+        }
     }
 
     #[must_use]
-    pub fn linear_pattern_preview_is_current(&self) -> bool {
-        self.modal
-            .get::<PendingLinearPattern>()
-            .is_some_and(|pending| {
-                let (Ok(spacing_mm), Ok(count)) = (
-                    parse_distance_mm(&pending.spacing, self.window.decimal).ok_or(()),
-                    crate::length_input::read_whole::<usize>(&pending.count, self.window.decimal),
-                ) else {
-                    return false;
-                };
-                let Some(plan) =
-                    self.linear_pattern_plan(&pending.source, pending.axis, spacing_mm, count)
-                else {
-                    return false;
-                };
-                self.linear_pattern_binding_is_current(pending)
-                    && pending.preview_plan.as_ref() == Some(&plan)
-                    && self.previews_plan(&OccurrenceCanonicalPreviewPlan::LinearPattern(plan))
+    pub fn rectangular_pattern_visible(&self) -> bool {
+        matches!(self.pattern_form(), Some(PatternForm::Rectangular { .. }))
+    }
+
+    #[must_use]
+    pub fn rectangular_pattern_inputs(&self) -> Option<(Axis, &str, &str, Axis, &str, &str)> {
+        match self.pattern_form()? {
+            PatternForm::Rectangular {
+                axes,
+                spacings,
+                counts,
+            } => Some((
+                axes[0],
+                &spacings[0],
+                &counts[0],
+                axes[1],
+                &spacings[1],
+                &counts[1],
+            )),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn circular_pattern_visible(&self) -> bool {
+        matches!(self.pattern_form(), Some(PatternForm::Circular { .. }))
+    }
+
+    #[must_use]
+    pub fn circular_pattern_inputs(&self) -> Option<(Axis, &str, &str, &str, &str, &str)> {
+        match self.pattern_form()? {
+            PatternForm::Circular {
+                axis,
+                centre: [x, y, z],
+                angle,
+                count,
+            } => Some((*axis, x, y, z, angle, count)),
+            _ => None,
+        }
+    }
+
+    /// Whether the preview shows what the open pattern dialog says now.
+    #[must_use]
+    pub fn pattern_preview_is_current(&self) -> bool {
+        self.modal.get::<PendingPattern>().is_some_and(|open| {
+            open.preview_plan.as_ref().is_some_and(|plan| {
+                open.form.spec(self.window.decimal) == Some(plan.spec)
+                    && self.previews_pattern(plan)
             })
+        })
     }
 
-    pub fn preview_pending_linear_pattern(&mut self) -> bool {
-        let Some(pending) = self.modal.get::<PendingLinearPattern>().cloned() else {
+    pub fn preview_pending_pattern(&mut self) -> bool {
+        let Some(open) = self.modal.get::<PendingPattern>() else {
             return false;
         };
-        let (Ok(spacing_mm), Ok(count)) = (
-            parse_distance_mm(&pending.spacing, self.window.decimal).ok_or(()),
-            crate::length_input::read_whole::<usize>(&pending.count, self.window.decimal),
-        ) else {
+        let Some(spec) = open.form.spec(self.window.decimal) else {
             return false;
         };
-        let Some(plan) = self.linear_pattern_plan(&pending.source, pending.axis, spacing_mm, count)
-        else {
+        let plan = self.pattern_plan(&open.source, spec);
+        let Some(plan) = self.refused(plan) else {
             return false;
         };
-        if let Some(current) = self.modal.get_mut::<PendingLinearPattern>() {
-            current.preview_plan = None;
+        let shown = self.preview_pattern_plan(plan.clone());
+        if let Some(open) = self.modal.get_mut::<PendingPattern>() {
+            open.preview_plan = shown.then_some(plan);
         }
-        if !self.preview_linear_pattern_plan(plan.clone()) {
-            return false;
-        }
-        if let Some(current) = self.modal.get_mut::<PendingLinearPattern>() {
-            current.preview_plan = Some(plan);
-        }
-        true
+        shown
     }
 
-    pub fn confirm_linear_pattern(&mut self) -> bool {
-        let Some(plan) = self
+    pub fn confirm_pattern(&mut self) -> bool {
+        let plan = self
             .modal
-            .get::<PendingLinearPattern>()
-            .and_then(|pending| pending.preview_plan.clone())
-        else {
+            .get::<PendingPattern>()
+            .and_then(|open| open.preview_plan.clone());
+        let Some(plan) = plan.filter(|_| self.pattern_preview_is_current()) else {
             return false;
         };
-        if !self.linear_pattern_preview_is_current() || !self.apply_linear_pattern_plan(plan) {
-            return false;
+        let sent = self.apply_pattern_plan(&plan);
+        if sent {
+            self.modal.close::<PendingPattern>();
         }
-        self.modal.close::<PendingLinearPattern>();
-        true
+        sent
+    }
+
+    /// Previews `spec` of the part or component `source_id`, or of the open dialog's.
+    fn preview_pattern(&mut self, source_id: OccurrenceId, spec: PatternSpec) -> bool {
+        let roots = CopyRoots {
+            parts: BTreeSet::from([source_id]),
+            groups: BTreeSet::new(),
+        };
+        let source = match self.modal.get::<PendingPattern>() {
+            Some(open) if open.source.roots == roots => Ok(open.source.clone()),
+            Some(_) => return false,
+            None => self
+                .copy_source_of(&ObjectSet::loose(BTreeSet::from([InstancePath::root(
+                    source_id,
+                )])))
+                .map(|source| self.pattern_source_of(&source)),
+        };
+        let plan = source.and_then(|source| self.pattern_plan(&source, spec));
+        self.refused(plan)
+            .is_some_and(|plan| self.preview_pattern_plan(plan))
     }
 
     pub fn preview_linear_pattern(
@@ -357,299 +597,14 @@ impl KetchupApp {
         spacing_mm: f64,
         count: usize,
     ) -> bool {
-        let source = match self.modal.get::<PendingLinearPattern>() {
-            Some(pending) if pending.source.occurrence_id == source_id => pending.source.clone(),
-            Some(_) => return false,
-            None => {
-                let Some(source) = self.linear_pattern_source_plan_for_occurrence(source_id) else {
-                    return false;
-                };
-                source
-            }
-        };
-        let Some(plan) = self.linear_pattern_plan(&source, axis, spacing_mm, count) else {
-            return false;
-        };
-        self.preview_linear_pattern_plan(plan)
-    }
-
-    pub(crate) fn linear_pattern_preview_boxes(
-        &self,
-        plan: &LinearPatternPlan,
-    ) -> Option<BTreeMap<OccurrenceId, RenderBox>> {
-        let source_box = self
-            .active_boxes()
-            .into_iter()
-            .find(|item| item.instance_path == InstancePath::root(plan.source.occurrence_id))?;
-        let mut boxes = BTreeMap::new();
-        for index in 1..plan.count {
-            let id = copy_occurrence_id(plan.source.next_occurrence_id, index - 1)?;
-            let offset_mm = plan.spacing_mm * index as f64;
-            if !offset_mm.is_finite() {
-                return None;
-            }
-            let delta_mm = axis_vector(plan.axis, offset_mm);
-            let mut preview_box = source_box.clone();
-            preview_box.instance_path = InstancePath::root(id);
-            preview_box.origin_mm += delta_mm;
-            boxes.insert(id, preview_box);
-        }
-        Some(boxes)
-    }
-
-    pub(crate) fn preview_linear_pattern_plan(&mut self, plan: LinearPatternPlan) -> bool {
-        if self
-            .linear_pattern_plan(&plan.source, plan.axis, plan.spacing_mm, plan.count)
-            .as_ref()
-            != Some(&plan)
-        {
-            return false;
-        }
-        let Some(boxes) = self.linear_pattern_preview_boxes(&plan) else {
-            return false;
-        };
-        let batch = CommandBatch::new(Vec::new());
-        self.tool_preview.open(OccurrenceOperationPreview {
-            source_revision: plan.source.source_revision,
-            command_digest: batch.digest(),
-            batch,
-            boxes,
-            hidden_occurrences: BTreeSet::new(),
-            selection_after: None,
-            committed_digest_key: "digest-linear-pattern-committed",
-            canonical_plan: Some(OccurrenceCanonicalPreviewPlan::LinearPattern(plan.clone())),
-            solid_tool_plan: None,
-        });
-        self.status_key = "status-preview";
-        self.digest = self.catalog.format(
-            "digest-linear-pattern-live",
-            &BTreeMap::from([
-                ("axis", alignment_axis_label(plan.axis).to_owned()),
-                ("count", plan.count.to_string()),
-                ("spacing", format_height(plan.spacing_mm)),
-            ]),
-        );
-        true
-    }
-
-    pub(crate) fn apply_linear_pattern_plan(&mut self, plan: LinearPatternPlan) -> bool {
-        if self
-            .linear_pattern_plan(&plan.source, plan.axis, plan.spacing_mm, plan.count)
-            .as_ref()
-            != Some(&plan)
-            || !self.previews_plan(&OccurrenceCanonicalPreviewPlan::LinearPattern(plan))
-        {
-            return false;
-        }
-        self.confirm_occurrence_operation_preview()
-    }
-
-    pub(crate) fn rectangular_pattern_plan(
-        &self,
-        source: &RectangularPatternSourcePlan,
-        spec: RectangularPatternSpec,
-    ) -> Option<RectangularPatternPlan> {
-        if self
-            .rectangular_pattern_source_plan_for_occurrence(source.occurrence_id)
-            .as_ref()
-            != Some(source)
-        {
-            return None;
-        }
-        let RectangularPatternSpec {
-            primary_axis,
-            primary_spacing_mm,
-            primary_count,
-            secondary_axis,
-            secondary_spacing_mm,
-            secondary_count,
-        } = spec;
-        let total_count = primary_count.checked_mul(secondary_count)?;
-        if primary_axis == secondary_axis
-            || primary_count < 2
-            || secondary_count < 2
-            || !pattern_places_fit(total_count)
-            || !primary_spacing_mm.is_finite()
-            || primary_spacing_mm.abs() <= f64::EPSILON
-            || !secondary_spacing_mm.is_finite()
-            || secondary_spacing_mm.abs() <= f64::EPSILON
-        {
-            return None;
-        }
-        // The dialog's first direction is the outer one, so it is the typed
-        // pattern's row direction and the copies keep the dialog's order.
-        let row_step = axis_vector(primary_axis, primary_spacing_mm);
-        let step = axis_vector(secondary_axis, secondary_spacing_mm);
-        let operation = AssistantCadEditOperation::LinearPattern {
-            selector: pattern_selector(source.occurrence_id),
-            instances: u32::try_from(secondary_count).ok()?,
-            step_mm: [step.x, step.y, step.z],
-            secondary: Some(AssistantPatternDirection {
-                instances: u32::try_from(primary_count).ok()?,
-                step_mm: [row_step.x, row_step.y, row_step.z],
-            }),
-        };
-        Some(RectangularPatternPlan {
-            source: source.clone(),
-            primary_axis,
-            primary_spacing_mm,
-            primary_count,
-            secondary_axis,
-            secondary_spacing_mm,
-            secondary_count,
-            operation,
-        })
-    }
-
-    pub(crate) fn begin_rectangular_pattern(&mut self) {
-        let Some(source) = self.rectangular_pattern_source_plan() else {
-            return;
-        };
-        self.tool_preview.close::<OccurrenceOperationPreview>();
-        self.modal.open(PendingRectangularPattern {
-            source,
-            primary_axis: Axis::X,
-            primary_spacing: "100".to_owned(),
-            primary_count: "2".to_owned(),
-            secondary_axis: Axis::Y,
-            secondary_spacing: "100".to_owned(),
-            secondary_count: "2".to_owned(),
-            preview_plan: None,
-        });
-    }
-
-    #[must_use]
-    pub fn rectangular_pattern_visible(&self) -> bool {
-        self.modal.get::<PendingRectangularPattern>().is_some()
-    }
-
-    #[must_use]
-    pub fn rectangular_pattern_inputs(&self) -> Option<(Axis, &str, &str, Axis, &str, &str)> {
-        self.modal
-            .get::<PendingRectangularPattern>()
-            .map(|pending| {
-                (
-                    pending.primary_axis,
-                    pending.primary_spacing.as_str(),
-                    pending.primary_count.as_str(),
-                    pending.secondary_axis,
-                    pending.secondary_spacing.as_str(),
-                    pending.secondary_count.as_str(),
-                )
-            })
-    }
-
-    pub(crate) fn rectangular_pattern_binding_is_current(
-        &self,
-        pending: &PendingRectangularPattern,
-    ) -> bool {
-        self.rectangular_pattern_source_plan_for_occurrence(pending.source.occurrence_id)
-            .as_ref()
-            == Some(&pending.source)
-    }
-
-    #[must_use]
-    pub fn rectangular_pattern_preview_is_current(&self) -> bool {
-        self.modal
-            .get::<PendingRectangularPattern>()
-            .is_some_and(|pending| {
-                let (
-                    Ok(primary_spacing_mm),
-                    Ok(primary_count),
-                    Ok(secondary_spacing_mm),
-                    Ok(secondary_count),
-                ) = (
-                    parse_distance_mm(&pending.primary_spacing, self.window.decimal).ok_or(()),
-                    crate::length_input::read_whole::<usize>(
-                        &pending.primary_count,
-                        self.window.decimal,
-                    ),
-                    parse_distance_mm(&pending.secondary_spacing, self.window.decimal).ok_or(()),
-                    crate::length_input::read_whole::<usize>(
-                        &pending.secondary_count,
-                        self.window.decimal,
-                    ),
-                )
-                else {
-                    return false;
-                };
-                let Some(plan) = self.rectangular_pattern_plan(
-                    &pending.source,
-                    RectangularPatternSpec {
-                        primary_axis: pending.primary_axis,
-                        primary_spacing_mm,
-                        primary_count,
-                        secondary_axis: pending.secondary_axis,
-                        secondary_spacing_mm,
-                        secondary_count,
-                    },
-                ) else {
-                    return false;
-                };
-                self.rectangular_pattern_binding_is_current(pending)
-                    && pending.preview_plan.as_ref() == Some(&plan)
-                    && self.previews_plan(&OccurrenceCanonicalPreviewPlan::RectangularPattern(plan))
-            })
-    }
-
-    pub fn preview_pending_rectangular_pattern(&mut self) -> bool {
-        let Some(pending) = self.modal.get::<PendingRectangularPattern>().cloned() else {
-            return false;
-        };
-        let (
-            Ok(primary_spacing_mm),
-            Ok(primary_count),
-            Ok(secondary_spacing_mm),
-            Ok(secondary_count),
-        ) = (
-            parse_distance_mm(&pending.primary_spacing, self.window.decimal).ok_or(()),
-            crate::length_input::read_whole::<usize>(&pending.primary_count, self.window.decimal),
-            parse_distance_mm(&pending.secondary_spacing, self.window.decimal).ok_or(()),
-            crate::length_input::read_whole::<usize>(&pending.secondary_count, self.window.decimal),
-        )
-        else {
-            return false;
-        };
-        let Some(plan) = self.rectangular_pattern_plan(
-            &pending.source,
-            RectangularPatternSpec {
-                primary_axis: pending.primary_axis,
-                primary_spacing_mm,
-                primary_count,
-                secondary_axis: pending.secondary_axis,
-                secondary_spacing_mm,
-                secondary_count,
+        self.preview_pattern(
+            source_id,
+            PatternSpec::Linear {
+                axis,
+                spacing_mm,
+                count,
             },
-        ) else {
-            return false;
-        };
-        if let Some(current) = self.modal.get_mut::<PendingRectangularPattern>() {
-            current.preview_plan = None;
-        }
-        if !self.preview_rectangular_pattern_plan(plan.clone()) {
-            return false;
-        }
-        if let Some(current) = self.modal.get_mut::<PendingRectangularPattern>() {
-            current.preview_plan = Some(plan);
-        }
-        true
-    }
-
-    pub fn confirm_rectangular_pattern(&mut self) -> bool {
-        let Some(plan) = self
-            .modal
-            .get::<PendingRectangularPattern>()
-            .and_then(|pending| pending.preview_plan.clone())
-        else {
-            return false;
-        };
-        if !self.rectangular_pattern_preview_is_current()
-            || !self.apply_rectangular_pattern_plan(plan)
-        {
-            return false;
-        }
-        self.modal.close::<PendingRectangularPattern>();
-        true
+        )
     }
 
     pub fn preview_rectangular_pattern(
@@ -657,304 +612,7 @@ impl KetchupApp {
         source_id: OccurrenceId,
         spec: RectangularPatternSpec,
     ) -> bool {
-        let source = match self.modal.get::<PendingRectangularPattern>() {
-            Some(pending) if pending.source.occurrence_id == source_id => pending.source.clone(),
-            Some(_) => return false,
-            None => {
-                let Some(source) = self.rectangular_pattern_source_plan_for_occurrence(source_id)
-                else {
-                    return false;
-                };
-                source
-            }
-        };
-        let Some(plan) = self.rectangular_pattern_plan(&source, spec) else {
-            return false;
-        };
-        self.preview_rectangular_pattern_plan(plan)
-    }
-
-    pub(crate) fn rectangular_pattern_preview_boxes(
-        &self,
-        plan: &RectangularPatternPlan,
-    ) -> Option<BTreeMap<OccurrenceId, RenderBox>> {
-        let source_box = self
-            .active_boxes()
-            .into_iter()
-            .find(|item| item.instance_path == InstancePath::root(plan.source.occurrence_id))?;
-        let mut boxes = BTreeMap::new();
-        let mut created = 0;
-        for primary_index in 0..plan.primary_count {
-            for secondary_index in 0..plan.secondary_count {
-                if primary_index == 0 && secondary_index == 0 {
-                    continue;
-                }
-                let id = copy_occurrence_id(plan.source.next_occurrence_id, created)?;
-                created += 1;
-                let primary_offset = plan.primary_spacing_mm * primary_index as f64;
-                let secondary_offset = plan.secondary_spacing_mm * secondary_index as f64;
-                if !primary_offset.is_finite() || !secondary_offset.is_finite() {
-                    return None;
-                }
-                let delta_mm = axis_vector(plan.primary_axis, primary_offset)
-                    + axis_vector(plan.secondary_axis, secondary_offset);
-                let mut preview_box = source_box.clone();
-                preview_box.instance_path = InstancePath::root(id);
-                preview_box.origin_mm += delta_mm;
-                boxes.insert(id, preview_box);
-            }
-        }
-        Some(boxes)
-    }
-
-    pub(crate) fn preview_rectangular_pattern_plan(
-        &mut self,
-        plan: RectangularPatternPlan,
-    ) -> bool {
-        if self
-            .rectangular_pattern_plan(
-                &plan.source,
-                RectangularPatternSpec {
-                    primary_axis: plan.primary_axis,
-                    primary_spacing_mm: plan.primary_spacing_mm,
-                    primary_count: plan.primary_count,
-                    secondary_axis: plan.secondary_axis,
-                    secondary_spacing_mm: plan.secondary_spacing_mm,
-                    secondary_count: plan.secondary_count,
-                },
-            )
-            .as_ref()
-            != Some(&plan)
-        {
-            return false;
-        }
-        let Some(boxes) = self.rectangular_pattern_preview_boxes(&plan) else {
-            return false;
-        };
-        let batch = CommandBatch::new(Vec::new());
-        self.tool_preview.open(OccurrenceOperationPreview {
-            source_revision: plan.source.source_revision,
-            command_digest: batch.digest(),
-            batch,
-            boxes,
-            hidden_occurrences: BTreeSet::new(),
-            selection_after: None,
-            committed_digest_key: "digest-rectangular-pattern-committed",
-            canonical_plan: Some(OccurrenceCanonicalPreviewPlan::RectangularPattern(
-                plan.clone(),
-            )),
-            solid_tool_plan: None,
-        });
-        self.status_key = "status-preview";
-        self.digest = self.catalog.format(
-            "digest-rectangular-pattern-live",
-            &BTreeMap::from([
-                (
-                    "count",
-                    (plan.primary_count * plan.secondary_count).to_string(),
-                ),
-                (
-                    "primary-axis",
-                    alignment_axis_label(plan.primary_axis).to_owned(),
-                ),
-                ("primary-spacing", format_height(plan.primary_spacing_mm)),
-                (
-                    "secondary-axis",
-                    alignment_axis_label(plan.secondary_axis).to_owned(),
-                ),
-                (
-                    "secondary-spacing",
-                    format_height(plan.secondary_spacing_mm),
-                ),
-            ]),
-        );
-        true
-    }
-
-    pub(crate) fn apply_rectangular_pattern_plan(&mut self, plan: RectangularPatternPlan) -> bool {
-        if self
-            .rectangular_pattern_plan(
-                &plan.source,
-                RectangularPatternSpec {
-                    primary_axis: plan.primary_axis,
-                    primary_spacing_mm: plan.primary_spacing_mm,
-                    primary_count: plan.primary_count,
-                    secondary_axis: plan.secondary_axis,
-                    secondary_spacing_mm: plan.secondary_spacing_mm,
-                    secondary_count: plan.secondary_count,
-                },
-            )
-            .as_ref()
-            != Some(&plan)
-            || !self.previews_plan(&OccurrenceCanonicalPreviewPlan::RectangularPattern(plan))
-        {
-            return false;
-        }
-        self.confirm_occurrence_operation_preview()
-    }
-
-    pub(crate) fn circular_pattern_plan(
-        &self,
-        source: &CircularPatternSourcePlan,
-        axis: Axis,
-        centre_mm: Vec3,
-        angle_step_degrees: f64,
-        count: usize,
-    ) -> Option<CircularPatternPlan> {
-        if self
-            .circular_pattern_source_plan_for_occurrence(source.occurrence_id)
-            .as_ref()
-            != Some(source)
-            || !pattern_places_fit(count)
-            || !centre_mm.x.is_finite()
-            || !centre_mm.y.is_finite()
-            || !centre_mm.z.is_finite()
-            || !angle_step_degrees.is_finite()
-            || !(0.01..=360.0).contains(&angle_step_degrees.abs())
-        {
-            return None;
-        }
-        let direction = axis_vector(axis, 1.0);
-        Some(CircularPatternPlan {
-            source: source.clone(),
-            axis,
-            centre_mm,
-            angle_step_degrees,
-            count,
-            operation: AssistantCadEditOperation::CircularPattern {
-                selector: pattern_selector(source.occurrence_id),
-                instances: u32::try_from(count).ok()?,
-                axis: AssistantAxisSpec::OriginDirection {
-                    origin_mm: [centre_mm.x, centre_mm.y, centre_mm.z],
-                    direction: [direction.x, direction.y, direction.z],
-                },
-                angle_step_degrees,
-            },
-        })
-    }
-
-    pub(crate) fn begin_circular_pattern(&mut self) {
-        let Some(source) = self.circular_pattern_source_plan() else {
-            return;
-        };
-        self.tool_preview.close::<OccurrenceOperationPreview>();
-        self.modal.open(PendingCircularPattern {
-            source,
-            axis: Axis::Z,
-            centre_x: "0".to_owned(),
-            centre_y: "0".to_owned(),
-            centre_z: "0".to_owned(),
-            angle: "90".to_owned(),
-            count: "4".to_owned(),
-            preview_plan: None,
-        });
-    }
-
-    #[must_use]
-    pub fn circular_pattern_visible(&self) -> bool {
-        self.modal.get::<PendingCircularPattern>().is_some()
-    }
-
-    #[must_use]
-    pub fn circular_pattern_inputs(&self) -> Option<(Axis, &str, &str, &str, &str, &str)> {
-        self.modal.get::<PendingCircularPattern>().map(|pending| {
-            (
-                pending.axis,
-                pending.centre_x.as_str(),
-                pending.centre_y.as_str(),
-                pending.centre_z.as_str(),
-                pending.angle.as_str(),
-                pending.count.as_str(),
-            )
-        })
-    }
-
-    pub(crate) fn circular_pattern_binding_is_current(
-        &self,
-        pending: &PendingCircularPattern,
-    ) -> bool {
-        self.circular_pattern_source_plan_for_occurrence(pending.source.occurrence_id)
-            .as_ref()
-            == Some(&pending.source)
-    }
-
-    #[must_use]
-    pub fn circular_pattern_preview_is_current(&self) -> bool {
-        self.modal
-            .get::<PendingCircularPattern>()
-            .is_some_and(|pending| {
-                let (Ok(centre_x), Ok(centre_y), Ok(centre_z), Ok(angle), Ok(count)) = (
-                    parse_distance_mm(&pending.centre_x, self.window.decimal).ok_or(()),
-                    parse_distance_mm(&pending.centre_y, self.window.decimal).ok_or(()),
-                    parse_distance_mm(&pending.centre_z, self.window.decimal).ok_or(()),
-                    crate::length_input::parse_number(&pending.angle, self.window.decimal)
-                        .ok_or(()),
-                    crate::length_input::read_whole::<usize>(&pending.count, self.window.decimal),
-                ) else {
-                    return false;
-                };
-                let Some(plan) = self.circular_pattern_plan(
-                    &pending.source,
-                    pending.axis,
-                    Vec3::new(centre_x, centre_y, centre_z),
-                    angle,
-                    count,
-                ) else {
-                    return false;
-                };
-                self.circular_pattern_binding_is_current(pending)
-                    && pending.preview_plan.as_ref() == Some(&plan)
-                    && self.previews_plan(&OccurrenceCanonicalPreviewPlan::CircularPattern(plan))
-            })
-    }
-
-    pub fn preview_pending_circular_pattern(&mut self) -> bool {
-        let Some(pending) = self.modal.get::<PendingCircularPattern>().cloned() else {
-            return false;
-        };
-        let (Ok(centre_x), Ok(centre_y), Ok(centre_z), Ok(angle), Ok(count)) = (
-            parse_distance_mm(&pending.centre_x, self.window.decimal).ok_or(()),
-            parse_distance_mm(&pending.centre_y, self.window.decimal).ok_or(()),
-            parse_distance_mm(&pending.centre_z, self.window.decimal).ok_or(()),
-            crate::length_input::parse_number(&pending.angle, self.window.decimal).ok_or(()),
-            crate::length_input::read_whole::<usize>(&pending.count, self.window.decimal),
-        ) else {
-            return false;
-        };
-        let Some(plan) = self.circular_pattern_plan(
-            &pending.source,
-            pending.axis,
-            Vec3::new(centre_x, centre_y, centre_z),
-            angle,
-            count,
-        ) else {
-            return false;
-        };
-        if let Some(current) = self.modal.get_mut::<PendingCircularPattern>() {
-            current.preview_plan = None;
-        }
-        if !self.preview_circular_pattern_plan(plan.clone()) {
-            return false;
-        }
-        if let Some(current) = self.modal.get_mut::<PendingCircularPattern>() {
-            current.preview_plan = Some(plan);
-        }
-        true
-    }
-
-    pub fn confirm_circular_pattern(&mut self) -> bool {
-        let Some(plan) = self
-            .modal
-            .get::<PendingCircularPattern>()
-            .and_then(|pending| pending.preview_plan.clone())
-        else {
-            return false;
-        };
-        if !self.circular_pattern_preview_is_current() || !self.apply_circular_pattern_plan(plan) {
-            return false;
-        }
-        self.modal.close::<PendingCircularPattern>();
-        true
+        self.preview_pattern(source_id, PatternSpec::Rectangular(spec))
     }
 
     pub fn preview_circular_pattern(
@@ -965,611 +623,169 @@ impl KetchupApp {
         angle_step_degrees: f64,
         count: usize,
     ) -> bool {
-        let source = match self.modal.get::<PendingCircularPattern>() {
-            Some(pending) if pending.source.occurrence_id == source_id => pending.source.clone(),
-            Some(_) => return false,
-            None => {
-                let Some(source) = self.circular_pattern_source_plan_for_occurrence(source_id)
-                else {
-                    return false;
-                };
-                source
-            }
-        };
-        let Some(plan) =
-            self.circular_pattern_plan(&source, axis, centre_mm, angle_step_degrees, count)
-        else {
-            return false;
-        };
-        self.preview_circular_pattern_plan(plan)
+        self.preview_pattern(
+            source_id,
+            PatternSpec::Circular {
+                axis,
+                centre_mm,
+                angle_step_degrees,
+                count,
+            },
+        )
     }
 
-    pub(crate) fn circular_pattern_preview_boxes(
+    /// A box for every visible part of every copy, at the path the part will have.
+    fn pattern_preview_boxes(
         &self,
-        plan: &CircularPatternPlan,
-    ) -> Option<BTreeMap<OccurrenceId, RenderBox>> {
-        let source_box = self
-            .active_boxes()
-            .into_iter()
-            .find(|item| item.instance_path == InstancePath::root(plan.source.occurrence_id))?;
-        let mut boxes = BTreeMap::new();
-        for index in 1..plan.count {
-            let id = copy_occurrence_id(plan.source.next_occurrence_id, index - 1)?;
-            let rotation = world_rotation_transform(
-                plan.centre_mm,
-                plan.axis,
-                plan.angle_step_degrees * index as f64,
-            )
-            .ok()?;
-            let corners = box_corners(
-                source_box.size_mm.x,
-                source_box.size_mm.y,
-                source_box.size_mm.z,
-            )
-            .map(|corner| transform_model_point(rotation, corner + source_box.origin_mm));
-            let (minimum, maximum) = corners.into_iter().fold(
-                (
-                    Vec3::new(f64::MAX, f64::MAX, f64::MAX),
-                    Vec3::new(f64::MIN, f64::MIN, f64::MIN),
-                ),
-                |(minimum, maximum), corner| {
-                    (
-                        Vec3::new(
-                            minimum.x.min(corner.x),
-                            minimum.y.min(corner.y),
-                            minimum.z.min(corner.z),
-                        ),
-                        Vec3::new(
-                            maximum.x.max(corner.x),
-                            maximum.y.max(corner.y),
-                            maximum.z.max(corner.z),
-                        ),
-                    )
-                },
-            );
-            let mut preview_box = source_box.clone();
-            preview_box.instance_path = InstancePath::root(id);
-            preview_box.origin_mm = minimum;
-            preview_box.size_mm = maximum - minimum;
-            boxes.insert(id, preview_box);
+        plan: &PatternPlan,
+    ) -> Result<BTreeMap<InstancePath, RenderBox>, Rejection> {
+        let snapshot = self.document.current();
+        let source = CopySource::new(&snapshot, plan.source.roots.clone())
+            .map_err(|refusal| self.copy_refusal(&snapshot, refusal))?;
+        let maps = plan
+            .spec
+            .maps()
+            .map_err(|error| failed("pattern.places", error))?;
+        let made = self.planned_copies(&source, &maps)?;
+        let mut shown = BTreeMap::<_, Vec<_>>::new();
+        for item in self.active_boxes() {
+            let root = item.instance_path.root_occurrence();
+            shown.entry(root).or_default().push(item);
         }
-        Some(boxes)
+        let originals = maps
+            .iter()
+            .flat_map(|map| source.members().map(move |id| (*map, id)));
+        let copies = made.commands.iter().filter_map(|command| match command {
+            CanonicalCommand::CreateOccurrence { id, .. } => Some(*id),
+            _ => None,
+        });
+        Ok(originals
+            .zip(copies)
+            .flat_map(|((map, original), copy)| {
+                shown.get(&original).into_iter().flatten().map(move |item| {
+                    let steps = item.instance_path.steps().iter();
+                    let path =
+                        steps.fold(InstancePath::root(copy), |path, step| path.with_step(*step));
+                    let mut item = moved_box(item, map);
+                    item.instance_path = path.clone();
+                    (path, item)
+                })
+            })
+            .collect())
     }
 
-    pub(crate) fn preview_circular_pattern_plan(&mut self, plan: CircularPatternPlan) -> bool {
-        if self
-            .circular_pattern_plan(
-                &plan.source,
-                plan.axis,
-                plan.centre_mm,
-                plan.angle_step_degrees,
-                plan.count,
-            )
-            .as_ref()
-            != Some(&plan)
-        {
+    pub(crate) fn preview_pattern_plan(&mut self, plan: PatternPlan) -> bool {
+        let planned = self.pattern_plan(&plan.source, plan.spec);
+        if !planned.is_ok_and(|planned| planned == plan) {
             return false;
         }
-        let Some(boxes) = self.circular_pattern_preview_boxes(&plan) else {
+        let boxes = self.pattern_preview_boxes(&plan);
+        let Some(boxes) = self.refused(boxes) else {
             return false;
         };
         let batch = CommandBatch::new(Vec::new());
+        self.status_key = "status-preview";
+        self.digest = plan.spec.live_digest(&self.catalog);
         self.tool_preview.open(OccurrenceOperationPreview {
-            source_revision: plan.source.source_revision,
+            source_revision: plan.source.revision,
             command_digest: batch.digest(),
             batch,
             boxes,
             hidden_occurrences: BTreeSet::new(),
             selection_after: None,
-            committed_digest_key: "digest-circular-pattern-committed",
-            canonical_plan: Some(OccurrenceCanonicalPreviewPlan::CircularPattern(
-                plan.clone(),
-            )),
+            committed_digest_key: plan.spec.committed_key(),
+            canonical_plan: Some(OccurrenceCanonicalPreviewPlan::Pattern(Box::new(plan))),
             solid_tool_plan: None,
         });
-        self.status_key = "status-preview";
-        self.digest = self.catalog.format(
-            "digest-circular-pattern-live",
-            &BTreeMap::from([
-                ("angle", format_angle(plan.angle_step_degrees)),
-                ("axis", alignment_axis_label(plan.axis).to_owned()),
-                ("count", plan.count.to_string()),
-                (
-                    "centre",
-                    format!(
-                        "{}, {}, {}",
-                        format_height(plan.centre_mm.x),
-                        format_height(plan.centre_mm.y),
-                        format_height(plan.centre_mm.z)
-                    ),
-                ),
-            ]),
-        );
         true
     }
 
-    pub(crate) fn apply_circular_pattern_plan(&mut self, plan: CircularPatternPlan) -> bool {
-        if self
-            .circular_pattern_plan(
-                &plan.source,
-                plan.axis,
-                plan.centre_mm,
-                plan.angle_step_degrees,
-                plan.count,
-            )
-            .as_ref()
-            != Some(&plan)
-            || !self.previews_plan(&OccurrenceCanonicalPreviewPlan::CircularPattern(plan))
+    pub(crate) fn apply_pattern_plan(&mut self, plan: &PatternPlan) -> bool {
+        self.previews_pattern(plan) && self.confirm_occurrence_operation_preview()
+    }
+
+    /// Whether the open preview is current and shows exactly `plan`.
+    fn previews_pattern(&self, plan: &PatternPlan) -> bool {
+        let preview = self.tool_preview.get::<OccurrenceOperationPreview>();
+        let shown = preview.and_then(|preview| preview.canonical_plan.as_ref());
+        matches!(shown, Some(OccurrenceCanonicalPreviewPlan::Pattern(shown)) if **shown == *plan)
+            && self.has_occurrence_operation_preview()
+    }
+
+    pub(crate) fn show_pattern_window(&mut self, context: &egui::Context) {
+        let Some(open) = self.modal.get::<PendingPattern>() else {
+            return;
+        };
+        let (key, decimal) = (open.form.key(), self.window.decimal);
+        let part_count = open.source.part_count;
+        let binding_is_current = self.pattern_source_is_current(&open.source);
+        let preview_is_current = self.pattern_preview_is_current();
+        let mut form = open.form.clone();
+        let mut stays = true;
+        let [mut preview, mut confirm, mut cancel] = [false; 3];
+        egui::Window::new(self.catalog.text(&format!("{key}-title")))
+            .id(egui::Id::new(key))
+            .open(&mut stays)
+            .collapsible(false)
+            .resizable(false)
+            .show(context, |ui| {
+                form.show(ui, &self.catalog, decimal);
+                let fits = self.show_pattern_copy_limit(ui, form.places(decimal), part_count);
+                let ready = binding_is_current && fits && form.spec(decimal).is_some();
+                ui.separator();
+                ui.horizontal(|ui| {
+                    let mut button = |enabled, name: &str| {
+                        let label = self.catalog.text(&format!("{key}-{name}"));
+                        ui.add_enabled(enabled, egui::Button::new(label)).clicked()
+                    };
+                    preview = button(ready, "preview");
+                    confirm = button(preview_is_current, "confirm");
+                    cancel = button(true, "cancel");
+                });
+            });
+        if let Some(open) = self.modal.get_mut::<PendingPattern>()
+            && open.form != form
         {
-            return false;
-        }
-        self.confirm_occurrence_operation_preview()
-    }
-
-    pub(crate) fn show_linear_pattern_window(&mut self, context: &egui::Context) {
-        let Some(pending) = self.modal.get::<PendingLinearPattern>() else {
-            return;
-        };
-        let previous_axis = pending.axis;
-        let previous_spacing = pending.spacing.clone();
-        let previous_count = pending.count.clone();
-        let mut axis = previous_axis;
-        let mut spacing = previous_spacing.clone();
-        let mut count = previous_count.clone();
-        let decimal = self.window.decimal;
-        let parse = |axis: Axis, spacing: &str, count: &str| {
-            let spacing = parse_distance_mm(spacing, decimal)?;
-            let count = crate::length_input::read_whole::<usize>(count, decimal).ok()?;
-            (spacing.is_finite() && spacing.abs() > f64::EPSILON && pattern_places_fit(count))
-                .then_some((axis, spacing, count))
-        };
-        let mut current = parse(axis, &spacing, &count);
-        let binding_is_current = self.linear_pattern_binding_is_current(pending);
-        let preview_is_current = self.linear_pattern_preview_is_current();
-        let mut open = true;
-        let mut preview = false;
-        let mut confirm = false;
-        let mut cancel = false;
-        egui::Window::new(self.catalog.text("dialog-linear-pattern-title"))
-            .id(egui::Id::new("linear-pattern"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .show(context, |ui| {
-                ui.label(self.catalog.text("dialog-linear-pattern-axis"));
-                ui.horizontal(|ui| {
-                    ui.selectable_value(
-                        &mut axis,
-                        Axis::X,
-                        self.catalog.text("dialog-linear-pattern-axis-x"),
-                    );
-                    ui.selectable_value(
-                        &mut axis,
-                        Axis::Y,
-                        self.catalog.text("dialog-linear-pattern-axis-y"),
-                    );
-                    ui.selectable_value(
-                        &mut axis,
-                        Axis::Z,
-                        self.catalog.text("dialog-linear-pattern-axis-z"),
-                    );
-                });
-                let spacing_label = self.catalog.text("dialog-linear-pattern-spacing");
-                ui.label(&spacing_label);
-                let spacing_input = ui.add(egui::TextEdit::singleline(&mut spacing));
-                spacing_input.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, &spacing_label)
-                });
-                show_value_refusal(ui, &self.catalog, &spacing, decimal);
-                let count_label = self.catalog.text("dialog-linear-pattern-count");
-                ui.label(&count_label);
-                let count_input = ui.add(egui::TextEdit::singleline(&mut count));
-                count_input.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, &count_label)
-                });
-                self.show_pattern_copy_limit(ui, typed_places(&count, decimal));
-                current = parse(axis, &spacing, &count);
-                ui.separator();
-                ui.horizontal(|ui| {
-                    preview = ui
-                        .add_enabled(
-                            binding_is_current && current.is_some(),
-                            egui::Button::new(self.catalog.text("dialog-linear-pattern-preview")),
-                        )
-                        .clicked();
-                    confirm = ui
-                        .add_enabled(
-                            preview_is_current,
-                            egui::Button::new(self.catalog.text("dialog-linear-pattern-confirm")),
-                        )
-                        .clicked();
-                    cancel = ui
-                        .button(self.catalog.text("dialog-linear-pattern-cancel"))
-                        .clicked();
-                });
-            });
-        let changed =
-            axis != previous_axis || spacing != previous_spacing || count != previous_count;
-        if let Some(pending) = self.modal.get_mut::<PendingLinearPattern>() {
-            pending.axis = axis;
-            pending.spacing = spacing;
-            pending.count = count;
-            if changed {
-                pending.preview_plan = None;
-            }
-        }
-        if changed {
+            open.form = form;
+            open.preview_plan = None;
             self.tool_preview.close::<OccurrenceOperationPreview>();
         }
-        if cancel || !open {
-            self.modal.close::<PendingLinearPattern>();
+        if cancel || !stays {
+            self.modal.close::<PendingPattern>();
             self.tool_preview.close::<OccurrenceOperationPreview>();
             self.digest = self.catalog.text("digest-cancelled");
         } else if preview {
-            self.preview_pending_linear_pattern();
+            self.preview_pending_pattern();
         } else if confirm {
-            self.confirm_linear_pattern();
+            self.confirm_pattern();
         }
     }
 
-    pub(crate) fn show_rectangular_pattern_window(&mut self, context: &egui::Context) {
-        let Some(pending) = self.modal.get::<PendingRectangularPattern>() else {
-            return;
-        };
-        let binding_is_current = self.rectangular_pattern_binding_is_current(pending);
-        let previous_primary_axis = pending.primary_axis;
-        let previous_primary_spacing = pending.primary_spacing.clone();
-        let previous_primary_count = pending.primary_count.clone();
-        let previous_secondary_axis = pending.secondary_axis;
-        let previous_secondary_spacing = pending.secondary_spacing.clone();
-        let previous_secondary_count = pending.secondary_count.clone();
-        let mut primary_axis = previous_primary_axis;
-        let mut primary_spacing = previous_primary_spacing.clone();
-        let mut primary_count = previous_primary_count.clone();
-        let mut secondary_axis = previous_secondary_axis;
-        let mut secondary_spacing = previous_secondary_spacing.clone();
-        let mut secondary_count = previous_secondary_count.clone();
-        let decimal = self.window.decimal;
-        let parse = |primary_axis: Axis,
-                     primary_spacing: &str,
-                     primary_count: &str,
-                     secondary_axis: Axis,
-                     secondary_spacing: &str,
-                     secondary_count: &str| {
-            let primary_spacing = parse_distance_mm(primary_spacing, decimal)?;
-            let primary_count =
-                crate::length_input::read_whole::<usize>(primary_count, decimal).ok()?;
-            let secondary_spacing = parse_distance_mm(secondary_spacing, decimal)?;
-            let secondary_count =
-                crate::length_input::read_whole::<usize>(secondary_count, decimal).ok()?;
-            let total_count = primary_count.checked_mul(secondary_count)?;
-            (primary_axis != secondary_axis
-                && primary_spacing.is_finite()
-                && primary_spacing.abs() > f64::EPSILON
-                && secondary_spacing.is_finite()
-                && secondary_spacing.abs() > f64::EPSILON
-                && primary_count >= 2
-                && secondary_count >= 2
-                && pattern_places_fit(total_count))
-            .then_some((
-                primary_axis,
-                primary_spacing,
-                primary_count,
-                secondary_axis,
-                secondary_spacing,
-                secondary_count,
-            ))
-        };
-        let mut current = parse(
-            primary_axis,
-            &primary_spacing,
-            &primary_count,
-            secondary_axis,
-            &secondary_spacing,
-            &secondary_count,
-        );
-        let preview_is_current = self.rectangular_pattern_preview_is_current();
-        let mut open = true;
-        let mut preview = false;
-        let mut confirm = false;
-        let mut cancel = false;
-        egui::Window::new(self.catalog.text("dialog-rectangular-pattern-title"))
-            .id(egui::Id::new("rectangular-pattern"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .show(context, |ui| {
-                for (axis, label_key) in [
-                    (&mut primary_axis, "dialog-rectangular-pattern-primary-axis"),
-                    (
-                        &mut secondary_axis,
-                        "dialog-rectangular-pattern-secondary-axis",
-                    ),
-                ] {
-                    ui.label(self.catalog.text(label_key));
-                    ui.horizontal(|ui| {
-                        for (candidate, key) in [
-                            (Axis::X, "dialog-rectangular-pattern-axis-x"),
-                            (Axis::Y, "dialog-rectangular-pattern-axis-y"),
-                            (Axis::Z, "dialog-rectangular-pattern-axis-z"),
-                        ] {
-                            ui.selectable_value(axis, candidate, self.catalog.text(key));
-                        }
-                    });
-                }
-                for (value, key) in [
-                    (
-                        &mut primary_spacing,
-                        "dialog-rectangular-pattern-primary-spacing",
-                    ),
-                    (
-                        &mut primary_count,
-                        "dialog-rectangular-pattern-primary-count",
-                    ),
-                    (
-                        &mut secondary_spacing,
-                        "dialog-rectangular-pattern-secondary-spacing",
-                    ),
-                    (
-                        &mut secondary_count,
-                        "dialog-rectangular-pattern-secondary-count",
-                    ),
-                ] {
-                    let label = self.catalog.text(key);
-                    ui.label(&label);
-                    let input = ui.add(egui::TextEdit::singleline(value));
-                    input.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, &label)
-                    });
-                    show_value_refusal(ui, &self.catalog, value, decimal);
-                }
-                let places = typed_places(&primary_count, decimal)
-                    .zip(typed_places(&secondary_count, decimal))
-                    .map(|(primary, secondary)| primary.saturating_mul(secondary));
-                self.show_pattern_copy_limit(ui, places);
-                current = parse(
-                    primary_axis,
-                    &primary_spacing,
-                    &primary_count,
-                    secondary_axis,
-                    &secondary_spacing,
-                    &secondary_count,
-                );
-                ui.separator();
-                ui.horizontal(|ui| {
-                    preview = ui
-                        .add_enabled(
-                            binding_is_current && current.is_some(),
-                            egui::Button::new(
-                                self.catalog.text("dialog-rectangular-pattern-preview"),
-                            ),
-                        )
-                        .clicked();
-                    confirm = ui
-                        .add_enabled(
-                            preview_is_current,
-                            egui::Button::new(
-                                self.catalog.text("dialog-rectangular-pattern-confirm"),
-                            ),
-                        )
-                        .clicked();
-                    cancel = ui
-                        .button(self.catalog.text("dialog-rectangular-pattern-cancel"))
-                        .clicked();
-                });
-            });
-        let changed = primary_axis != previous_primary_axis
-            || primary_spacing != previous_primary_spacing
-            || primary_count != previous_primary_count
-            || secondary_axis != previous_secondary_axis
-            || secondary_spacing != previous_secondary_spacing
-            || secondary_count != previous_secondary_count;
-        if let Some(pending) = self.modal.get_mut::<PendingRectangularPattern>() {
-            pending.primary_axis = primary_axis;
-            pending.primary_spacing = primary_spacing;
-            pending.primary_count = primary_count;
-            pending.secondary_axis = secondary_axis;
-            pending.secondary_spacing = secondary_spacing;
-            pending.secondary_count = secondary_count;
-            if changed {
-                pending.preview_plan = None;
-            }
-        }
-        if changed {
-            self.tool_preview.close::<OccurrenceOperationPreview>();
-        }
-        if cancel || !open {
-            self.modal.close::<PendingRectangularPattern>();
-            self.tool_preview.close::<OccurrenceOperationPreview>();
-            self.digest = self.catalog.text("digest-cancelled");
-        } else if preview {
-            self.preview_pending_rectangular_pattern();
-        } else if confirm {
-            self.confirm_rectangular_pattern();
-        }
-    }
-
-    pub(crate) fn show_circular_pattern_window(&mut self, context: &egui::Context) {
-        let Some(pending) = self.modal.get::<PendingCircularPattern>() else {
-            return;
-        };
-        let binding_is_current = self.circular_pattern_binding_is_current(pending);
-        let previous_axis = pending.axis;
-        let previous_centre_x = pending.centre_x.clone();
-        let previous_centre_y = pending.centre_y.clone();
-        let previous_centre_z = pending.centre_z.clone();
-        let previous_angle = pending.angle.clone();
-        let previous_count = pending.count.clone();
-        let mut axis = previous_axis;
-        let mut centre_x = previous_centre_x.clone();
-        let mut centre_y = previous_centre_y.clone();
-        let mut centre_z = previous_centre_z.clone();
-        let mut angle = previous_angle.clone();
-        let mut count = previous_count.clone();
-        let decimal = self.window.decimal;
-        let parse = |axis: Axis, x: &str, y: &str, z: &str, angle: &str, count: &str| {
-            let centre = Vec3::new(
-                parse_distance_mm(x, decimal)?,
-                parse_distance_mm(y, decimal)?,
-                parse_distance_mm(z, decimal)?,
-            );
-            let angle = crate::length_input::parse_number(angle, decimal)?;
-            let count = crate::length_input::read_whole::<usize>(count, decimal).ok()?;
-            (centre.x.is_finite()
-                && centre.y.is_finite()
-                && centre.z.is_finite()
-                && angle.is_finite()
-                && (0.01..=360.0).contains(&angle.abs())
-                && pattern_places_fit(count))
-            .then_some((axis, centre, angle, count))
-        };
-        let mut current = parse(axis, &centre_x, &centre_y, &centre_z, &angle, &count);
-        let preview_is_current = self.circular_pattern_preview_is_current();
-        let mut open = true;
-        let mut preview = false;
-        let mut confirm = false;
-        let mut cancel = false;
-        egui::Window::new(self.catalog.text("dialog-circular-pattern-title"))
-            .id(egui::Id::new("circular-pattern"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .show(context, |ui| {
-                ui.label(self.catalog.text("dialog-circular-pattern-axis"));
-                ui.horizontal(|ui| {
-                    for (candidate, key) in [
-                        (Axis::X, "dialog-circular-pattern-axis-x"),
-                        (Axis::Y, "dialog-circular-pattern-axis-y"),
-                        (Axis::Z, "dialog-circular-pattern-axis-z"),
-                    ] {
-                        ui.selectable_value(&mut axis, candidate, self.catalog.text(key));
-                    }
-                });
-                for (value, key) in [
-                    (&mut centre_x, "dialog-circular-pattern-centre-x"),
-                    (&mut centre_y, "dialog-circular-pattern-centre-y"),
-                    (&mut centre_z, "dialog-circular-pattern-centre-z"),
-                ] {
-                    let label = self.catalog.text(key);
-                    ui.label(&label);
-                    let input = ui.add(egui::TextEdit::singleline(value));
-                    input.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, &label)
-                    });
-                    show_value_refusal(ui, &self.catalog, value, decimal);
-                }
-                let angle_label = self.catalog.text("dialog-circular-pattern-angle");
-                ui.label(&angle_label);
-                let angle_input = ui.add(egui::TextEdit::singleline(&mut angle));
-                angle_input.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, &angle_label)
-                });
-                show_value_refusal(ui, &self.catalog, &angle, decimal);
-                let count_label = self.catalog.text("dialog-circular-pattern-count");
-                ui.label(&count_label);
-                let count_input = ui.add(egui::TextEdit::singleline(&mut count));
-                count_input.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, &count_label)
-                });
-                self.show_pattern_copy_limit(ui, typed_places(&count, decimal));
-                current = parse(axis, &centre_x, &centre_y, &centre_z, &angle, &count);
-                ui.separator();
-                ui.horizontal(|ui| {
-                    preview = ui
-                        .add_enabled(
-                            binding_is_current && current.is_some(),
-                            egui::Button::new(self.catalog.text("dialog-circular-pattern-preview")),
-                        )
-                        .clicked();
-                    confirm = ui
-                        .add_enabled(
-                            preview_is_current,
-                            egui::Button::new(self.catalog.text("dialog-circular-pattern-confirm")),
-                        )
-                        .clicked();
-                    cancel = ui
-                        .button(self.catalog.text("dialog-circular-pattern-cancel"))
-                        .clicked();
-                });
-            });
-        let changed = axis != previous_axis
-            || centre_x != previous_centre_x
-            || centre_y != previous_centre_y
-            || centre_z != previous_centre_z
-            || angle != previous_angle
-            || count != previous_count;
-        if let Some(pending) = self.modal.get_mut::<PendingCircularPattern>() {
-            pending.axis = axis;
-            pending.centre_x = centre_x;
-            pending.centre_y = centre_y;
-            pending.centre_z = centre_z;
-            pending.angle = angle;
-            pending.count = count;
-            if changed {
-                pending.preview_plan = None;
-            }
-        }
-        if changed {
-            self.tool_preview.close::<OccurrenceOperationPreview>();
-        }
-        if cancel || !open {
-            self.modal.close::<PendingCircularPattern>();
-            self.tool_preview.close::<OccurrenceOperationPreview>();
-            self.digest = self.catalog.text("digest-cancelled");
-        } else if preview {
-            self.preview_pending_circular_pattern();
-        } else if confirm {
-            self.confirm_circular_pattern();
-        }
-    }
-
-    /// The copy limit under a pattern dialog's counts; it says so in the error
-    /// colour once the typed `places` would make more copies than that.
-    fn show_pattern_copy_limit(&self, ui: &mut egui::Ui, places: Option<usize>) {
+    /// The copy limit under a pattern dialog's counts, and whether the typed `places` keep
+    /// it; it says so in the error colour once they would make more parts than that.
+    fn show_pattern_copy_limit(
+        &self,
+        ui: &mut egui::Ui,
+        places: Option<usize>,
+        part_count: usize,
+    ) -> bool {
+        let made = places.map_or(0, |places| {
+            places.saturating_sub(1).saturating_mul(part_count)
+        });
+        let fits = made <= MAX_CAD_GENERATED_OCCURRENCES;
         let limit = ("limit", MAX_CAD_GENERATED_OCCURRENCES.to_string());
-        match places.filter(|places| !pattern_places_fit(*places) && *places >= 2) {
-            Some(places) => {
-                let copies = ("copies", (places - 1).to_string());
-                let text = self.catalog.format(
-                    "dialog-pattern-copy-limit-exceeded",
-                    &BTreeMap::from([copies, limit]),
-                );
-                ui.colored_label(ui.visuals().error_fg_color, text);
-            }
-            None => {
-                let text = self
-                    .catalog
-                    .format("dialog-pattern-copy-limit", &BTreeMap::from([limit]));
-                ui.label(text);
-            }
+        if fits {
+            let arguments = BTreeMap::from([limit]);
+            ui.label(self.catalog.format("dialog-pattern-copy-limit", &arguments));
+        } else {
+            let text = self.catalog.format(
+                "dialog-pattern-copy-limit-exceeded",
+                &BTreeMap::from([("copies", made.to_string()), limit]),
+            );
+            ui.colored_label(ui.visuals().error_fg_color, text);
         }
+        fits
     }
-}
-
-/// Whether a pattern of `places` (its source included) stays within the one
-/// copy limit that an MCP edit has too.
-const fn pattern_places_fit(places: usize) -> bool {
-    places >= 2 && places - 1 <= MAX_CAD_GENERATED_OCCURRENCES
-}
-
-/// The typed places of a dialog count field, when it is a number at all.
-fn typed_places(count: &str, decimal: crate::length_input::DecimalSeparator) -> Option<usize> {
-    crate::length_input::read_whole(count, decimal).ok()
-}
-
-/// The pattern's source as its typed operation names it.
-fn pattern_selector(occurrence_id: OccurrenceId) -> AssistantCadEntitySelector {
-    AssistantCadEntitySelector::Occurrences {
-        occurrence_ids: vec![occurrence_id.0],
-    }
-}
-
-/// The occurrence the `index`-th new copy previews as; the planner numbers
-/// the copies it creates the same way, from the document's next id.
-fn copy_occurrence_id(next: OccurrenceId, index: usize) -> Option<OccurrenceId> {
-    next.0
-        .checked_add(u64::try_from(index).ok()?)
-        .map(OccurrenceId)
 }
 
 impl OccurrenceCanonicalPreviewPlan {
@@ -1577,21 +793,8 @@ impl OccurrenceCanonicalPreviewPlan {
     /// other previews still publish their own commands.
     pub(crate) fn window_operation(&self) -> Option<AssistantCadEditOperation> {
         match self {
-            Self::LinearPattern(plan) => Some(plan.operation.clone()),
-            Self::RectangularPattern(plan) => Some(plan.operation.clone()),
-            Self::CircularPattern(plan) => Some(plan.operation.clone()),
+            Self::Pattern(plan) => Some(plan.operation.clone()),
             Self::Alignment(_) | Self::Distribution(_) => None,
         }
-    }
-}
-
-impl KetchupApp {
-    /// Whether the open preview is current and shows exactly `plan`.
-    fn previews_plan(&self, plan: &OccurrenceCanonicalPreviewPlan) -> bool {
-        self.has_occurrence_operation_preview()
-            && self
-                .tool_preview
-                .get::<OccurrenceOperationPreview>()
-                .is_some_and(|preview| preview.canonical_plan.as_ref() == Some(plan))
     }
 }

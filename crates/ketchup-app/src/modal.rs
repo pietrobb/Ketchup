@@ -3,11 +3,11 @@
 //! Accessed through [`crate::slot::Slot`].
 
 use super::{
-    PendingCircularPattern, PendingComponentReplacement, PendingDefinitionRename, PendingDxfImport,
-    PendingIgesImport, PendingLinearPattern, PendingOccurrenceAlign, PendingOccurrenceDistribution,
-    PendingOccurrenceRename, PendingRectangularPattern, PendingSketchupSceneImport,
-    PendingStepImport, PendingStlImport, PendingTagAssignment, PendingTagClear, PendingTagCreation,
-    PendingTagDeletion, PendingTagRename, app::dimension_style::PendingDimensionStyle,
+    PendingComponentReplacement, PendingDefinitionRename, PendingDxfImport, PendingIgesImport,
+    PendingOccurrenceAlign, PendingOccurrenceDistribution, PendingOccurrenceRename,
+    PendingSketchupSceneImport, PendingStepImport, PendingStlImport, PendingTagAssignment,
+    PendingTagClear, PendingTagCreation, PendingTagDeletion, PendingTagRename,
+    app::dimension_style::PendingDimensionStyle, app::patterns::PendingPattern,
     app::print_window::PendingPrintWindow, app::underlay_linetypes::PendingLinetype,
     glb_import_ui::PendingGlbImport,
 };
@@ -27,9 +27,7 @@ pub(crate) enum Modal {
     TagAssignment(Box<PendingTagAssignment>),
     OccurrenceAlign(Box<PendingOccurrenceAlign>),
     OccurrenceDistribution(Box<PendingOccurrenceDistribution>),
-    LinearPattern(Box<PendingLinearPattern>),
-    RectangularPattern(Box<PendingRectangularPattern>),
-    CircularPattern(Box<PendingCircularPattern>),
+    Pattern(Box<PendingPattern>),
     Linetype(Box<PendingLinetype>),
     DimensionStyle(Box<PendingDimensionStyle>),
     PrintWindow(Box<PendingPrintWindow>),
@@ -58,9 +56,7 @@ slot_variants!(Modal {
     PendingTagAssignment => TagAssignment,
     PendingOccurrenceAlign => OccurrenceAlign,
     PendingOccurrenceDistribution => OccurrenceDistribution,
-    PendingLinearPattern => LinearPattern,
-    PendingRectangularPattern => RectangularPattern,
-    PendingCircularPattern => CircularPattern,
+    PendingPattern => Pattern,
     PendingLinetype => Linetype,
     PendingDimensionStyle => DimensionStyle,
     PendingPrintWindow => PrintWindow,

@@ -8,10 +8,11 @@
 use std::sync::Arc;
 
 use super::{
-    Axis, BodyId, DefinitionId, DocumentId, ElementId, FeatureId, InstancePath, ObjectSet,
-    OccurrenceId, Pos2, PushPullSourcePlan, SelectionId, SnapshotBoundTopologicalSelection, Vec2,
-    Vec3, planar_push_pull,
+    Axis, BodyId, DefinitionId, DocumentId, FeatureId, ObjectSet, OccurrenceId, Pos2,
+    PushPullSourcePlan, SelectionId, SnapshotBoundTopologicalSelection, Vec2, Vec3,
+    planar_push_pull,
 };
+use crate::app::copy_selection::Copied;
 use crate::app::flat_face::ShapePlane;
 use crate::app::underlay_grips::UnderlayGripDrag;
 use crate::slot::slot_variants;
@@ -385,19 +386,6 @@ pub(crate) struct CorrectionSelection {
     pub(crate) primary_occurrence_id: Option<OccurrenceId>,
 }
 
-impl CorrectionSelection {
-    /// Parts and components no selected group holds.
-    pub(crate) fn loose(
-        occurrence_ids: impl IntoIterator<Item = OccurrenceId>,
-        primary_occurrence_id: Option<OccurrenceId>,
-    ) -> Self {
-        Self {
-            objects: ObjectSet::loose(occurrence_ids.into_iter().map(InstancePath::root).collect()),
-            primary_occurrence_id,
-        }
-    }
-}
-
 #[derive(Clone)]
 pub(crate) struct MoveCorrection {
     pub(crate) direction: Vec3,
@@ -407,10 +395,7 @@ pub(crate) struct MoveCorrection {
 
 #[derive(Clone)]
 pub(crate) struct MoveCopyCorrection {
-    pub(crate) source_occurrence_ids: Vec<OccurrenceId>,
-    pub(crate) first_copy_occurrence_id: OccurrenceId,
-    pub(crate) primary_source_index: usize,
-    pub(crate) element: ElementId,
+    pub(crate) copied: Copied,
     pub(crate) delta_mm: Vec3,
     pub(crate) array_mode: MoveCopyArrayMode,
     pub(crate) array_count: usize,
@@ -440,7 +425,8 @@ pub(crate) enum MoveCopyArrayMode {
 
 #[derive(Clone)]
 pub(crate) struct RotateCorrection {
-    pub(crate) copy_source_occurrence_ids: Option<Vec<OccurrenceId>>,
+    /// What was copied, when the turn left a copy.
+    pub(crate) copied: Option<Copied>,
     pub(crate) centre_mm: Vec3,
     pub(crate) axis: Axis,
     /// Signed angle of the turn, so a typed correction keeps its direction.

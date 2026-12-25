@@ -507,7 +507,7 @@ fn a_cut_group_is_pasted_whole_after_it_and_its_parent_are_gone() {
         .group(*plan.copies[0].groups.first().unwrap())
         .unwrap();
     assert_eq!(whole.parent(), None);
-    assert_eq!(whole.name(), "Cabinet 2");
+    assert_eq!(whole.name(), "Cabinet", "its name is free again");
     // The tag is gone from the model and so from the copy.
     assert!(after.occurrences().all(|part| part.tags().is_empty()));
 }

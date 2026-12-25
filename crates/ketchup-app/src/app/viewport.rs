@@ -1,5 +1,6 @@
 //! The 3D viewport: drawing, picking at screen positions, projection, inference and measurement.
 
+use super::copy_selection::moved_box;
 use super::screen_projector::mesh_index;
 use super::viewport_paint::facing;
 pub(crate) use super::viewport_paint::paint_dashed_segment;
@@ -727,11 +728,10 @@ impl KetchupApp {
 
     pub(crate) fn render_box(&self, item: RenderBox) -> RenderBox {
         if self.has_occurrence_operation_preview()
-            && item.instance_path.is_root()
             && let Some(preview) = self
                 .tool_preview
                 .get::<OccurrenceOperationPreview>()
-                .and_then(|operation| operation.boxes.get(&item.instance_path.root_occurrence()))
+                .and_then(|operation| operation.boxes.get(&item.instance_path))
         {
             return preview.clone();
         }
@@ -1015,34 +1015,26 @@ impl KetchupApp {
         let mut boxes = self.active_boxes_for_snapshot(snapshot);
         if let Some((drag, _)) = self.move_session()
             && self.move_preview_is_current(drag)
-            && (drag.copy || drag.profile_target.is_none())
+            && !drag.copy
+            && drag.profile_target.is_none()
         {
-            let mut copies = Vec::new();
             for item in boxes
                 .iter_mut()
                 .filter(|item| self.move_drag_applies_to_path(drag, &item.instance_path))
             {
-                let mut preview = item.clone();
-                preview.origin_mm += drag.delta_mm;
-                if drag.copy {
-                    copies.push(preview);
-                } else {
-                    *item = preview;
-                }
+                item.origin_mm += drag.delta_mm;
             }
-            boxes.extend(copies);
         }
         if self.has_occurrence_operation_preview()
             && let Some(operation) = self.tool_preview.get::<OccurrenceOperationPreview>()
         {
-            for (occurrence_id, preview_box) in &operation.boxes {
-                if !boxes
-                    .iter()
-                    .any(|item| item.instance_path == InstancePath::root(*occurrence_id))
-                {
-                    boxes.push(preview_box.clone());
-                }
-            }
+            let shown: BTreeSet<_> = boxes
+                .iter()
+                .map(|item| item.instance_path.clone())
+                .collect();
+            let made = operation.boxes.iter();
+            let made = made.filter(|(path, _)| !shown.contains(*path));
+            boxes.extend(made.map(|(_, item)| item.clone()));
         }
         if self.has_occurrence_operation_preview()
             && let Some(operation) = self.tool_preview.get::<OccurrenceOperationPreview>()
@@ -1728,14 +1720,7 @@ impl KetchupApp {
             if let Some(mut anchor) = self.take_move_session(Some(ToolSessionPhase::Anchor)) {
                 if !self.move_preview_is_current(&anchor) {
                     self.commit_move_drag(&anchor);
-                } else {
-                    if TransformInputInterpreter::interpret_pointer_copy(
-                        ui.input(|input| input.modifiers.command),
-                    ) == Some(TransformInputEvent::CopyRequested)
-                    {
-                        anchor.copy = anchor.objects.can_be_copied();
-                        self.gesture.transform.move_copy = anchor.copy;
-                    }
+                } else if self.leaves_copy(ui, &anchor.objects, &mut anchor.copy) {
                     let shift = ui.input(|input| input.modifiers.shift);
                     self.advance_move(&mut anchor, pointer, response.rect, shift);
                     if length(anchor.delta_mm) >= 0.01 {
@@ -1743,11 +1728,11 @@ impl KetchupApp {
                     } else {
                         self.set_move_session(ToolSessionPhase::Anchor, anchor);
                     }
+                } else {
+                    self.set_move_session(ToolSessionPhase::Anchor, anchor);
                 }
             } else {
-                let copy_requested = TransformInputInterpreter::interpret_pointer_copy(
-                    ui.input(|input| input.modifiers.command),
-                ) == Some(TransformInputEvent::CopyRequested);
+                let copy_requested = ui.input(|input| input.modifiers.command);
                 self.begin_move_drag_at(
                     pointer,
                     response.rect,
@@ -1756,15 +1741,10 @@ impl KetchupApp {
             }
         } else if self.active_tool == ActiveTool::Rotate {
             if let Some(mut anchor) = self.take_rotate_session(Some(ToolSessionPhase::Anchor)) {
-                if TransformInputInterpreter::interpret_pointer_copy(
-                    ui.input(|input| input.modifiers.command),
-                ) == Some(TransformInputEvent::CopyRequested)
-                {
-                    anchor.copy = anchor.objects.can_be_copied();
-                    self.gesture.transform.rotate_copy = anchor.copy;
-                }
                 if !self.rotate_preview_is_current(&anchor) {
                     self.commit_rotate_drag(&anchor);
+                } else if !self.leaves_copy(ui, &anchor.objects, &mut anchor.copy) {
+                    self.set_rotate_session(ToolSessionPhase::Anchor, anchor);
                 } else if anchor.reference_mm.is_none() {
                     let (centre, axis) = (anchor.centre_mm, anchor.axis);
                     anchor.reference_mm = self
@@ -1786,9 +1766,7 @@ impl KetchupApp {
                     }
                 }
             } else {
-                let copy_requested = TransformInputInterpreter::interpret_pointer_copy(
-                    ui.input(|input| input.modifiers.command),
-                ) == Some(TransformInputEvent::CopyRequested);
+                let copy_requested = ui.input(|input| input.modifiers.command);
                 self.begin_rotate_drag_at(pointer, response.rect, copy_requested);
             }
         } else if self.active_tool == ActiveTool::Scale {
@@ -2153,14 +2131,9 @@ impl KetchupApp {
                     self.status_key = "status-ready";
                 }
             } else if let Some(mut drag) = self.take_move_session(Some(ToolSessionPhase::Gesture)) {
-                if TransformInputInterpreter::interpret_pointer_copy(
-                    ui.input(|input| input.modifiers.command),
-                ) == Some(TransformInputEvent::CopyRequested)
-                {
-                    drag.copy = drag.objects.can_be_copied();
-                    self.gesture.transform.move_copy = drag.copy;
-                }
-                if !self.move_preview_is_current(&drag) || length(drag.delta_mm) >= 0.01 {
+                if !self.leaves_copy(ui, &drag.objects, &mut drag.copy) {
+                    self.set_move_session(ToolSessionPhase::Anchor, drag);
+                } else if !self.move_preview_is_current(&drag) || length(drag.delta_mm) >= 0.01 {
                     self.commit_move_drag(&drag);
                 } else {
                     self.set_move_session(ToolSessionPhase::Anchor, drag);
@@ -2356,7 +2329,7 @@ impl KetchupApp {
         let snapshot = self.document.current();
         self.rebind_exact_results(&snapshot);
         let move_transform_overrides = self.preview_transform_overrides();
-        let rotate_copies = self.rotation_preview_transforms(true);
+        let copies = self.copy_preview_transforms();
         let use_wgpu_scene = self.push_pull.face_offset_evaluation.is_none()
             && self.render.wgpu_target_format.is_some()
             && !self.has_occurrence_operation_preview()
@@ -2365,7 +2338,7 @@ impl KetchupApp {
             && !self.view.contains(ViewFlag::Monochrome)
             && !self.view.contains(ViewFlag::HiddenLine);
         self.refresh_interaction_projection_cache(&snapshot);
-        let mesh_copies = self.gpu_mesh_copies(&rotate_copies, use_wgpu_scene);
+        let mesh_copies = self.gpu_mesh_copies(&copies, use_wgpu_scene);
         // For a large selection the camera must not reproject every hole's edges.
         const CPU_SELECTION_LIMIT: usize = 32;
         let reach = self.pick_reach(&snapshot);
@@ -2438,7 +2411,8 @@ impl KetchupApp {
             interaction_projection_cache: &interaction_projection_cache,
             exact_projection,
             move_transform_overrides: &move_transform_overrides,
-            rotate_copies: &rotate_copies,
+            copies: &copies,
+            copy_motion: self.copy_preview().map(|(_, motion)| motion),
             use_wgpu_scene,
             gpu_selection,
             reach: &reach,
@@ -2481,7 +2455,7 @@ impl KetchupApp {
         }
     }
 
-    /// Boxes (and their rotate-copy previews) projected to faces and edges.
+    /// Boxes (and the previews of their copies) projected to faces and edges.
     fn project_viewport_boxes(
         &self,
         frame: &ViewportProjectionFrame,
@@ -2497,14 +2471,14 @@ impl KetchupApp {
             snapshot,
             interaction_projection_cache,
             move_transform_overrides,
-            rotate_copies,
+            copies,
             use_wgpu_scene,
             reach,
             occurrence_colors,
             ..
         } = *frame;
         for (item, copy_transform) in viewport_boxes.iter().cloned().flat_map(|item| {
-            let copy = rotate_copies.get(&item.instance_path).copied();
+            let copy = copies.get(&item.instance_path).copied();
             std::iter::once((item.clone(), None))
                 .chain(copy.map(|transform| (item, Some(transform))))
         }) {
@@ -2633,6 +2607,8 @@ impl KetchupApp {
                 }
                 continue;
             }
+            let motion = copy_transform.and(frame.copy_motion);
+            let item = motion.map_or_else(|| item.clone(), |motion| moved_box(&item, motion));
             let corners = box_corners(item.size_mm.x, item.size_mm.y, item.size_mm.z)
                 .map(|point| point + item.origin_mm);
             let projected = corners.map(|point| self.project(point, rect));
@@ -2703,14 +2679,11 @@ impl KetchupApp {
                                 }
                             ))
                             || (self.has_occurrence_operation_preview()
-                                && item.instance_path.is_root()
                                 && self
                                     .tool_preview
                                     .get::<OccurrenceOperationPreview>()
                                     .is_some_and(|preview| {
-                                        preview
-                                            .boxes
-                                            .contains_key(&item.instance_path.root_occurrence())
+                                        preview.boxes.contains_key(&item.instance_path)
                                     })),
                         out_of_context,
                     });
@@ -2734,7 +2707,7 @@ impl KetchupApp {
             interaction_projection_cache,
             exact_projection,
             move_transform_overrides,
-            rotate_copies,
+            copies,
             use_wgpu_scene,
             reach,
             occurrence_colors,
@@ -2756,13 +2729,13 @@ impl KetchupApp {
                             .get::<OccurrenceOperationPreview>()
                             .is_some_and(|preview| {
                                 let occurrence_id = occurrence.instance_path.root_occurrence();
-                                preview.boxes.contains_key(&occurrence_id)
+                                preview.boxes.contains_key(&occurrence.instance_path)
                                     || preview.hidden_occurrences.contains(&occurrence_id)
                             }))
             })
             .flat_map(|occurrence| {
                 std::iter::once((occurrence, None)).chain(
-                    rotate_copies
+                    copies
                         .get(&occurrence.instance_path)
                         .copied()
                         .map(|transform| (occurrence, Some(transform))),
@@ -2923,7 +2896,7 @@ impl KetchupApp {
             snapshot,
             interaction_projection_cache,
             move_transform_overrides,
-            rotate_copies,
+            copies,
             use_wgpu_scene,
             reach,
             occurrence_colors,
@@ -2948,7 +2921,7 @@ impl KetchupApp {
             })
             .flat_map(|occurrence| {
                 std::iter::once((occurrence, None)).chain(
-                    rotate_copies
+                    copies
                         .get(&occurrence.instance_path)
                         .copied()
                         .map(|transform| (occurrence, Some(transform))),
@@ -4296,7 +4269,9 @@ struct ViewportProjectionFrame<'a> {
     interaction_projection_cache: &'a Option<InteractionProjectionCache>,
     exact_projection: &'a ExactInteractionProjection,
     move_transform_overrides: &'a BTreeMap<InstancePath, Transform>,
-    rotate_copies: &'a BTreeMap<InstancePath, Transform>,
+    copies: &'a BTreeMap<InstancePath, Transform>,
+    /// How each of `copies` lies to its original.
+    copy_motion: Option<Transform>,
     use_wgpu_scene: bool,
     gpu_selection: bool,
     reach: &'a BTreeSet<InstancePath>,

@@ -29,10 +29,9 @@ mod tests {
                     "move-copy" => assert!(app.copy_selected(Vec3::new(100.0, 0.0, 0.0))),
                     "rotate-copy" => {
                         let selection = app.selected_move_reference().unwrap();
-                        let occurrence_paths = app.selected_instance_paths();
-                        assert!(app.rotate_copy_occurrences(
+                        assert!(app.copy_turned(
+                            &app.selected_objects(),
                             &selection,
-                            &occurrence_paths,
                             Vec3::ZERO,
                             Axis::Z,
                             90.0,

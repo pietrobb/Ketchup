@@ -112,7 +112,8 @@ impl KetchupApp {
         let refused = |key| Err(self.catalog.refusal(key));
         let selected = self.selected_instance_paths();
         if let Some(path) = selected.iter().find(|path| !path.is_root()) {
-            let name = part_name(snapshot, path).unwrap_or_default();
+            let name =
+                part_name(snapshot, path).unwrap_or_else(|| path.root_occurrence().0.to_string());
             let arguments = BTreeMap::from([("part", name)]);
             let key = "component-refused-inside-component";
             return Err(self.catalog.refusal_with(key, &arguments));
@@ -230,7 +231,7 @@ impl KetchupApp {
     }
 
     /// What holds the part in its place, and what to do about it.
-    fn held_part_text(&self, held: &HeldPart) -> String {
+    pub(crate) fn held_part_text(&self, held: &HeldPart) -> String {
         let (key, holder) = match &held.holder {
             PartHolder::Collection(name) => ("component-held-collection", name.clone()),
             PartHolder::AssemblyMate(id) => ("component-held-mate", id.0.to_string()),

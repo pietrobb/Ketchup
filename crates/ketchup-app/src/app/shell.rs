@@ -1735,9 +1735,7 @@ impl KetchupApp {
         self.show_tag_assignment_window(context);
         self.show_occurrence_align_window(context);
         self.show_occurrence_distribution_window(context);
-        self.show_linear_pattern_window(context);
-        self.show_rectangular_pattern_window(context);
-        self.show_circular_pattern_window(context);
+        self.show_pattern_window(context);
         self.show_linetype_window(context);
         self.show_dimension_style_window(context);
         self.show_print_window_dialog(context);

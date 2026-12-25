@@ -344,8 +344,7 @@ impl KetchupApp {
             self.digest = self.catalog.text("digest-drawing-copy-failed");
             return false;
         };
-        self.clipboard.occurrences.clear();
-        self.clipboard.cut_occurrences.clear();
+        self.clipboard.local = None;
         self.clipboard.drawing = Some(CopiedObjects {
             underlay,
             lines,

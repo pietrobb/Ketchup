@@ -455,7 +455,9 @@ fn mirror_copies_the_selection_across_the_clicked_face_or_a_typed_offset_in_one_
     assert_eq!(shell.app().canonical_digest(), first_digest);
 
     // A typed offset moves the plane off the face before Enter mirrors.
+    // The copy was selected and Undo took it, so the part is picked again.
     shell.key(Key::Z, ctrl());
+    shell.key(Key::A, ctrl());
     shell.move_pointer(top);
     shell.type_text("10");
     shell.press_key(Key::Enter);

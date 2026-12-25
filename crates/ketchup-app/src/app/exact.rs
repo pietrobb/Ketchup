@@ -1040,12 +1040,12 @@ impl KetchupApp {
                 (BooleanOperation::Split, _) => "solid-tool-split",
             });
         let batch = CommandBatch::new(vec![plan.command.clone()]);
-        let target_occurrence_id = source.target_selection.instance_path.root_occurrence();
+        let target_path = source.target_selection.instance_path.clone();
         self.tool_preview.open(OccurrenceOperationPreview {
             source_revision: source.source_revision,
             command_digest: batch.digest(),
             batch,
-            boxes: BTreeMap::from([(target_occurrence_id, plan.preview_box.clone())]),
+            boxes: BTreeMap::from([(target_path, plan.preview_box.clone())]),
             hidden_occurrences: plan.hidden_occurrences.clone(),
             selection_after: Some(plan.selection_after.clone()),
             committed_digest_key: plan.committed_digest_key,

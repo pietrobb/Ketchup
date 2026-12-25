@@ -392,7 +392,8 @@ fn make_component_is_localized_atomic_and_context_bound() {
         assert_eq!(shell.app().definition_count(), 2);
         assert_eq!(shell.app().selected_occurrence_count(), 1);
         assert!(shell.app().occurrence_is_selected(OccurrenceId(3)));
-        assert!(!shell.app().command_is_enabled(AppCommand::Paste));
+        // The clipboard keeps the board copied before it went into the component.
+        assert!(shell.app().command_is_enabled(AppCommand::Paste));
         assert_eq!(shell.app().document_revision(), revision + 1);
         assert_eq!(shell.app().undo_step_count(), undo_steps + 1);
         assert_eq!(
@@ -414,7 +415,8 @@ fn make_component_is_localized_atomic_and_context_bound() {
         assert_eq!(shell.app().group_count(), 0);
         assert_eq!(shell.app().occurrence_count(), 1);
         assert_eq!(shell.app().canonical_digest(), converted);
-        assert!(!shell.app().command_is_enabled(AppCommand::Paste));
+        // The clipboard keeps the board copied before it went into the component.
+        assert!(shell.app().command_is_enabled(AppCommand::Paste));
 
         let mut context_shell = Shell::with_catalog(catalog);
         context_shell.click_at(context_shell.viewport_rect().center());

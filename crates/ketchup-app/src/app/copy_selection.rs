@@ -1,0 +1,490 @@
+//! Copies of what is selected: Duplicate, copying moves and turns, and the values typed after
+//! them. Parts, components and whole groups are copied by the one planner of
+//! `ketchup_application::copies`, as Paste, Mirror and the patterns are.
+
+use crate::*;
+use ketchup_application::copies::{CopiesPlan, CopyRoots, CopySource, plan_copies};
+use ketchup_assistant::sidecar::MAX_CAD_SELECTOR_TARGETS;
+
+/// What a copying Move or Rotate copied, for a typed value that makes the copies again.
+#[derive(Clone)]
+pub(crate) struct Copied {
+    pub(crate) source: CopySource,
+    /// The group that was open, which the copies stay in.
+    open_group: Option<GroupId>,
+    /// The face the copied objects were taken by.
+    grabbed: SelectionId,
+}
+
+impl MoveCopyCorrection {
+    /// The way of each copy from the original.
+    fn maps(&self) -> Result<Vec<Transform>, CanonicalError> {
+        let intervals = match self.array_mode {
+            MoveCopyArrayMode::Multiply => 1.0,
+            MoveCopyArrayMode::Divide => {
+                u32::try_from(self.array_count).map_or(f64::INFINITY, f64::from)
+            }
+        };
+        (1_u32..)
+            .take(self.array_count)
+            .map(|index| {
+                let delta = self.delta_mm * (f64::from(index) / intervals);
+                Transform::from_translation(delta.x, delta.y, delta.z)
+            })
+            .collect()
+    }
+}
+
+impl KetchupApp {
+    pub(crate) fn open_group(&self) -> Option<GroupId> {
+        match self.selection.edit_context.last() {
+            Some(EditContext::Group(id)) => Some(*id),
+            Some(EditContext::Definition { .. }) | None => None,
+        }
+    }
+
+    /// What the copy commands take: the only place that reads the selection for a copy.
+    pub(crate) fn selected_copy_source(&self) -> Result<CopySource, Rejection> {
+        self.copy_source_of(&self.selected_objects())
+    }
+
+    pub(crate) fn copy_source_of(&self, objects: &ObjectSet) -> Result<CopySource, Rejection> {
+        if !self.component_is_closed() {
+            return Err(self.catalog.refusal("command-unavailable-open-component"));
+        }
+        let snapshot = self.document.current();
+        let shown = |id| snapshot.occurrence_effectively_visible(id) == Some(true);
+        let mut parts = BTreeSet::new();
+        for path in &objects.occurrences {
+            let id = path.root_occurrence();
+            if snapshot.occurrence(id).is_some() && !shown(id) {
+                return Err(self.hidden_copy_refusal(&snapshot, id));
+            }
+            if !path.is_root() || !self.part_is_reached(path) {
+                return Err(self.catalog.refusal("command-unavailable-selection"));
+            }
+            parts.insert(id);
+        }
+        let groups = objects.groups.clone();
+        let source = CopySource::new(&snapshot, CopyRoots { parts, groups })
+            .map_err(|refusal| self.copy_refusal(&snapshot, refusal))?;
+        let hidden = source.members().next();
+        if let Some(first) = hidden.filter(|_| !source.members().any(shown)) {
+            return Err(self.hidden_copy_refusal(&snapshot, first));
+        }
+        Ok(source)
+    }
+
+    fn hidden_copy_refusal(&self, snapshot: &Snapshot, id: OccurrenceId) -> Rejection {
+        let name = snapshot.occurrence(id).map_or("", |part| part.name());
+        let arguments = BTreeMap::from([("name", name.to_owned())]);
+        self.catalog
+            .refusal_with("copy-refused-hidden", &arguments)
+            .target(format!("occurrence:{}", id.0))
+    }
+
+    /// `refusal` of the shared planner with its reason in the user's language; `snapshot` is
+    /// the model it names an object of.
+    pub(crate) fn copy_refusal(&self, snapshot: &Snapshot, refusal: Rejection) -> Rejection {
+        let key = match refusal.code() {
+            "copy.nothing" | "copy.source_missing" => "command-unavailable-selection",
+            "copy.group_empty" => "copy-refused-empty-group",
+            "copy.shape_gone" => "copy-refused-shape-gone",
+            "copy.shape_changed" => "copy-refused-shape-changed",
+            "copy.parent_flat" => "copy-refused-flat-group",
+            "copy.placement_invalid" => "copy-refused-placement",
+            "copy.ids_exhausted" => "copy-refused-no-number",
+            _ => return refusal,
+        };
+        let target = refusal.target_name();
+        let numbered = |prefix| target.strip_prefix(prefix)?.parse::<u64>().ok();
+        let part = numbered("occurrence:").and_then(|id| snapshot.occurrence(OccurrenceId(id)));
+        let group = numbered("group:").and_then(|id| snapshot.group(GroupId(id)));
+        let name = part
+            .map(|part| part.name())
+            .or(group.map(|group| group.name()))
+            .unwrap_or(target)
+            .to_owned();
+        let reason = self.catalog.format(key, &BTreeMap::from([("name", name)]));
+        refusal.reason(reason)
+    }
+
+    /// Refuses more new parts than one edit may make, which counts the parts of groups too.
+    pub(crate) fn check_copy_limit(&self, parts: usize, copies: usize) -> Result<(), Rejection> {
+        let made = parts.saturating_mul(copies);
+        if made <= MAX_CAD_GENERATED_OCCURRENCES {
+            return Ok(());
+        }
+        Err(self.catalog.refusal_with(
+            "digest-copy-array-limit-exceeded",
+            &BTreeMap::from([
+                ("copies", made.to_string()),
+                ("limit", MAX_CAD_GENERATED_OCCURRENCES.to_string()),
+            ]),
+        ))
+    }
+
+    /// `roots` as a typed edit names them.
+    pub(crate) fn copy_selector(
+        &self,
+        roots: &CopyRoots,
+    ) -> Result<AssistantCadEntitySelector, Rejection> {
+        let count = roots.parts.len() + roots.groups.len();
+        if count > MAX_CAD_SELECTOR_TARGETS {
+            return Err(self.catalog.refusal_with(
+                "copy-refused-too-many-objects",
+                &BTreeMap::from([
+                    ("count", count.to_string()),
+                    ("limit", MAX_CAD_SELECTOR_TARGETS.to_string()),
+                ]),
+            ));
+        }
+        Ok(AssistantCadEntitySelector::Roots {
+            occurrence_ids: roots.parts.iter().map(|id| id.0).collect(),
+            group_ids: roots.groups.iter().map(|id| id.0).collect(),
+        })
+    }
+
+    /// A copy of `source` in the document for each of `maps`, in the open group.
+    pub(crate) fn planned_copies(
+        &self,
+        source: &CopySource,
+        maps: &[Transform],
+    ) -> Result<CopiesPlan, Rejection> {
+        plan_copies(&self.document.current(), source, maps, self.open_group())
+            .map_err(|refusal| self.copy_refusal(source.snapshot(), refusal))
+    }
+
+    fn last_copy(&self, copies: Vec<CopyRoots>) -> Result<CopyRoots, Rejection> {
+        let last = copies.into_iter().next_back();
+        last.ok_or_else(|| self.catalog.refusal("digest-nothing-to-apply"))
+    }
+
+    /// One copy of `source` moved by `map` into the open group, as one Undo step.
+    pub(crate) fn commit_copy(
+        &mut self,
+        source: &CopySource,
+        map: Transform,
+    ) -> Result<CopyRoots, Rejection> {
+        let CopiesPlan { commands, copies } = self.planned_copies(source, &[map])?;
+        self.apply_batch_with_work_recovery(&CommandBatch::new(commands))
+            .map_err(|error| failed("copy.commit", error))?;
+        self.last_copy(copies)
+    }
+
+    /// Selects `copy` of `source`. Parts on their own come with a face, the one `grabbed` names
+    /// on its original, so that the next gesture starts there.
+    pub(crate) fn select_copy(
+        &mut self,
+        source: &CopySource,
+        copy: &CopyRoots,
+        grabbed: Option<&SelectionId>,
+    ) -> CorrectionSelection {
+        let occurrences: BTreeSet<_> = copy.parts.iter().copied().map(InstancePath::root).collect();
+        let groups = copy.groups.iter().copied().map(PickedObject::Group);
+        let loose = occurrences.iter().cloned().map(PickedObject::Occurrence);
+        self.select_objects(groups.chain(loose), false);
+        // New ids rise in the order of the originals.
+        let mut pairs = source.roots().parts.iter().zip(&copy.parts);
+        let grabbed = grabbed.and_then(|grabbed| {
+            let from = grabbed.instance_path.root_occurrence();
+            let (_, to) = pairs.clone().find(|(id, _)| **id == from)?;
+            Some((*to, grabbed.element.clone()))
+        });
+        let top = ElementId::Face {
+            axis: Axis::Z,
+            side: Side::Maximum,
+        };
+        let primary = grabbed
+            .or_else(|| pairs.next().map(|(_, id)| (*id, top)))
+            .filter(|_| copy.groups.is_empty());
+        let snapshot = self.document.current();
+        if let Some((id, element)) = &primary
+            && let Some(part) = snapshot.occurrence(*id)
+        {
+            let face = SelectionId {
+                definition_id: part.definition_id(),
+                instance_path: InstancePath::root(*id),
+                element: element.clone(),
+            };
+            self.selection.select_exact(face, false);
+            self.selection
+                .occurrences
+                .extend(occurrences.iter().cloned());
+        }
+        CorrectionSelection {
+            objects: ObjectSet {
+                groups: copy.groups.clone(),
+                occurrences,
+            },
+            primary_occurrence_id: primary.map(|(id, _)| id),
+        }
+    }
+
+    /// Duplicate: a copy beside what is selected.
+    pub(crate) fn duplicate_selection(&mut self) -> bool {
+        let made = self.selected_copy_source().and_then(|source| {
+            let copy = self.commit_copy(&source, beside()?)?;
+            Ok((source, copy))
+        });
+        let Some((source, copy)) = self.refused(made) else {
+            return false;
+        };
+        self.select_copy(&source, &copy, None);
+        self.say_copied("digest-duplicated-selection", &source);
+        true
+    }
+
+    /// Says how many parts `source` made with `key`, and what the copies do not have.
+    pub(crate) fn say_copied(&mut self, key: &str, source: &CopySource) {
+        self.status_key = "status-object-copied";
+        let count = source.part_count().to_string();
+        self.digest = self
+            .catalog
+            .format(key, &BTreeMap::from([("count", count)]))
+            + &self.joints_left_note(source);
+    }
+
+    /// That joints between the copied parts stay with the original, or nothing.
+    pub(crate) fn joints_left_note(&self, source: &CopySource) -> String {
+        match source.joints_left_with_original() {
+            0 => String::new(),
+            count => {
+                let count = BTreeMap::from([("count", count.to_string())]);
+                format!(" · {}", self.catalog.format("copy-joints-left", &count))
+            }
+        }
+    }
+
+    /// [`Self::joints_left_note`] of the copies a typed value would correct now.
+    pub(crate) fn corrected_copy_note(&self) -> String {
+        let session = self.transform_tool.correction.as_ref();
+        let copied = session.and_then(|session| match &session.operation {
+            CorrectionOperation::MoveCopy(copy) => Some(&copy.copied),
+            CorrectionOperation::Rotate(turn) => turn.copied.as_ref(),
+            CorrectionOperation::Move(_) | CorrectionOperation::Scale(_) => None,
+        });
+        copied.map_or_else(String::new, |copied| self.joints_left_note(&copied.source))
+    }
+
+    fn copy_under(
+        &mut self,
+        objects: &ObjectSet,
+        grabbed: &SelectionId,
+        map: Transform,
+    ) -> Result<(CorrectionSelection, Copied), Rejection> {
+        let source = self.copy_source_of(objects)?;
+        let copied = Copied {
+            source,
+            open_group: self.open_group(),
+            grabbed: grabbed.clone(),
+        };
+        let copy = self.commit_copy(&copied.source, map)?;
+        let selection = self.select_copy(&copied.source, &copy, Some(grabbed));
+        Ok((selection, copied))
+    }
+
+    /// Leaves `objects` where they are and a copy of them, selected, `delta_mm` further.
+    pub(crate) fn copy_moved(
+        &mut self,
+        objects: &ObjectSet,
+        grabbed: &SelectionId,
+        delta_mm: Vec3,
+    ) -> bool {
+        let distance_mm = length(delta_mm);
+        if !distance_mm.is_finite() || distance_mm <= 0.0 {
+            return false;
+        }
+        let made = Transform::from_translation(delta_mm.x, delta_mm.y, delta_mm.z)
+            .map_err(|error| failed("copy.move", error))
+            .and_then(|map| self.copy_under(objects, grabbed, map));
+        let Some((selection, copied)) = self.refused(made) else {
+            return false;
+        };
+        let operation = CorrectionOperation::MoveCopy(MoveCopyCorrection {
+            copied,
+            delta_mm,
+            array_mode: MoveCopyArrayMode::Multiply,
+            array_count: 1,
+        });
+        self.record_transform_correction(selection, operation);
+        self.status_key = "status-object-copied";
+        self.digest = self.catalog.format(
+            "digest-copy-committed",
+            &BTreeMap::from([("distance", format_height(distance_mm))]),
+        ) + &self.corrected_copy_note();
+        true
+    }
+
+    /// Leaves `objects` where they are and a copy of them, selected, turned about `centre_mm`.
+    pub(crate) fn copy_turned(
+        &mut self,
+        objects: &ObjectSet,
+        grabbed: &SelectionId,
+        centre_mm: Vec3,
+        axis: Axis,
+        angle_degrees: f64,
+    ) -> bool {
+        if !rotation_is_meaningful(angle_degrees) {
+            return false;
+        }
+        let made = world_rotation_transform(centre_mm, axis, angle_degrees)
+            .map_err(|error| failed("copy.turn", error))
+            .and_then(|map| self.copy_under(objects, grabbed, map));
+        let Some((selection, copied)) = self.refused(made) else {
+            return false;
+        };
+        self.record_rotation(
+            selection,
+            RotateCorrection {
+                copied: Some(copied),
+                centre_mm,
+                axis,
+                angle_degrees,
+            },
+        );
+        true
+    }
+
+    /// Makes the copies of the last copying gesture again, one for each of `maps`, in place of
+    /// those it made and in the same Undo step. The last one ends up selected.
+    pub(crate) fn copy_again(
+        &mut self,
+        copied: &Copied,
+        maps: Result<Vec<Transform>, CanonicalError>,
+    ) -> Result<CorrectionSelection, Rejection> {
+        let maps = maps.map_err(|error| failed("copy.again", error))?;
+        let parent = self
+            .document
+            .tip_replacement_parent()
+            .map_err(|error| failed("copy.again", error))?;
+        let CopiesPlan { commands, copies } =
+            plan_copies(parent.snapshot(), &copied.source, &maps, copied.open_group)
+                .map_err(|refusal| self.copy_refusal(copied.source.snapshot(), refusal))?;
+        self.commit_transform_correction(&parent, CommandBatch::new(commands))?;
+        let last = self.last_copy(copies)?;
+        Ok(self.select_copy(&copied.source, &last, Some(&copied.grabbed)))
+    }
+
+    /// Makes the copies of `operation` again, after a typed distance, `x3` or `/3`.
+    pub(crate) fn apply_move_copy(&mut self, operation: MoveCopyCorrection) -> bool {
+        let made = if operation.array_count > 1 {
+            let parts = operation.copied.source.part_count();
+            self.check_copy_limit(parts, operation.array_count)
+        } else {
+            Ok(())
+        }
+        .and_then(|()| self.copy_again(&operation.copied, operation.maps()));
+        let Some(selection) = self.refused(made) else {
+            return false;
+        };
+        let count = operation.array_count.to_string();
+        let key = match operation.array_mode {
+            MoveCopyArrayMode::Multiply => "digest-copy-array-multiplied",
+            MoveCopyArrayMode::Divide => "digest-copy-array-divided",
+        };
+        self.record_transform_correction(selection, CorrectionOperation::MoveCopy(operation));
+        self.status_key = "status-object-copied";
+        self.digest = self
+            .catalog
+            .format(key, &BTreeMap::from([("count", count)]))
+            + &self.corrected_copy_note();
+        true
+    }
+
+    /// Whether Move and Rotate can leave a copy of `objects`; says why when they cannot, so
+    /// that Ctrl never moves the original without a word.
+    pub(crate) fn may_copy(&mut self, objects: &ObjectSet) -> bool {
+        // Objects of a drawing are copied by their own edit.
+        if objects.is_empty() {
+            return true;
+        }
+        let source = self.copy_source_of(objects);
+        self.refused(source).is_some()
+    }
+
+    /// Whether a click or release of Move and Rotate goes on. Held Ctrl turns `copy` on; false
+    /// when `objects` cannot be copied, and then nothing moves.
+    pub(crate) fn leaves_copy(
+        &mut self,
+        ui: &egui::Ui,
+        objects: &ObjectSet,
+        copy: &mut bool,
+    ) -> bool {
+        let held = ui.input(|input| input.modifiers.command);
+        if TransformInputInterpreter::interpret_pointer_copy(held).is_none() {
+            return true;
+        }
+        if !self.may_copy(objects) {
+            return false;
+        }
+        *copy = true;
+        match self.active_tool {
+            ActiveTool::Rotate => self.gesture.transform.rotate_copy = true,
+            _ => self.gesture.transform.move_copy = true,
+        }
+        true
+    }
+
+    /// What a running Move or Rotate is about to copy, and how the copy lies to it.
+    pub(crate) fn copy_preview(&self) -> Option<(&ObjectSet, Transform)> {
+        let moved = self.move_session().map(|(drag, _)| drag).filter(|drag| {
+            drag.copy && length(drag.delta_mm) >= 0.01 && self.move_preview_is_current(drag)
+        });
+        if let Some(drag) = moved {
+            return Some((&drag.objects, self.move_world_edit(drag)?));
+        }
+        let drag = self.active_rotate_gesture().filter(|drag| drag.copy)?;
+        Some((&drag.objects, self.rotate_world_edit(drag)?))
+    }
+
+    /// Where the copies of a running Move or Rotate stand, by the part each is a copy of.
+    pub(crate) fn copy_preview_transforms(&self) -> BTreeMap<InstancePath, Transform> {
+        let Some((objects, motion)) = self.copy_preview() else {
+            return BTreeMap::new();
+        };
+        let snapshot = self.document.current();
+        let scene = snapshot.scene_query().into_iter();
+        scene
+            .filter(|part| part.visible && objects.holds(&snapshot, &part.instance_path))
+            .map(|part| (part.instance_path, motion.compose(part.transform)))
+            .collect()
+    }
+
+    /// The bounds of every part a running copy or pattern shows and has not made yet.
+    #[must_use]
+    pub fn copy_preview_bounds(&self) -> Vec<[Vec3; 2]> {
+        let snapshot = self.document.current();
+        let bounds = |item: &RenderBox| [item.origin_mm, item.origin_mm + item.size_mm];
+        if let Some((objects, motion)) = self.copy_preview() {
+            let shown = self.active_boxes().into_iter();
+            return shown
+                .filter(|item| objects.holds(&snapshot, &item.instance_path))
+                .map(|item| bounds(&moved_box(&item, motion)))
+                .collect();
+        }
+        let preview = self.tool_preview.get::<OccurrenceOperationPreview>();
+        let boxes = preview.into_iter().flat_map(|preview| &preview.boxes);
+        boxes
+            .filter(|(path, _)| snapshot.occurrence(path.root_occurrence()).is_none())
+            .map(|(_, item)| bounds(item))
+            .collect()
+    }
+}
+
+/// `item` where `motion` takes it, along the axes of the world.
+pub(crate) fn moved_box(item: &RenderBox, motion: Transform) -> RenderBox {
+    let corners = box_corners(item.size_mm.x, item.size_mm.y, item.size_mm.z)
+        .map(|corner| transform_model_point(motion, corner + item.origin_mm));
+    let mut item = item.clone();
+    if let Some([minimum, maximum]) = bounds_of(corners.into_iter()) {
+        item.origin_mm = minimum;
+        item.size_mm = maximum - minimum;
+    }
+    item
+}
+
+/// Where Duplicate and Edit > Paste put a copy.
+pub(crate) fn beside() -> Result<Transform, Rejection> {
+    Transform::from_translation(100.0, 100.0, 0.0).map_err(|error| failed("copy.beside", error))
+}

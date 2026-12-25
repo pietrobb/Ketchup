@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 /// Most parts, or parts and groups together, one selector may name.
-pub(super) const MAX_CAD_SELECTOR_TARGETS: usize = 100;
+pub const MAX_CAD_SELECTOR_TARGETS: usize = 100;
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]

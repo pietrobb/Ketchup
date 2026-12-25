@@ -8,6 +8,7 @@ use super::plugin_menu::rejection_text;
 use super::window_request::{Polled, WindowRequest};
 use super::*;
 use crate::app::hole::HoleSpec;
+use crate::{EditContext, GroupId, InstancePath, ObjectSet, PickedObject};
 use ketchup_interaction::{Ray, Vec3};
 
 /// How an edit confirmed while an earlier one ran is picked again on the
@@ -29,6 +30,15 @@ struct QueuedEdit {
     repick: Option<Repick>,
     /// The digest the window shows once the edit is published.
     committed_digest_key: &'static str,
+    copy: Option<QueuedCopy>,
+}
+
+/// An edit that copies what is selected; the copies end up selected instead.
+struct QueuedCopy {
+    selected: ObjectSet,
+    edit_context: Vec<EditContext>,
+    /// What the copies do not have, for the digest.
+    note: String,
 }
 
 #[derive(Default)]
@@ -36,6 +46,8 @@ pub(crate) struct WindowEdits {
     /// Confirmed and not started yet, oldest first: four quick holes are four.
     queued: VecDeque<QueuedEdit>,
     run: Option<WindowRequest<&'static str>>,
+    /// What the running edit copies, and the document it started from.
+    copying: Option<(QueuedCopy, Snapshot)>,
     /// The document the running edit started from.
     running_from: u64,
     /// Mutation epochs the window's own edits moved the document through with
@@ -91,6 +103,14 @@ impl KetchupApp {
         committed_digest_key: &'static str,
         repick: Option<Repick>,
     ) {
+        let copy = operation.copied().is_some().then(|| {
+            let source = self.selected_copy_source().ok();
+            QueuedCopy {
+                selected: self.selected_objects(),
+                edit_context: self.selection.edit_context.clone(),
+                note: source.map_or_else(String::new, |source| self.joints_left_note(&source)),
+            }
+        });
         self.live.edits.queued.push_back(QueuedEdit {
             expected: self.live_bridge_stamp(),
             program: AssistantCadEditProgram {
@@ -98,6 +118,7 @@ impl KetchupApp {
             },
             repick,
             committed_digest_key,
+            copy,
         });
         self.status_key = "status-exact-pending";
     }
@@ -113,12 +134,15 @@ impl KetchupApp {
                 mut program,
                 repick,
                 committed_digest_key,
+                copy,
             } = edit;
             let current = self.live_bridge_stamp();
+            let before = self.document.current();
             let edits = &mut self.live.edits;
             let follows = edits.chain.last() == Some(&current.mutation_epoch)
                 && edits.chain.contains(&expected.mutation_epoch);
             edits.running_from = current.mutation_epoch;
+            edits.copying = copy.map(|copy| (copy, before));
             if follows
                 && current.mutation_epoch != expected.mutation_epoch
                 && let Some(Repick::Hole { ray, at, spec }) = repick
@@ -171,7 +195,11 @@ impl KetchupApp {
                     edits.chain = vec![edits.running_from];
                 }
                 edits.chain.push(self.document.mutation_epoch());
-                self.catalog.text(key)
+                let copying = self.live.edits.copying.take();
+                let note = copying.map_or_else(String::new, |(copy, before)| {
+                    self.select_copies(copy, &before)
+                });
+                self.catalog.text(key) + &note
             }
             Polled::Answered(_, Err(refusal)) if refusal["code"] == "request_cancelled" => {
                 self.catalog.text("digest-cancelled")
@@ -183,6 +211,31 @@ impl KetchupApp {
             )),
         };
         self.finish_window_edit_turn();
+    }
+
+    /// Selects what an edit added to `before`, unless something else was selected since it was
+    /// queued. Returns what the digest adds.
+    fn select_copies(&mut self, copy: QueuedCopy, before: &Snapshot) -> String {
+        if copy.edit_context == self.selection.edit_context
+            && copy.selected == self.selected_objects()
+        {
+            let after = self.document.current();
+            // What lies in a new group is selected with it.
+            let old_group = |id: Option<GroupId>| id.is_none_or(|id| before.group(id).is_some());
+            let groups = after
+                .groups()
+                .filter(|group| before.group(group.id()).is_none() && old_group(group.parent()))
+                .map(|group| PickedObject::Group(group.id()));
+            let parts = after
+                .occurrences()
+                .filter(|part| before.occurrence(part.id()).is_none() && old_group(part.parent()))
+                .map(|part| PickedObject::Occurrence(InstancePath::root(part.id())));
+            let made: Vec<_> = groups.chain(parts).collect();
+            if !made.is_empty() {
+                self.select_objects(made, false);
+            }
+        }
+        copy.note
     }
 
     /// After an edit answered: with none waiting, the window is ready again.

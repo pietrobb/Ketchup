@@ -20,6 +20,7 @@ mod component_authoring;
 #[path = "app/component_authoring_tests.rs"]
 pub(crate) mod component_authoring_tests;
 pub(crate) mod connect_ai;
+pub(crate) mod copy_selection;
 pub(crate) mod dimension_style;
 pub(crate) mod dimensions_ui;
 #[cfg(test)]
@@ -103,7 +104,7 @@ pub(crate) mod ortho;
 mod ortho_tests;
 mod outliner;
 pub(crate) mod overlay_edges;
-mod patterns;
+pub(crate) mod patterns;
 pub(crate) mod pdm_activity;
 mod polygon_tool;
 pub(crate) mod presentation_dialog;

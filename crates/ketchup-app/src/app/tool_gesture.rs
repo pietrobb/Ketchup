@@ -657,22 +657,15 @@ impl KetchupApp {
                 );
                 return false;
             };
-            // The limit counts every new part, so ×N repeats each selected part N times.
-            if let Some((_, previous)) = self.current_move_copy_correction() {
-                let copies = count.saturating_mul(previous.source_occurrence_ids.len());
-                if copies > MAX_CAD_GENERATED_OCCURRENCES {
-                    self.digest = self.catalog.format(
-                        "digest-copy-array-limit-exceeded",
-                        &BTreeMap::from([("copies", copies.to_string()), ("limit", limit)]),
-                    );
-                    return false;
-                }
-            }
-            if self.apply_current_move_copy_array(mode, count) {
-                return true;
-            }
-            self.digest = self.catalog.text("digest-copy-array-unavailable");
-            return false;
+            let Some((_, previous)) = self.current_move_copy_correction() else {
+                self.digest = self.catalog.text("digest-copy-array-unavailable");
+                return false;
+            };
+            return self.apply_move_copy(MoveCopyCorrection {
+                array_mode: mode,
+                array_count: count,
+                ..previous
+            });
         }
         match self.typed_move() {
             Some(TypedMove::AlongAxis {
@@ -772,10 +765,7 @@ impl KetchupApp {
             return false;
         }
         if self.current_move_copy_correction().is_some() {
-            if self.correct_move_copy_delta(delta_mm) {
-                return self.move_applied(applied);
-            }
-            self.end_transform_correction();
+            return self.correct_move_copy_delta(delta_mm) && self.move_applied(applied);
         }
         // A distance along the pinned axis corrects any Move; a vector only
         // one typed as a vector.
@@ -820,12 +810,9 @@ impl KetchupApp {
         }
         if let Some((_, previous)) = self.current_move_copy_correction() {
             let previous_distance_mm = length(previous.delta_mm);
-            if previous_distance_mm > 0.0
-                && self.correct_move_copy_delta(
-                    previous.delta_mm * (distance_mm / previous_distance_mm),
-                )
-            {
-                return self.move_applied(applied);
+            if previous_distance_mm > 0.0 {
+                let delta_mm = previous.delta_mm * (distance_mm / previous_distance_mm);
+                return self.correct_move_copy_delta(delta_mm) && self.move_applied(applied);
             }
             self.end_transform_correction();
         }
@@ -857,7 +844,7 @@ impl KetchupApp {
         self.digest = self.catalog.format(
             "digest-exact-move-applied",
             &BTreeMap::from([("value", value)]),
-        );
+        ) + &self.corrected_copy_note();
         true
     }
 

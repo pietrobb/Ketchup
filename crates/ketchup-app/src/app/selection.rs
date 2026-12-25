@@ -828,13 +828,6 @@ impl KetchupApp {
         self.hover.drawn_profile = Some((self.document.current().revision_id(), selection));
     }
 
-    pub(crate) fn cut_selection_to_clipboard(&mut self) -> bool {
-        let Some(plan) = self.cut_source_plan() else {
-            return false;
-        };
-        self.apply_cut_source_plan(plan)
-    }
-
     pub(crate) fn delete_selection_source_plan(&self) -> Option<DeleteSelectionSourcePlan> {
         let objects = self.selected_objects();
         if !self.component_is_closed()
@@ -880,18 +873,10 @@ impl KetchupApp {
 
         let occurrence_count = occurrence_ids.len();
         let group_count = group_ids.len();
-        let mut ordered_group_ids = group_ids.iter().copied().collect::<Vec<_>>();
-        ordered_group_ids
-            .sort_by_key(|id| (std::cmp::Reverse(snapshot.group_lineage(*id).len()), *id));
-        let mut commands = occurrence_ids
-            .iter()
-            .copied()
-            .map(|id| CanonicalCommand::DeleteOccurrence { id })
-            .collect::<Vec<_>>();
-        commands.extend(
-            ordered_group_ids
-                .into_iter()
-                .map(|id| CanonicalCommand::DeleteGroup { id }),
+        let commands = delete_commands(
+            &snapshot,
+            occurrence_ids.iter().copied(),
+            group_ids.iter().copied(),
         );
         Some(DeleteSelectionSourcePlan {
             source_revision: snapshot.revision_id(),
@@ -1298,4 +1283,22 @@ fn triangle_intersects_rect(triangle: [Pos2; 3], rect: Rect) -> bool {
             .into_iter()
             .any(|rectangle_edge| screen_segments_intersect(triangle_edge, rectangle_edge))
     })
+}
+
+/// Deletes `parts` and then `groups`, which hold nothing else, the inner groups first.
+pub(crate) fn delete_commands(
+    snapshot: &Snapshot,
+    parts: impl Iterator<Item = OccurrenceId>,
+    groups: impl Iterator<Item = GroupId>,
+) -> Vec<CanonicalCommand> {
+    let mut groups = groups.collect::<Vec<_>>();
+    groups.sort_by_key(|id| (std::cmp::Reverse(snapshot.group_lineage(*id).len()), *id));
+    parts
+        .map(|id| CanonicalCommand::DeleteOccurrence { id })
+        .chain(
+            groups
+                .into_iter()
+                .map(|id| CanonicalCommand::DeleteGroup { id }),
+        )
+        .collect()
 }

@@ -2706,64 +2706,44 @@ fn move_ctrl_after_the_first_click_switches_to_copy() {
 }
 
 #[test]
-fn ctrl_does_not_offer_copy_for_a_group_move() {
-    let mut shell = Shell::new();
-    assert!(shell.app_mut().create_box());
-    shell.click_menu_command("menu-edit", AppCommand::SelectAll);
-    shell.click_menu_command("menu-model", AppCommand::Group);
-    let before = [1, 2].map(|id| shell.app().occurrence_box_geometry(id).unwrap().0);
-    let source = shell.top_face_centre(1);
+fn ctrl_copies_a_group_with_move_and_rotate() {
+    for tool in [AppCommand::Move, AppCommand::Rotate] {
+        let mut shell = Shell::new();
+        assert!(shell.app_mut().create_box());
+        shell.click_menu_command("menu-edit", AppCommand::SelectAll);
+        shell.click_menu_command("menu-model", AppCommand::Group);
+        let before = [1, 2].map(|id| shell.app().occurrence_box_geometry(id).unwrap());
+        let before_steps = shell.app().undo_step_count();
+        let source = shell.top_face_centre(1);
 
-    shell.click_command(AppCommand::Move);
-    shell.click_at(source);
-    assert!(shell.app().transform_gesture_active());
-    let move_digest = shell.app().action_digest().to_owned();
-    shell.set_modifiers(ctrl());
+        shell.click_command(tool);
+        shell.click_at(source);
+        assert!(shell.app().transform_gesture_active());
+        shell.set_modifiers(ctrl());
+        shell.set_modifiers(Modifiers::NONE);
+        if tool == AppCommand::Move {
+            assert!(shell.app().move_copy_mode_active());
+            shell.type_text("25;0;0");
+        } else {
+            assert!(shell.app().rotate_copy_mode_active());
+            shell.type_text("90");
+        }
+        shell.press_key(Key::Enter);
 
-    assert!(
-        !shell.app().move_copy_mode_active(),
-        "Ctrl must not offer Copy when the selected group can only be moved"
-    );
-    assert_eq!(shell.app().action_digest(), move_digest);
-
-    shell.set_modifiers(Modifiers::NONE);
-    shell.type_text("25;0;0");
-    shell.press_key(Key::Enter);
-    assert_eq!(shell.app().active_box_count(), 2);
-    for (index, id) in [1, 2].into_iter().enumerate() {
-        assert_eq!(
-            shell.app().occurrence_box_geometry(id).unwrap().0,
-            before[index] + Vec3::new(25.0, 0.0, 0.0)
-        );
+        assert_eq!(shell.app().active_box_count(), 4);
+        assert_eq!(shell.app().group_count(), 2);
+        assert_eq!(shell.app().selected_groups().len(), 1);
+        assert_eq!(shell.app().undo_step_count(), before_steps + 1);
+        for (index, id) in [1, 2].into_iter().enumerate() {
+            assert_eq!(shell.app().occurrence_box_geometry(id), Some(before[index]));
+            if tool == AppCommand::Move {
+                assert_eq!(
+                    shell.app().occurrence_box_geometry(id + 2).unwrap().0,
+                    before[index].0 + Vec3::new(25.0, 0.0, 0.0)
+                );
+            }
+        }
     }
-}
-
-#[test]
-fn ctrl_does_not_offer_copy_for_a_group_rotate() {
-    let mut shell = Shell::new();
-    assert!(shell.app_mut().create_box());
-    shell.click_menu_command("menu-edit", AppCommand::SelectAll);
-    shell.click_menu_command("menu-model", AppCommand::Group);
-    let source = shell.top_face_centre(1);
-    let before_steps = shell.app().undo_step_count();
-
-    shell.click_command(AppCommand::Rotate);
-    shell.click_at(source);
-    assert!(shell.app().transform_gesture_active());
-    let rotate_digest = shell.app().action_digest().to_owned();
-    shell.set_modifiers(ctrl());
-
-    assert!(
-        !shell.app().rotate_copy_mode_active(),
-        "Ctrl must not offer Rotate-Copy when the selected group can only be rotated"
-    );
-    assert_eq!(shell.app().action_digest(), rotate_digest);
-
-    shell.set_modifiers(Modifiers::NONE);
-    shell.type_text("90");
-    shell.press_key(Key::Enter);
-    assert_eq!(shell.app().active_box_count(), 2);
-    assert_eq!(shell.app().undo_step_count(), before_steps + 1);
 }
 
 #[test]

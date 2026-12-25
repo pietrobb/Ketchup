@@ -338,14 +338,23 @@ pub(crate) const SYSTEM_CLIPBOARD_TEXT: &str = "Ketchup object selection";
 pub(crate) struct Clipboard {
     pub(crate) text: String,
     pub(crate) pending: Option<crate::app::clipboard::Placement>,
-    /// The revision the parts copied are those of; pasted then as they are.
-    pub(crate) local_revision: Option<u64>,
+    /// The parts, components and groups copied or cut, as they were then.
+    pub(crate) local: Option<ketchup_application::copies::CopySource>,
     /// The objects of a drawing copied, as they were then.
     pub(crate) drawing: Option<ketchup_model::underlay::paste::CopiedObjects>,
-    pub(crate) occurrences: Vec<OccurrenceId>,
-    pub(crate) cut_occurrences: Vec<CutClipboardOccurrence>,
     /// A copy or cut not yet written to the system clipboard.
     pub(crate) announce: bool,
+}
+
+#[cfg(test)]
+impl Clipboard {
+    /// The parts copied, those of groups too.
+    pub(crate) fn copied_parts(&self) -> Vec<OccurrenceId> {
+        self.local
+            .iter()
+            .flat_map(|source| source.members())
+            .collect()
+    }
 }
 
 /// CAM, FEA and PDM review workflows and their open dialogs.

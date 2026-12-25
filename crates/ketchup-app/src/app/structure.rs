@@ -259,141 +259,6 @@ impl KetchupApp {
         })
     }
 
-    pub(crate) fn linear_pattern_source_plan_for_occurrence(
-        &self,
-        occurrence_id: OccurrenceId,
-    ) -> Option<LinearPatternSourcePlan> {
-        let occurrence_paths = self.selected_instance_paths();
-        let occurrence_count = occurrence_paths.len();
-        let snapshot = self.document.current();
-        let source = snapshot.occurrence(occurrence_id)?;
-        let definition_id = source.definition_id();
-        let definition = snapshot.definition(definition_id)?;
-        let next_occurrence_id = OccurrenceId(
-            snapshot
-                .occurrences()
-                .map(|occurrence| occurrence.id().0)
-                .max()
-                .unwrap_or(0)
-                .checked_add(1)?,
-        );
-        let existing_definition_occurrence_count = snapshot
-            .scene_query()
-            .into_iter()
-            .filter(|item| item.definition_id == definition_id)
-            .count();
-        self.occurrence_in_active_context(&InstancePath::root(occurrence_id))
-            .then_some(LinearPatternSourcePlan {
-                source_revision: snapshot.revision_id(),
-                source_digest: snapshot.canonical_digest(),
-                occurrence_paths,
-                occurrence_count,
-                source_primary: self.selection.primary.clone(),
-                source_groups: self.selection.groups.clone(),
-                edit_context: self.selection.edit_context.clone(),
-                occurrence_id,
-                definition_id,
-                definition_name: definition.name().to_owned(),
-                source_transform: source.transform(),
-                source_parent: source.parent(),
-                source_tags: source.tags().clone(),
-                source_visible: source.visible(),
-                source_color: source.color(),
-                next_occurrence_id,
-                existing_definition_occurrence_count,
-            })
-    }
-
-    pub(crate) fn rectangular_pattern_source_plan_for_occurrence(
-        &self,
-        occurrence_id: OccurrenceId,
-    ) -> Option<RectangularPatternSourcePlan> {
-        let occurrence_paths = self.selected_instance_paths();
-        let occurrence_count = occurrence_paths.len();
-        let snapshot = self.document.current();
-        let source = snapshot.occurrence(occurrence_id)?;
-        let definition_id = source.definition_id();
-        let definition = snapshot.definition(definition_id)?;
-        let next_occurrence_id = OccurrenceId(
-            snapshot
-                .occurrences()
-                .map(|occurrence| occurrence.id().0)
-                .max()
-                .unwrap_or(0)
-                .checked_add(1)?,
-        );
-        let existing_definition_occurrence_count = snapshot
-            .scene_query()
-            .into_iter()
-            .filter(|item| item.definition_id == definition_id)
-            .count();
-        self.occurrence_in_active_context(&InstancePath::root(occurrence_id))
-            .then_some(RectangularPatternSourcePlan {
-                source_revision: snapshot.revision_id(),
-                source_digest: snapshot.canonical_digest(),
-                occurrence_paths,
-                occurrence_count,
-                source_primary: self.selection.primary.clone(),
-                source_groups: self.selection.groups.clone(),
-                edit_context: self.selection.edit_context.clone(),
-                occurrence_id,
-                definition_id,
-                definition_name: definition.name().to_owned(),
-                source_transform: source.transform(),
-                source_parent: source.parent(),
-                source_tags: source.tags().clone(),
-                source_visible: source.visible(),
-                source_color: source.color(),
-                next_occurrence_id,
-                existing_definition_occurrence_count,
-            })
-    }
-
-    pub(crate) fn circular_pattern_source_plan_for_occurrence(
-        &self,
-        occurrence_id: OccurrenceId,
-    ) -> Option<CircularPatternSourcePlan> {
-        let occurrence_paths = self.selected_instance_paths();
-        let occurrence_count = occurrence_paths.len();
-        let snapshot = self.document.current();
-        let source = snapshot.occurrence(occurrence_id)?;
-        let definition_id = source.definition_id();
-        let definition = snapshot.definition(definition_id)?;
-        let next_occurrence_id = OccurrenceId(
-            snapshot
-                .occurrences()
-                .map(|occurrence| occurrence.id().0)
-                .max()
-                .unwrap_or(0)
-                .checked_add(1)?,
-        );
-        let existing_definition_occurrence_count = snapshot
-            .scene_query()
-            .into_iter()
-            .filter(|item| item.definition_id == definition_id)
-            .count();
-        self.occurrence_in_active_context(&InstancePath::root(occurrence_id))
-            .then_some(CircularPatternSourcePlan {
-                source_revision: snapshot.revision_id(),
-                source_digest: snapshot.canonical_digest(),
-                occurrence_paths,
-                occurrence_count,
-                source_primary: self.selection.primary.clone(),
-                source_groups: self.selection.groups.clone(),
-                edit_context: self.selection.edit_context.clone(),
-                occurrence_id,
-                definition_id,
-                definition_name: definition.name().to_owned(),
-                source_transform: source.transform(),
-                source_parent: source.parent(),
-                source_tags: source.tags().clone(),
-                source_visible: source.visible(),
-                source_color: source.color(),
-                next_occurrence_id,
-                existing_definition_occurrence_count,
-            })
-    }
-
     pub(crate) fn selected_definition_id(&self) -> Option<DefinitionId> {
         self.selected_definition_id_for_snapshot(&self.document.current())
     }
@@ -1270,293 +1135,6 @@ impl KetchupApp {
         })
     }
 
-    pub(crate) fn rotate_copy_occurrences(
-        &mut self,
-        selection: &SelectionId,
-        occurrence_paths: &BTreeSet<InstancePath>,
-        centre_mm: Vec3,
-        axis: Axis,
-        angle_degrees: f64,
-    ) -> bool {
-        if !rotation_is_meaningful(angle_degrees)
-            || occurrence_paths.is_empty()
-            || !occurrence_paths.contains(&selection.instance_path)
-            || occurrence_paths
-                .iter()
-                .any(|path| !path.is_root() || !self.occurrence_in_active_context(path))
-            || matches!(
-                self.selection.edit_context.last(),
-                Some(EditContext::Definition { .. })
-            )
-        {
-            return false;
-        }
-        let snapshot = self.document.current();
-        let source_ids = occurrence_paths
-            .iter()
-            .map(InstancePath::root_occurrence)
-            .collect::<Vec<_>>();
-        let primary_source_id = selection.instance_path.root_occurrence();
-        let Some(primary_source_index) = source_ids
-            .iter()
-            .position(|source_id| *source_id == primary_source_id)
-        else {
-            return false;
-        };
-        if snapshot
-            .occurrence(primary_source_id)
-            .is_none_or(|source| source.definition_id() != selection.definition_id)
-        {
-            return false;
-        }
-        let Ok(rotation) = world_rotation_transform(centre_mm, axis, angle_degrees) else {
-            return false;
-        };
-        let Some(first_new_id) = snapshot
-            .occurrences()
-            .map(|occurrence| occurrence.id().0)
-            .max()
-            .unwrap_or(0)
-            .checked_add(1)
-        else {
-            return false;
-        };
-        let mut commands = Vec::new();
-        let mut targets = Vec::with_capacity(source_ids.len());
-        let mut created_per_definition = BTreeMap::<DefinitionId, usize>::new();
-        for (index, source_id) in source_ids.iter().copied().enumerate() {
-            let Some(source) = snapshot.occurrence(source_id) else {
-                return false;
-            };
-            let definition_id = source.definition_id();
-            let Some(transform) = world_edit_in_parent_space(
-                &snapshot,
-                source.parent(),
-                source.transform(),
-                rotation,
-            ) else {
-                return false;
-            };
-            let Some(target_id) = first_new_id.checked_add(index as u64).map(OccurrenceId) else {
-                return false;
-            };
-            let Some(definition) = snapshot.definition(definition_id) else {
-                return false;
-            };
-            let existing = snapshot
-                .scene_query()
-                .into_iter()
-                .filter(|item| item.definition_id == definition_id)
-                .count();
-            let created = created_per_definition.entry(definition_id).or_default();
-            *created += 1;
-            commands.push(CanonicalCommand::CreateOccurrence {
-                id: target_id,
-                definition_id,
-                name: self.catalog.format(
-                    "model-copy-occurrence",
-                    &BTreeMap::from([
-                        ("name", definition.name().to_owned()),
-                        ("number", (existing + *created).to_string()),
-                    ]),
-                ),
-                transform,
-                parent: source.parent(),
-                tags: source.tags().clone(),
-                visible: source.visible(),
-            });
-            if let Some(color) = source.color() {
-                commands.push(CanonicalCommand::SetOccurrenceColor {
-                    id: target_id,
-                    color: Some(color),
-                });
-            }
-            targets.push((target_id, definition_id));
-        }
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(commands))
-            .is_err()
-        {
-            return false;
-        }
-        let target_paths = targets
-            .iter()
-            .map(|(target_id, _)| InstancePath::root(*target_id))
-            .collect::<BTreeSet<_>>();
-        let (primary_target_id, primary_definition_id) = targets[primary_source_index];
-        self.selection.select_exact(
-            SelectionId {
-                definition_id: primary_definition_id,
-                instance_path: InstancePath::root(primary_target_id),
-                element: selection.element.clone(),
-            },
-            false,
-        );
-        self.selection.occurrences.extend(target_paths);
-        self.record_transform_correction(
-            CorrectionSelection::loose(targets.iter().map(|(target_id, _)| *target_id), None),
-            CorrectionOperation::Rotate(RotateCorrection {
-                copy_source_occurrence_ids: Some(source_ids),
-                centre_mm,
-                axis,
-                angle_degrees,
-            }),
-        );
-        self.status_key = "status-object-rotated";
-        self.digest = self.catalog.format(
-            "digest-rotate-committed",
-            &BTreeMap::from([
-                ("angle", format_angle(angle_degrees)),
-                ("axis", self.catalog.text(axis_name_key(axis))),
-            ]),
-        );
-        true
-    }
-
-    pub(crate) fn copy_occurrences(
-        &mut self,
-        selection: &SelectionId,
-        occurrence_paths: &BTreeSet<InstancePath>,
-        delta_mm: Vec3,
-    ) -> bool {
-        let distance_mm = length(delta_mm);
-        if !delta_mm.x.is_finite()
-            || !delta_mm.y.is_finite()
-            || !delta_mm.z.is_finite()
-            || distance_mm <= 0.0
-            || occurrence_paths.is_empty()
-            || !occurrence_paths.contains(&selection.instance_path)
-            || occurrence_paths
-                .iter()
-                .any(|path| !path.is_root() || !self.occurrence_in_active_context(path))
-            || matches!(
-                self.selection.edit_context.last(),
-                Some(EditContext::Definition { .. })
-            )
-        {
-            return false;
-        }
-        let snapshot = self.document.current();
-        let source_ids = occurrence_paths
-            .iter()
-            .map(InstancePath::root_occurrence)
-            .collect::<Vec<_>>();
-        let primary_source_id = selection.instance_path.root_occurrence();
-        let Some(primary_source_index) = source_ids
-            .iter()
-            .position(|source_id| *source_id == primary_source_id)
-        else {
-            return false;
-        };
-        if snapshot
-            .occurrence(primary_source_id)
-            .is_none_or(|source| source.definition_id() != selection.definition_id)
-        {
-            return false;
-        }
-        let Some(first_new_id) = snapshot
-            .occurrences()
-            .map(|occurrence| occurrence.id().0)
-            .max()
-            .unwrap_or(0)
-            .checked_add(1)
-        else {
-            return false;
-        };
-        let mut commands = Vec::new();
-        let mut targets = Vec::with_capacity(source_ids.len());
-        let mut created_per_definition = BTreeMap::<DefinitionId, usize>::new();
-        for (index, source_id) in source_ids.iter().copied().enumerate() {
-            let Some(source) = snapshot.occurrence(source_id) else {
-                return false;
-            };
-            let definition_id = source.definition_id();
-            let Some(transform) = translated_in_parent_space(
-                &snapshot,
-                source.parent(),
-                source.transform(),
-                delta_mm,
-            ) else {
-                return false;
-            };
-            let Some(target_id) = first_new_id.checked_add(index as u64).map(OccurrenceId) else {
-                return false;
-            };
-            let Some(definition) = snapshot.definition(definition_id) else {
-                return false;
-            };
-            let existing = snapshot
-                .scene_query()
-                .into_iter()
-                .filter(|item| item.definition_id == definition_id)
-                .count();
-            let created = created_per_definition.entry(definition_id).or_default();
-            *created += 1;
-            commands.push(CanonicalCommand::CreateOccurrence {
-                id: target_id,
-                definition_id,
-                name: self.catalog.format(
-                    "model-copy-occurrence",
-                    &BTreeMap::from([
-                        ("name", definition.name().to_owned()),
-                        ("number", (existing + *created).to_string()),
-                    ]),
-                ),
-                transform,
-                parent: source.parent(),
-                tags: source.tags().clone(),
-                visible: source.visible(),
-            });
-            if let Some(color) = source.color() {
-                commands.push(CanonicalCommand::SetOccurrenceColor {
-                    id: target_id,
-                    color: Some(color),
-                });
-            }
-            targets.push((target_id, definition_id));
-        }
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(commands))
-            .is_err()
-        {
-            return false;
-        }
-        let target_paths = targets
-            .iter()
-            .map(|(target_id, _)| InstancePath::root(*target_id))
-            .collect::<BTreeSet<_>>();
-        let (primary_target_id, primary_definition_id) = targets[primary_source_index];
-        self.selection.select_exact(
-            SelectionId {
-                definition_id: primary_definition_id,
-                instance_path: InstancePath::root(primary_target_id),
-                element: selection.element.clone(),
-            },
-            false,
-        );
-        self.selection.occurrences.extend(target_paths);
-        let correction_selection = CorrectionSelection::loose(
-            targets.iter().map(|(target_id, _)| *target_id),
-            Some(primary_target_id),
-        );
-        let correction = CorrectionOperation::MoveCopy(MoveCopyCorrection {
-            source_occurrence_ids: source_ids,
-            first_copy_occurrence_id: targets[0].0,
-            primary_source_index,
-            element: selection.element.clone(),
-            delta_mm,
-            array_mode: MoveCopyArrayMode::Multiply,
-            array_count: 1,
-        });
-        self.record_transform_correction(correction_selection, correction);
-        self.status_key = "status-object-copied";
-        self.digest = self.catalog.format(
-            "digest-copy-committed",
-            &BTreeMap::from([("distance", format_height(distance_mm))]),
-        );
-        true
-    }
-
     pub(crate) fn occurrence_alignment_plan(
         &self,
         source: &OccurrenceAlignmentSourcePlan,
@@ -1745,7 +1323,10 @@ impl KetchupApp {
             source_revision: plan.source.source_revision,
             command_digest: batch.digest(),
             batch,
-            boxes: BTreeMap::from([(plan.source.moving_id, plan.preview_box.clone())]),
+            boxes: BTreeMap::from([(
+                InstancePath::root(plan.source.moving_id),
+                plan.preview_box.clone(),
+            )]),
             hidden_occurrences: BTreeSet::new(),
             selection_after: None,
             committed_digest_key: "digest-align-committed",
@@ -1869,7 +1450,7 @@ impl KetchupApp {
             commands.push(CanonicalCommand::SetOccurrenceTransform { id, transform });
             let mut preview_box = item.render_box;
             preview_box.origin_mm += delta_mm;
-            preview_boxes.insert(id, preview_box);
+            preview_boxes.insert(InstancePath::root(id), preview_box);
         }
         (!commands.is_empty()).then_some(OccurrenceDistributionPlan {
             source: source.clone(),
@@ -2026,7 +1607,9 @@ impl KetchupApp {
             hidden_occurrences: BTreeSet::new(),
             selection_after: None,
             committed_digest_key: "digest-distribute-committed",
-            canonical_plan: Some(OccurrenceCanonicalPreviewPlan::Distribution(plan.clone())),
+            canonical_plan: Some(OccurrenceCanonicalPreviewPlan::Distribution(Box::new(
+                plan.clone(),
+            ))),
             solid_tool_plan: None,
         });
         self.status_key = "status-preview";
@@ -2097,7 +1680,10 @@ impl KetchupApp {
                 (
                     plan.source.source_revision,
                     CommandBatch::new(vec![plan.command.clone()]),
-                    BTreeMap::from([(plan.source.moving_id, plan.preview_box.clone())]),
+                    BTreeMap::from([(
+                        InstancePath::root(plan.source.moving_id),
+                        plan.preview_box.clone(),
+                    )]),
                     "digest-align-committed",
                 )
             }
@@ -2116,75 +1702,9 @@ impl KetchupApp {
                     "digest-distribute-committed",
                 )
             }
-            OccurrenceCanonicalPreviewPlan::LinearPattern(plan) => {
-                if self
-                    .linear_pattern_plan(&plan.source, plan.axis, plan.spacing_mm, plan.count)
-                    .as_ref()
-                    != Some(plan)
-                {
-                    return false;
-                }
-                let Some(boxes) = self.linear_pattern_preview_boxes(plan) else {
-                    return false;
-                };
-                (
-                    plan.source.source_revision,
-                    CommandBatch::new(Vec::new()),
-                    boxes,
-                    "digest-linear-pattern-committed",
-                )
-            }
-            OccurrenceCanonicalPreviewPlan::RectangularPattern(plan) => {
-                if self
-                    .rectangular_pattern_plan(
-                        &plan.source,
-                        RectangularPatternSpec {
-                            primary_axis: plan.primary_axis,
-                            primary_spacing_mm: plan.primary_spacing_mm,
-                            primary_count: plan.primary_count,
-                            secondary_axis: plan.secondary_axis,
-                            secondary_spacing_mm: plan.secondary_spacing_mm,
-                            secondary_count: plan.secondary_count,
-                        },
-                    )
-                    .as_ref()
-                    != Some(plan)
-                {
-                    return false;
-                }
-                let Some(boxes) = self.rectangular_pattern_preview_boxes(plan) else {
-                    return false;
-                };
-                (
-                    plan.source.source_revision,
-                    CommandBatch::new(Vec::new()),
-                    boxes,
-                    "digest-rectangular-pattern-committed",
-                )
-            }
-            OccurrenceCanonicalPreviewPlan::CircularPattern(plan) => {
-                if self
-                    .circular_pattern_plan(
-                        &plan.source,
-                        plan.axis,
-                        plan.centre_mm,
-                        plan.angle_step_degrees,
-                        plan.count,
-                    )
-                    .as_ref()
-                    != Some(plan)
-                {
-                    return false;
-                }
-                let Some(boxes) = self.circular_pattern_preview_boxes(plan) else {
-                    return false;
-                };
-                (
-                    plan.source.source_revision,
-                    CommandBatch::new(Vec::new()),
-                    boxes,
-                    "digest-circular-pattern-committed",
-                )
+            // Its commands are the bridge's, and its boxes are drawn from this very plan.
+            OccurrenceCanonicalPreviewPlan::Pattern(plan) => {
+                return self.pattern_source_is_current(&plan.source);
             }
         };
         preview.source_revision == source_revision
@@ -2216,7 +1736,7 @@ impl KetchupApp {
                             && preview.batch == CommandBatch::new(vec![plan.command.clone()])
                             && preview.boxes
                                 == BTreeMap::from([(
-                                    plan.source.target_selection.instance_path.root_occurrence(),
+                                    plan.source.target_selection.instance_path.clone(),
                                     plan.preview_box.clone(),
                                 )])
                             && preview.hidden_occurrences == plan.hidden_occurrences
@@ -2234,7 +1754,7 @@ impl KetchupApp {
         self.tool_preview
             .get::<OccurrenceOperationPreview>()?
             .boxes
-            .get(&occurrence_id)
+            .get(&InstancePath::root(occurrence_id))
             .map(|item| (item.origin_mm, item.size_mm))
     }
 
@@ -2273,128 +1793,6 @@ impl KetchupApp {
         self.status_key = "status-ready";
         self.digest = self.catalog.text(preview.committed_digest_key);
         true
-    }
-
-    pub(crate) fn duplicate_source_plan(&self) -> Option<DuplicateSourcePlan> {
-        if !self.component_is_closed() {
-            return None;
-        }
-        let CopySourcePlan {
-            occurrence_ids: source_occurrence_ids,
-            occurrence_count: source_occurrence_count,
-        } = self.copy_source_plan()?;
-        let snapshot = self.document.current();
-        let source_revision = snapshot.revision_id();
-        let mut next_id = snapshot
-            .occurrences()
-            .map(|occurrence| occurrence.id().0)
-            .max()
-            .unwrap_or(0)
-            .checked_add(1)?;
-        let mut additions_by_definition = BTreeMap::<DefinitionId, usize>::new();
-        let mut commands = Vec::new();
-        let mut duplicated = Vec::new();
-
-        for source_id in source_occurrence_ids.iter().copied() {
-            let source = snapshot.occurrence(source_id)?;
-            let definition = snapshot.definition(source.definition_id())?;
-            let offset = Vec3::new(100.0, 100.0, 0.0);
-            let transform =
-                translated_in_parent_space(&snapshot, source.parent(), source.transform(), offset)?;
-            let existing = snapshot
-                .scene_query()
-                .into_iter()
-                .filter(|item| item.definition_id == definition.id())
-                .count();
-            let added = additions_by_definition.entry(definition.id()).or_default();
-            *added += 1;
-            let target_id = OccurrenceId(next_id);
-            next_id = next_id.checked_add(1)?;
-            commands.push(CanonicalCommand::CreateOccurrence {
-                id: target_id,
-                definition_id: definition.id(),
-                name: self.catalog.format(
-                    "model-copy-occurrence",
-                    &BTreeMap::from([
-                        ("name", definition.name().to_owned()),
-                        ("number", (existing + *added).to_string()),
-                    ]),
-                ),
-                transform,
-                parent: source.parent(),
-                tags: source.tags().clone(),
-                visible: source.visible(),
-            });
-            if let Some(color) = source.color() {
-                commands.push(CanonicalCommand::SetOccurrenceColor {
-                    id: target_id,
-                    color: Some(color),
-                });
-            }
-            duplicated.push((target_id, definition.id()));
-        }
-        Some(DuplicateSourcePlan {
-            source_revision,
-            source_occurrence_ids,
-            source_occurrence_count,
-            commands,
-            duplicated,
-        })
-    }
-
-    pub(crate) fn apply_duplicate_source_plan(&mut self, plan: DuplicateSourcePlan) -> bool {
-        if plan.source_revision != self.document.current().revision_id()
-            || plan.source_occurrence_count != plan.source_occurrence_ids.len()
-            || plan
-                .commands
-                .iter()
-                .filter(|command| matches!(command, CanonicalCommand::CreateOccurrence { .. }))
-                .count()
-                != plan.source_occurrence_count
-            || plan.duplicated.len() != plan.source_occurrence_count
-            || self.duplicate_source_plan().as_ref() != Some(&plan)
-        {
-            return false;
-        }
-        let DuplicateSourcePlan {
-            commands,
-            duplicated,
-            ..
-        } = plan;
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(commands))
-            .is_err()
-        {
-            return false;
-        }
-
-        self.selection.clear();
-        self.selection
-            .occurrences
-            .extend(duplicated.iter().map(|(id, _)| InstancePath::root(*id)));
-        if let Some((occurrence_id, definition_id)) = duplicated.first().copied() {
-            self.selection.primary = Some(SelectionId {
-                definition_id,
-                instance_path: InstancePath::root(occurrence_id),
-                element: ElementId::Face {
-                    axis: Axis::Z,
-                    side: Side::Maximum,
-                },
-            });
-        }
-        self.status_key = "status-object-copied";
-        self.digest = self.catalog.format(
-            "digest-duplicated-selection",
-            &BTreeMap::from([("count", duplicated.len().to_string())]),
-        );
-        true
-    }
-
-    pub(crate) fn duplicate_selection(&mut self) -> bool {
-        let Some(plan) = self.duplicate_source_plan() else {
-            return false;
-        };
-        self.apply_duplicate_source_plan(plan)
     }
 
     /// The definition a push/pull preview is reshaping.

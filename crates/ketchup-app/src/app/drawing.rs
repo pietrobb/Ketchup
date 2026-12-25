@@ -2131,21 +2131,17 @@ impl KetchupApp {
         // Asked for every box of the scene: the cheap path test first, so the
         // transform plan is only prepared for the boxes being moved.
         let move_preview = self.move_session().is_some_and(|(drag, _)| {
-            (drag.copy || drag.profile_target.is_none())
+            !drag.copy
+                && drag.profile_target.is_none()
                 && self.move_drag_applies_to_path(drag, &item.instance_path)
                 && self.move_preview_is_current(drag)
         });
 
         let occurrence_preview = self.has_occurrence_operation_preview()
-            && item.instance_path.is_root()
             && self
                 .tool_preview
                 .get::<OccurrenceOperationPreview>()
-                .is_some_and(|preview| {
-                    preview
-                        .boxes
-                        .contains_key(&item.instance_path.root_occurrence())
-                });
+                .is_some_and(|preview| preview.boxes.contains_key(&item.instance_path));
         push_pull_preview || move_preview || occurrence_preview
     }
 

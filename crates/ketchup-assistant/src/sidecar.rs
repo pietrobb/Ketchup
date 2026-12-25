@@ -33,8 +33,7 @@ pub use assembly_relations::{
     AssistantAssemblySpringEnd, AssistantAssemblySpringInstallation,
 };
 pub use cam_kinds::{AssistantCamToolKind, AssistantCamWorkOffset};
-pub use selector::AssistantCadEntitySelector;
-use selector::MAX_CAD_SELECTOR_TARGETS;
+pub use selector::{AssistantCadEntitySelector, MAX_CAD_SELECTOR_TARGETS};
 pub use spatial_path::validated_spatial_path_segments;
 
 /// Most operations in one CAD edit program.

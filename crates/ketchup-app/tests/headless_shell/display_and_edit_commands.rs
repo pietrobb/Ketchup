@@ -2811,12 +2811,14 @@ fn cut_is_localized_atomic_pasteable_and_context_bound() {
         group_shell.settle();
         group_shell.click_menu_command("menu-edit", AppCommand::SelectAll);
         group_shell.click_menu_command("menu-model", AppCommand::Group);
-        assert!(!group_shell.app().command_is_enabled(AppCommand::Cut));
         let group_revision = group_shell.app().document_revision();
-        let group_digest = group_shell.app().canonical_digest();
         group_shell.click_menu_command("menu-edit", AppCommand::Cut);
-        assert_eq!(group_shell.app().document_revision(), group_revision);
-        assert_eq!(group_shell.app().canonical_digest(), group_digest);
+        assert_eq!(group_shell.app().document_revision(), group_revision + 1);
+        assert_eq!(group_shell.app().occurrence_count(), 0);
+        assert_eq!(group_shell.app().group_count(), 0);
+        group_shell.click_menu_command("menu-edit", AppCommand::Paste);
+        assert_eq!(group_shell.app().occurrence_count(), 2);
+        assert_eq!(group_shell.app().group_count(), 1);
 
         let mut context_shell = Shell::with_catalog(catalog);
         context_shell.click_at(context_shell.viewport_rect().center());
@@ -2910,14 +2912,12 @@ fn duplicate_is_localized_atomic_clipboard_preserving_and_context_bound() {
         group_shell.settle();
         group_shell.click_menu_command("menu-edit", AppCommand::SelectAll);
         group_shell.click_menu_command("menu-model", AppCommand::Group);
-        assert!(!group_shell.app().command_is_enabled(AppCommand::Duplicate));
-        let group_revision = group_shell.app().document_revision();
-        let group_digest = group_shell.app().canonical_digest();
         let group_undo_steps = group_shell.app().undo_step_count();
         group_shell.click_menu_command("menu-edit", AppCommand::Duplicate);
-        assert_eq!(group_shell.app().document_revision(), group_revision);
-        assert_eq!(group_shell.app().canonical_digest(), group_digest);
-        assert_eq!(group_shell.app().undo_step_count(), group_undo_steps);
+        assert_eq!(group_shell.app().occurrence_count(), 4);
+        assert_eq!(group_shell.app().group_count(), 2);
+        assert_eq!(group_shell.app().selected_groups().len(), 1);
+        assert_eq!(group_shell.app().undo_step_count(), group_undo_steps + 1);
 
         let mut context_shell = Shell::with_catalog(catalog);
         context_shell.click_at(context_shell.viewport_rect().center());
@@ -3025,17 +3025,9 @@ fn copy_paste_is_localized_atomic_stale_safe_and_context_bound() {
         shell.click_at(shell.top_face_centre(1));
         shell.click_menu_command("menu-edit", AppCommand::Delete);
         assert_eq!(shell.app().occurrence_count(), 5);
-        assert!(!shell.app().command_is_enabled(AppCommand::Paste));
-        let stale_revision = shell.app().document_revision();
-        let stale_digest = shell.app().canonical_digest();
-        let stale_undo_steps = shell.app().undo_step_count();
-        let stale_action_digest = shell.app().action_digest().to_owned();
+        // The clipboard keeps all three boards, the deleted one too.
         shell.click_menu_command("menu-edit", AppCommand::Paste);
-        assert_eq!(shell.app().occurrence_count(), 5);
-        assert_eq!(shell.app().document_revision(), stale_revision);
-        assert_eq!(shell.app().canonical_digest(), stale_digest);
-        assert_eq!(shell.app().undo_step_count(), stale_undo_steps);
-        assert_eq!(shell.app().action_digest(), stale_action_digest);
+        assert_eq!(shell.app().occurrence_count(), 8);
 
         let mut group_shell = Shell::with_catalog(catalog.clone());
         group_shell.click_at(group_shell.top_face_centre(1));
@@ -3044,10 +3036,10 @@ fn copy_paste_is_localized_atomic_stale_safe_and_context_bound() {
         group_shell.click_menu_command("menu-edit", AppCommand::SelectAll);
         group_shell.click_menu_command("menu-model", AppCommand::Group);
         assert_eq!(group_shell.app().group_count(), 1);
-        assert!(!group_shell.app().command_is_enabled(AppCommand::Copy));
-        let group_digest = group_shell.app().action_digest().to_owned();
         group_shell.click_menu_command("menu-edit", AppCommand::Copy);
-        assert_eq!(group_shell.app().action_digest(), group_digest);
+        group_shell.click_menu_command("menu-edit", AppCommand::Paste);
+        assert_eq!(group_shell.app().group_count(), 2);
+        assert_eq!(group_shell.app().occurrence_count(), 4);
 
         let mut context_shell = Shell::with_catalog(catalog);
         context_shell.click_at(context_shell.viewport_rect().center());

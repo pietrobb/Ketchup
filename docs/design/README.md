@@ -150,7 +150,7 @@ Hover a face, press and drag. Screen-space delta is projected onto the screen di
 - Production rule from the contract: the safe default for an *ambiguous* provenance is **a new feature, never a silent distant parameter change** — the prototype only implements the unambiguous branch; the ambiguous branch must present a choice.
 
 ### Move / Copy
-Drag a solid on its own base plane (ray ∩ plane at `pos.z`), snapped to `gridStep`. Shift constrains to the dominant axis. **Ctrl/Cmd at press = copy**, which pushes a new *occurrence of the same definition* (not a duplicated definition) and selects it. Value box accepts an exact distance along the last direction after release.
+Drag a solid on its own base plane (ray ∩ plane at `pos.z`), snapped to `gridStep`. Shift constrains to the dominant axis. **Ctrl/Cmd at press = copy**, which pushes a new *occurrence of the same definition* (not a duplicated definition) and selects it. A selected group is copied whole, as a new group with everything in it; Duplicate, the clipboard, Mirror and the patterns copy the same way, and inside an opened group the copy stays in that group. Value box accepts an exact distance along the last direction after release.
 
 ### Measure
 Two snapped clicks place a persistent dimension with a mm label.
@@ -204,7 +204,7 @@ All of these are placeholders for localization resource keys (ADR 0001: no hard-
 - **Line** — "Click points on the ground or on a face. Click the first point to close the profile. Type a length + Enter for exact segments."
 - **Rectangle** — "Click the first corner, then the opposite one. Or type “3000;2000” + Enter for an exact rectangle."
 - **Push / Pull** — "Hover a face and drag. Top face edits the definition height — every occurrence follows. Side face edits the profile edge. Type an exact distance + Enter."
-- **Move** — "Drag a solid on its base plane. Hold Ctrl to make a copy — copies stay occurrences of the same definition."
+- **Move** — "Drag a solid on its base plane. Hold Ctrl to make a copy — copies stay occurrences of the same definition, and a copied group is a new group."
 - **Measure** — "Click two points to place a dimension. Snaps to endpoints and midpoints."
 - **Orbit** — "Drag to orbit. Wheel to zoom, Shift+drag to pan."
 - **Pan** — "Drag to pan the view."

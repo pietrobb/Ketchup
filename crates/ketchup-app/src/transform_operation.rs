@@ -29,12 +29,6 @@ impl ObjectSet {
         self.groups.is_empty() && self.occurrences.is_empty()
     }
 
-    /// Whether Move, Rotate and the copy commands can leave a copy of each: whole groups and
-    /// the parts of an open component cannot be copied.
-    pub(crate) fn can_be_copied(&self) -> bool {
-        self.groups.is_empty() && self.occurrences.iter().all(InstancePath::is_root)
-    }
-
     /// Whether the part at `path` is one of these objects or lies in one.
     pub(crate) fn holds(&self, snapshot: &Snapshot, path: &InstancePath) -> bool {
         self.occurrences.contains(path)

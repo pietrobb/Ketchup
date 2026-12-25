@@ -247,34 +247,38 @@ fn ctrl_v_in_an_opened_group_puts_the_copy_into_it() {
     assert_eq!(shell.app().edit_context_depth(), 1, "the group stays open");
 }
 
-/// A copy names the part, it does not keep it: once the part, or the shape of a cut one, is
-/// gone from the document, pasting says so and not that nothing was copied.
+/// A copy keeps the part as it was: a deleted one is pasted again. Once the shape is gone from
+/// the document too, pasting says so and what to do.
 #[test]
-fn pasting_a_copy_whose_part_is_gone_says_so() {
-    for way in ["deleted", "cut and purged"] {
+fn a_deleted_part_is_pasted_again_unless_its_shape_is_gone() {
+    for purged in [false, true] {
         let mut shell = drilled();
         shell.click_at(at(&shell, 220.0, 150.0, 100.0));
-        let text = if way == "deleted" {
-            let text = shell.native_copy();
-            shell.press_key(Key::Delete);
-            text
-        } else {
-            let text = shell.native_cut();
+        let snapshot = shell.app().document_snapshot();
+        let name = snapshot.occurrences().next().unwrap().name().to_owned();
+        let text = shell.native_copy();
+        shell.press_key(Key::Delete);
+        assert_eq!(shell.app().occurrence_count(), 0);
+        if purged {
             shell.click_menu_command("menu-model", AppCommand::PurgeUnused);
-            text
-        };
-        assert_eq!(shell.app().occurrence_count(), 0, "{way}");
+            let before = shell.app().canonical_digest();
+            shell.native_paste_text(&text);
+            assert_eq!(shell.app().canonical_digest(), before);
+            assert_eq!(
+                shell.app().action_digest(),
+                shell
+                    .catalog()
+                    .format("copy-refused-shape-gone", &[("name", name)].into())
+            );
+            // Undo brings the shape back, as the sentence says.
+            shell.key(Key::Z, ctrl());
+        }
         shell.native_paste_text(&text);
-        assert_eq!(shell.app().occurrence_count(), 0, "{way}");
         assert_eq!(
-            shell.app().action_digest(),
-            shell.catalog().text("command-unavailable-copied-part-gone"),
-            "{way}"
+            shell.app().occurrence_count(),
+            1,
+            "{}",
+            shell.app().action_digest()
         );
-        // Undo brings it back, as the sentence says.
-        shell.key(Key::Z, ctrl());
-        shell.native_paste_text(&text);
-        let pasted = if way == "deleted" { 2 } else { 1 };
-        assert_eq!(shell.app().occurrence_count(), pasted, "{way}");
     }
 }

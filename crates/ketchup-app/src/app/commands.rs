@@ -28,13 +28,17 @@ impl KetchupApp {
                 AppCommand::Undo => self.can_undo() || self.ephemeral_edit_active(),
                 AppCommand::Redo => self.can_redo() || self.ephemeral_edit_active(),
                 AppCommand::Copy => {
-                    self.picked_underlay_objects().is_some() || self.copy_source_plan().is_some()
+                    self.picked_underlay_objects().is_some() || self.selected_copy_source().is_ok()
                 }
-                AppCommand::Cut => self.cut_source_plan().is_some(),
+                AppCommand::Cut => self.cut_source().is_ok(),
                 AppCommand::Paste => {
-                    self.clipboard.drawing.is_some() || self.paste_source_plan().is_some()
+                    self.clipboard.drawing.is_some()
+                        || (self.clipboard.local.is_some() && self.component_is_closed())
                 }
-                AppCommand::Duplicate => self.duplicate_source_plan().is_some(),
+                AppCommand::Duplicate
+                | AppCommand::LinearPattern
+                | AppCommand::RectangularPattern
+                | AppCommand::CircularPattern => self.selected_copy_source().is_ok(),
                 AppCommand::Delete => {
                     self.delete_selection_source_plan().is_some()
                         || self.has_local_parts_selected()
@@ -155,7 +159,7 @@ impl KetchupApp {
                         >= 2
                 }
                 AppCommand::Mirror => {
-                    self.mirror_sources().is_some() || self.picked_underlay_objects().is_some()
+                    self.picked_underlay_objects().is_some() || self.selected_copy_source().is_ok()
                 }
                 AppCommand::Group => {
                     self.group_selection_source_plan().is_some()
@@ -182,9 +186,6 @@ impl KetchupApp {
                 AppCommand::DistributeOccurrences => {
                     self.occurrence_distribution_source_plan().is_some()
                 }
-                AppCommand::LinearPattern => self.linear_pattern_source_plan().is_some(),
-                AppCommand::RectangularPattern => self.rectangular_pattern_source_plan().is_some(),
-                AppCommand::CircularPattern => self.circular_pattern_source_plan().is_some(),
                 AppCommand::GroundOccurrence => {
                     self.grounded_occurrence_source_plan(true).is_some()
                 }
@@ -426,9 +427,7 @@ impl KetchupApp {
             }
             AppCommand::Copy => {
                 self.clipboard = Default::default();
-                if !self.copy_selection_to_clipboard() {
-                    self.digest = self.catalog.text("digest-clipboard-unsupported");
-                }
+                self.copy_selection_to_clipboard();
                 self.clipboard.announce = true;
             }
             AppCommand::Cut => {
@@ -779,7 +778,7 @@ impl KetchupApp {
         // What an open component holds is edited in its definition, and these commands
         // work on the parts of the document.
         let changes_membership = match id {
-            AppCommand::Paste => !self.clipboard.occurrences.is_empty(),
+            AppCommand::Paste => self.clipboard.local.is_some(),
             AppCommand::Copy
             | AppCommand::Cut
             | AppCommand::Duplicate
@@ -801,18 +800,15 @@ impl KetchupApp {
         if changes_membership && !self.component_is_closed() {
             return self.catalog.text("command-unavailable-open-component");
         }
+        let reason = |refusal: Option<Rejection>| {
+            refusal.map_or_else(String::new, |refusal| refusal.reason_text().to_owned())
+        };
         let key = match id {
             AppCommand::MakeComponent => {
-                return self
-                    .make_component_source_plan()
-                    .err()
-                    .map_or_else(String::new, |refusal| refusal.reason_text().to_owned());
+                return reason(self.make_component_source_plan().err());
             }
             AppCommand::Undo => "command-unavailable-nothing-to-undo",
             AppCommand::Redo => "command-unavailable-nothing-to-redo",
-            AppCommand::Paste if !self.clipboard.occurrences.is_empty() => {
-                "command-unavailable-copied-part-gone"
-            }
             AppCommand::Paste => "command-unavailable-nothing-to-paste",
             AppCommand::PreviousView => "command-unavailable-no-previous-view",
             AppCommand::ZoomIn | AppCommand::ZoomOut => "command-unavailable-zoom-limit",
@@ -830,15 +826,14 @@ impl KetchupApp {
                 .profile_unavailable_key(id)
                 .unwrap_or("command-unavailable-selection"),
             AppCommand::Group => self.group_unavailable_key(),
+            AppCommand::Cut => return reason(self.cut_source().err()),
             AppCommand::Copy
-            | AppCommand::Cut
             | AppCommand::Duplicate
-            | AppCommand::AlignOccurrences
-            | AppCommand::DistributeOccurrences
             | AppCommand::Mirror
             | AppCommand::LinearPattern
             | AppCommand::RectangularPattern
-            | AppCommand::CircularPattern
+            | AppCommand::CircularPattern => return reason(self.selected_copy_source().err()),
+            AppCommand::AlignOccurrences | AppCommand::DistributeOccurrences
                 if !self.selection.groups.is_empty() =>
             {
                 "command-unavailable-whole-group"

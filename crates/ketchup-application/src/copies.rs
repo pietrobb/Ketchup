@@ -101,14 +101,17 @@ impl CopySource {
                 .is_some_and(|part| !inside(part.parent()))
         });
 
+        // Asked for every frame while a copy command is in view, so loose parts do not
+        // pay for reading the whole model.
+        let whole = !roots.groups.is_empty();
         let mut groups_in = BTreeMap::<GroupId, Vec<GroupId>>::new();
-        for group in snapshot.groups() {
+        for group in snapshot.groups().filter(|_| whole) {
             if let Some(parent) = group.parent() {
                 groups_in.entry(parent).or_default().push(group.id());
             }
         }
         let mut parts_in = BTreeMap::<GroupId, Vec<OccurrenceId>>::new();
-        for part in snapshot.occurrences() {
+        for part in snapshot.occurrences().filter(|_| whole) {
             if let Some(parent) = part.parent() {
                 parts_in.entry(parent).or_default().push(part.id());
             }
@@ -245,7 +248,7 @@ pub(crate) fn plan_copies_keeping_ids(
         source,
         open_group,
         names: CopyNames::new(into),
-        ids: NewIds::new([kept, into], source.parts.len(), maps.len())?,
+        ids: NewIds::new(&[kept, into], source.parts.len() * maps.len())?,
         commands: Vec::new(),
     };
     let copies = maps
@@ -357,7 +360,7 @@ fn same_shape(
 /// IDs of new parts and groups. Parts go on from the last part and step over the
 /// groups, groups go on above both: a group with the ID of its member cannot
 /// become a component.
-struct NewIds {
+pub struct NewIds {
     group_ids: BTreeSet<u64>,
     next_part: u64,
     next_group: u64,
@@ -370,7 +373,11 @@ fn ids_exhausted() -> Rejection {
 }
 
 impl NewIds {
-    fn new(models: [&Snapshot; 2], parts: usize, maps: usize) -> Result<Self, Rejection> {
+    /// IDs for `parts` new parts and any number of groups that no model of `models` uses.
+    ///
+    /// # Errors
+    /// No ID is left.
+    pub fn new(models: &[&Snapshot], parts: usize) -> Result<Self, Rejection> {
         let group_ids = models
             .iter()
             .flat_map(|model| model.groups().map(|group| group.id().0))
@@ -387,7 +394,7 @@ impl NewIds {
         };
         // The last part the copies take, found by taking them all.
         let mut last = 0;
-        for _ in 0..parts * maps {
+        for _ in 0..parts {
             last = ids.part()?.0;
         }
         ids.next_part = first;
@@ -395,7 +402,11 @@ impl NewIds {
         Ok(ids)
     }
 
-    fn part(&mut self) -> Result<OccurrenceId, Rejection> {
+    /// The ID of the next new part.
+    ///
+    /// # Errors
+    /// No ID is left.
+    pub fn part(&mut self) -> Result<OccurrenceId, Rejection> {
         loop {
             self.next_part = self.next_part.checked_add(1).ok_or_else(ids_exhausted)?;
             if !self.group_ids.contains(&self.next_part) {
@@ -404,15 +415,20 @@ impl NewIds {
         }
     }
 
-    fn group(&mut self) -> Result<GroupId, Rejection> {
+    /// The ID of the next new group.
+    ///
+    /// # Errors
+    /// No ID is left.
+    pub fn group(&mut self) -> Result<GroupId, Rejection> {
         self.next_group = self.next_group.checked_add(1).ok_or_else(ids_exhausted)?;
         Ok(GroupId(self.next_group))
     }
 }
 
 /// Names of new copies: the shape's or the group's name and the next number not
-/// yet used, "Leg 2", "Leg 3", so no copy has the name of its source or of
-/// another. A program finds its groups by name, so theirs are unique too.
+/// yet used, "Leg 2", "Leg 3", so no copy has the name of a part in the model.
+/// A program finds its groups by name, so theirs are unique too; a group cut and
+/// pasted back keeps its name.
 struct CopyNames {
     taken: BTreeSet<String>,
     numbers: BTreeMap<DefinitionId, usize>,
@@ -453,22 +469,29 @@ impl CopyNames {
     }
 
     fn group(&mut self, name: &str) -> String {
-        // A copy of "Frame 2" beside "Frame" is "Frame 3"; "Wall 40"
-        // alone is a name of its own and its copy "Wall 40 2".
-        let base = name
-            .rsplit_once(' ')
-            .filter(|(base, number)| {
-                number.bytes().all(|byte| byte.is_ascii_digit())
-                    && self.taken_groups.contains(*base)
-            })
-            .map_or(name, |(base, _)| base);
-        let mut number = 1_usize;
-        loop {
-            number += 1;
-            let name = format!("{base} {number}");
-            if self.taken_groups.insert(name.clone()) {
-                return name;
-            }
+        numbered_group_name(&mut self.taken_groups, name)
+    }
+}
+
+/// `name`, or with the next free number when it is in `taken` already, which it joins.
+pub fn numbered_group_name(taken: &mut BTreeSet<String>, name: &str) -> String {
+    if taken.insert(name.to_owned()) {
+        return name.to_owned();
+    }
+    // A copy of "Frame 2" beside "Frame" is "Frame 3"; "Wall 40"
+    // alone is a name of its own and its copy "Wall 40 2".
+    let base = name
+        .rsplit_once(' ')
+        .filter(|(base, number)| {
+            number.bytes().all(|byte| byte.is_ascii_digit()) && taken.contains(*base)
+        })
+        .map_or(name, |(base, _)| base);
+    let mut number = 1_usize;
+    loop {
+        number += 1;
+        let name = format!("{base} {number}");
+        if taken.insert(name.clone()) {
+            return name;
         }
     }
 }

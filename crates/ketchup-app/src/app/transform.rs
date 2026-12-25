@@ -437,7 +437,7 @@ impl KetchupApp {
             true
         } else if drag.copy {
             let grabbed = self.grabbed_object(&drag.selection);
-            self.copy_occurrences(&grabbed, &drag.objects.occurrences, drag.delta_mm)
+            self.copy_moved(&drag.objects, &grabbed, drag.delta_mm)
         } else {
             let Some(plan) = self.move_transform_plan(drag) else {
                 return false;
@@ -521,9 +521,9 @@ impl KetchupApp {
             );
         }
         if drag.copy {
-            return self.rotate_copy_occurrences(
+            return self.copy_turned(
+                &drag.objects,
                 &self.grabbed_object(&drag.selection),
-                &drag.objects.occurrences,
                 drag.centre_mm,
                 drag.axis,
                 drag.angle_degrees,
@@ -566,7 +566,7 @@ impl KetchupApp {
             Some(selection) => self.record_transform_correction(
                 selection,
                 CorrectionOperation::Rotate(RotateCorrection {
-                    copy_source_occurrence_ids: None,
+                    copied: None,
                     centre_mm,
                     axis,
                     angle_degrees,
@@ -574,6 +574,12 @@ impl KetchupApp {
             ),
             None => self.end_transform_correction(),
         }
+        self.say_rotated(axis, angle_degrees);
+        self.note_changed_copies();
+        true
+    }
+
+    fn say_rotated(&mut self, axis: Axis, angle_degrees: f64) {
         self.status_key = "status-object-rotated";
         self.digest = self.catalog.format(
             "digest-rotate-committed",
@@ -581,9 +587,7 @@ impl KetchupApp {
                 ("angle", format_angle(angle_degrees)),
                 ("axis", self.catalog.text(axis_name_key(axis))),
             ]),
-        );
-        self.note_changed_copies();
-        true
+        ) + &self.corrected_copy_note();
     }
 
     /// Turn the current selection by `angle_degrees` about the locked axis.
@@ -656,122 +660,36 @@ impl KetchupApp {
         else {
             return false;
         };
-        if previous.copy_source_occurrence_ids.is_none() {
-            if !self.commit_correction(&selection, rotation) {
-                return false;
+        let selection = match &previous.copied {
+            None if self.commit_correction(&selection, rotation) => selection,
+            None => return false,
+            Some(copied) => {
+                let made = self.copy_again(copied, Ok(vec![rotation]));
+                let Some(selection) = self.refused(made) else {
+                    return false;
+                };
+                selection
             }
-            return self.finish_rotation_correction(selection, previous, angle_degrees);
-        }
-        let Ok(parent) = self.document.tip_replacement_parent() else {
-            return false;
         };
-        let base = parent.snapshot();
-        let batch = {
-            let Some(source_ids) = &previous.copy_source_occurrence_ids else {
-                return false;
-            };
-            let target_ids = &selection.objects.occurrences;
-            if source_ids.is_empty() || source_ids.len() != target_ids.len() {
-                return false;
-            }
-            let Some(expected_first_id) = base
-                .occurrences()
-                .map(|occurrence| occurrence.id().0)
-                .max()
-                .unwrap_or(0)
-                .checked_add(1)
-                .map(OccurrenceId)
-            else {
-                return false;
-            };
-            let mut commands = Vec::new();
-            let mut created_per_definition = BTreeMap::<DefinitionId, usize>::new();
-            for (index, (source_id, target_id)) in source_ids
-                .iter()
-                .copied()
-                .zip(target_ids.iter().map(InstancePath::root_occurrence))
-                .enumerate()
-            {
-                if expected_first_id
-                    .0
-                    .checked_add(index as u64)
-                    .map(OccurrenceId)
-                    != Some(target_id)
-                {
-                    return false;
-                }
-                let Some(source) = base.occurrence(source_id) else {
-                    return false;
-                };
-                let Some(definition) = base.definition(source.definition_id()) else {
-                    return false;
-                };
-                let Some(transform) =
-                    world_edit_in_parent_space(base, source.parent(), source.transform(), rotation)
-                else {
-                    return false;
-                };
-                let existing = base
-                    .scene_query()
-                    .into_iter()
-                    .filter(|item| item.definition_id == source.definition_id())
-                    .count();
-                let created = created_per_definition
-                    .entry(source.definition_id())
-                    .or_default();
-                *created += 1;
-                commands.push(CanonicalCommand::CreateOccurrence {
-                    id: target_id,
-                    definition_id: source.definition_id(),
-                    name: self.catalog.format(
-                        "model-copy-occurrence",
-                        &BTreeMap::from([
-                            ("name", definition.name().to_owned()),
-                            ("number", (existing + *created).to_string()),
-                        ]),
-                    ),
-                    transform,
-                    parent: source.parent(),
-                    tags: source.tags().clone(),
-                    visible: source.visible(),
-                });
-                if let Some(color) = source.color() {
-                    commands.push(CanonicalCommand::SetOccurrenceColor {
-                        id: target_id,
-                        color: Some(color),
-                    });
-                }
-            }
-            CommandBatch::new(commands)
-        };
-        if !self.commit_transform_correction(&parent, batch) {
-            return false;
-        }
-        self.finish_rotation_correction(selection, previous, angle_degrees)
-    }
-
-    fn finish_rotation_correction(
-        &mut self,
-        selection: CorrectionSelection,
-        previous: RotateCorrection,
-        angle_degrees: f64,
-    ) -> bool {
-        self.record_transform_correction(
+        self.record_rotation(
             selection,
-            CorrectionOperation::Rotate(RotateCorrection {
+            RotateCorrection {
                 angle_degrees,
-                ..previous.clone()
-            }),
-        );
-        self.status_key = "status-object-rotated";
-        self.digest = self.catalog.format(
-            "digest-rotate-committed",
-            &BTreeMap::from([
-                ("angle", format_angle(angle_degrees)),
-                ("axis", self.catalog.text(axis_name_key(previous.axis))),
-            ]),
+                ..previous
+            },
         );
         true
+    }
+
+    /// Keeps `rotation` for a typed angle and says what was turned.
+    pub(crate) fn record_rotation(
+        &mut self,
+        selection: CorrectionSelection,
+        rotation: RotateCorrection,
+    ) {
+        let (axis, angle_degrees) = (rotation.axis, rotation.angle_degrees);
+        self.record_transform_correction(selection, CorrectionOperation::Rotate(rotation));
+        self.say_rotated(axis, angle_degrees);
     }
 
     pub(crate) fn correct_last_scale(&mut self, input: ScaleInput) -> bool {
@@ -798,7 +716,8 @@ impl KetchupApp {
                 return false;
             }
         };
-        if !self.commit_transform_correction(&parent, batch) {
+        let scaled = self.commit_transform_correction(&parent, batch);
+        if self.refused(scaled).is_none() {
             return false;
         }
         self.record_transform_correction(selection, CorrectionOperation::Scale(previous.clone()));
@@ -874,8 +793,7 @@ impl KetchupApp {
         let Some(selection) = self.selected_move_reference() else {
             return false;
         };
-        let occurrence_paths = self.selected_instance_paths();
-        self.copy_occurrences(&selection, &occurrence_paths, delta_mm)
+        self.copy_moved(&self.selected_objects(), &selection, delta_mm)
     }
 
     pub(crate) fn correct_move_copy_delta(&mut self, delta_mm: Vec3) -> bool {
@@ -886,199 +804,7 @@ impl KetchupApp {
             return false;
         };
         previous.delta_mm = delta_mm;
-        self.apply_move_copy_array(previous.clone(), previous.array_mode, previous.array_count)
-    }
-
-    pub(crate) fn paste_source_plan(&self) -> Option<PasteSourcePlan> {
-        self.paste_plan_at(Vec3::new(100.0, 100.0, 0.0))
-    }
-
-    fn paste_plan_at(&self, delta: Vec3) -> Option<PasteSourcePlan> {
-        if self.clipboard.occurrences.is_empty() || !self.component_is_closed() {
-            return None;
-        }
-        let source_occurrence_ids = self
-            .clipboard
-            .occurrences
-            .iter()
-            .copied()
-            .collect::<BTreeSet<_>>();
-        let source_occurrence_count = self.clipboard.occurrences.len();
-        if source_occurrence_count != source_occurrence_ids.len()
-            || !self
-                .clipboard
-                .occurrences
-                .iter()
-                .copied()
-                .eq(source_occurrence_ids.iter().copied())
-            || (!self.clipboard.cut_occurrences.is_empty()
-                && (self.clipboard.cut_occurrences.len() != source_occurrence_count
-                    || !self
-                        .clipboard
-                        .cut_occurrences
-                        .iter()
-                        .map(|item| item.source_occurrence_id)
-                        .eq(source_occurrence_ids.iter().copied())))
-        {
-            return None;
-        }
-        let snapshot = self.document.current();
-        let source_revision = snapshot.revision_id();
-        let mut next_id = snapshot
-            .occurrences()
-            .map(|occurrence| occurrence.id().0)
-            .max()
-            .unwrap_or(0)
-            .checked_add(1)?;
-        let mut additions_by_definition = BTreeMap::<DefinitionId, usize>::new();
-        let mut commands = Vec::new();
-        let mut pasted = Vec::new();
-
-        for source_id in source_occurrence_ids.iter().copied() {
-            let cut_source = self
-                .clipboard
-                .cut_occurrences
-                .iter()
-                .find(|item| item.source_occurrence_id == source_id);
-            let live_source = if cut_source.is_none() {
-                Some(snapshot.occurrence(source_id)?)
-            } else {
-                None
-            };
-            let (definition_id, source_transform, parent, tags, visible, color) =
-                if let Some(source) = cut_source {
-                    (
-                        source.definition_id,
-                        source.transform,
-                        source.parent,
-                        source.tags.clone(),
-                        source.visible,
-                        source.color,
-                    )
-                } else {
-                    let source = live_source?;
-                    (
-                        source.definition_id(),
-                        source.transform(),
-                        source.parent(),
-                        source.tags().clone(),
-                        source.visible(),
-                        source.color(),
-                    )
-                };
-            // Beside its source, or into the group that is open.
-            let (parent, source_transform) = match self.selection.edit_context.last() {
-                Some(_) => {
-                    let world = match parent {
-                        Some(group) => snapshot
-                            .world_transform_for_group(group)?
-                            .compose(source_transform),
-                        None => source_transform,
-                    };
-                    self.placed_in_open_group(world)?
-                }
-                None => (parent, source_transform),
-            };
-            let definition = snapshot.definition(definition_id)?;
-            let transform = translated_in_parent_space(&snapshot, parent, source_transform, delta)?;
-            let existing = snapshot
-                .scene_query()
-                .into_iter()
-                .filter(|item| item.definition_id == definition_id)
-                .count();
-            let added = additions_by_definition.entry(definition_id).or_default();
-            *added += 1;
-            let target_id = OccurrenceId(next_id);
-            next_id = next_id.checked_add(1)?;
-            commands.push(CanonicalCommand::CreateOccurrence {
-                id: target_id,
-                definition_id,
-                name: self.catalog.format(
-                    "model-copy-occurrence",
-                    &BTreeMap::from([
-                        ("name", definition.name().to_owned()),
-                        ("number", (existing + *added).to_string()),
-                    ]),
-                ),
-                transform,
-                parent,
-                tags,
-                visible,
-            });
-            if let Some(color) = color {
-                commands.push(CanonicalCommand::SetOccurrenceColor {
-                    id: target_id,
-                    color: Some(color),
-                });
-            }
-            pasted.push((target_id, definition_id));
-        }
-        Some(PasteSourcePlan {
-            source_revision,
-            source_occurrence_ids,
-            source_occurrence_count,
-            commands,
-            pasted,
-        })
-    }
-
-    pub(crate) fn apply_paste_source_plan(&mut self, plan: PasteSourcePlan) -> bool {
-        if plan.source_revision != self.document.current().revision_id()
-            || plan.source_occurrence_count != plan.source_occurrence_ids.len()
-            || self.paste_source_plan().as_ref() != Some(&plan)
-        {
-            return false;
-        }
-        self.commit_paste(plan)
-    }
-
-    pub(super) fn paste_local_at(&mut self, delta: Vec3) -> bool {
-        self.paste_plan_at(delta)
-            .is_some_and(|plan| self.commit_paste(plan))
-    }
-
-    fn commit_paste(&mut self, plan: PasteSourcePlan) -> bool {
-        let PasteSourcePlan {
-            commands, pasted, ..
-        } = plan;
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(commands))
-            .is_err()
-        {
-            return false;
-        }
-
-        self.selection.clear();
-        self.selection
-            .occurrences
-            .extend(pasted.iter().map(|(id, _)| InstancePath::root(*id)));
-        if let Some((occurrence_id, definition_id)) = pasted.first().copied() {
-            self.selection.primary = Some(SelectionId {
-                definition_id,
-                instance_path: InstancePath::root(occurrence_id),
-                element: ElementId::Face {
-                    axis: Axis::Z,
-                    side: Side::Maximum,
-                },
-            });
-        }
-        self.status_key = "status-object-copied";
-        self.digest = self.catalog.format(
-            "digest-pasted-from-clipboard",
-            &BTreeMap::from([("count", pasted.len().to_string())]),
-        );
-        true
-    }
-
-    pub(crate) fn paste_clipboard(&mut self) -> bool {
-        if self.clipboard.drawing.is_some() {
-            self.receive_clipboard(&self.clipboard.text.clone());
-            return self.clipboard.pending.is_some();
-        }
-        let Some(plan) = self.paste_source_plan() else {
-            return false;
-        };
-        self.apply_paste_source_plan(plan)
+        self.apply_move_copy(previous)
     }
 
     pub fn rotate_selected_90(&mut self) -> bool {
@@ -1499,11 +1225,12 @@ impl KetchupApp {
         let Some(plan) = self.correction_transform_plan(&parent, selection, world_edit) else {
             return false;
         };
-        self.commit_transform_correction(&parent, plan.into_commit().1)
+        let corrected = self.commit_transform_correction(&parent, plan.into_commit().1);
+        self.refused(corrected).is_some()
     }
 
-    /// `Some` when `result` succeeded; a refusal is shown in the digest.
-    pub(crate) fn refused(&mut self, result: Result<(), Rejection>) -> Option<()> {
+    /// What `result` holds; a refusal is shown in the digest.
+    pub(crate) fn refused<T>(&mut self, result: Result<T, Rejection>) -> Option<T> {
         result
             .map_err(|rejection| self.digest = rejection.reason_text().to_owned())
             .ok()
@@ -1513,18 +1240,17 @@ impl KetchupApp {
         &mut self,
         parent: &TipReplacementParent,
         batch: CommandBatch,
-    ) -> bool {
-        let Ok(proposal) = self.document.prepare_tip_replacement_proposal(
-            parent,
-            batch,
-            ProposalContext::canonical_preview(),
-        ) else {
-            return false;
-        };
+    ) -> Result<(), Rejection> {
+        let context = ProposalContext::canonical_preview();
+        let proposal = self
+            .document
+            .prepare_tip_replacement_proposal(parent, batch, context)
+            .map_err(|error| failed("correction.prepare", error))?;
         self.complete_mutation_with_work_recovery(|document| {
             document.commit_tip_replacement_proposal(&proposal)
         })
-        .is_ok()
+        .map(|_| ())
+        .map_err(|error| failed("correction.commit", error))
     }
 
     pub(crate) fn push_pull_gesture_is_current(&self, drag: &PushPullDrag) -> bool {
@@ -2198,13 +1924,17 @@ impl KetchupApp {
         } else {
             self.selected_objects()
         };
+        if copy && !self.may_copy(&objects) {
+            self.gesture.transform.move_copy = false;
+            return false;
+        }
         self.set_move_session(
             ToolSessionPhase::Gesture,
             MoveDrag {
                 source_document_id: snapshot.document_id(),
                 source_revision: snapshot.revision_id(),
                 selection,
-                copy: objects.can_be_copied() && copy,
+                copy,
                 objects,
                 profile_target,
                 pointer_start_world,
@@ -2283,12 +2013,13 @@ impl KetchupApp {
     ) {
         match (tool, event) {
             (ActiveTool::Move, TransformInputEvent::ToggleCopy) => {
-                let copy_allowed = self.selection.groups.is_empty();
-                self.gesture.transform.move_copy =
-                    copy_allowed && !self.gesture.transform.move_copy;
-                let copy_mode = self.gesture.transform.move_copy;
+                let copy = !self.gesture.transform.move_copy;
+                if copy && !self.may_copy(&self.selected_objects()) {
+                    return;
+                }
+                self.gesture.transform.move_copy = copy;
                 if let Some(drag) = self.move_session_mut() {
-                    drag.copy = drag.objects.can_be_copied() && copy_mode;
+                    drag.copy = copy;
                 }
                 let delta_mm = self
                     .move_session()
@@ -2306,12 +2037,13 @@ impl KetchupApp {
                 );
             }
             (ActiveTool::Rotate, TransformInputEvent::ToggleCopy) => {
-                let copy_allowed = self.selection.groups.is_empty();
-                self.gesture.transform.rotate_copy =
-                    copy_allowed && !self.gesture.transform.rotate_copy;
-                let copy_mode = self.gesture.transform.rotate_copy;
+                let copy = !self.gesture.transform.rotate_copy;
+                if copy && !self.may_copy(&self.selected_objects()) {
+                    return;
+                }
+                self.gesture.transform.rotate_copy = copy;
                 if let Some(drag) = self.rotate_session_mut() {
-                    drag.copy = drag.objects.can_be_copied() && copy_mode;
+                    drag.copy = copy;
                 }
                 let (angle, axis) = self
                     .rotate_session()
@@ -2646,34 +2378,6 @@ impl KetchupApp {
             .unwrap_or_default()
     }
 
-    pub(crate) fn rotation_preview_transforms(
-        &self,
-        copy: bool,
-    ) -> BTreeMap<InstancePath, Transform> {
-        if !copy {
-            return self.rotate_preview_transform_overrides();
-        }
-        let Some(drag) = self.active_rotate_gesture().filter(|drag| drag.copy) else {
-            return BTreeMap::new();
-        };
-        let Ok(rotation) = world_rotation_transform(drag.centre_mm, drag.axis, drag.angle_degrees)
-        else {
-            return BTreeMap::new();
-        };
-        self.document
-            .current()
-            .scene_query()
-            .into_iter()
-            .filter(|occurrence| self.rotate_drag_applies_to_path(drag, &occurrence.instance_path))
-            .map(|occurrence| {
-                (
-                    occurrence.instance_path,
-                    rotation.compose(occurrence.transform),
-                )
-            })
-            .collect()
-    }
-
     /// Every occurrence transform the live Move and Rotate previews replace.
     ///
     /// Only one of the two gestures can be running at a time, so this is a
@@ -2813,6 +2517,11 @@ impl KetchupApp {
         let Some(centre_mm) = centre_mm else {
             return false;
         };
+        let copy = copy || self.gesture.transform.rotate_copy;
+        if copy && !self.may_copy(&objects) {
+            self.gesture.transform.rotate_copy = false;
+            return false;
+        }
         let reference_mm = None;
         self.value_box.input = "0".to_owned();
         self.set_rotate_session(
@@ -2821,7 +2530,7 @@ impl KetchupApp {
                 source_document_id: snapshot.document_id(),
                 source_revision: snapshot.revision_id(),
                 selection,
-                copy: objects.can_be_copied() && (copy || self.gesture.transform.rotate_copy),
+                copy,
                 objects,
                 centre_mm,
                 axis,
