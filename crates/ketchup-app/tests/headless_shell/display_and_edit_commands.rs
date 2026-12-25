@@ -3093,25 +3093,28 @@ fn copy_paste_is_localized_atomic_stale_safe_and_context_bound() {
     }
 }
 
-/// Review 2026-10-09 (P3): a greyed-out tool showed nothing on hover.
+/// Review 2026-10-09 (P3): a greyed-out tool showed nothing on hover. It names the tool and
+/// what it needs, and so do Delete and the Hide button.
 #[test]
-fn an_unavailable_tool_says_so_on_hover() {
+fn an_unavailable_command_says_what_it_needs_on_hover() {
     let mut shell = Shell::new();
-    assert!(!shell.app().command_is_enabled(AppCommand::PlanarOffset));
-    shell.hover(shell.command_rect(AppCommand::PlanarOffset).center());
-    let label = shell.app().command_label(AppCommand::PlanarOffset);
-    let tooltip = shell.catalog().format(
-        "tool-tooltip-unavailable",
-        &BTreeMap::from([("tool", label.clone()), ("shortcut", "\u{1}".to_owned())]),
-    );
-    let (_, why) = tooltip.split_once('\u{1}').unwrap();
-    let visible = shell.visible_accesskit_rects();
-    assert!(
-        visible
-            .iter()
-            .any(|(text, _)| text.contains(&label) && text.contains(why)),
-        "{why} not in {visible:?}"
-    );
+    for (command, key) in [
+        (AppCommand::PlanarOffset, "command-unavailable-pick-outline"),
+        (AppCommand::Delete, "command-unavailable-pick-object"),
+        (AppCommand::Hide, "command-unavailable-pick-object"),
+    ] {
+        if command == AppCommand::Hide {
+            shell.show_dock_tab(DockTab::Layers);
+        }
+        assert!(!shell.app().command_is_enabled(command));
+        shell.hover(shell.command_rect(command).center());
+        let why = shell.catalog().text(key);
+        let visible = shell.visible_accesskit_rects();
+        assert!(
+            visible.iter().any(|(text, _)| text.contains(&why)),
+            "{command:?}: {why} not in {visible:?}"
+        );
+    }
 }
 
 /// Review 2026-10-09 (P3): Ctrl+V pasted the old parts even after text was

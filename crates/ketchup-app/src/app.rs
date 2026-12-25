@@ -15,6 +15,11 @@ pub(crate) mod btlx_settings;
 mod cad_program;
 mod cam_export;
 pub(crate) mod clipboard;
+mod command_reasons;
+#[cfg(test)]
+#[path = "app/command_reasons_tests.rs"]
+mod command_reasons_tests;
+mod command_words;
 mod commands;
 mod component_authoring;
 #[cfg(test)]

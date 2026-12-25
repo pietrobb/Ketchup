@@ -1293,7 +1293,7 @@ fn assert_refuses_what_is_gone(
         assert!(!run(app));
         assert_eq!(
             app.action_digest(),
-            app.catalog.text("command-unavailable-selection")
+            app.catalog.text("command-unavailable-pick-object")
         );
     }
     assert_eq!(app.clipboard.copied_parts(), kept);

@@ -1208,6 +1208,7 @@ impl KetchupApp {
                 }
                 self.menu_command(ui, AppCommand::ViewProjection);
                 self.display_submenu(ui);
+                self.menu_command(ui, AppCommand::Section);
                 self.modeled_threads_checkbox(ui);
                 ui.separator();
                 self.menu_command(ui, AppCommand::Hide);

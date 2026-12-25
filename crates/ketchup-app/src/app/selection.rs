@@ -873,7 +873,7 @@ impl KetchupApp {
                 .is_some_and(|part| self.lies_in_open(&snapshot, &InstancePath::root(part.id())))
         };
         if parts.ids.is_empty() || !parts.ids.iter().all(reached) {
-            return Err(self.catalog.refusal("command-unavailable-selection"));
+            return Err(self.catalog.refusal("command-unavailable-pick-object"));
         }
         // A collection and a mate are taken apart by hand first; joints go with the parts.
         let kept = snapshot.collections().any(|collection| {

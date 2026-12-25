@@ -120,6 +120,15 @@ impl KetchupApp {
         self.set_section(plane_at([0.0, 0.0, 1.0], middle_z));
     }
 
+    /// The command: opens the cut, or closes the open one.
+    pub(crate) fn toggle_section(&mut self) {
+        if self.section.is_some() {
+            self.set_section(None);
+        } else {
+            self.open_section();
+        }
+    }
+
     /// Whether a world point is on the side the section keeps; picks and snaps
     /// never reach what the cut hides.
     pub(crate) fn section_keeps(&self, point: Vec3) -> bool {
@@ -243,11 +252,7 @@ impl KetchupApp {
         let mut open = self.section.is_some();
         let toggle = ui.checkbox(&mut open, self.catalog.text("section-open"));
         if toggle.changed() {
-            if open {
-                self.open_section();
-            } else {
-                self.set_section(None);
-            }
+            self.dispatch_command(AppCommand::Section);
         }
         let Some(section) = self.section else {
             return;

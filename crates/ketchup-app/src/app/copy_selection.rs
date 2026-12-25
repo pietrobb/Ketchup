@@ -132,7 +132,7 @@ impl KetchupApp {
                 return Err(self.hidden_copy_refusal(&snapshot, id));
             }
             if !path.is_root() || !self.part_is_reached(path) {
-                return Err(self.catalog.refusal("command-unavailable-selection"));
+                return Err(self.catalog.refusal("command-unavailable-pick-object"));
             }
             parts.insert(id);
         }
@@ -158,7 +158,7 @@ impl KetchupApp {
     /// the model it names an object of.
     pub(crate) fn copy_refusal(&self, snapshot: &Snapshot, refusal: Rejection) -> Rejection {
         let key = match refusal.code() {
-            "copy.nothing" | "copy.source_missing" => "command-unavailable-selection",
+            "copy.nothing" | "copy.source_missing" => "command-unavailable-pick-object",
             "copy.group_empty" => "copy-refused-empty-group",
             "copy.shape_gone" => "copy-refused-shape-gone",
             "copy.shape_changed" => "copy-refused-shape-changed",

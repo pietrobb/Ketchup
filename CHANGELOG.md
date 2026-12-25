@@ -36,6 +36,8 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 - The eye of an Outliner row shows or hides that part, and a hidden part can be selected there. If its layer is off, the status names the layer.
 - What is selected shows in a panel of fixed height below the list, so a double-click in the Outliner no longer lands on another row.
 - Every menu scrolls on a low screen, so its last item can be reached. What the view shows is switched under **View > Display**, also in the right-click menu, and the switches that are on are marked.
+- The command search (Ctrl+K) also finds commands by the words other programs use, such as extrude, erase, tape or ungroup, in every language. **View > Cut the model open** opens and closes the section.
+- A greyed-out command, tool or button says what to select or do first, such as which faces, edges or drawing it needs.
 
 **DXF and DWG drawings**
 
