@@ -277,7 +277,8 @@ pub fn plan_underlay_hatch_drawing(
 /// The corners of a closed polyline before it was changed and after, one for each.
 pub(super) type MovedOutline = (Vec<[f64; 2]>, Vec<[f64; 2]>);
 
-fn same(p: [f64; 2], q: [f64; 2]) -> bool {
+/// Whether `p` and `q` are one point of a drawing.
+pub(super) fn same(p: [f64; 2], q: [f64; 2]) -> bool {
     same_coordinate_mm(p[0], q[0]) && same_coordinate_mm(p[1], q[1])
 }
 
@@ -289,23 +290,29 @@ fn followed((before, after): &MovedOutline, point: [f64; 2]) -> Option<[f64; 2]>
     }
     (0..before.len()).find_map(|side| {
         let next = (side + 1) % before.len();
-        let (from, to) = (before[side], before[next]);
-        let way = sub2(to, from);
-        let length2 = dot2(way, way);
-        if length2 == 0.0 {
-            return None;
-        }
-        let t = dot2(sub2(point, from), way) / length2;
-        let foot = [from[0] + t * way[0], from[1] + t * way[1]];
-        if !(0.0..=1.0).contains(&t) || !same(foot, point) {
-            return None;
-        }
-        let (from, to) = (after.get(side)?, after.get(next)?);
-        Some([
-            from[0] + t * (to[0] - from[0]),
-            from[1] + t * (to[1] - from[1]),
-        ])
+        let t = along_side([before[side], before[next]], point)?;
+        Some(at_share([*after.get(side)?, *after.get(next)?], t))
     })
+}
+
+/// How far along the straight piece `side` the point `point` of it lies: 0 at its first end,
+/// 1 at its other; `None` off it and for one of no length.
+pub(super) fn along_side(side: [[f64; 2]; 2], point: [f64; 2]) -> Option<f64> {
+    let way = sub2(side[1], side[0]);
+    let length2 = dot2(way, way);
+    if length2 == 0.0 {
+        return None;
+    }
+    let share = (dot2(sub2(point, side[0]), way) / length2).clamp(0.0, 1.0);
+    same(at_share(side, share), point).then_some(share)
+}
+
+/// The point `share` of the way along the straight piece `side`.
+pub(super) fn at_share([from, to]: [[f64; 2]; 2], share: f64) -> [f64; 2] {
+    [
+        from[0] + share * (to[0] - from[0]),
+        from[1] + share * (to[1] - from[1]),
+    ]
 }
 
 /// Keeps in `edits` each hatch of `lines` with a ring through all the corners of one of

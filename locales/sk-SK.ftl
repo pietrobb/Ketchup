@@ -1699,6 +1699,10 @@ dimension-card-text = Text namiesto hodnoty
 dimension-card-text-hint = Prázdne: skutočná dĺžka; <> je jej hodnota
 dimension-card-place = Text na kóte
 dimension-card-apply = Použiť na kótu
+dimension-card-first-loose = Jej prvý bod neleží vo výkrese na ničom: potiahnite ho na to, čo má kóta merať
+dimension-card-second-loose = Jej druhý bod neleží vo výkrese na ničom: potiahnite ho na to, čo má kóta merať
+dimension-card-both-loose = Ani jeden jej bod neleží vo výkrese na ničom: potiahnite ich na to, čo má kóta merať
+dimension-card-loose = To, čo táto kóta merala, už vo výkrese nie je: krúžky ukazujú kde
 digest-underlay-dimension-changed = Kóta je zmenená; Späť ju vráti
 hatch-card-title = Šrafa
 hatch-card-pattern = Vzor
@@ -2262,6 +2266,21 @@ digest-underlay-objects-removed = Z výkresu zmazané objekty: { $count }
 digest-underlay-objects-cut = Objekty výkresu vystrihnuté do schránky: { $count } · 1 krok späť
 digest-underlay-objects-duplicated = Duplikované objekty výkresu: { $count } · 1 krok späť
 digest-underlay-area-followed = { $name } nasleduje výkres a zmenila sa: { $now } (predtým { $was })
+digest-underlay-dimensions-followed = { $count ->
+        [one] { $count } kóta sa posunula spolu s objektmi
+        [few] { $count } kóty sa posunuli spolu s objektmi
+       *[other] { $count } kót sa posunulo spolu s objektmi
+    }
+digest-underlay-dimensions-kept-as-read = { $count ->
+        [one] { $count } kóta zo súboru sa posunúť nedala: ostáva taká, aká je v súbore; krúžok ukazuje, kde už nič nemeria
+        [few] { $count } kóty zo súboru sa posunúť nedali: ostávajú také, aké sú v súbore; krúžky ukazujú, kde už nič nemerajú
+       *[other] { $count } kót zo súboru sa posunúť nedalo: ostávajú také, aké sú v súbore; krúžky ukazujú, kde už nič nemerajú
+    }
+digest-underlay-dimensions-loose = { $count ->
+        [one] To, čo merala { $count } kóta, už vo výkrese nie je: krúžok ukazuje kde
+        [few] To, čo merali { $count } kóty, už vo výkrese nie je: krúžky ukazujú kde
+       *[other] To, čo meralo { $count } kót, už vo výkrese nie je: krúžky ukazujú kde
+    }
 digest-areas-unlinked = Vytiahnuté oblasti si nechajú obrys a už nenasledujú výkres
 menu-unlink-pulled-areas = Odviazať vytiahnuté oblasti od výkresu
 menu-assign-production-codes = Priradiť výrobné kódy

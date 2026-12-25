@@ -15,9 +15,9 @@ use super::dimension::{
     n_readable, readable_angle,
 };
 use super::drawn::AddedObject;
-use super::edits::{UnderlayObjectError, drawable_layer, top_level, with_edits, with_edits_on};
+use super::edits::{UnderlayObjectError, drawable_layer, with_edits_on};
 use super::objects::{Affine, ObjectDetail, apply};
-use super::read_dimension::ReadDimension;
+use super::read_dimension::{ReadDimension, plan_redimension};
 use super::text::{TextHorizontal, TextVertical, UnderlayText};
 use super::{UnderlayId, UnderlayLines, UnderlayPlanError};
 use crate::document::{CommandBatch, Snapshot};
@@ -377,37 +377,13 @@ pub fn plan_underlay_radial_dimension_edit(
     object: u32,
     dimension: RadialDimension,
 ) -> Result<CommandBatch, UnderlayObjectError> {
-    let underlay = snapshot
-        .underlay(id)
-        .ok_or(UnderlayObjectError::Plan(UnderlayPlanError::NotFound(id)))?;
-    if !dimension.is_valid() {
-        return Err(UnderlayObjectError::InvalidDimension);
-    }
-    let found = top_level(&lines.objects().objects, object)?;
-    if lines.radial_dimension(&underlay.edits, object).is_none() {
-        return Err(UnderlayObjectError::NotADimension(object));
-    }
-    let mut edits = underlay.edits.clone();
-    match found.added_by {
-        Some(added_by) => match edits.added.get_mut(super::index(added_by)) {
-            Some(
-                AddedObject::Radial { dimension: own, .. }
-                | AddedObject::Redimensioned {
-                    dimension: ReadDimension::Radial(own),
-                    ..
-                },
-            ) => *own = dimension,
-            _ => return Err(UnderlayObjectError::NotADimension(object)),
-        },
-        None => edits.place_read(
-            object,
-            &AddedObject::Redimensioned {
-                of: object,
-                dimension: ReadDimension::Radial(dimension),
-            },
-        ),
-    }
-    Ok(with_edits(underlay, edits))
+    plan_redimension(
+        snapshot,
+        id,
+        lines,
+        object,
+        ReadDimension::Radial(dimension),
+    )
 }
 
 impl UnderlayLines {

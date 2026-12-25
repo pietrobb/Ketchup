@@ -17,6 +17,7 @@ use super::layering::takes_layer;
 use super::linetypes::{ObjectLinetype, standard_linetypes};
 use super::object_query::ObjectIndex;
 use super::objects::UnderlayObject;
+use super::read_dimension::{ReadDimension, redimension};
 use super::rehatch::{hatch_of, is_hatch, is_kept_as_read};
 use super::retext::{in_read_font, is_text, text_edit_of};
 use super::weights::is_lineweight;
@@ -124,7 +125,8 @@ pub fn plan_underlay_match(
                 ..dimension.clone()
             };
             if matched != dimension && matched.is_valid() {
-                super::dimension::redimension(&mut edits, object.added_by, target, matched)?;
+                let matched = ReadDimension::Linear(matched);
+                redimension(&mut edits, object.added_by, target, matched)?;
             }
         }
         if !(styled && takes_style(object)) {

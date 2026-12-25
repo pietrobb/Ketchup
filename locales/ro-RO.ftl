@@ -1708,6 +1708,10 @@ dimension-card-text = Text în locul valorii
 dimension-card-text-hint = Gol: lungimea reală; <> o reprezintă
 dimension-card-place = Textul pe cotă
 dimension-card-apply = Aplică cotei
+dimension-card-first-loose = Primul ei punct nu se află pe nimic din desen: trageți-l pe ceea ce trebuie să măsoare cota
+dimension-card-second-loose = Al doilea ei punct nu se află pe nimic din desen: trageți-l pe ceea ce trebuie să măsoare cota
+dimension-card-both-loose = Niciunul dintre punctele ei nu se află pe ceva din desen: trageți-le pe ceea ce trebuie să măsoare cota
+dimension-card-loose = Ce măsura această cotă nu mai este în desen: inelele arată unde
 digest-underlay-dimension-changed = Cota a fost modificată; Anulează o readuce
 hatch-card-title = Hașură
 hatch-card-pattern = Model
@@ -2347,6 +2351,21 @@ digest-underlay-objects-removed = { $count } obiecte scoase din desen
 digest-underlay-objects-cut = Obiecte ale desenului decupate în clipboard: { $count } · 1 pas de anulare
 digest-underlay-objects-duplicated = Obiecte ale desenului duplicate: { $count } · 1 pas de anulare
 digest-underlay-area-followed = { $name } urmează desenul și s-a schimbat: { $now } (era { $was })
+digest-underlay-dimensions-followed = { $count ->
+        [one] { $count } cotă s-a mutat odată cu obiectele
+        [few] { $count } cote s-au mutat odată cu obiectele
+       *[other] { $count } de cote s-au mutat odată cu obiectele
+    }
+digest-underlay-dimensions-kept-as-read = { $count ->
+        [one] { $count } cotă din fișier nu s-a putut muta: rămâne așa cum este în fișier; un inel arată unde nu mai măsoară nimic
+        [few] { $count } cote din fișier nu s-au putut muta: rămân așa cum sunt în fișier; inelele arată unde nu mai măsoară nimic
+       *[other] { $count } de cote din fișier nu s-au putut muta: rămân așa cum sunt în fișier; inelele arată unde nu mai măsoară nimic
+    }
+digest-underlay-dimensions-loose = { $count ->
+        [one] Ce măsura { $count } cotă nu mai există: un inel arată unde
+        [few] Ce măsurau { $count } cote nu mai există: inelele arată unde
+       *[other] Ce măsurau { $count } de cote nu mai există: inelele arată unde
+    }
 digest-areas-unlinked = Zonele ridicate își păstrează contururile și nu mai urmează desenul
 menu-unlink-pulled-areas = Deconectează zonele ridicate de desen
 menu-assign-production-codes = Atribuie coduri de producție

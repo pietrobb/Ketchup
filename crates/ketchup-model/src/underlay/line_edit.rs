@@ -8,6 +8,7 @@ use super::drawn::{AddedObject, DrawnShape, stretch, then};
 use super::edits::{
     IDENTITY, UnderlayEdits, UnderlayObjectError, current_read, top_level, with_edits,
 };
+use super::follow_dimensions::{Moved, follow_dimensions};
 use super::hatch_pattern::HatchPattern;
 use super::object_query::ObjectIndex;
 use super::objects::{ObjectDetail, UnderlayObject};
@@ -62,7 +63,8 @@ const END: f64 = ROUNDING;
 /// One batch, so one Undo step, that trims, extends or offsets the straight line
 /// `object_id` of the drawing of underlay `id`, whose lines as drawn now are `lines`. A
 /// moved corner or side of a closed polyline takes the hatches it bounds along, those in a
-/// pattern of `known` or of their file.
+/// pattern of `known` or of their file, and any takes the dimensions that measure it
+/// ([`super::follow_dimensions`]).
 pub fn plan_underlay_line_edit(
     snapshot: &Snapshot,
     id: UnderlayId,
@@ -131,6 +133,15 @@ pub fn plan_underlay_line_edit(
         edits.added.push(now);
     };
     let at = |t: f64| [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+    // The dimensions of the line go along as its ends go to `now`.
+    let follow = |edits: &mut UnderlayEdits, now: [[f64; 2]; 2]| {
+        let moved = Moved::Corners {
+            before: &[a, b],
+            after: &now,
+            closed: false,
+        };
+        follow_dimensions(edits, underlay, (lines, &index), &moved)
+    };
     match edit {
         LineEdit::Trim { pick_mm } => {
             let picked = along(a, b, pick_mm);
@@ -160,6 +171,8 @@ pub fn plan_underlay_line_edit(
             reshape(&mut edits, line(first)?);
             if let Some(second) = second {
                 add_copy(&mut edits, second);
+            } else {
+                follow(&mut edits, first)?;
             }
         }
         LineEdit::Extend { pick_mm } => {
@@ -180,6 +193,7 @@ pub fn plan_underlay_line_edit(
             };
             let reached = reached.ok_or(UnderlayObjectError::NoCrossing(object_id))?;
             reshape(&mut edits, line(reached)?);
+            follow(&mut edits, reached)?;
         }
         LineEdit::Offset {
             distance_mm,
@@ -209,6 +223,7 @@ pub fn plan_underlay_line_edit(
                 return Err(UnderlayObjectError::InvalidDistance);
             }
             reshape(&mut edits, line(ends)?);
+            follow(&mut edits, ends)?;
         }
         LineEdit::MoveCorner { .. } | LineEdit::MoveSide { .. } => {
             return move_corners(underlay, lines, &index, object, object_id, edit, known);
@@ -268,9 +283,15 @@ fn move_corners(
     let mut corners = before.clone();
     move_points(&mut corners, closed, object_id, edit)?;
     if closed {
-        let outline = (before, corners.clone());
+        let outline = (before.clone(), corners.clone());
         follow_boundaries(&mut edits, lines, &[outline], &BTreeSet::new(), known, None);
     }
+    let moved = Moved::Corners {
+        before: &before,
+        after: &corners,
+        closed,
+    };
+    follow_dimensions(&mut edits, underlay, (lines, index), &moved)?;
     let added = object
         .added_by
         .and_then(|added_by| edits.added.get_mut(super::index(added_by)));

@@ -6,6 +6,7 @@
 //! ([`super::UnderlayLines::move_near_origin`]). Its placement, view and tag are the
 //! underlay's, as for lines; it has no layers.
 
+use ketchup_geometry::linalg::{cross2, sub2};
 use std::fmt;
 
 use super::UNDERLAY_EXTENT_MM;
@@ -145,6 +146,17 @@ impl UnderlayRaster {
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect()
+    }
+
+    /// Whether `point`, in its own coordinates, lies on the image.
+    #[must_use]
+    pub fn covers(&self, point: [f64; 2]) -> bool {
+        let [corner, right, _, below] = self.corners_mm();
+        let [along, down, to] = [right, below, point].map(|end| sub2(end, corner));
+        let area = cross2(along, down);
+        [cross2(to, down) / area, cross2(along, to) / area]
+            .iter()
+            .all(|share| (0.0..=1.0).contains(share))
     }
 
     /// Its corners in its own coordinates: upper left, upper right, lower right, lower

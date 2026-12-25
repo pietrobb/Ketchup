@@ -1100,7 +1100,7 @@ struct InteractionProjectionCache {
     boxes: ketchup_interaction::InteractionScene,
     proxies: ketchup_interaction::InteractionScene,
     render_boxes: std::cell::OnceCell<Vec<RenderBox>>,
-    frame_bounds: std::cell::OnceCell<Vec<(Vec3, Vec3)>>,
+    frame: app::frame_bounds::FrameCache,
     snap_geometry: scene_snapping::SnapGeometrySlot,
     selection_measures: RefCell<
         Option<(

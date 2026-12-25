@@ -7,16 +7,16 @@
 
 use std::f64::consts::{SQRT_2, TAU};
 
-use ketchup_geometry::linalg::sub2 as sub;
+use ketchup_geometry::linalg::{dot2, sub2 as sub};
 
 use super::dimension::{
     DimensionDrawing, DimensionMark, DimensionStyle, DimensionTextPlace, estimated_width,
     readable_angle,
 };
 use super::drawn::AddedObject;
-use super::edits::{UnderlayObjectError, drawable_layer, top_level, with_edits, with_edits_on};
+use super::edits::{UnderlayObjectError, drawable_layer, with_edits_on};
 use super::objects::{Affine, ObjectDetail, apply};
-use super::read_dimension::ReadDimension;
+use super::read_dimension::{ReadDimension, plan_redimension};
 use super::text::{TextHorizontal, TextVertical, UnderlayText};
 use super::{UnderlayId, UnderlayLines, UnderlayPlanError};
 use crate::document::{CommandBatch, Snapshot};
@@ -91,9 +91,10 @@ impl AngularDimension {
     }
 
     /// The angle between the lines `first` and `second`, each two points, as AutoCAD's
-    /// DIMANGULAR of two lines: its vertex where they cross, each arm toward the end of its
-    /// line further from it, its arc through `arc`. Of the four angles they make it
-    /// measures the one `arc` lies in. `None` for lines that do not cross.
+    /// DIMANGULAR of two lines: its vertex where they cross, each arm to the end of its line
+    /// furthest that way, or past the vertex as far as the line reaches on its other side,
+    /// its arc through `arc`. Of the four angles they make it measures the one `arc` lies
+    /// in. `None` for lines that do not cross.
     #[must_use]
     pub fn of_lines(
         first: [[f64; 2]; 2],
@@ -115,14 +116,17 @@ impl AngularDimension {
         let p = sub(arc, vertex);
         let a = (p[0] * v[1] - p[1] * v[0]) / cross;
         let b = (u[0] * p[1] - u[1] * p[0]) / cross;
-        let arm = |along: [f64; 2], share: f64| {
-            if share >= 0.0 {
-                add(vertex, along)
+        let arm = |ends: [[f64; 2]; 2], share: f64| {
+            let way = scaled(along(ends), if share >= 0.0 { 1.0 } else { -1.0 });
+            let reach = ends.map(|end| dot2(sub(end, vertex), way));
+            let [near, far] = if reach[0] <= reach[1] { [0, 1] } else { [1, 0] };
+            if reach[far] > 0.0 {
+                ends[far]
             } else {
-                sub(vertex, along)
+                sub(scaled(vertex, 2.0), ends[near])
             }
         };
-        Some(Self::new(vertex, arm(u, a), arm(v, b), arc, style)).filter(Self::is_valid)
+        Some(Self::new(vertex, arm(first, a), arm(second, b), arc, style)).filter(Self::is_valid)
     }
 
     /// Where its arc starts, counterclockwise from +X, and how far it sweeps
@@ -235,6 +239,34 @@ impl AngularDimension {
             let measured = [self.measurement(), moved.measurement()];
             super::dimension::drop_untrue(&mut moved.text_override, measured);
         }
+        moved
+    }
+
+    /// The same with its vertex and arms there instead, measuring the angle on the same side
+    /// of them, its arc as far from the vertex as before.
+    #[must_use]
+    pub(super) fn measuring(&self, [vertex, first, second]: [[f64; 2]; 3]) -> Self {
+        let mut moved = Self {
+            vertex_mm: vertex,
+            first_mm: first,
+            second_mm: second,
+            ..self.clone()
+        };
+        let angle = |from: [f64; 2], to: [f64; 2]| {
+            let [x, y] = sub(to, from);
+            y.atan2(x)
+        };
+        let from_first = self.sweep().0 == angle(self.vertex_mm, self.first_mm);
+        let (from, to) = if from_first {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        let start = angle(vertex, from);
+        let span = (angle(vertex, to) - start).rem_euclid(TAU);
+        moved.arc_mm = add(vertex, scaled(direction(start + span / 2.0), self.radius()));
+        let measured = [self.measurement(), moved.measurement()];
+        super::dimension::drop_untrue(&mut moved.text_override, measured);
         moved
     }
 
@@ -408,37 +440,13 @@ pub fn plan_underlay_angular_dimension_edit(
     object: u32,
     dimension: AngularDimension,
 ) -> Result<CommandBatch, UnderlayObjectError> {
-    let underlay = snapshot
-        .underlay(id)
-        .ok_or(UnderlayObjectError::Plan(UnderlayPlanError::NotFound(id)))?;
-    if !dimension.is_valid() {
-        return Err(UnderlayObjectError::InvalidDimension);
-    }
-    let found = top_level(&lines.objects().objects, object)?;
-    if lines.angular_dimension(&underlay.edits, object).is_none() {
-        return Err(UnderlayObjectError::NotADimension(object));
-    }
-    let mut edits = underlay.edits.clone();
-    match found.added_by {
-        Some(added_by) => match edits.added.get_mut(super::index(added_by)) {
-            Some(
-                AddedObject::Angular { dimension: own, .. }
-                | AddedObject::Redimensioned {
-                    dimension: ReadDimension::Angular(own),
-                    ..
-                },
-            ) => *own = dimension,
-            _ => return Err(UnderlayObjectError::NotADimension(object)),
-        },
-        None => edits.place_read(
-            object,
-            &AddedObject::Redimensioned {
-                of: object,
-                dimension: ReadDimension::Angular(dimension),
-            },
-        ),
-    }
-    Ok(with_edits(underlay, edits))
+    plan_redimension(
+        snapshot,
+        id,
+        lines,
+        object,
+        ReadDimension::Angular(dimension),
+    )
 }
 
 impl UnderlayLines {

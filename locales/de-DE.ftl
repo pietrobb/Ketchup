@@ -1697,6 +1697,10 @@ dimension-card-text = Text statt des Werts
 dimension-card-text-hint = Leer: die wahre Länge; <> steht für sie
 dimension-card-place = Text auf dem Maß
 dimension-card-apply = Auf das Maß anwenden
+dimension-card-first-loose = Sein erster Punkt liegt auf nichts in der Zeichnung: Ziehen Sie ihn auf das, was das Maß messen soll
+dimension-card-second-loose = Sein zweiter Punkt liegt auf nichts in der Zeichnung: Ziehen Sie ihn auf das, was das Maß messen soll
+dimension-card-both-loose = Seine beiden Punkte liegen auf nichts in der Zeichnung: Ziehen Sie sie auf das, was das Maß messen soll
+dimension-card-loose = Was dieses Maß gemessen hat, ist nicht mehr in der Zeichnung: Ringe zeigen, wo
 digest-underlay-dimension-changed = Das Maß wurde geändert; Rückgängig stellt es wieder her
 hatch-card-title = Schraffur
 hatch-card-pattern = Muster
@@ -2304,6 +2308,18 @@ digest-underlay-objects-removed = { $count } Objekte aus der Zeichnung entfernt
 digest-underlay-objects-cut = Zeichnungsobjekte in die Zwischenablage ausgeschnitten: { $count } · 1 Rückgängig-Schritt
 digest-underlay-objects-duplicated = Zeichnungsobjekte dupliziert: { $count } · 1 Rückgängig-Schritt
 digest-underlay-area-followed = { $name } folgt der Zeichnung und hat sich geändert: { $now } (vorher { $was })
+digest-underlay-dimensions-followed = { $count ->
+        [one] { $count } Maß ist mitgegangen
+       *[other] { $count } Maße sind mitgegangen
+    }
+digest-underlay-dimensions-kept-as-read = { $count ->
+        [one] { $count } Maß aus der Datei konnte nicht mitgehen: Es bleibt, wie es in der Datei steht; ein Ring zeigt, wo es nichts mehr misst
+       *[other] { $count } Maße aus der Datei konnten nicht mitgehen: Sie bleiben, wie sie in der Datei stehen; Ringe zeigen, wo sie nichts mehr messen
+    }
+digest-underlay-dimensions-loose = { $count ->
+        [one] Was { $count } Maß gemessen hat, ist weg: Ein Ring zeigt, wo
+       *[other] Was { $count } Maße gemessen haben, ist weg: Ringe zeigen, wo
+    }
 digest-areas-unlinked = Die hochgezogenen Bereiche behalten ihre Umrisse und folgen der Zeichnung nicht mehr
 menu-unlink-pulled-areas = Hochgezogene Bereiche von der Zeichnung lösen
 menu-assign-production-codes = Fertigungscodes zuweisen

@@ -8,17 +8,20 @@
 
 use ketchup_geometry::linalg::sub2 as sub;
 
-use super::UnderlayLines;
 use super::angular_dimension::AngularDimension;
 use super::dimension::{
     DimensionDrawing, DimensionMark, DimensionStyle, DimensionTextPlace, LinearDimension,
 };
 use super::dimension_value::{Numbers, ValueFormat};
+use super::drawn::AddedObject;
+use super::edits::{UnderlayEdits, UnderlayObjectError, top_level, with_edits};
 use super::elevation_mark::ElevationMark;
 use super::leader::Leader;
 use super::objects::{Affine, ObjectDetail, ObjectKind};
 use super::radial_dimension::{RadialDimension, RadialKind};
 use super::retext::TextFont;
+use super::{UnderlayId, UnderlayLines, UnderlayPlanError};
+use crate::document::{CommandBatch, Snapshot};
 
 /// A dimension of the drawing as read with one of its grips moved: drawn anew as this,
 /// written back into its own entity.
@@ -95,6 +98,19 @@ impl ReadDimension {
         }
     }
 
+    /// Whether `other` is of its kind.
+    pub(super) fn is_like(&self, other: &Self) -> bool {
+        std::mem::discriminant(self) == std::mem::discriminant(other)
+    }
+
+    /// The refusal of object `id`, which is not of its kind.
+    pub(super) const fn not_one(&self, id: u32) -> UnderlayObjectError {
+        match self {
+            Self::Leader(_) => UnderlayObjectError::NotALeader(id),
+            _ => UnderlayObjectError::NotADimension(id),
+        }
+    }
+
     /// The same mapped by `map`, a similarity.
     #[must_use]
     pub fn transformed(&self, map: &Affine) -> Self {
@@ -106,6 +122,77 @@ impl ReadDimension {
             Self::Leader(leader) => Self::Leader(leader.transformed(map)),
         }
     }
+}
+
+/// One batch, so one Undo step, that makes the dimension, elevation mark or leader `object`
+/// of the drawing of underlay `id`, whose lines as drawn now are `lines`, `dimension`, one of
+/// its kind: a grip moved or a text changed. One read from the drawing is then drawn anew.
+pub(super) fn plan_redimension(
+    snapshot: &Snapshot,
+    id: UnderlayId,
+    lines: &UnderlayLines,
+    object: u32,
+    dimension: ReadDimension,
+) -> Result<CommandBatch, UnderlayObjectError> {
+    let underlay = snapshot
+        .underlay(id)
+        .ok_or(UnderlayObjectError::Plan(UnderlayPlanError::NotFound(id)))?;
+    if !dimension.is_valid() {
+        return Err(match dimension {
+            ReadDimension::Leader(_) => UnderlayObjectError::InvalidLeader,
+            _ => UnderlayObjectError::InvalidDimension,
+        });
+    }
+    let found = top_level(&lines.objects().objects, object)?;
+    let now = lines.redrawn(&underlay.edits, object, underlay.scale());
+    if !now.is_some_and(|now| now.is_like(&dimension)) {
+        return Err(dimension.not_one(object));
+    }
+    let mut edits = underlay.edits.clone();
+    redimension(&mut edits, found.added_by, object, dimension)?;
+    Ok(with_edits(underlay, edits))
+}
+
+/// Makes the dimension, elevation mark or leader `object`, added by `added_by` of `edits` or
+/// read, `dimension` in `edits`, one of its kind.
+pub(super) fn redimension(
+    edits: &mut UnderlayEdits,
+    added_by: Option<u32>,
+    object: u32,
+    dimension: ReadDimension,
+) -> Result<(), UnderlayObjectError> {
+    let Some(added_by) = added_by else {
+        edits.place_read(
+            object,
+            &AddedObject::Redimensioned {
+                of: object,
+                dimension,
+            },
+        );
+        return Ok(());
+    };
+    match (edits.added.get_mut(super::index(added_by)), dimension) {
+        (Some(AddedObject::Dimension { dimension: own, .. }), ReadDimension::Linear(now)) => {
+            *own = now;
+        }
+        (Some(AddedObject::Angular { dimension: own, .. }), ReadDimension::Angular(now)) => {
+            *own = now;
+        }
+        (Some(AddedObject::Radial { dimension: own, .. }), ReadDimension::Radial(now)) => {
+            *own = now;
+        }
+        (Some(AddedObject::Elevation { mark: own, .. }), ReadDimension::Elevation(now)) => {
+            *own = now;
+        }
+        (Some(AddedObject::Leader { leader: own, .. }), ReadDimension::Leader(now)) => {
+            *own = now;
+        }
+        (Some(AddedObject::Redimensioned { dimension: own, .. }), now) if own.is_like(&now) => {
+            *own = now;
+        }
+        (_, now) => return Err(now.not_one(object)),
+    }
+    Ok(())
 }
 
 /// The definition point `code` of a dimension's `points_mm`.
@@ -252,6 +339,28 @@ impl ElevationMark {
 }
 
 impl UnderlayLines {
+    /// Object `id` of these lines, drawn now with `edits` and placed `scale` times larger, as
+    /// the dimension, elevation mark or leader Kečup draws of it; `None` for any other object
+    /// and for one it cannot draw anew as the drawing shows it.
+    #[must_use]
+    pub fn redrawn(&self, edits: &UnderlayEdits, id: u32, scale: f64) -> Option<ReadDimension> {
+        let object = self.objects.objects.get(super::index(id))?;
+        let mark = || (self.elevation_mark(edits, id, scale)).map(ReadDimension::Elevation);
+        match &object.detail {
+            ObjectDetail::Dimension { dimension_type, .. } => match dimension_type {
+                0 | 1 => (self.linear_dimension(edits, id)).map(ReadDimension::Linear),
+                2 | 5 => (self.angular_dimension(edits, id)).map(ReadDimension::Angular),
+                3 | 4 => (self.radial_dimension(edits, id)).map(ReadDimension::Radial),
+                6 => mark(),
+                _ => None,
+            },
+            _ if object.kind == ObjectKind::LEADER => {
+                self.leader(edits, id).map(ReadDimension::Leader)
+            }
+            _ => None,
+        }
+    }
+
     /// The style a dimension of the drawing as read, object `id`, is drawn in: taken from
     /// what its block draws (the height and font of its text; arrows when it fills any, else
     /// ticks) with the other sizes in Peťo's proportions to that height; and every text it

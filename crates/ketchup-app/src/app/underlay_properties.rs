@@ -4,7 +4,8 @@
 //! lineweight are changed by choosing from a list, one Undo step each. Where the objects
 //! differ the card says so. The right-click menu's Properties opens the dock to it.
 
-use super::underlay_edit::{FindRegions, FollowedChange, UnderlayEditError};
+use super::underlay_edit::{FindRegions, UnderlayEditError};
+use super::underlay_loose_dimensions::DrawingEdited;
 use super::underlay_text_card::{parse_decimal, round_to};
 use crate::*;
 use ketchup_model::underlay::colors::{OFFERED_INDEXES, ObjectColor, plan_underlay_color};
@@ -478,7 +479,7 @@ impl KetchupApp {
     /// the drawing are still being found, `retry` makes it once they are.
     fn report_property_change(
         &mut self,
-        result: Result<Vec<FollowedChange>, UnderlayEditError>,
+        result: Result<DrawingEdited, UnderlayEditError>,
         property: &str,
         value: String,
         count: impl Fn(&Self) -> usize,

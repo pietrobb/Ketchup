@@ -167,7 +167,7 @@ impl KetchupApp {
                     boxes,
                     proxies,
                     render_boxes: std::cell::OnceCell::new(),
-                    frame_bounds: std::cell::OnceCell::new(),
+                    frame: app::frame_bounds::FrameCache::default(),
                     selection_measures: Default::default(),
                     snap_geometry: scene_snapping::SnapGeometrySlot::new(
                         snapshot,
@@ -207,80 +207,6 @@ impl KetchupApp {
                 }))
             })
             .collect()
-    }
-
-    pub(crate) fn active_frame_bounds(&self) -> Vec<(Vec3, Vec3)> {
-        let snapshot = self.document.current();
-        self.refresh_interaction_projection_cache(&snapshot);
-        if let Some(bounds) = self
-            .hover
-            .projection_cache
-            .borrow()
-            .as_ref()
-            .and_then(|cache| cache.frame_bounds.get())
-        {
-            return bounds.clone();
-        }
-        let mut bounds = self
-            .active_boxes()
-            .into_iter()
-            .map(|item| (item.origin_mm, item.size_mm))
-            .collect::<Vec<_>>();
-        for occurrence in self.active_scene_query() {
-            let Some(definition) = snapshot.definition(occurrence.definition_id) else {
-                continue;
-            };
-            let matrix = occurrence.transform.matrix();
-            let mut mesh_vertices = definition
-                .feature_ids()
-                .iter()
-                .filter_map(|feature_id| snapshot.feature(*feature_id))
-                .filter_map(|feature| match feature.kind() {
-                    FeatureKind::MeshBody(mesh) => Some(mesh.vertices_mm.iter()),
-                    _ => None,
-                })
-                .flatten()
-                .map(|vertex| {
-                    Vec3::new(
-                        matrix[0] * vertex[0]
-                            + matrix[1] * vertex[1]
-                            + matrix[2] * vertex[2]
-                            + matrix[3],
-                        matrix[4] * vertex[0]
-                            + matrix[5] * vertex[1]
-                            + matrix[6] * vertex[2]
-                            + matrix[7],
-                        matrix[8] * vertex[0]
-                            + matrix[9] * vertex[1]
-                            + matrix[10] * vertex[2]
-                            + matrix[11],
-                    )
-                });
-            let Some(first) = mesh_vertices.next() else {
-                continue;
-            };
-            let (minimum, maximum) =
-                mesh_vertices.fold((first, first), |(minimum, maximum), point| {
-                    (
-                        Vec3::new(
-                            minimum.x.min(point.x),
-                            minimum.y.min(point.y),
-                            minimum.z.min(point.z),
-                        ),
-                        Vec3::new(
-                            maximum.x.max(point.x),
-                            maximum.y.max(point.y),
-                            maximum.z.max(point.z),
-                        ),
-                    )
-                });
-            bounds.push((minimum, maximum - minimum));
-        }
-        bounds.extend(self.shown_underlay_bounds(&snapshot));
-        if let Some(cache) = self.hover.projection_cache.borrow().as_ref() {
-            cache.frame_bounds.get_or_init(|| bounds.clone());
-        }
-        bounds
     }
 
     pub(crate) fn render_boxes_from_projection(

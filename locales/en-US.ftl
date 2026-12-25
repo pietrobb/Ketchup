@@ -1697,6 +1697,10 @@ dimension-card-text = Text instead of the value
 dimension-card-text-hint = Empty: the true length; <> stands for it
 dimension-card-place = Text on the dimension
 dimension-card-apply = Apply to the dimension
+dimension-card-first-loose = Its first point lies on nothing in the drawing: drag it onto what the dimension measures
+dimension-card-second-loose = Its second point lies on nothing in the drawing: drag it onto what the dimension measures
+dimension-card-both-loose = Both its points lie on nothing in the drawing: drag them onto what the dimension measures
+dimension-card-loose = What this dimension measured is no longer in the drawing: rings mark where
 digest-underlay-dimension-changed = The dimension has been changed; Undo puts it back
 hatch-card-title = Hatch
 hatch-card-pattern = Pattern
@@ -2310,6 +2314,18 @@ digest-underlay-objects-duplicated = Duplicated { $count ->
        *[other] { $count } objects
     } of the drawing · 1 undo step
 digest-underlay-area-followed = { $name } follows the drawing and changed: { $now } (was { $was })
+digest-underlay-dimensions-followed = { $count ->
+        [one] { $count } dimension went along
+       *[other] { $count } dimensions went along
+    }
+digest-underlay-dimensions-kept-as-read = { $count ->
+        [one] { $count } dimension of the file could not go along: it stays as the file has it, a ring marks where it measures nothing
+       *[other] { $count } dimensions of the file could not go along: they stay as the file has them, rings mark where they measure nothing
+    }
+digest-underlay-dimensions-loose = { $count ->
+        [one] What { $count } dimension measured is gone: a ring marks where
+       *[other] What { $count } dimensions measured is gone: rings mark where
+    }
 digest-areas-unlinked = The pulled areas keep their outlines and no longer follow the drawing
 menu-unlink-pulled-areas = Unlink pulled areas from the drawing
 menu-assign-production-codes = Assign production codes

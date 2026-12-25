@@ -24,7 +24,7 @@ impl KetchupApp {
         let lines = self.cached_underlay_lines(underlay)?;
         let index = ObjectIndex::with_tree(&lines, self.cached_object_tree(underlay, &lines));
         let points: Vec<[f64; 2]> = (picked.iter())
-            .flat_map(|object| dimensioned_points(&index, &underlay.edits, *object))
+            .flat_map(|object| dimensioned_points(&index, &lines, &underlay.edits, *object))
             .collect();
         (points.len() >= 2).then_some((id, points))
     }

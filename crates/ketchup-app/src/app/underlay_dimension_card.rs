@@ -72,6 +72,7 @@ impl KetchupApp {
         let font_names = FONTS.map(|font| self.catalog.text(font_key(font)));
         let place_names = PLACES.map(|place| self.catalog.text(place_key(place)));
         let palette = self.palette();
+        self.show_loose_dimension_note(ui);
         let Some(draft) = self.dimension_draft() else {
             return;
         };

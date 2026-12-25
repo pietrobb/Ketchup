@@ -8,11 +8,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::drawn::{AddedObject, DrawnShape, is_similarity};
+use super::follow_dimensions::{Moved, follow_dimensions};
 use super::hatch_pattern::HatchPattern;
 use super::line_edit::corners_of;
 use super::object_query::ObjectIndex;
 use super::objects::{Affine, LayerMaps, ObjectDetail, ObjectKind, UnderlayObject, apply};
-use super::read_dimension::ReadDimension;
+use super::read_dimension::{ReadDimension, redimension};
 use super::rehatch::follow_boundaries;
 use super::{LayerLines, Underlay, UnderlayLayer, UnderlayLines, UnderlayPlanError, kept_at};
 use crate::document::{CanonicalCommand, CommandBatch, Snapshot};
@@ -923,7 +924,8 @@ pub fn plan_underlay_drawing(
 #[derive(Clone, Copy, Debug)]
 pub enum ObjectTransform<'l> {
     /// It moves them. A hatch around which a closed polyline moves goes with it, one in a
-    /// pattern of `known` ([`super::rehatch::follow_boundaries`], R1223og-AN-11), and an
+    /// pattern of `known` ([`super::rehatch::follow_boundaries`], R1223og-AN-11), the
+    /// dimensions that measure them go along ([`super::follow_dimensions`]), and an
     /// elevation mark moved without anything else of the drawing marks the level it lies on
     /// then ([`super::elevation_mark::ElevationMark::moved_alone`], R1223og-AN-7).
     Move { known: &'l [HatchPattern] },
@@ -976,7 +978,8 @@ pub fn plan_underlay_object_transform(
         }
         let raised = (mark(object_id).filter(|_| levels)).and_then(|mark| mark.moved_alone(map));
         if let Some(raised) = raised {
-            edits.place_mark(object, object_id, raised)?;
+            let raised = ReadDimension::Elevation(raised);
+            redimension(&mut edits, object.added_by, object_id, raised)?;
             continue;
         }
         let mapped = current_object(&edits, object, object_id)?.transformed(map);
@@ -997,6 +1000,8 @@ pub fn plan_underlay_object_transform(
     }
     // A hatch moved itself is where it goes already.
     follow_boundaries(&mut edits, lines, &outlines, &unique, known, Some(map));
+    let moved = Moved::Whole { map, ids: &unique };
+    follow_dimensions(&mut edits, underlay, (lines, &index), &moved)?;
     Ok(with_edits(underlay, edits))
 }
 

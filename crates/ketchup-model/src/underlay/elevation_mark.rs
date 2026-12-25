@@ -6,14 +6,14 @@
 //! it takes its datum along and keeps its level.
 //! It is written as an ordinate dimension measuring Y from the datum (DXF type 6).
 
-use super::dimension::{DimensionDrawing, DimensionMark, DimensionStyle, estimated_width};
+use super::dimension::{
+    DimensionDrawing, DimensionMark, DimensionStyle, drop_untrue, estimated_width,
+};
 use super::dimension_value::ValueFormat;
 use super::drawn::AddedObject;
-use super::edits::{
-    UnderlayEdits, UnderlayObjectError, drawable_layer, top_level, with_edits, with_edits_on,
-};
-use super::objects::{Affine, ObjectDetail, UnderlayObject, apply};
-use super::read_dimension::ReadDimension;
+use super::edits::{UnderlayEdits, UnderlayObjectError, drawable_layer, with_edits_on};
+use super::objects::{Affine, ObjectDetail, apply};
+use super::read_dimension::{ReadDimension, plan_redimension};
 use super::text::{TextHorizontal, TextVertical, UnderlayText};
 use super::{UnderlayId, UnderlayLines, UnderlayPlanError};
 use crate::document::{CommandBatch, Snapshot};
@@ -175,9 +175,22 @@ impl ElevationMark {
     pub fn with_grip_at(&self, grip: ElevationGrip, to: [f64; 2]) -> Self {
         let mut moved = self.clone();
         match grip {
-            ElevationGrip::Point => moved.point_mm = to,
+            ElevationGrip::Point => return self.measuring([to, self.datum_mm]),
             ElevationGrip::Text => moved.text_offset_mm = to[0] - self.point_mm[0],
         }
+        moved
+    }
+
+    /// The same marking the level through `point_mm` from the datum `datum_mm`.
+    #[must_use]
+    pub(super) fn measuring(&self, [point_mm, datum_mm]: [[f64; 2]; 2]) -> Self {
+        let mut moved = Self {
+            point_mm,
+            datum_mm,
+            ..self.clone()
+        };
+        let measured = [self.rise_mm(), moved.rise_mm()];
+        drop_untrue(&mut moved.text_override, measured);
         moved
     }
 
@@ -302,55 +315,7 @@ pub fn plan_underlay_elevation_mark_edit(
     object: u32,
     mark: ElevationMark,
 ) -> Result<CommandBatch, UnderlayObjectError> {
-    let underlay = snapshot
-        .underlay(id)
-        .ok_or(UnderlayObjectError::Plan(UnderlayPlanError::NotFound(id)))?;
-    if !mark.is_valid() {
-        return Err(UnderlayObjectError::InvalidDimension);
-    }
-    let found = top_level(&lines.objects().objects, object)?;
-    if lines
-        .elevation_mark(&underlay.edits, object, underlay.scale())
-        .is_none()
-    {
-        return Err(UnderlayObjectError::NotADimension(object));
-    }
-    let mut edits = underlay.edits.clone();
-    edits.place_mark(found, object, mark)?;
-    Ok(with_edits(underlay, edits))
-}
-
-impl UnderlayEdits {
-    /// Makes the elevation mark `object`, of id `id`, `mark`; one read from the drawing is
-    /// then drawn anew.
-    pub(super) fn place_mark(
-        &mut self,
-        object: &UnderlayObject,
-        id: u32,
-        mark: ElevationMark,
-    ) -> Result<(), UnderlayObjectError> {
-        let Some(added_by) = object.added_by else {
-            self.place_read(
-                id,
-                &AddedObject::Redimensioned {
-                    of: id,
-                    dimension: ReadDimension::Elevation(mark),
-                },
-            );
-            return Ok(());
-        };
-        match self.added.get_mut(super::index(added_by)) {
-            Some(
-                AddedObject::Elevation { mark: own, .. }
-                | AddedObject::Redimensioned {
-                    dimension: ReadDimension::Elevation(own),
-                    ..
-                },
-            ) => *own = mark,
-            _ => return Err(UnderlayObjectError::NotADimension(id)),
-        }
-        Ok(())
-    }
+    plan_redimension(snapshot, id, lines, object, ReadDimension::Elevation(mark))
 }
 
 impl UnderlayLines {

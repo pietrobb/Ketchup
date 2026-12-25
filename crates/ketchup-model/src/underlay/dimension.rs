@@ -14,14 +14,14 @@ use ketchup_geometry::linalg::{dot2 as dot, sub2 as sub};
 
 use super::dimension_value::ValueFormat;
 use super::drawn::AddedObject;
-use super::edits::{UnderlayObjectError, drawable_layer, top_level, with_edits, with_edits_on};
+use super::edits::{UnderlayObjectError, drawable_layer, with_edits_on};
 use super::objects::{Affine, ObjectDetail, apply};
-use super::read_dimension::ReadDimension;
+use super::read_dimension::{ReadDimension, plan_redimension};
 use super::retext::{TextFace, TextFont};
 use super::text::{TextHorizontal, TextVertical, UnderlayText};
 use super::{UnderlayId, UnderlayLines, UnderlayPlanError};
 use crate::document::{CommandBatch, Snapshot};
-use crate::tolerance::{APPROXIMATION, NEGLIGIBLE};
+use crate::tolerance::{APPROXIMATION, NEGLIGIBLE, same_coordinate_mm};
 
 /// What marks the ends of the dimension line.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -489,6 +489,31 @@ impl LinearDimension {
         moved
     }
 
+    /// The same measuring from `first` to `second` instead, its line where it was. An aligned
+    /// one, whose line runs aslant along its points, stays along them, its line as far from
+    /// them as before; one that runs level or upright stays so.
+    #[must_use]
+    pub(super) fn measuring(&self, [first, second]: [[f64; 2]; 2]) -> Self {
+        let mut moved = Self {
+            first_mm: first,
+            second_mm: second,
+            ..self.clone()
+        };
+        let (u, n) = self.axes();
+        let was = sub(self.second_mm, self.first_mm);
+        let quarter = self.angle_deg.rem_euclid(90.0);
+        let aslant = quarter.min(90.0 - quarter) > APPROXIMATION;
+        if aslant && same_coordinate_mm(dot(was, n), 0.0) && apart(first, second) {
+            let along = scaled(sub(second, first), dot(was, u).signum());
+            moved.angle_deg = along[1].atan2(along[0]).to_degrees();
+            let away = dot(sub(self.line_mm, self.first_mm), n);
+            moved.line_mm = add(first, scaled(moved.axes().1, away));
+        }
+        let measured = [self.measurement(), moved.measurement()];
+        drop_untrue(&mut moved.text_override, measured);
+        moved
+    }
+
     /// `wanted`, where the dimension line would lie across it, held back so the line comes
     /// no nearer the points measured than where their extension lines start; away from
     /// them it goes without limit. A line already nearer stays where it is at most.
@@ -616,49 +641,13 @@ pub fn plan_underlay_dimension_edit(
     object: u32,
     dimension: LinearDimension,
 ) -> Result<CommandBatch, UnderlayObjectError> {
-    let underlay = snapshot
-        .underlay(id)
-        .ok_or(UnderlayObjectError::Plan(UnderlayPlanError::NotFound(id)))?;
-    if !dimension.is_valid() {
-        return Err(UnderlayObjectError::InvalidDimension);
-    }
-    let found = top_level(&lines.objects().objects, object)?;
-    if lines.linear_dimension(&underlay.edits, object).is_none() {
-        return Err(UnderlayObjectError::NotADimension(object));
-    }
-    let mut edits = underlay.edits.clone();
-    redimension(&mut edits, found.added_by, object, dimension)?;
-    Ok(with_edits(underlay, edits))
-}
-
-/// Makes the linear dimension `object`, added by `added_by` of `edits` or read, `dimension`
-/// in `edits`.
-pub(super) fn redimension(
-    edits: &mut super::edits::UnderlayEdits,
-    added_by: Option<u32>,
-    object: u32,
-    dimension: LinearDimension,
-) -> Result<(), UnderlayObjectError> {
-    match added_by {
-        Some(added_by) => match edits.added.get_mut(super::index(added_by)) {
-            Some(
-                AddedObject::Dimension { dimension: own, .. }
-                | AddedObject::Redimensioned {
-                    dimension: ReadDimension::Linear(own),
-                    ..
-                },
-            ) => *own = dimension,
-            _ => return Err(UnderlayObjectError::NotADimension(object)),
-        },
-        None => edits.place_read(
-            object,
-            &AddedObject::Redimensioned {
-                of: object,
-                dimension: ReadDimension::Linear(dimension),
-            },
-        ),
-    }
-    Ok(())
+    plan_redimension(
+        snapshot,
+        id,
+        lines,
+        object,
+        ReadDimension::Linear(dimension),
+    )
 }
 
 impl super::UnderlayLines {

@@ -294,7 +294,8 @@ fn every_copy_keeps_its_looks_beside_a_dimension_drawn_anew() {
     let mut plan = Moved::new();
     let [square, hatch, mark, wall] = [0x10, 0x20, 0x30, 0x40].map(|handle| plan.object(handle));
     plan.transform(&[mark], &by(0.0, 500.0), false);
-    // The hatch goes with its outline: it is an edited one then.
+    // The hatch goes with its outline: it is an edited one then. So does the datum of the
+    // mark, on its corner: the level is 200 less above it.
     plan.transform(&[square], &by(0.0, 200.0), false);
     let current = plan.document.current();
     let red = ObjectColor::True([255, 0, 0]);
@@ -320,7 +321,7 @@ fn every_copy_keeps_its_looks_beside_a_dimension_drawn_anew() {
             .map(|[x, y]| [*x, y + i64::from(at + 1) * 20_000])
             .collect::<Vec<_>>();
         assert_eq!(plan.ring(hatch), moved, "copy {at}");
-        assert_eq!(plan.mark(mark).text(), "+3,650");
+        assert_eq!(plan.mark(mark).text(), "+3,450");
         assert_eq!(edits.colored_objects.get(&wall), Some(&red), "copy {at}");
         assert_eq!(
             plan.lines().objects().objects[wall as usize].kind.name(),

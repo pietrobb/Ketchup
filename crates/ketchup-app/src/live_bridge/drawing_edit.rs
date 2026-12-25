@@ -756,13 +756,24 @@ impl LiveBridge {
 }
 
 /// `answer` with the program sections whose outline the edit changed, as
-/// `areas_changed` (review 2026-10-29 UO-64), when it changed any.
+/// `areas_changed` (review 2026-10-29 UO-64), and how many `dimensions` went along with the
+/// lines they measure or measure nothing now, when it changed any.
 pub(super) fn with_followed(
     mut answer: Value,
-    changes: &[super::underlay_binding::FollowedChange],
+    edited: &crate::app::underlay_loose_dimensions::DrawingEdited,
 ) -> Value {
-    if !changes.is_empty() {
-        answer["areas_changed"] = changes
+    let [followed, kept_as_read, loose] = [
+        edited.dimensions_followed,
+        edited.dimensions_kept_as_read,
+        edited.dimensions_loose,
+    ];
+    if followed + kept_as_read + loose > 0 {
+        answer["dimensions"] =
+            json!({"followed": followed, "kept_as_read": kept_as_read, "loose": loose});
+    }
+    if !edited.areas.is_empty() {
+        answer["areas_changed"] = edited
+            .areas
             .iter()
             .map(|change| json!({"name": change.name, "was": change.was, "now": change.now}))
             .collect();

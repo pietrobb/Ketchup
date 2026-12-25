@@ -70,6 +70,7 @@ pub(crate) mod file_activity;
 mod file_menu;
 mod finish_commit;
 pub(crate) mod flat_face;
+pub(crate) mod frame_bounds;
 mod grouping;
 #[cfg(test)]
 #[path = "app/hidden_selection_tests.rs"]
@@ -291,6 +292,10 @@ pub(crate) mod underlay_linetypes;
 #[cfg(test)]
 #[path = "app/underlay_linetypes_tests.rs"]
 mod underlay_linetypes_tests;
+pub(crate) mod underlay_loose_dimensions;
+#[cfg(test)]
+#[path = "app/underlay_loose_dimensions_tests.rs"]
+mod underlay_loose_dimensions_tests;
 mod underlay_preselect;
 #[cfg(test)]
 #[path = "app/underlay_preselect_tests.rs"]

@@ -5,6 +5,7 @@
 //! the drawing is not touched: the underlay carries the ids it took out
 //! ([`ketchup_model::underlay::edits`]).
 
+use super::underlay_loose_dimensions::DrawingEdited;
 pub(crate) use crate::live_bridge::underlay_binding::FollowedChange;
 use crate::*;
 use ketchup_model::underlay::drawn::DrawnShape;
@@ -67,25 +68,6 @@ pub(crate) struct AwaitedDrawingEdit {
 }
 
 impl KetchupApp {
-    /// What a drawing edit changed of the areas that follow the drawing, for the end of its
-    /// status line: nothing when it changed none (review 2026-10-29 UO-64).
-    pub(crate) fn followed_note(&self, changes: &[FollowedChange]) -> String {
-        changes
-            .iter()
-            .map(|change| {
-                self.catalog.format(
-                    "digest-underlay-area-followed",
-                    &BTreeMap::from([
-                        ("name", change.name.clone()),
-                        ("now", change.now.clone()),
-                        ("was", change.was.clone()),
-                    ]),
-                )
-            })
-            .map(|note| format!(". {note}"))
-            .collect()
-    }
-
     /// Lets a 2D edit of a drawing made in the window wait for the regions of the areas
     /// that follow the drawing as `batch` leaves it, being found off the UI thread; `redo`
     /// makes it again on the frame they are found ([`Self::poll_drawing_edit`]).
@@ -361,7 +343,7 @@ impl KetchupApp {
         underlay: UnderlayId,
         ids: &[u32],
         find: FindRegions,
-    ) -> Result<Vec<FollowedChange>, UnderlayEditError> {
+    ) -> Result<DrawingEdited, UnderlayEditError> {
         self.edit_underlay_drawing(underlay, find, |snapshot, lines| {
             plan_underlay_object_removal(snapshot, underlay, lines, ids)
         })
@@ -375,7 +357,7 @@ impl KetchupApp {
         layer: &str,
         shapes: Vec<DrawnShape>,
         find: FindRegions,
-    ) -> Result<Vec<FollowedChange>, UnderlayEditError> {
+    ) -> Result<DrawingEdited, UnderlayEditError> {
         self.edit_underlay_drawing(underlay, find, |snapshot, _| {
             plan_underlay_drawing(snapshot, underlay, layer, shapes)
         })
@@ -390,7 +372,7 @@ impl KetchupApp {
         map: &Affine,
         copy: bool,
         find: FindRegions,
-    ) -> Result<Vec<FollowedChange>, UnderlayEditError> {
+    ) -> Result<DrawingEdited, UnderlayEditError> {
         // Copies are measured against the drawing as read (review 2026-11-01 MD-100).
         let snapshot = self.document.current();
         let found = snapshot.underlay(underlay).ok_or(UnderlayEditError::Plan(
@@ -400,7 +382,8 @@ impl KetchupApp {
             .cached_decoded_underlay_lines(found)
             .ok_or(UnderlayEditError::NoLines)?;
         let known = self.offered_hatch_patterns();
-        self.edit_underlay_drawing(underlay, find, |snapshot, lines| {
+        let moved = (!copy).then_some(ids);
+        self.edit_underlay_objects(underlay, moved, find, |snapshot, lines| {
             let transform = if copy {
                 ObjectTransform::Copy { read: &read }
             } else {
@@ -418,7 +401,7 @@ impl KetchupApp {
         ids: &BTreeSet<u32>,
         maps: &[Affine],
         find: FindRegions,
-    ) -> Result<Vec<FollowedChange>, UnderlayEditError> {
+    ) -> Result<DrawingEdited, UnderlayEditError> {
         let snapshot = self.document.current();
         let read = (snapshot.underlay(underlay))
             .and_then(|found| self.cached_decoded_underlay_lines(found))
@@ -436,9 +419,9 @@ impl KetchupApp {
         object: u32,
         edit: LineEdit,
         find: FindRegions,
-    ) -> Result<Vec<FollowedChange>, UnderlayEditError> {
+    ) -> Result<DrawingEdited, UnderlayEditError> {
         let known = self.offered_hatch_patterns();
-        self.edit_underlay_drawing(underlay, find, |snapshot, lines| {
+        self.edit_underlay_objects(underlay, Some(&[object]), find, |snapshot, lines| {
             plan_underlay_line_edit(snapshot, underlay, lines, object, edit, &known)
         })
     }
@@ -450,7 +433,19 @@ impl KetchupApp {
         underlay: UnderlayId,
         find: FindRegions,
         plan: impl FnOnce(&Snapshot, &UnderlayLines) -> Result<CommandBatch, UnderlayObjectError>,
-    ) -> Result<Vec<FollowedChange>, UnderlayEditError> {
+    ) -> Result<DrawingEdited, UnderlayEditError> {
+        self.edit_underlay_objects(underlay, None, find, plan)
+    }
+
+    /// [`Self::edit_underlay_drawing`] with an edit that moves or reshapes the objects
+    /// `moved`, so that the dimensions of them go along.
+    pub(crate) fn edit_underlay_objects(
+        &mut self,
+        underlay: UnderlayId,
+        moved: Option<&[u32]>,
+        find: FindRegions,
+        plan: impl FnOnce(&Snapshot, &UnderlayLines) -> Result<CommandBatch, UnderlayObjectError>,
+    ) -> Result<DrawingEdited, UnderlayEditError> {
         let snapshot = self.document.current();
         let found = snapshot.underlay(underlay).ok_or(UnderlayEditError::Plan(
             UnderlayObjectError::Plan(UnderlayPlanError::NotFound(underlay)),
@@ -462,8 +457,10 @@ impl KetchupApp {
         if find == FindRegions::OffUiThread && !self.followed_regions_ready(&batch) {
             return Err(UnderlayEditError::FindingRegions(batch));
         }
-        self.apply_drawing_batch_with_work_recovery(&batch)
-            .map_err(UnderlayEditError::Commit)
+        let before = self.dimensions_before(underlay, lines);
+        let areas = (self.apply_drawing_batch_with_work_recovery(&batch))
+            .map_err(UnderlayEditError::Commit)?;
+        Ok(self.dimensions_edited(&before, areas, moved))
     }
 
     /// Delete on objects picked in a drawing: takes them out, one Undo step, and keeps the
@@ -516,7 +513,7 @@ impl KetchupApp {
         underlay: UnderlayId,
         objects: &[u32],
         find: FindRegions,
-    ) -> Result<Vec<FollowedChange>, UnderlayEditError> {
+    ) -> Result<DrawingEdited, UnderlayEditError> {
         let changes = self.edit_underlay_drawing(underlay, find, |snapshot, lines| {
             plan_underlay_edit_discard(snapshot, underlay, lines, objects)
         })?;

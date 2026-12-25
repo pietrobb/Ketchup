@@ -9,7 +9,8 @@ use super::drawn::{AddedObject, DrawnShape};
 use super::edits::{UnderlayEdits, UnderlayObjectError, drawable_layer, with_edits_on};
 use super::object_query::ObjectIndex;
 use super::objects::ObjectDetail;
-use super::{UnderlayId, UnderlayPlanError};
+use super::trim::circles_of;
+use super::{UnderlayId, UnderlayLines, UnderlayPlanError};
 use crate::document::{CommandBatch, Snapshot};
 
 /// Points closer than this along the chain, in the drawing's millimetres, are one point:
@@ -22,6 +23,7 @@ const SAME_POINT_MM: f64 = ketchup_tolerance::MIN_DIMENSION_MM;
 #[must_use]
 pub fn dimensioned_points(
     index: &ObjectIndex<'_>,
+    lines: &UnderlayLines,
     edits: &UnderlayEdits,
     id: u32,
 ) -> Vec<[f64; 2]> {
@@ -30,8 +32,9 @@ pub fn dimensioned_points(
     };
     let kind = object.kind.name();
     if kind == "CIRCLE" {
-        return (index.bounds(id).into_iter())
-            .map(|[low, high]| [(low[0] + high[0]) / 2.0, (low[1] + high[1]) / 2.0])
+        // Its own centre: the middle of its bounds is that of the chords it is drawn by.
+        return (circles_of(index, lines, edits, id).into_iter())
+            .map(|(center, _)| center)
             .collect();
     }
     if !matches!(

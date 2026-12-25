@@ -4,6 +4,7 @@ use super::drawn::{AddedObject, DrawnShape, stretch, then};
 use super::edits::{
     IDENTITY, UnderlayEdits, UnderlayObjectError as Error, current_read, top_level, with_edits,
 };
+use super::follow_dimensions::{Moved, follow_dimensions};
 use super::line_edit::{joined, uncutting};
 use super::object_query::ObjectIndex;
 use super::{Underlay, UnderlayId, UnderlayLines};
@@ -179,7 +180,12 @@ struct Curve {
     closed: bool,
 }
 impl Curve {
-    fn from(index: &ObjectIndex<'_>, lines: &UnderlayLines, u: &Underlay, id: u32) -> Option<Self> {
+    fn from(
+        index: &ObjectIndex<'_>,
+        lines: &UnderlayLines,
+        edits: &UnderlayEdits,
+        id: u32,
+    ) -> Option<Self> {
         let o = index.object(id)?;
         if o.removed {
             return None;
@@ -205,11 +211,11 @@ impl Curve {
                     return None;
                 }
                 let (source, map) = match o.added_by {
-                    Some(n) => match u.edits.added.get(super::objects::index(n))? {
+                    Some(n) => match edits.added.get(super::objects::index(n))? {
                         AddedObject::Copy { of, map } => (*of, *map),
                         _ => (id, IDENTITY),
                     },
-                    None => (id, u.edits.map_of(id).map_or(IDENTITY, |(m, _)| m)),
+                    None => (id, edits.map_of(id).map_or(IDENTITY, |(m, _)| m)),
                 };
                 if runs.len() > 1
                     && !lines.read_bulges.contains_key(&source)
@@ -258,7 +264,7 @@ impl Curve {
         u: &Underlay,
         id: u32,
     ) -> Vec<Piece> {
-        Self::from(index, lines, u, id).map_or_else(
+        Self::from(index, lines, &u.edits, id).map_or_else(
             || {
                 let mut pieces = Vec::new();
                 for run in index.own_polylines(id) {
@@ -324,6 +330,28 @@ impl Curve {
             }
         }
     }
+}
+
+/// The circles that the arcs object `id` of `lines`, drawn with `edits`, draws itself lie on:
+/// the centre and radius of each.
+pub(super) fn circles_of(
+    index: &ObjectIndex<'_>,
+    lines: &UnderlayLines,
+    edits: &UnderlayEdits,
+    id: u32,
+) -> Vec<(Point, f64)> {
+    let may = index.object(id).is_some_and(|o| match o.kind.name() {
+        "ARC" | "CIRCLE" => true,
+        "LWPOLYLINE" | "POLYLINE" => !lines.read_bulges.is_empty(),
+        _ => false,
+    });
+    let curve = may.then(|| Curve::from(index, lines, edits, id)).flatten();
+    (curve.into_iter().flat_map(|curve| curve.pieces))
+        .filter_map(|piece| match piece {
+            Piece::Round(arc) => Some((arc.c, arc.r)),
+            Piece::Line(..) => None,
+        })
+        .collect()
 }
 
 pub struct Trim {
@@ -440,7 +468,7 @@ pub fn trim_span(
 ) -> Result<Trim, Error> {
     let curve = (index.object(object))
         .filter(|own| own.parent.is_none())
-        .and_then(|_| Curve::from(index, lines, u, object))
+        .and_then(|_| Curve::from(index, lines, &u.edits, object))
         .ok_or(Error::NotALine(object))?;
     let extent = extent(index, object).ok_or(Error::NotALine(object))?;
     let end = f64::from(
@@ -553,6 +581,25 @@ pub fn plan_trim(
     let trim = trim_span(snapshot, u, lines, &index, object, pick, boundaries)?;
     let mut edits = u.edits.clone();
     let runs = index.own_polylines(object);
+    // The dimensions of a straight line cut at one end go along with that end; what a cut in
+    // its middle leaves them measuring is for the user to say.
+    let ends = match (runs.as_slice(), trim.kept.as_slice()) {
+        ([[a, b]], [DrawnShape::Polyline { points_mm, .. }]) if points_mm.len() == 2 => {
+            Some(([*a, *b], points_mm.clone()))
+        }
+        _ => None,
+    };
+    let follow = |edits: &mut UnderlayEdits| match &ends {
+        Some((before, after)) => {
+            let moved = Moved::Corners {
+                before,
+                after,
+                closed: false,
+            };
+            follow_dimensions(edits, u, (lines, &index), &moved)
+        }
+        None => Ok(()),
+    };
     if let [[a, b]] = runs.as_slice() {
         let current = match old.added_by {
             Some(n) => edits.added[super::objects::index(n)].clone(),
@@ -587,13 +634,13 @@ pub fn plan_trim(
                     edits.place_read(object, &piece);
                 }
             }
+            follow(&mut edits)?;
             return Ok(with_edits(u, edits));
         }
     }
-    Ok(with_edits(
-        u,
-        replace_with_drawn(u, lines, &index, object, trim.kept)?,
-    ))
+    let mut edits = replace_with_drawn(u, lines, &index, object, trim.kept)?;
+    follow(&mut edits)?;
+    Ok(with_edits(u, edits))
 }
 
 /// The edits of `u` with `object` taken out and `shapes` drawn in its place, on its layer, in

@@ -106,9 +106,22 @@ impl KetchupApp {
     fn trim_click(&mut self, id: UnderlayId, object: u32, pick: [f64; 2]) {
         let boundaries = self.gesture.trim_boundaries.clone();
         let before = self.underlay_object_count(id);
-        match self.edit_underlay_drawing(id, FindRegions::OffUiThread, |snapshot, lines| {
-            ketchup_model::underlay::trim::plan_trim(snapshot, id, lines, object, pick, &boundaries)
-        }) {
+        let trimmed = Some(&[object][..]);
+        match self.edit_underlay_objects(
+            id,
+            trimmed,
+            FindRegions::OffUiThread,
+            |snapshot, lines| {
+                ketchup_model::underlay::trim::plan_trim(
+                    snapshot,
+                    id,
+                    lines,
+                    object,
+                    pick,
+                    &boundaries,
+                )
+            },
+        ) {
             Err(UnderlayEditError::FindingRegions(batch)) => {
                 self.await_followed_regions(batch, move |app| {
                     if app.active_tool == ActiveTool::TrimUnderlayLine
