@@ -455,6 +455,65 @@ box(\"block\", (100, 637, 1000), at = (1950, 0, 1000), material = \"steel\", tag
     );
 }
 
+/// Review run 1792: the block of the two tests around this one, its weight in no
+/// `self_weight()`, was named nowhere and the beam passed at 0.054.
+#[test]
+fn a_part_only_touching_a_member_is_asked_for_its_weight() {
+    let checked = |height: f64, at: (i32, i32), declared: &str| {
+        let (y, z) = at;
+        // Not `report()`, which states that such a weight is left out.
+        ketchup_program::run(
+            "touch.star",
+            &format!(
+                "load_path(only = [\"frame\"])
+material_weight(\"steel\", kg_m3 = 7850, source = \"test\")
+self_weight([\"frame\"])
+{declared}
+timber_design({{\"C24\": \"C24\"}})
+box(\"post a\", (100, 100, 2000), material = \"C24\", grounded = True)
+box(\"post b\", (100, 100, 2000), at = (3900, 0, 0), material = \"C24\", grounded = True)
+box(\"beam\", (4000, 100, 160), at = (0, 0, 2000), material = \"C24\", tags = [\"frame\"])
+box(\"block\", (100, 637, {height:?}), at = (1950, {y}, {z}), material = \"steel\", tags = [\"construction\"])
+"
+            ),
+            &BTreeMap::new(),
+        )
+        .unwrap()
+        .1
+    };
+    let uncounted = |report: &Report| {
+        (report.loads.own_weight.uncounted.as_ref()).map(|uncounted| uncounted.parts.clone())
+    };
+    // Under the beam, 0.5 mm clear of it, and against its side.
+    for (height, at) in [
+        (1000.0, (0, 1000)),
+        (999.5, (0, 1000)),
+        (100.0, (100, 2030)),
+    ] {
+        let open = checked(height, at, "");
+        let beam = member(&open, "beam");
+        assert_eq!(beam.status, "not_verified", "{at:?} {beam:?}");
+        assert_eq!(open.exit_code(), 3);
+        assert_eq!(uncounted(&open), Some(vec!["block".to_owned()]));
+        // Left out on purpose the beam is checked, and the block still named.
+        let meant = checked(
+            height,
+            at,
+            "weight_left_out([\"construction\"], reason = \"held by a crane\")",
+        );
+        assert_eq!(member(&meant, "beam").status, "pass", "{at:?}");
+        assert_eq!(meant.exit_code(), 0, "{:?}", meant.issues);
+        assert_eq!(uncounted(&meant), None);
+        assert_eq!(meant.loads.own_weight.left_out[0].parts, ["block"]);
+    }
+    // On the floor below the beam, or well clear of it, it is no matter of the beam.
+    for (height, at) in [(1999.5, (0, 0)), (100.0, (1000, 2030))] {
+        let clear = checked(height, at, "");
+        assert_eq!(member(&clear, "beam").status, "pass", "{at:?}");
+        assert_eq!(uncounted(&clear), None, "{at:?}");
+    }
+}
+
 /// Review 2026-10-31 P3 (PG-40 rest): the same block hung 0.5 mm under the beam
 /// touched nothing, so the beam passed as if it were not there. A loaded part
 /// resting on nothing leaves every member it nearly meets not verified.

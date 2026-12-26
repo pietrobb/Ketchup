@@ -2,17 +2,17 @@
 //! 1790: a member whose own weight takes it over the limit passed, and nothing
 //! said it was left out).
 
-use super::Bearings;
+use super::{Bearings, lost};
 use crate::model::ProgramModel;
 use crate::validate::{Issue, Severity, quoted};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Issue kind of members and parts resting on them whose own weight is not counted.
+/// Issue kind of members and parts on or by them whose own weight is not counted.
 pub const OWN_WEIGHT_UNCOUNTED: &str = "own_weight_uncounted";
 /// In the `missing` of every part and joint such a weight would go to.
 pub(crate) const OWN_WEIGHT_MISSING: &str =
-    "own weight is not counted, its own or that of a part it carries (self_weight())";
+    "own weight is not counted, its own or that of a part on it or by it (self_weight())";
 /// So many parts are named, the rest counted.
 const NAMED: usize = 8;
 
@@ -116,8 +116,10 @@ impl OwnWeight {
 
 /// Whether each part is a member or its weight comes down on one, also through
 /// parts that are no carriers (review run 1791: a deck not named as one passed
-/// its load on, and its missing weight was not told). What shows a member in
-/// other detail (`alternatives()`) weighs nothing more.
+/// its load on, and its missing weight was not told). So does a part resting on
+/// nothing that touches or nearly meets a member (review run 1792): weighed, it
+/// leaves that member open ([`lost::told_below`]). What shows a member in other
+/// detail (`alternatives()`) weighs nothing more.
 fn loading(model: &ProgramModel, bearings: &Bearings) -> Vec<bool> {
     let shown_twice = |item: usize| {
         !model.alternative_tags.is_empty()
@@ -127,8 +129,19 @@ fn loading(model: &ProgramModel, bearings: &Bearings) -> Vec<bool> {
     let mut above: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for (item, supports) in bearings.supports.iter().enumerate() {
         if !bearings.sink[item] && !shown_twice(item) {
-            for support in supports.iter().chain(&bearings.stands_on[item]) {
-                above.entry(support.supporter).or_default().push(item);
+            let mut on: BTreeSet<usize> = (supports.iter().chain(&bearings.stands_on[item]))
+                .map(|support| support.supporter)
+                .collect();
+            if supports.is_empty() {
+                let touches = &bearings.touches[item];
+                on.extend(touches);
+                if touches.is_empty() {
+                    let near = lost::nearly_met(item, &model.parts, &bearings.member);
+                    on.extend(near.into_iter().map(|(member, _)| member));
+                }
+            }
+            for on in on {
+                above.entry(on).or_default().push(item);
             }
         }
     }

@@ -424,18 +424,18 @@
     "own_weight": {
       "left_out": [
         {
-          "count": 28,
+          "count": 32,
           "parts": [
+            "schody/stupeň 13",
             "podkrovie/zábradlie juh",
             "podkrovie/zábradlie sever",
             "podkrovie/zábradlie západ",
             "komín/stropný prechod",
-            "okná/obývačka juh/frame bottom",
-            "okná/obývačka juh/frame top",
-            "okná/obývačka juh/frame left",
-            "okná/obývačka juh/frame right"
+            "dvere/frame head",
+            "dvere/frame left",
+            "dvere/frame right"
           ],
-          "reason": "nábytok je v úžitkovom zaťažení; váha okien, zábradlia a prechodu komína závisí od výrobku a v kontrole nie je"
+          "reason": "nábytok je v úžitkovom zaťažení; schody stoja na základovej doske; váha okien, dverí, zábradlia a prechodu komína závisí od výrobku a v kontrole nie je"
         }
       ]
     },

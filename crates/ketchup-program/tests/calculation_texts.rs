@@ -478,12 +478,12 @@ box(\"deck\", (4000, 600, 20), at = (0, -250, 2200), tags = [\"deck\"])
     for (language, missing, left_out) in [
         (
             Language::Slovak,
-            "nie je započítaná tiaž tohto prvku alebo dielu, ktorý nesie",
+            "nie je započítaná tiaž tohto prvku alebo dielu na ňom či pri ňom",
             "Vlastná tiaž zámerne nie je započítaná: beam, deck — in &lt;live&gt;",
         ),
         (
             Language::Czech,
-            "není započtena tíha tohoto prvku nebo dílu, který nese",
+            "není započtena tíha tohoto prvku nebo dílu na něm či u něj",
             "Vlastní tíha záměrně není započtena: beam, deck — in &lt;live&gt;",
         ),
     ] {

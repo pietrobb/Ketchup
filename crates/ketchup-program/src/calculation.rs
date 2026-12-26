@@ -662,8 +662,8 @@ fn missing_load(reason: &str, l: Language) -> Option<String> {
     if reason == crate::loads::own_weight::OWN_WEIGHT_MISSING {
         return Some(
             l.says(
-                "Vlastná tiaž: nie je započítaná tiaž tohto prvku alebo dielu, ktorý nesie (self_weight)",
-                "Vlastní tíha: není započtena tíha tohoto prvku nebo dílu, který nese (self_weight)",
+                "Vlastná tiaž: nie je započítaná tiaž tohto prvku alebo dielu na ňom či pri ňom (self_weight)",
+                "Vlastní tíha: není započtena tíha tohoto prvku nebo dílu na něm či u něj (self_weight)",
             )
             .to_owned(),
         );

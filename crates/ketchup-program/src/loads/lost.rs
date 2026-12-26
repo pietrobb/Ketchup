@@ -24,7 +24,7 @@ pub(super) fn unsupported(part: &Part, touches: &BTreeSet<usize>, parts: &[Part]
 /// The members whose world bounds lie within [`crate::relations::GAP_LIMIT_MM`] of
 /// part `item`'s, with the gap between the bounds: a part resting on nothing there
 /// most likely was meant to rest on or hang from them.
-fn nearly_met(item: usize, parts: &[Part], member: &[bool]) -> Vec<(usize, f64)> {
+pub(super) fn nearly_met(item: usize, parts: &[Part], member: &[bool]) -> Vec<(usize, f64)> {
     let (low, high) = parts[item].world_bounds();
     parts
         .iter()
