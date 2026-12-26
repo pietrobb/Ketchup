@@ -14,6 +14,9 @@ use ketchup_model::tolerance::MAX_COORDINATE_MM;
 
 const DASH: f32 = 5.0;
 const GAP: f32 = 4.0;
+/// How many guides are painted with dashes of that length; more get longer ones, so that as
+/// many dashes are painted at most.
+const FINELY_DASHED: f32 = 200.0;
 /// Half the size of the cross of a guide point, in points on screen.
 const CROSS: f32 = 5.0;
 /// How far a guide line goes both ways from the point it was put through, in millimetres:
@@ -67,10 +70,16 @@ impl Seen {
         [Vec2::new(CROSS, 0.0), Vec2::new(0.0, CROSS)].map(|arm| [at - arm, at + arm])
     }
 
-    fn paint(&self, painter: &egui::Painter, stroke: Stroke) {
+    /// Paints it with dashes `stretch` times as long.
+    fn paint(&self, painter: &egui::Painter, stroke: Stroke, stretch: f32) {
         match self {
             Self::Line(ends) => {
-                painter.extend(egui::Shape::dashed_line(ends, stroke, DASH, GAP));
+                painter.extend(egui::Shape::dashed_line(
+                    ends,
+                    stroke,
+                    DASH * stretch,
+                    GAP * stretch,
+                ));
             }
             Self::Cross(at) => {
                 for arm in Self::arms(*at) {
@@ -164,6 +173,9 @@ impl KetchupApp {
         if guides.is_empty() {
             return;
         }
+        // Every dash is a shape of its own, a hundred to a guide.
+        let stretch = u16::try_from(guides.len())
+            .map_or(1.0, |count| (f32::from(count) / FINELY_DASHED).max(1.0));
         let palette = self.palette();
         let picked = self.picked_guide();
         let projector = self.screen_projector(rect);
@@ -174,7 +186,7 @@ impl KetchupApp {
                 Stroke::new(1.0_f32, palette.dim)
             };
             if let Some(seen) = self.see_guide(&projector, rect, &guide) {
-                seen.paint(painter, stroke);
+                seen.paint(painter, stroke, stretch);
             }
         }
     }
@@ -188,7 +200,7 @@ impl KetchupApp {
         color: Color32,
     ) {
         if let Some(seen) = self.see_guide(&self.screen_projector(rect), rect, guide) {
-            seen.paint(painter, Stroke::new(1.0_f32, color));
+            seen.paint(painter, Stroke::new(1.0_f32, color), 1.0);
         }
     }
 

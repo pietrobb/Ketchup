@@ -1,8 +1,9 @@
 //! Guides set out from a line of an imported drawing, and the most a document holds
 //! (R1223og-SN-G2).
 use super::underlay_grips_tests::drag;
+use super::underlay_grips_tests::grip_ends;
 use super::underlay_snapping_tests::imported_alone_with;
-use super::underlay_transform_tests::shell_of;
+use super::underlay_transform_tests::{click, shell_of};
 use crate::*;
 use egui_kittest::Harness;
 use ketchup_model::guide::{Guide, MAX_GUIDES};
@@ -72,4 +73,56 @@ fn a_guide_past_the_most_a_document_holds_is_refused_with_the_command_that_makes
         )
     );
     assert!(app.measure_anchor().is_some());
+}
+
+/// Every dash is a shape of its own: a full document paints no more of them than one with a
+/// fifth of its guides, or each frame would take as long as painting the model.
+#[test]
+fn a_full_document_paints_no_more_dashes_than_two_hundred_guides() {
+    let mut harness = measuring();
+    let dashes = [200_u32, 1_000].map(|count| {
+        let guides = (0..count).map(|index| along_x(f64::from(index % 200)));
+        let guides = CanonicalCommand::SetGuides {
+            guides: guides.collect(),
+        };
+        let app = harness.state_mut();
+        assert!(app.commit_batch(&CommandBatch::new(vec![guides])));
+        assert_eq!(app.shown_guides().len(), usize::try_from(count).unwrap());
+        let rect = app.camera.viewport_rect.unwrap();
+        let context = egui::Context::default();
+        let painted = context.run(egui::RawInput::default(), |context| {
+            let layer = egui::LayerId::background();
+            app.paint_marks(&egui::Painter::new(context.clone(), layer, rect), rect);
+        });
+        painted.shapes.len()
+    });
+    assert!(dashes[0] > 10_000, "{dashes:?}");
+    assert!(dashes[1] <= dashes[0] * 11 / 10, "{dashes:?}");
+}
+
+/// A grip of a drawing is dragged exactly to where guides cross, also one a guide runs
+/// through, which a press there would pick otherwise.
+#[test]
+fn a_grip_of_a_drawing_under_a_guide_is_dragged_to_where_guides_cross() {
+    let mut harness = shell_of(imported_alone_with(LINE));
+    click(&mut harness, Vec3::new(330.0, 160.0, 0.0));
+    for _ in 0..40 {
+        harness.step();
+    }
+    let across = |x: f64| Guide::line([x, 0.0, 0.0], [0.0, 1.0, 0.0]).unwrap();
+    let guides = CanonicalCommand::SetGuides {
+        guides: vec![across(270.0), across(282.5), along_x(207.25)],
+    };
+    assert!((harness.state_mut()).commit_batch(&CommandBatch::new(vec![guides])));
+    harness.step();
+    assert_eq!(grip_ends(&harness), [[270.0, 160.0], [350.0, 160.0]]);
+    let undo = harness.state().undo_step_count();
+    drag(
+        &mut harness,
+        Vec3::new(270.0, 160.0, 0.0),
+        Vec3::new(282.5, 207.25, 0.0),
+    );
+    assert_eq!(harness.state().undo_step_count(), undo + 1);
+    assert_eq!(harness.state().picked_guide(), None);
+    assert_eq!(grip_ends(&harness), [[282.5, 207.25], [350.0, 160.0]]);
 }

@@ -436,14 +436,20 @@ impl KetchupApp {
     pub(crate) fn finish_select_drag(&mut self, rect: Rect) {
         if let Some(drag) = self.gesture.drag.remove::<SelectionWindowDrag>() {
             self.complete_selection_window(drag, rect);
-        } else if let Some(drag) = self.gesture.drag.remove::<UnderlayGripDrag>() {
-            self.finish_underlay_grip_drag(drag, rect);
+        } else if let Some(drag) = self.gesture.drag.get::<UnderlayGripDrag>().copied() {
+            // Where the preview shows it: only a dragged grip snaps to guides.
+            let target = self.underlay_grip_target(&drag, rect);
+            self.gesture.drag.remove::<UnderlayGripDrag>();
+            self.finish_underlay_grip_drag(drag, target);
         }
     }
 
-    /// Lets go of a dragged grip: the end goes, or the line moves, to the point under the
-    /// pointer.
-    fn finish_underlay_grip_drag(&mut self, mut drag: UnderlayGripDrag, rect: Rect) {
+    /// Lets go of a dragged grip: the end goes, or the line moves, to `target`.
+    fn finish_underlay_grip_drag(
+        &mut self,
+        mut drag: UnderlayGripDrag,
+        target: Option<(Underlay, [f64; 2])>,
+    ) {
         // A click on a grip, not a drag, takes it up; a click where it was taken puts it
         // back unchanged (Peťo #16414 bod 5).
         if drag.start.distance(drag.cursor) < GRIP_HALF_SIDE {
@@ -454,7 +460,7 @@ impl KetchupApp {
             }
             return;
         }
-        if let Some((found, point)) = self.underlay_grip_target(&drag, rect) {
+        if let Some((found, point)) = target {
             self.apply_underlay_grip(drag, &found, point);
         }
     }

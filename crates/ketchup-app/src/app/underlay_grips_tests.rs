@@ -66,6 +66,11 @@ fn grips(harness: &Harness<'_, KetchupApp>) -> (Vec<[f64; 2]>, Option<[f64; 2]>)
     (ends, middle)
 }
 
+/// The ends of the picked line.
+pub(super) fn grip_ends(harness: &Harness<'_, KetchupApp>) -> Vec<[f64; 2]> {
+    grips(harness).0
+}
+
 /// The corner grips and the side grips shown, each sorted.
 fn corners_and_sides(harness: &Harness<'_, KetchupApp>) -> [Vec<[f64; 2]>; 2] {
     let Some((_, _, grips)) = harness.state().underlay_grips() else {

@@ -375,6 +375,15 @@ fn bom_rows(file: &[u8]) -> Vec<u8> {
     rows.join("\n").into_bytes()
 }
 
+/// What a 3MF file, which is stored unpacked, describes but for the digest of the document.
+fn printed(file: &[u8]) -> Vec<u8> {
+    let text = String::from_utf8_lossy(file);
+    let (_, model) = text.split_once("<resources>").unwrap();
+    let (model, _) = model.split_once("</model>").unwrap();
+    assert_eq!(model.matches("<mesh>").count(), 2);
+    model.as_bytes().to_vec()
+}
+
 /// Zoom to fit, the parts and every file made of the model are the same with guides and
 /// without.
 #[test]
@@ -382,6 +391,7 @@ fn guides_are_in_nothing_made_of_the_model() {
     let exports = [
         ("export", AppCommand::ExportMeshStl, "stl"),
         ("export", AppCommand::ExportExactStep, "step"),
+        ("export", AppCommand::ExportPrintThreeMf, "3mf"),
         ("viewer", AppCommand::ExportViewer, "ketchup-view"),
         ("manufacturing", AppCommand::ExportGeneralFabrication, "csv"),
     ];
@@ -425,6 +435,7 @@ fn guides_are_in_nothing_made_of_the_model() {
             match command {
                 AppCommand::ExportViewer => package_content(&made),
                 AppCommand::ExportGeneralFabrication => bom_rows(&made),
+                AppCommand::ExportPrintThreeMf => printed(&made),
                 _ => made,
             }
         });

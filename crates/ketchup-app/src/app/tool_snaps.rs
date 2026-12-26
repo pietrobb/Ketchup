@@ -5,6 +5,7 @@
 use super::directions::Way;
 use super::flat_face::SurfaceHit;
 use super::guides_view::{guide_of, names_no_part};
+use super::underlay_grips::UnderlayGripDrag;
 use super::underlay_snapping::underlay_of;
 use crate::*;
 
@@ -146,7 +147,10 @@ impl KetchupApp {
             }),
             // Select takes no points but for a grip it drags, and what lies under a guide is
             // picked as if the guide was not there.
-            ActiveTool::Select => guide_of(reference).is_none() || self.gesture.drag.is_some(),
+            ActiveTool::Select => {
+                guide_of(reference).is_none()
+                    || (self.gesture.drag.get::<UnderlayGripDrag>()).is_some()
+            }
             _ => true,
         }
     }
