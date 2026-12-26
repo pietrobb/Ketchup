@@ -1,8 +1,9 @@
 //! Assistant spatial line, arc and cubic segments in canonical model form.
 
 use super::AssistantSpatialPathSegment;
-use crate::request_invalid::AssistantRequestInvalid;
-use ketchup_model::document::{SpatialPathSegment, is_valid_spatial_sweep_path};
+use crate::request_invalid::{AssistantRequestInvalid, AssistantRequestProblem};
+use ketchup_model::document::SpatialPathSegment;
+use ketchup_model::mitred_path::{MitreRefusal, SweepPath, SweepPathRefusal};
 use ketchup_tolerance::limits;
 
 pub fn validated_spatial_path_segments(
@@ -18,10 +19,37 @@ pub fn validated_spatial_path_segments(
         .iter()
         .map(AssistantSpatialPathSegment::canonical)
         .collect::<Vec<_>>();
-    if !is_valid_spatial_sweep_path(&segments, tolerance_mm) {
-        return Err(AssistantRequestInvalid::invalid("spatial path"));
-    }
+    SweepPath::new(&segments, None, tolerance_mm).map_err(path_refusal)?;
     Ok(segments)
+}
+
+fn path_refusal(refusal: SweepPathRefusal) -> AssistantRequestInvalid {
+    let (rule, piece) = match refusal {
+        SweepPathRefusal::NoPath => (
+            "its segments must have a length, follow each other without a gap and never double back",
+            None,
+        ),
+        SweepPathRefusal::Unmitred { piece, .. } => ("a sharp corner needs up", Some(piece)),
+        SweepPathRefusal::Mitre(refusal) => {
+            let rule = match refusal {
+                MitreRefusal::Curve { .. } => {
+                    "a sharp corner may only join two lines; make the arc or curve tangent where it begins and ends"
+                }
+                MitreRefusal::Turn { .. } => "a sharp corner turns by at most 150 degrees",
+                MitreRefusal::NotFlat { .. } => {
+                    "a path with a sharp corner must be flat; round its corners with arcs"
+                }
+                MitreRefusal::Short { .. } => "a side between two sharp corners is too short",
+            };
+            (rule, refusal.corner().map(|(piece, _)| piece))
+        }
+    };
+    let refused =
+        AssistantRequestInvalid::new("spatial path", AssistantRequestProblem::Violates(rule));
+    match piece {
+        Some(piece) => refused.item(format!("end of segments[{piece}]")),
+        None => refused,
+    }
 }
 
 impl AssistantSpatialPathSegment {

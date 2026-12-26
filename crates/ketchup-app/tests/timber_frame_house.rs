@@ -1361,6 +1361,7 @@ fn assistant_authored_sketches_feed_a_reviewed_exact_sweep() {
             feature: AssistantCadBodyFeature::Sweep {
                 profile_feature_id: profile_id.0,
                 path_feature_id: path_id.0,
+                up: None,
             },
         }],
     };

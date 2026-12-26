@@ -24,6 +24,7 @@ mod joint_operations;
 mod mechanism_frame_members;
 mod mechanism_workflow;
 mod mesh_conversion;
+mod mitred_sweep;
 mod model_query;
 mod model_query_catalogs;
 mod operations_support;

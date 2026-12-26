@@ -9,7 +9,8 @@ use ketchup_assistant::sidecar::{
     AssistantHelixHandedness, AssistantHelixParameters, AssistantPatternDirection,
     AssistantPrincipalPlane, AssistantRejectionDiagnostic, AssistantRejectionPhase,
     AssistantSketchConstraint, AssistantSketchEntity, AssistantSketchPointKind,
-    AssistantSketchPointRef, AssistantSketchProfileCopy, AssistantWorkplaneSpec,
+    AssistantSketchPointRef, AssistantSketchProfileCopy, AssistantSpatialPathSegment,
+    AssistantWorkplaneSpec,
 };
 
 /// The field a refused CAD body feature names; each check names its field and
@@ -1019,6 +1020,7 @@ fn cad_edit_append_sweep_contract_is_strict_and_host_id_assigned() {
             feature: AssistantCadBodyFeature::Sweep {
                 profile_feature_id: 11,
                 path_feature_id: 12,
+                up: None,
             },
         }],
     };
@@ -1043,6 +1045,7 @@ fn cad_edit_append_sweep_contract_is_strict_and_host_id_assigned() {
             feature: AssistantCadBodyFeature::Sweep {
                 profile_feature_id: 11,
                 path_feature_id: 11,
+                up: None,
             },
         }],
     };
@@ -1058,6 +1061,7 @@ fn cad_edit_append_sweep_contract_is_strict_and_host_id_assigned() {
                 feature: AssistantCadBodyFeature::Sweep {
                     profile_feature_id,
                     path_feature_id,
+                    up: None,
                 },
             }],
         };
@@ -1093,6 +1097,78 @@ fn cad_edit_append_sweep_contract_is_strict_and_host_id_assigned() {
         }]
     });
     assert!(serde_json::from_value::<AssistantCadEditProgram>(missing_path).is_err());
+}
+
+#[test]
+fn a_path_may_turn_sharply_where_a_sweep_can_be_mitred_and_a_refusal_names_the_rule() {
+    let line = |start_mm: [f64; 3], end_mm: [f64; 3]| AssistantSpatialPathSegment::Line {
+        start_mm,
+        end_mm,
+    };
+    let refusal = |segments: Vec<AssistantSpatialPathSegment>| {
+        let program = AssistantCadEditProgram {
+            operations: vec![AssistantCadEditOperation::CreateSpatialPath {
+                name: "Path".to_owned(),
+                segments,
+            }],
+        };
+        program.validate().err().map(|error| error.to_string())
+    };
+    let ahead = || line([0.0; 3], [100.0, 0.0, 0.0]);
+    let aside = |end: [f64; 3]| line([100.0, 0.0, 0.0], end);
+    assert_eq!(refusal(vec![ahead(), aside([100.0, 50.0, 0.0])]), None);
+    let rising = line([100.0, 50.0, 0.0], [100.0, 50.0, 50.0]);
+    let arc = AssistantSpatialPathSegment::CircularArc {
+        start_mm: [100.0, 0.0, 0.0],
+        end_mm: [120.0, 20.0, 0.0],
+        center_mm: [120.0, 0.0, 0.0],
+        normal: [0.0, 0.0, 1.0],
+        clockwise: true,
+    };
+    for (after, item, rule) in [
+        (
+            vec![aside([100.0, 50.0, 0.0]), rising],
+            "segments[1]",
+            "must be flat",
+        ),
+        (vec![arc], "segments[0]", "only join two lines"),
+        (
+            vec![aside([0.0, 10.0, 0.0])],
+            "segments[0]",
+            "at most 150 degrees",
+        ),
+        (
+            vec![line([101.0, 0.0, 0.0], [200.0, 0.0, 0.0])],
+            "path",
+            "without a gap",
+        ),
+    ] {
+        let said = refusal([vec![ahead()], after].concat()).unwrap();
+        assert!(said.contains(item) && said.contains(rule), "{said}");
+    }
+}
+
+#[test]
+fn a_sweep_names_the_direction_that_is_none() {
+    let program = |up| AssistantCadEditProgram {
+        operations: vec![AssistantCadEditOperation::AppendFeature {
+            definition_id: 7.into(),
+            name: "Moulding".to_owned(),
+            feature: AssistantCadBodyFeature::Sweep {
+                profile_feature_id: 11,
+                path_feature_id: 12,
+                up: Some(up),
+            },
+        }],
+    };
+    assert_eq!(program([0.0, 0.0, 2.0]).validate(), Ok(()));
+    for up in [[0.0; 3], [f64::NAN, 0.0, 1.0]] {
+        let said = program(up).validate().unwrap_err().to_string();
+        assert!(
+            said.contains("\"up\"") && said.contains("nonzero"),
+            "{said}"
+        );
+    }
 }
 
 #[test]

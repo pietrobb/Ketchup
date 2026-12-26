@@ -1038,9 +1038,12 @@ pub enum AssistantCadBodyFeature {
         profile_feature_id: u64,
         distance_mm: f64,
     },
+    /// `up` keeps the section upright; a flat path square to it may turn sharply between lines.
     Sweep {
         profile_feature_id: u64,
         path_feature_id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        up: Option<[f64; 3]>,
     },
     WeldmentMember {
         profile_feature_id: u64,
@@ -1200,13 +1203,8 @@ impl AssistantCadBodyFeature {
             Self::Sweep {
                 profile_feature_id,
                 path_feature_id,
-            } if *profile_feature_id != 0
-                && *path_feature_id != 0
-                && profile_feature_id != path_feature_id =>
-            {
-                Ok(())
-            }
-            Self::Sweep { .. } => Err(AssistantRequestInvalid::invalid("CAD body feature")),
+                up,
+            } => feature_checks::sweep([*profile_feature_id, *path_feature_id], *up),
             Self::WeldmentMember {
                 profile_feature_id,
                 path_feature_id,

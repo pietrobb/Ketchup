@@ -86,7 +86,7 @@ FROZEN_MODULES = {
     "crates/ketchup-app/src/live_bridge.rs": 3113,
     "crates/ketchup-application/src/planner.rs": 3844,
     "crates/ketchup-application/src/validation.rs": 4044,
-    "crates/ketchup-assistant/src/sidecar.rs": 3796,
+    "crates/ketchup-assistant/src/sidecar.rs": 3794,
     "crates/ketchup-geometry/src/sketch.rs": 3055,
     "crates/ketchup-headless/src/protocol.rs": 2857,
     "crates/ketchup-model/src/drawing.rs": 4442,
@@ -94,7 +94,7 @@ FROZEN_MODULES = {
     "crates/ketchup-model/src/persistence.rs": 4245,
     "crates/ketchup-model/src/persistence/legacy.rs": 4675,
     "crates/ketchup-model/src/shared_change.rs": 3191,
-    "crates/ketchup-program/src/eval.rs": 3192,
+    "crates/ketchup-program/src/eval.rs": 3060,
     "crates/ketchup-scheduler/src/exact_worker.rs": 4046,
     "crates/ketchup-scheduler/src/lib.rs": 2982,
 }
@@ -110,7 +110,7 @@ MAX_FUNCTION_LINES = 400
 LONG_FUNCTIONS = {
     "crates/ketchup-app/src/assembly_ui.rs::show_assembly_editor_content": 684,
     "crates/ketchup-app/src/feature_history_ui.rs::show_feature_history_content": 548,
-    "crates/ketchup-application/src/append_feature.rs::plan_feature_kind": 616,
+    "crates/ketchup-application/src/append_feature.rs::plan_feature_kind": 596,
     "crates/ketchup-application/src/creation.rs::plan_creation": 411,
     "crates/ketchup-application/src/planner.rs::plan_assistant_cad_edit_program_with_outputs": 1506,
     "crates/ketchup-application/src/validation.rs::assistant_assembly_retention_report": 455,
