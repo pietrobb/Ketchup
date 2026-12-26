@@ -20,7 +20,9 @@ use ketchup_geometry::linalg::{
     CubicBezier, add, circumcenter, cross, dot, length, normalize_within, scale, sub,
 };
 use ketchup_model::document::SpatialPathSegment;
-use ketchup_model::mitred_path::{MitreRefusal, Reach, SweepPath, SweepPathRefusal};
+use ketchup_model::mitred_path::{
+    MitreRefusal, SectionPiece, SelfOverlap, SweepPath, SweepPathRefusal, reach_across,
+};
 use ketchup_model::tolerance::{APPROXIMATION, DEFAULT_LINEAR_TOLERANCE_MM, ROUNDING};
 use ketchup_tolerance::limits;
 use std::f64::consts::TAU;
@@ -203,6 +205,8 @@ pub enum PathError {
         up: Option<Vec3>,
         at: Vec3,
     },
+    /// The solid would lie in itself.
+    RunsIntoItself(SelfOverlap),
     /// A fixed sweep `up` runs along the 1-based `segment` at `at`.
     UpAlongPath {
         segment: usize,
@@ -297,6 +301,10 @@ impl std::fmt::Display for PathError {
                     piece + 1
                 ),
             },
+            Self::RunsIntoItself(overlap) => write!(
+                f,
+                "{overlap}: make the profile narrower, or give the path larger bends and more room between its parts"
+            ),
             Self::UpAlongPath { segment, up, at } => write!(
                 f,
                 "path segment {segment} runs along up {up:?} at {at:?}; up must stay off the path direction"
@@ -405,15 +413,6 @@ impl std::fmt::Display for PolylineError {
 }
 
 impl std::error::Error for PolylineError {}
-
-/// Joins the end of a path to its start when they lie within `touch_mm`.
-pub fn close(path: &mut [ProgramPathSegment], touch_mm: f64) {
-    if let [first, .., last] = path
-        && length(sub(last.end_mm, first.start_mm)) <= touch_mm
-    {
-        last.end_mm = first.start_mm;
-    }
-}
 
 /// A polyline through `points`, each corner rounded by a tangent arc of
 /// radius `bend`, or without one left to be mitred when `mitred`.
@@ -536,7 +535,12 @@ pub fn polyline(
             cursor = arc_end;
         }
     }
-    close(&mut segments, KERNEL_EPSILON);
+    // The rounding of the points a ring is made of leaves no gap.
+    if let [first, .., last] = &mut segments[..]
+        && length(sub(last.end_mm, first.start_mm)) <= KERNEL_EPSILON
+    {
+        last.end_mm = first.start_mm;
+    }
     Ok(segments)
 }
 
@@ -592,7 +596,12 @@ fn validate_corners(
         PathError::Mitre { refusal, up, at }
     };
     match SweepPath::swept(&segments, up, DEFAULT_LINEAR_TOLERANCE_MM) {
-        Ok(swept) => swept.check_section(section_reach(profile)).map_err(mitre),
+        Ok(swept) => {
+            let section = section_pieces(profile);
+            (swept.check_section(reach_across(&section))).map_err(mitre)?;
+            (swept.self_overlap(up, &section))
+                .map_or(Ok(()), |overlap| Err(PathError::RunsIntoItself(overlap)))
+        }
         Err(SweepPathRefusal::Unmitred { piece, degrees, up }) => Err(PathError::Corner {
             segment: piece + 1,
             degrees,
@@ -605,30 +614,24 @@ fn validate_corners(
     }
 }
 
-/// How far a profile reaches to the right of its path.
-fn section_reach(profile: &[ProgramProfileSegment]) -> Reach {
-    let mut reach = Reach::default();
-    for segment in profile {
-        match (segment.arc, segment.bezier) {
-            (Some(arc), _) => reach.include_arc(
-                segment.start_mm,
-                segment.end_mm,
-                arc.center_mm,
-                arc.clockwise,
-            ),
-            (None, Some([first, second])) => reach.include_curve(&CubicBezier::new([
-                segment.start_mm,
-                first,
-                second,
-                segment.end_mm,
-            ])),
-            (None, None) => {
-                reach.include(segment.start_mm);
-                reach.include(segment.end_mm);
-            }
-        }
-    }
-    reach
+/// The lines and curves of a profile.
+fn section_pieces(profile: &[ProgramProfileSegment]) -> Vec<SectionPiece> {
+    let piece = |segment: &ProgramProfileSegment| match (segment.arc, segment.bezier) {
+        (Some(arc), _) => SectionPiece::Arc {
+            start: segment.start_mm,
+            end: segment.end_mm,
+            center: arc.center_mm,
+            clockwise: arc.clockwise,
+        },
+        (None, Some([first, second])) => SectionPiece::Curve(CubicBezier::new([
+            segment.start_mm,
+            first,
+            second,
+            segment.end_mm,
+        ])),
+        (None, None) => SectionPiece::Line([segment.start_mm, segment.end_mm]),
+    };
+    profile.iter().map(piece).collect()
 }
 
 /// Samples per path piece at which a fixed `up` must stay off the tangent.

@@ -247,6 +247,74 @@ fn a_ring_of_points_has_its_closing_corner_rounded_like_the_others() {
 }
 
 #[test]
+fn a_ring_typed_a_hair_open_is_closed_where_it_stays_a_path() {
+    let last_of = |path_text: &str, more: &str| {
+        let ring = part(&moulding(-20.0, path_text, more), "moulding");
+        path(&ring).last().unwrap().clone()
+    };
+    let stadium = |end: &str, curve: &str| {
+        let ring = format!(
+            "[(0, 0, 0), (100, 0, 0)], \
+             [(100, 0, 0), (100, 100, 0), {{\"center\": (100, 50, 0), \"normal\": (0, 0, 1)}}], \
+             [(100, 100, 0), (0, 100, 0)], [(0, 100, 0), {end}, {curve}]"
+        );
+        last_of(&ring, "")
+    };
+    // Along the arc its end moves to the start of the ring; across it, it is no arc about
+    // the centre given any more, and the ring stays as it was typed, as does one whose arc
+    // would come in at an angle.
+    let centre = "{\"center\": (0, 50, 0), \"normal\": (0, 0, 1)}";
+    assert_eq!(stadium("(0.000005, 0, 0)", centre).end_mm, [0.0; 3]);
+    let off = stadium(
+        "(0, 0.005, 0)",
+        "{\"center\": (0, 50.0025, 0), \"normal\": (0, 0, 1)}",
+    );
+    assert_eq!(off.end_mm, [0.0, 0.005, 0.0]);
+    let through = stadium("(0, 0.005, 0)", "{\"through\": (-49.9975, 50.0025, 0)}");
+    assert_eq!(through.end_mm, [0.0, 0.005, 0.0]);
+    // Where the ring may turn sharply it is closed, and the arc is one through its new end.
+    let segment = "[(0, 0, 0), (100, 0, 0)], [(100, 0, 0), (100, 60, 0)], \
+                   [(100, 60, 0), (0, 60, 0)], [(0, 60, 0), (0.005, 0, 0)]";
+    assert_eq!(last_of(segment, "up = (0, 0, 1)").end_mm, [0.0; 3]);
+}
+
+/// A kernel would build it and count twice what lies in itself.
+#[test]
+fn a_profile_too_wide_for_a_bend_says_how_much_too_wide() {
+    // The strip lies to the right of a path that turns left, then with it to the left.
+    let bent = |at: f64| moulding(at, "(0, 0, 0), (100, 0, 0), (100, 100, 0)", "bend = 12");
+    let (min, max) = part(&bent(0.0), "moulding").local_bounds();
+    assert!(close(min, [0.0, -20.0, 0.0]) && close(max, [120.0, 100.0, 15.0]));
+    let refused = error(&bent(-20.0));
+    assert!(
+        refused.contains("segment 2 of the path bends with a radius of 12")
+            && refused.contains("reaches 20")
+            && refused.contains("larger bends"),
+        "{refused}"
+    );
+}
+
+/// An arc that ends a ring is an arc through the point the ring begins at.
+#[test]
+fn the_last_arc_of_a_ring_is_made_for_its_closed_end() {
+    let half =
+        |from: &str, to: &str, by: f64| format!("[{from}, {to}, {{\"through\": (50, {by}, 0)}}]");
+    let circle = format!(
+        "{}, {}",
+        half("(0, 0, 0)", "(100, 0, 0)", -50.0),
+        half("(100, 0, 0)", "(0.000005, 0, 0)", 50.0)
+    );
+    let ring = part(&moulding(-10.0, &circle, ""), "moulding");
+    let last = &path(&ring)[1];
+    let radius = |from: [f64; 3]| {
+        let centre = last.arc.unwrap().center_mm;
+        (from[0] - centre[0]).hypot(from[1] - centre[1])
+    };
+    assert_eq!(last.end_mm, [0.0; 3]);
+    assert!((radius(last.start_mm) - radius(last.end_mm)).abs() < 1e-9);
+}
+
+#[test]
 fn a_corner_that_cannot_be_mitred_says_what_to_change() {
     let refused = |at: f64, path: &str, more: &str| error(&moulding(at, path, more));
     let bent = "[(0, 0, 0), (100, 0, 0)], [(100, 0, 0), (100, 100, 0)]";

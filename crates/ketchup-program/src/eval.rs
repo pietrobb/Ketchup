@@ -1535,7 +1535,7 @@ fn path_builtins(builder: &mut GlobalsBuilder) {
             anyhow::bail!("bend must be a positive radius");
         }
         let up = given(up).map(|up| sweep_up(up, heap)).transpose()?;
-        let path = sweep_path(path, bend, up, heap)?;
+        let path = sweep_path(path, &segments, bend, up, heap)?;
         crate::path::validate(&path, &segments, up)?;
         let at_mm = given(at).map_or(Ok([0.0; 3]), |at| numbers::<3>(at, heap, "at"))?;
         let look = Look::read(material, color, attributes, tags, grounded, heap)?;
