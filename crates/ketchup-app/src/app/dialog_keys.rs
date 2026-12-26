@@ -16,7 +16,7 @@ const REVIEWS: [&str; 7] = [
     MESH_PROGRESS,
     MESH_REVIEW,
 ];
-/// The notice over the window while a file is written or read.
+/// The window that says which file is read or written.
 pub(crate) const FILE_ACTIVITY: &str = "file-activity";
 pub(crate) const CAM: &str = "cam-review-export";
 pub(crate) const FEA: &str = "static-fea-review";
@@ -25,11 +25,6 @@ pub(crate) const PDM: &str = "local-pdm-review";
 pub(crate) const PRESENTATION: &str = "presentation-image";
 pub(crate) const MESH_PROGRESS: &str = "mesh-conversion-progress";
 pub(crate) const MESH_REVIEW: &str = "mesh-conversion-review";
-
-/// Whether a menu, a list or a question that waits for its answer lies over everything.
-fn menu_or_question_open(context: &egui::Context) -> bool {
-    egui::Popup::is_any_open(context) || context.memory(|memory| memory.top_modal_layer().is_some())
-}
 
 fn window_under_pointer(context: &egui::Context) -> Option<egui::Id> {
     let pointer = context.input(|input| input.pointer.latest_pos())?;
@@ -67,27 +62,31 @@ impl KetchupApp {
         }
     }
 
-    /// Whether plain keys belong to what lies over the model: an open menu, a dialog with
-    /// fields wherever its focus is, or a review under the pointer. A letter typed there must
-    /// not start a tool behind it. A linetype is given to lines picked on the canvas while its
-    /// dialog stays open, so the canvas keeps its keys there.
-    pub(crate) fn dialog_takes_keys(&self, context: &egui::Context) -> bool {
+    /// Whether a dialog with fields is open. A linetype is given to lines picked on the
+    /// canvas while its dialog stays open, so that one does not count.
+    pub(crate) fn dialog_open(&self) -> bool {
         (self.modal.is_some() && !matches!(self.modal, Some(Modal::Linetype(_))))
             || self.live.plugin_menu.asks()
-            || (menu_or_question_open(context) && !self.file_activity_just_ended(context))
-            || window_under_pointer(context)
-                .is_some_and(|window| REVIEWS.iter().any(|review| window == egui::Id::new(review)))
     }
 
-    /// Whether what lies over the model is only the notice of a file being written or read
-    /// that is done since the last frame: a key pressed now is not meant for it.
-    fn file_activity_just_ended(&self, context: &egui::Context) -> bool {
-        let notice = egui::Id::new(FILE_ACTIVITY);
-        self.file_activity_idle()
-            && !egui::Popup::is_any_open(context)
-            && context
-                .memory(|memory| memory.top_modal_layer())
-                .is_some_and(|layer| layer.id == notice)
+    /// Whether a menu, a list or a question that waits for its answer lies over everything.
+    fn menu_or_question_open(&self, context: &egui::Context) -> bool {
+        let modal = context.memory(|memory| memory.top_modal_layer());
+        // egui names the modal of the last frame, and the file it told of may be done since.
+        let done = |modal: egui::LayerId| {
+            modal.id == egui::Id::new(FILE_ACTIVITY) && self.file_activity_label().is_none()
+        };
+        egui::Popup::is_any_open(context) || modal.is_some_and(|modal| !done(modal))
+    }
+
+    /// Whether plain keys belong to what lies over the model: an open menu, a dialog wherever
+    /// its focus is, or a review under the pointer. A letter typed there must not start a tool
+    /// behind it.
+    pub(crate) fn dialog_takes_keys(&self, context: &egui::Context) -> bool {
+        self.dialog_open()
+            || self.menu_or_question_open(context)
+            || window_under_pointer(context)
+                .is_some_and(|window| REVIEWS.iter().any(|review| window == egui::Id::new(review)))
     }
 
     /// Esc for what lies over the model: it closes the topmost of an open menu, a dialog
@@ -95,7 +94,7 @@ impl KetchupApp {
     /// that Esc goes on to the tool and the selection.
     pub(crate) fn escape_closes_dialog(&mut self, context: &egui::Context) -> bool {
         // egui closes its menus, lists and modal windows by the same key press.
-        if menu_or_question_open(context) {
+        if self.menu_or_question_open(context) {
             return true;
         }
         if !self.command_search.query.is_empty() {
@@ -110,9 +109,10 @@ impl KetchupApp {
             self.digest = self.catalog.text("digest-cancelled");
             return true;
         }
+        // Work windows beside the model wait: the status line says that Esc stops the edit.
         self.live.plugin_menu.close()
-            || left_a_window_field(context)
-            || self.close_window_under_pointer(context)
+            || (!self.confirmation_running()
+                && (left_a_window_field(context) || self.close_window_under_pointer(context)))
     }
 
     /// Cancels the dialog that waits for an answer; false when none does.
@@ -182,9 +182,9 @@ impl KetchupApp {
 }
 
 /// The text field of a dialog, under its `label`. The `first` field of a dialog just opened
-/// takes the keyboard with its text selected, so a name is typed without a click. Returns
-/// whether Enter was pressed in it; unless that `closes` the dialog, the field keeps the
-/// keyboard.
+/// takes the keyboard with its text selected, so a name is typed without a click; the text is
+/// selected also when Tab goes to the field. Returns whether Enter was pressed in it; unless
+/// that `closes` the dialog, the field keeps the keyboard.
 pub(crate) fn dialog_text_field(
     ui: &mut egui::Ui,
     label: &str,
@@ -197,7 +197,9 @@ pub(crate) fn dialog_text_field(
     let (response, mut state) = (field.response, field.state);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, label));
     let layer = ui.layer_id();
-    if first && !ui.memory(|memory| memory.areas().visible_last_frame(&layer)) {
+    let opened = first && !ui.memory(|memory| memory.areas().visible_last_frame(&layer));
+    let clicked = ui.input(|input| input.pointer.any_down() || input.pointer.any_released());
+    if opened || (response.gained_focus() && !clicked) {
         response.request_focus();
         let end = egui::text::CCursor::new(text.chars().count());
         let all = egui::text::CCursorRange::two(egui::text::CCursor::default(), end);

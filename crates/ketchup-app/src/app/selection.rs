@@ -1106,6 +1106,14 @@ impl KetchupApp {
         true
     }
 
+    /// Sets the typed depth; its field shows it as the document has it.
+    pub(crate) fn apply_pocket_depth(&mut self, depth_mm: f64) {
+        if self.set_selected_pocket_depth(depth_mm) {
+            self.solid_tools.pocket_depth_input = format_height(depth_mm);
+            self.solid_tools.pocket_depth_source = format_height(depth_mm);
+        }
+    }
+
     pub(crate) fn cancel_or_deselect(&mut self, typing_value: bool) {
         if self.drawings.preview.cancel_drag() || self.drop_selection_window() {
             self.digest = self.catalog.text("digest-cancelled");

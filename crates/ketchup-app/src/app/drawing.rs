@@ -2097,9 +2097,8 @@ impl KetchupApp {
     }
 
     pub(crate) fn handle_shortcuts(&mut self, context: &egui::Context) {
-        self.typed_in_order(context);
         self.escape_scene_name(context);
-        let typing = context.wants_keyboard_input() || self.dialog_takes_keys(context);
+        let typing = self.keys_belong_elsewhere(context);
         let command_modifier = context.input(|input| input.modifiers.command);
         let command_chord = context.input(|input| {
             input.events.iter().any(|event| {
@@ -2425,10 +2424,7 @@ impl KetchupApp {
             if let Some(depth_mm) =
                 parse_distance_mm(&self.solid_tools.pocket_depth_input, self.window.decimal)
             {
-                if self.set_selected_pocket_depth(depth_mm) {
-                    self.solid_tools.pocket_depth_input = format_height(depth_mm);
-                    self.solid_tools.pocket_depth_source = format_height(depth_mm);
-                }
+                self.choice_in_turn(move |app| app.apply_pocket_depth(depth_mm));
             } else {
                 self.digest = self.catalog.text("digest-pocket-invalid-depth");
             }

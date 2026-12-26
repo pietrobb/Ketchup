@@ -172,7 +172,8 @@ impl KetchupApp {
                     ("○", "outliner-show-part")
                 };
                 if icon_button(ui, true, glyph, &self.catalog.format(action, &named)).clicked() {
-                    self.set_part_visibility(path.root_occurrence(), !part.visible);
+                    let (id, visible) = (path.root_occurrence(), !part.visible);
+                    self.in_turn(move |app| app.set_part_visibility(id, visible));
                 }
             }
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
@@ -260,7 +261,7 @@ impl KetchupApp {
                     )
                     .clicked()
                 {
-                    self.begin_tag_creation(None);
+                    self.dialog_in_turn(|app| app.begin_tag_creation(None));
                 }
                 let selected_occurrence_ids = self.selected_occurrence_ids();
                 let enabled = self.can_begin_tag_creation(Some(&selected_occurrence_ids));
@@ -271,19 +272,21 @@ impl KetchupApp {
                     &self.catalog.text("tags-create-from-selection"),
                 );
                 if create_from_selection.clicked() {
-                    self.begin_tag_creation(Some(selected_occurrence_ids));
+                    self.dialog_in_turn(move |app| {
+                        app.begin_tag_creation(Some(selected_occurrence_ids));
+                    });
                 }
                 let show_enabled = self.can_set_all_tag_visibility(true);
                 let show_all =
                     icon_button(ui, show_enabled, "👁", &self.catalog.text("tags-show-all"));
                 if show_all.clicked() {
-                    self.set_all_tag_visibility(true);
+                    self.in_turn(|app| app.set_all_tag_visibility(true));
                 }
                 let hide_enabled = self.can_set_all_tag_visibility(false);
                 let hide_all =
                     icon_button(ui, hide_enabled, "○", &self.catalog.text("tags-hide-all"));
                 if hide_all.clicked() {
-                    self.set_all_tag_visibility(false);
+                    self.in_turn(|app| app.set_all_tag_visibility(false));
                 }
                 let invert_enabled = self.can_invert_tag_visibility();
                 let invert = icon_button(
@@ -293,7 +296,7 @@ impl KetchupApp {
                     &self.catalog.text("tags-invert-visibility"),
                 );
                 if invert.clicked() {
-                    self.invert_tag_visibility();
+                    self.in_turn(Self::invert_tag_visibility);
                 }
                 let isolate_selection_enabled = self.can_isolate_selected_tags();
                 let isolate_selection = icon_button(
@@ -303,7 +306,7 @@ impl KetchupApp {
                     &self.catalog.text("tags-isolate-selection"),
                 );
                 if isolate_selection.clicked() {
-                    self.isolate_selected_tags();
+                    self.choice_in_turn(Self::isolate_selected_tags);
                 }
                 let hide_selection_enabled = self.can_hide_selected_tags();
                 let hide_selection = icon_button(
@@ -313,7 +316,7 @@ impl KetchupApp {
                     &self.catalog.text("tags-hide-selection"),
                 );
                 if hide_selection.clicked() {
-                    self.hide_selected_tags();
+                    self.choice_in_turn(Self::hide_selected_tags);
                 }
                 let show_selection_enabled = self.can_show_selected_tags();
                 let show_selection = icon_button(
@@ -323,7 +326,7 @@ impl KetchupApp {
                     &self.catalog.text("tags-show-selection"),
                 );
                 if show_selection.clicked() {
-                    self.show_selected_tags();
+                    self.choice_in_turn(Self::show_selected_tags);
                 }
                 let invert_selection_enabled = self.can_invert_selected_tags();
                 let invert_selection = icon_button(
@@ -333,7 +336,7 @@ impl KetchupApp {
                     &self.catalog.text("tags-invert-selection"),
                 );
                 if invert_selection.clicked() {
-                    self.invert_selected_tags();
+                    self.choice_in_turn(Self::invert_selected_tags);
                 }
                 let select_matching_enabled = self.can_select_matching_tags();
                 let select_matching = icon_button(
@@ -408,7 +411,7 @@ impl KetchupApp {
                             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
                             let checkbox = ui.checkbox(&mut visible, &row.label);
                             if checkbox.changed() {
-                                self.set_tag_visibility(row.id, visible);
+                                self.in_turn(move |app| app.set_tag_visibility(row.id, visible));
                             }
                             checkbox.on_hover_text(&row.name).context_menu(|ui| {
                                 self.tag_row_actions(ui, row.id, &row.name, &active_scene);
@@ -450,7 +453,7 @@ impl KetchupApp {
                 label("tags-isolate"),
                 self.can_isolate_tag(id),
                 |app, id| {
-                    app.isolate_tag(id);
+                    app.in_turn(move |app| app.isolate_tag(id));
                 },
             ),
             (
@@ -466,7 +469,7 @@ impl KetchupApp {
                 label("tags-assign-selection"),
                 self.can_assign_selection_to_tag(id),
                 |app, id| {
-                    app.assign_selection_to_tag(id);
+                    app.choice_in_turn(move |app| app.assign_selection_to_tag(id));
                 },
             ),
             (
@@ -474,26 +477,32 @@ impl KetchupApp {
                 label("tags-remove-selection"),
                 self.can_remove_selection_from_tag(id),
                 |app, id| {
-                    app.remove_selection_from_tag(id);
+                    app.choice_in_turn(move |app| app.remove_selection_from_tag(id));
                 },
             ),
             (
                 "✏",
                 label("tags-rename"),
                 self.tag_rename_source_plan(id).is_some(),
-                Self::begin_tag_rename,
+                |app, id| {
+                    app.dialog_in_turn(move |app| app.begin_tag_rename(id));
+                },
             ),
             (
                 "×",
                 label("tags-clear"),
                 self.can_clear_tag(id),
-                Self::begin_tag_clear,
+                |app, id| {
+                    app.dialog_in_turn(move |app| app.begin_tag_clear(id));
+                },
             ),
             (
                 "🗑",
                 label("tags-delete"),
                 self.can_delete_tag(id),
-                Self::begin_tag_deletion,
+                |app, id| {
+                    app.dialog_in_turn(move |app| app.begin_tag_deletion(id));
+                },
             ),
         ];
         for (glyph, label, enabled, act) in items {

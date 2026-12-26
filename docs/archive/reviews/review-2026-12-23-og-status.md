@@ -1,7 +1,7 @@
 # Review 2026-12-23 (og): stav opráv
 
 Review (`docs/archive/reviews/review-2026-12-23-og.md`) bol robený na `7cdbf6d6` (0.6.7).
-Opravené sú kroky 1 až 8 z jeho §8. Opravy sú na vetve spolu s review a na `main` ešte nie sú.
+Opravené sú kroky 1 až 9 z jeho §8. Opravy sú na vetve spolu s review a na `main` ešte nie sú.
 Každá má test; čo sa bez opravy pred ňou nevidelo zlyhať, je v riadku napísané.
 
 Stavy: **opravené**, **čiastočne** (v riadku je, čo ostáva), **otvorené** (nezačaté).
@@ -100,17 +100,55 @@ Vlastník rozhodol, že klik vyberie všade celú skupinu, najvonkajšiu; dvojkl
 
 Vedome ostáva: v programe ručná kópia iná než Mirror odpojí program (s oznámením), rovnako zmazanie skupiny, ktorú program nevie vynechať samu. Skupinu so skrytými dielmi Delete odmietne, kým sa neukážu. Kópie nedostanú spoje originálu a okno to povie.
 
+## Krok 9
+
+| ID | Stav | Oprava |
+|---|---|---|
+| R1223og-DR-1, DR-13, SN-7 | opravené | Nástroj ostáva po Esc, Späť aj po uzavretí tvaru pripravený. Ctrl+Z najprv berie späť kliknuté body tvaru alebo merania, až potom zmenu modelu. |
+| R1223og-DR-4, MV-2 | opravené | Kruh ani stred otočenia už neskočí na os schovanú za plochou. Posun z rohu spoločného so susedom nechá výber. |
+| R1223og-DR-9, UL-8 | opravené | Tvar, ktorý nemôže vzniknúť, povie prečo: príliš malý, na jednej čiare, kríži sa, neleží v rovine. Offset výkresu odmietne nevhodný objekt pri prvom kliku. |
+| R1223og-DR-11 | opravené | Šípky v nápovedách sa kreslia a test stráži, že každý znak textov má obraz. |
+| R1223og-DR-12 | opravené | Rovinu ukazuje malý štvorec pri kurzore (krok 5). |
+| R1223og-PP-4 | opravené | Opravil už krok 6, pribudol test. |
+| R1223og-PP-8 | opravené | Enter potvrdí ponúkanú hodnotu. Hodnotu, ktorú nástroj nevie vziať, povie hneď. |
+| R1223og-PP-9, PP-15 | opravené | Offset nakreslí nový obrys, pôvodný nechá a program neodpojí. Berie aj splajny, elipsy a zmiešané obrysy a nakreslí všetky obrysy, na ktoré sa tvar rozpadne. |
+| R1223og-PP-14 | opravené | Rez, ktorý nič neodobral, sa odmietne a obe telesá ostanú. |
+| R1223og-PP-16 | opravené | Importované teleso berie Fillet, Chamfer a Hole hneď po otvorení. |
+| R1223og-MV-10, MV-11 | opravené | Úchyt Scale drží pod kurzorom aj v perspektíve. Pole hodnoty ukazuje stupne, násobok alebo mm a uhol na tri desatinné miesta. |
+| R1223og-SE-2, SE-11 | opravené | Karta výberu je pod zoznamom a má stálu výšku. Oko v riadku je tlačidlo a skrytý diel sa dá vybrať aj ukázať. |
+| R1223og-SE-4 | opravené | Ponuky sa dajú posúvať a prepínače zobrazenia majú vlastnú podponuku. |
+| R1223og-SE-5 | opravené | Scéna aj pohľad pri otvorení ukážu celý uložený záber v okne každej veľkosti (formát 137). |
+| R1223og-SE-6, SE-7 | opravené | Výber oknom neberie odrezané diely. Diely majú prednosť pred čiarami výkresu a stav povie, čo sa vynechalo. |
+| R1223og-SE-10, SE-15 | opravené | Esc najprv zavrie ponuku alebo okno a výber nechá. Písmená v okne nespustia nástroj a Enter v poli mena potvrdí. |
+| R1223og-SE-12, SE-13 | opravené | Opravili ich už skoršie kroky, pri kroku 9 sa neprejavili. |
+| R1223og-SE-14 | opravené | Orbit sa zastaví pri pohľade zhora a zdola. |
+| R1223og-AN-6, AN-9 | opravené | Nová kóta vo výkrese s mierkou ukáže rozmer modelu v jednotke a zaokrúhlení výkresu. V starších súboroch sa také kóty pri otvorení prepočítajú a okno povie koľko (formát 136). |
+| R1223og-AN-7, AN-10, AN-11 | opravené | Výšková značka presunutá sama ukáže novú výšku. Po ťahaní úchytu stav povie, čo sa stalo. Šrafa ide s obrysom celá. |
+| R1223og-AN-8 | opravené | Ctrl+Z vráti polohu pohľadu na hárku, Esc zruší ťahanie a dá sa umiestniť automaticky. |
+| R1223og-AN-12 | opravené | Kóta nesie do DXF svoj štýl, mierku aj textový štýl. V AutoCADe neoverené. |
+| R1223og-UL-6 | opravené | S Ortho ide úchyt tam, kde ho ukazoval náhľad. |
+| R1223og-UL-9, UL-12 | opravené | Trim berie aj čiary v blokoch, oblúky a kružnice. Oblúk má úchyty koncov, polomeru a stredu. |
+| R1223og-UL-11, UL-13, UL-14 | opravené | Nástroje výkresu hovoria, čo kliknúť. Kreslí sa do vrstvy, ktorú vidno. O tom, či sa kreslí do výkresu, rozhodujú diely, ktoré v modeli naozaj sú. |
+| DR-G7, MV-G3, UL-G4 | hotové | Uhol berie aj sklon (`3:12`, `35%`). Čiara a úchyty výkresu berú krok `300;400` a dĺžku s uhlom `1000<45`. |
+| MV-G5 | hotové | Presun na napísaný bod `[1000;0;2800]`; poloha výberu sa dá prepísať v karte. |
+| PP-G4 | hotové | Dvojklik nástrojom Push/Pull zopakuje poslednú vzdialenosť na inej ploche. |
+| AN-G4 | hotové | Vzdialenosť kótovacej čiary sa dá napísať; pribudli kóty od jednej základne. |
+| UL-G8, UL-G9 | hotové | Ctrl+A, Ctrl+X a Ctrl+D platia pre objekty výkresu; po Move s Ctrl ide aj `3x` a `/3`. |
+| SE-G2 | hotové | Výber oknom sa dá začať na diele, napríklad na podlahe. |
+
+Vedome ostáva: PP-11 (Sweep a Loft z nakreslených tvarov) a SN-2 (kóta na modeli nesleduje diel) patria do kroku 10. Mierka kóty zapísaná len v štýle výkresu, nie pri kóte samej, sa nečíta. Move s krokom a Rotate s uhlom napísaným pred prvým klikom nerobia pri objektoch výkresu nič a stav to povie. Dôvody z plánovača a karta variantov sú po anglicky v každom jazyku.
+
 ## Nové, nájdené pri opravách
 
 | ID | Stav | Nález |
 |---|---|---|
 | R1223og-MV-15 (P2) | opravené | Edit > Paste vloží to, čo sa skopírovalo, aj keď sa originál medzitým zmazal a jeho vnútorné číslo dostal iný diel. |
-| R1223og-PP-17 (P3) | otvorené | Kým presný výpočet pri potvrdení beží, okno stojí, najviac 60 s. Face Push/Pull to tak mal už predtým, teraz to platí aj pre ostatné nástroje. Na veľkom dome sa to nemeralo. |
-| R1223og-SE-16 (P3) | otvorené | Vlastné slová kernelu v odmietnutí sú po anglicky v každom jazyku; veta, čo zmeniť, je preložená. |
-| R1223og-TST-1 (P3) | otvorené | `exact_assemblies::internal_motion_override_…` a `live_component_exact_reports_…` padajú, keď na štyroch jadrách bežia súbežne s ostatnými: odpoveď príde ako `exact_check_running` a test na výsledok nečaká. Rovnako padajú na `4eb9aaf9` pred opravami; po jednom prejdú. |
+| R1223og-PP-17 (P3) | opravené | Kým sa potvrdená úprava počíta, okno ide ďalej. Esc ju zastaví, iná hodnota ju nahradí; klik, uloženie aj zatvorenie okna sa vykonajú po nej. V programe so 700 dielmi trvá najdlhší záber po potvrdení asi 0,2 s. |
+| R1223og-SE-16 (P3) | opravené | Čo sa nedá postaviť, povie okno vo svojom jazyku aj s najväčším polomerom, ktorý sa zmestí. Slová kernelu ostávajú v zázname. Sweep a Loft sa pred zápisom tiež overia. |
+| R1223og-TST-1 (P3) | opravené | Testy čakajú na konečný výsledok presnej kontroly. |
 | R1223og-PP-18 (P3) | opravené | V zväčšenej alebo zmenšenej skupine sa tvar zareže do dielu tam a taký veľký, ako je nakreslený. V skupine natiahnutej v jednom smere viac ako v inom to okno odmietne a povie prečo; samostatný diel tam už nevznikne. |
 | R1223og-MV-16 (P3) | opravené | V dokumente s programom patrí zrkadlená kópia dielu zo skupiny aj diel vytiahnutý z tvaru v otvorenej skupine do tej skupiny (riadok `add_to_group`). |
-| R1223og-PP-19 (P3) | otvorené | Tvar nakreslený cez dva diely sa zareže len do jedného z nich, do toho, na ktorom ho leží viac. |
-| R1223og-AN-13 (P3) | otvorené | Nová kóta nakreslená v Kečupe je v milimetroch aj vo výkrese kótovanom v metroch: vedľa „0,20“ napíše „200“. V jednotke výkresu je len kóta, ktorá pokračuje v inej. Bolo to tak aj predtým. |
+| R1223og-PP-19 (P3) | opravené | Diel sa zareže jeden ako predtým, ale stav menuje diely, na ktorých tvar leží a nezarezal ich, a povie, čo s tým. |
+| R1223og-AN-13 (P3) | opravené | Nová kóta je v jednotke a s počtom desatinných miest výkresu. |
 
-Ostatné nálezy z review (kroky 9 až 10) sú **otvorené**.
+Ostatné nálezy z review (krok 10) sú **otvorené**.

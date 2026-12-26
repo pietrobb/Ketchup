@@ -85,7 +85,11 @@ impl KetchupApp {
             self.dock.position_draft = typing;
         }
         if let Some(draft) = typed {
-            self.move_lowest_corner(draft.axis, &draft.text, measures);
+            self.choice_in_turn(move |app| {
+                if let Some(measures) = app.selection_measures() {
+                    app.move_lowest_corner(draft.axis, &draft.text, &measures);
+                }
+            });
         }
     }
 

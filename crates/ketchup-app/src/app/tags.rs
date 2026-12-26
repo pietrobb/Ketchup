@@ -1422,7 +1422,10 @@ impl KetchupApp {
         if create_clicked {
             let name = self.classification.dimension_name_input.clone();
             let category = self.classification.category_name_input.clone();
-            self.create_classification_dimension(&name, &category);
+            let asked = (name.clone(), category.clone());
+            self.once_in_turn(&asked, move |app| {
+                app.create_classification_dimension(&name, &category)
+            });
         }
 
         let rows = self.classification_rows();
@@ -1481,7 +1484,10 @@ impl KetchupApp {
         });
         if add_category_clicked {
             let category = self.classification.category_name_input.clone();
-            self.add_classification_category(selected, &category);
+            let asked = (selected, category.clone());
+            self.once_in_turn(&asked, move |app| {
+                app.add_classification_category(selected, &category)
+            });
         }
 
         let selected_occurrences = self.selected_occurrence_ids();
@@ -1524,7 +1530,9 @@ impl KetchupApp {
             assignment = Some(None);
         }
         if let Some(category_id) = assignment {
-            self.assign_selection_to_classification(selected, category_id);
+            self.choice_in_turn(move |app| {
+                app.assign_selection_to_classification(selected, category_id)
+            });
         }
     }
 
@@ -1581,7 +1589,7 @@ impl KetchupApp {
             self.modal.close::<PendingTagCreation>();
             self.digest = self.catalog.text("digest-cancelled");
         } else if create {
-            self.confirm_tag_creation();
+            self.in_turn(Self::confirm_tag_creation);
         }
     }
 
@@ -1627,7 +1635,7 @@ impl KetchupApp {
             self.modal.close::<PendingTagDeletion>();
             self.digest = self.catalog.text("digest-cancelled");
         } else if delete {
-            self.confirm_tag_deletion();
+            self.in_turn(Self::confirm_tag_deletion);
         }
     }
 
@@ -1669,7 +1677,7 @@ impl KetchupApp {
         if cancel || !open {
             self.modal.close::<PendingTagClear>();
         } else if clear {
-            self.confirm_tag_clear();
+            self.in_turn(Self::confirm_tag_clear);
         }
     }
 
@@ -1711,7 +1719,7 @@ impl KetchupApp {
             self.modal.close::<PendingTagRename>();
             self.digest = self.catalog.text("digest-cancelled");
         } else if rename {
-            self.confirm_tag_rename();
+            self.in_turn(Self::confirm_tag_rename);
         }
     }
 
@@ -1785,7 +1793,7 @@ impl KetchupApp {
             self.modal.close::<PendingTagAssignment>();
             self.digest = self.catalog.text("digest-cancelled");
         } else if assign {
-            self.confirm_tag_assignment();
+            self.in_turn(Self::confirm_tag_assignment);
         }
     }
 }

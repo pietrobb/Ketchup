@@ -156,7 +156,7 @@ impl KetchupApp {
             });
 
         if datum != self.face_workflow.datum {
-            self.pin_drawing_plane(datum.map(FaceWorkflowDatum::plane));
+            self.in_turn(move |app| app.pin_drawing_plane(datum.map(FaceWorkflowDatum::plane)));
         }
         if snaps_enabled != self.face_workflow.snaps_enabled {
             self.face_workflow.snaps_enabled = snaps_enabled;

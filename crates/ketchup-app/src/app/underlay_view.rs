@@ -35,7 +35,7 @@ impl KetchupApp {
                             if ui.selectable_label(current == plane, label).clicked()
                                 && current != plane
                             {
-                                self.set_underlay_view(id, plane);
+                                self.in_turn(move |app| app.set_underlay_view(id, plane));
                             }
                         }
                     });

@@ -1307,14 +1307,14 @@ impl KetchupApp {
                     )
                     .clicked()
                 {
-                    self.unlink_pulled_areas();
+                    self.in_turn(Self::unlink_pulled_areas);
                     ui.close();
                 }
                 if ui
                     .button(self.catalog.text("menu-assign-production-codes"))
                     .clicked()
                 {
-                    self.assign_production_codes();
+                    self.in_turn(Self::assign_production_codes);
                     ui.close();
                 }
                 self.underlay_view_menu(ui);
@@ -1504,6 +1504,8 @@ impl KetchupApp {
         }
         if undo {
             self.program_detach_notice = None;
+            // As the Undo command, it stops the edit being calculated.
+            self.cancel_confirmation();
             if self.document.current().revision_id() == detaching_revision {
                 self.undo();
             }
@@ -1634,6 +1636,7 @@ impl KetchupApp {
     /// integration and by the offscreen [`crate::testing::HeadlessShell`].
     pub fn ui(&mut self, context: &egui::Context) {
         self.begin_live_image_frame();
+        self.leave_out_for_another_choice();
         self.file.activity.context = Some(context.clone());
         self.poll_live_consent(context);
         self.poll_live_bridge(context);
@@ -1684,7 +1687,7 @@ impl KetchupApp {
         super::ui_fonts::install_ui_fonts(context);
         apply_shell_style(context, palette);
         self.drop_covered_annotation_pick();
-        self.handle_shortcuts(context);
+        self.keys_in_order(context);
 
         // Chrome surfaces carry a hairline on the edge they meet the viewport
         // on, so the shell reads as panels around a canvas rather than as one

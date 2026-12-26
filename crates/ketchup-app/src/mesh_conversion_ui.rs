@@ -321,7 +321,7 @@ impl KetchupApp {
             self.cancel_mesh_conversion();
             self.digest = self.catalog.text("digest-cancelled");
         } else if confirm {
-            self.confirm_mesh_conversion();
+            self.in_turn(Self::confirm_mesh_conversion);
         }
     }
 }

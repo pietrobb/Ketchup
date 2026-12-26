@@ -59,7 +59,7 @@ impl KetchupApp {
             .checkbox(&mut modeled, &label)
             .on_hover_text(self.catalog.text("hint-modeled-threads"));
         if response.changed() {
-            self.set_modeled_threads(modeled);
+            self.in_turn(move |app| app.set_modeled_threads(modeled));
             ui.close();
         }
     }

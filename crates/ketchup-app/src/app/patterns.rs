@@ -789,9 +789,9 @@ impl KetchupApp {
             self.tool_preview.close::<OccurrenceOperationPreview>();
             self.digest = self.catalog.text("digest-cancelled");
         } else if preview {
-            self.preview_pending_pattern();
+            self.in_turn(Self::preview_pending_pattern);
         } else if confirm {
-            self.confirm_pattern();
+            self.in_turn(Self::confirm_pattern);
         }
     }
 

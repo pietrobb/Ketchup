@@ -342,7 +342,8 @@ impl KetchupApp {
                         .button(self.catalog.text("occurrence-color-apply"))
                         .clicked()
                     {
-                        self.set_selected_occurrence_color(Some(draft.rgb));
+                        let color = Some(draft.rgb);
+                        self.choice_in_turn(move |app| app.set_selected_occurrence_color(color));
                     }
                     if ui
                         .add_enabled(
@@ -351,7 +352,7 @@ impl KetchupApp {
                         )
                         .clicked()
                     {
-                        self.set_selected_occurrence_color(None);
+                        self.choice_in_turn(|app| app.set_selected_occurrence_color(None));
                     }
                 });
             });

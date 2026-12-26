@@ -17,7 +17,7 @@ use ketchup_model::document::SpatialPathSegment;
 use ketchup_model::tolerance::ROUNDING;
 use std::collections::BTreeMap;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum ConstructionKind {
     Point,
     Axis,
@@ -455,7 +455,7 @@ impl KetchupApp {
             )
             .clicked()
         {
-            self.use_selected_edge_axis();
+            self.choice_in_turn(Self::use_selected_edge_axis);
         }
         ui.small(self.catalog.text(if selected_edge_available {
             "helix-selected-edge-ready"
@@ -512,7 +512,7 @@ impl KetchupApp {
             }
         });
         if let Some(kind) = construction {
-            self.create_construction_geometry(kind);
+            self.once_in_turn(&kind, move |app| app.create_construction_geometry(kind));
         }
         changed |= scalar_row(
             ui,
@@ -593,7 +593,8 @@ impl KetchupApp {
                 self.helix_tool.profile_entities(),
             )
         {
-            self.create_helix(parameters, profile);
+            let asked = (parameters.clone(), profile.clone());
+            self.once_in_turn(&asked, move |app| app.create_helix(parameters, profile));
         }
     }
 

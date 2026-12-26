@@ -1,7 +1,7 @@
 //! A confirmed edit whose exact solid is still being calculated: the window goes on, and
 //! the frame that finds the solid done confirms the edit again, this time with the answer
-//! (R1223og-PP-17). The tool keeps its preview meanwhile. Esc and Undo stop the
-//! calculation and another value or selection replaces it; what else is asked for meanwhile
+//! (R1223og-PP-17). The tool keeps its preview meanwhile. Esc, and Undo once nothing waits,
+//! stop the calculation and another value or selection replaces it; what else is asked for meanwhile
 //! is done after it, see `waiting_input`.
 use super::exact_candidate::ExactCandidate;
 use crate::program_transform::PlannedProgramEdit;
@@ -97,12 +97,12 @@ impl KetchupApp {
         };
         // Leaving the tool or ending its gesture ends the edit as well.
         if self.tool_preview.is_none() {
-            self.drop_waiting_for_the_edit();
+            self.drop_waiting_for_the_choice();
             return false;
         }
-        if edit.confirmed != self.awaited_value() {
+        if self.gave_up(&edit) {
             self.digest = self.dropped_edit(&edit.confirmed);
-            self.drop_waiting_for_the_edit();
+            self.drop_waiting_for_the_choice();
             return false;
         }
         if !edit.candidate.finish(None) {
@@ -130,6 +130,17 @@ impl KetchupApp {
         // The next frame shows what the edit changed.
         context.request_repaint();
         confirmed
+    }
+
+    /// Whether something else was chosen or typed since `edit` was confirmed.
+    fn gave_up(&self, edit: &ConfirmingEdit) -> bool {
+        edit.confirmed != self.awaited_value()
+    }
+
+    /// Whether the edit being calculated is given up at the next look at it.
+    pub(crate) fn confirmed_edit_is_given_up(&self) -> bool {
+        (self.exact.confirming.as_ref())
+            .is_some_and(|edit| self.tool_preview.is_none() || self.gave_up(edit))
     }
 
     /// Says that the edit confirmed for `given` was given up, by its value or, when it has

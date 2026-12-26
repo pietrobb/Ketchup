@@ -171,6 +171,8 @@ impl KetchupApp {
         let catalog = self.catalog.clone();
         let exact_worker_path = self.exact.worker_path.clone();
         let exact_worker_attempted = self.exact.worker_attempted;
+        // What was asked for after this command is still to be done, or said to be left out.
+        let waiting = std::mem::take(&mut self.exact.waiting);
         // The graphics device outlives the document: losing its target format
         // here would silently drop the whole instanced scene until restart.
         let wgpu_target_format = self.render.wgpu_target_format;
@@ -194,6 +196,7 @@ impl KetchupApp {
         self.render.wgpu_queue = wgpu_queue;
         self.exact.worker_path = exact_worker_path;
         self.exact.worker_attempted = exact_worker_attempted;
+        self.exact.waiting = waiting;
         self.file.generation = generation;
         self.digest = self.catalog.text("digest-new-document");
     }

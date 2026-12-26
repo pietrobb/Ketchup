@@ -504,10 +504,12 @@ impl KetchupApp {
             self.drawings.preview = SheetPreviewState::default();
             return;
         }
-        if let Some((view, place)) = placed
-            && let Err(error) = self.place_sheet_view(view, place)
-        {
-            self.drawings.preview.error = Some(error.to_string());
+        if let Some((view, place)) = placed {
+            self.in_turn(move |app| {
+                if let Err(error) = app.place_sheet_view(view, place) {
+                    app.drawings.preview.error = Some(error.to_string());
+                }
+            });
         }
         if again || self.drawings.preview.outdated {
             self.start_sheet_preview(context);

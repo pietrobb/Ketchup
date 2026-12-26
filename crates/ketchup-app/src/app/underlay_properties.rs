@@ -352,16 +352,16 @@ impl KetchupApp {
         ui.separator();
         match chosen {
             Some(Change::Layer(layer)) => {
-                self.layer_picked_underlay_objects(&layer);
+                self.choice_in_turn(move |app| app.layer_picked_underlay_objects(&layer));
             }
             Some(Change::Color(color)) => {
-                self.color_picked_underlay_objects(color);
+                self.choice_in_turn(move |app| app.color_picked_underlay_objects(color));
             }
             Some(Change::Linetype(given)) => {
-                self.give_picked_underlay_linetype(&given);
+                self.choice_in_turn(move |app| app.give_picked_underlay_linetype(&given));
             }
             Some(Change::Weight(weight)) => {
-                self.weigh_picked_underlay_objects(weight);
+                self.choice_in_turn(move |app| app.weigh_picked_underlay_objects(weight));
             }
             Some(Change::BadScale) => {
                 self.digest = self.catalog.text("digest-underlay-linetype-scale-number");

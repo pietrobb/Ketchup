@@ -126,9 +126,11 @@ impl KetchupApp {
         if again {
             self.start_underlay_read(choice.path, choice.unit, Some(choice.chosen));
         } else if keep {
-            if let Err(error) = self.add_underlay(&choice.path, *choice.read) {
-                self.report_import_failure(&choice.path, &error);
-            }
+            self.in_turn(move |app| {
+                if let Err(error) = app.add_underlay(&choice.path, *choice.read) {
+                    app.report_import_failure(&choice.path, &error);
+                }
+            });
         } else if cancel {
             self.digest = self.catalog.text("digest-cancelled");
         } else {
