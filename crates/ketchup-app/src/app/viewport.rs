@@ -1814,7 +1814,6 @@ impl KetchupApp {
         }
     }
 
-    /// Project the scene for this frame: instanced plan, CPU faces and edges.
     /// Projected faces and edges of one CPU-painted frame, for tests of what is shown.
     #[cfg(test)]
     pub(crate) fn projected_faces_and_edges(
@@ -1825,6 +1824,7 @@ impl KetchupApp {
         (scene.faces, scene.edges)
     }
 
+    /// Project the scene for this frame: instanced plan, CPU faces and edges.
     pub(crate) fn project_viewport_scene(
         &mut self,
         rect: Rect,
@@ -1837,6 +1837,7 @@ impl KetchupApp {
         );
         let snapshot = self.document.current();
         self.rebind_exact_results(&snapshot);
+        self.refresh_ring_marks(&snapshot);
         let move_transform_overrides = self.preview_transform_overrides();
         let copies = self.copy_preview_transforms();
         let use_wgpu_scene = self.render.wgpu_target_format.is_some()
@@ -1919,7 +1920,7 @@ impl KetchupApp {
         );
         self.project_viewport_mesh_occurrences(&frame, &mut faces, &mut feedback_faces, &mut edges);
         if !use_wgpu_scene {
-            self.project_previewed_sweep(rect, forward, &mut faces);
+            self.project_previewed_part(rect, forward, &mut faces);
         }
         let hidden_ghost_corners = if self.view.contains(ViewFlag::HiddenObjects) {
             self.hidden_ghost_corners(
@@ -2599,6 +2600,7 @@ impl KetchupApp {
         self.paint_marks(painter, response.rect);
         self.paint_face_feedback(painter, faces.iter().chain(&feedback_faces));
         self.paint_hovered_object(painter, response.rect);
+        self.paint_ring_marks(painter, response.rect);
         self.paint_hovered_edge(painter, &edges);
         self.paint_collected_picks(painter, response.rect);
         self.paint_projected_selection(painter, &edges);
@@ -3183,9 +3185,7 @@ impl KetchupApp {
             }
             None => self.pick_result_at_screen(pointer, rect, 12.0),
         });
-        let profile_in_front = pick
-            .as_mut()
-            .is_some_and(|pick| self.prioritize_push_pull_profile_pick(pick));
+        let profile_in_front = self.prioritize_push_pull_profile_pick(&mut pick);
         let pointer_moved = self.hover.pointer != pointer;
         self.hover.pointer = pointer;
         self.follow_overlap_choice(pick.as_ref(), profile_in_front, pointer_moved);
@@ -3232,16 +3232,7 @@ impl KetchupApp {
             self.hover.snap = Some(center);
         }
         if self.active_tool == ActiveTool::PushPull {
-            self.hover.snap = self.push_pull_target_snap();
-            if let Some(drag) = self.gesture.drag.get::<PushPullDrag>().or(self
-                .gesture
-                .drag
-                .get::<PushPullAnchor>()
-                .map(|anchor| &anchor.0))
-                && self.push_pull_snap_distance(drag).is_none()
-            {
-                self.hover.snap = None;
-            }
+            self.hover.snap = self.push_pull_hover_snap();
         }
     }
 

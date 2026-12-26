@@ -532,9 +532,7 @@ impl KetchupApp {
         if item.extrusion_feature_id.is_none() {
             return;
         }
-        let (outward, plane) = box_side_plane(&item, axis, side);
-        let Some((selection, topological)) = self.exact_face_on_plane(&primary, outward, plane)
-        else {
+        let Some((selection, topological)) = self.exact_box_face(&item, axis, side) else {
             return;
         };
         if self.selection.exact_references.get(&primary.instance_path) == Some(&primary) {
@@ -546,6 +544,22 @@ impl KetchupApp {
             .topological
             .push((selection.clone(), topological));
         self.selection.primary = Some(selection);
+    }
+
+    /// The one face of the exact body of the box `item` on its side `side` along `axis`.
+    pub(super) fn exact_box_face(
+        &self,
+        item: &RenderBox,
+        axis: Axis,
+        side: Side,
+    ) -> Option<(SelectionId, SnapshotBoundTopologicalSelection)> {
+        let (outward, plane) = box_side_plane(item, axis, side);
+        let target = SelectionId {
+            definition_id: item.definition_id,
+            instance_path: item.instance_path.clone(),
+            element: ElementId::Face { axis, side },
+        };
+        self.exact_face_on_plane(&target, outward, plane)
     }
 
     /// The one planar face of `target`'s exact body whose outward normal is

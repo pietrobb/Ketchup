@@ -417,7 +417,9 @@ pub struct PlaneAxes {
 }
 
 impl PlaneAxes {
-    fn local(&self, point: [f64; 3]) -> [f64; 2] {
+    /// `point`, which lies in the plane, as it is drawn there.
+    #[must_use]
+    pub fn local(&self, point: [f64; 3]) -> [f64; 2] {
         let from = sub(point, self.origin_mm);
         [dot(from, self.x_axis), dot(from, self.y_axis)]
     }

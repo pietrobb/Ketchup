@@ -236,9 +236,14 @@ impl ExactCandidate {
         self.render.get_render(&snapshot, definition_id).cloned()
     }
 
+    /// The solid evaluated for the shape the edit changes.
+    pub(crate) fn changed_package(&self) -> Option<Arc<ExactBodyPackage>> {
+        self.package(self.definition_id)
+    }
+
     /// The volume of the solid evaluated.
     pub(crate) fn volume_mm3(&self) -> Option<f64> {
-        let package = self.package(self.definition_id)?;
+        let package = self.changed_package()?;
         Some(body_volume_mm3(&package))
     }
 
@@ -296,7 +301,9 @@ impl KetchupApp {
     /// Why the edit of the finished `candidate` cannot be made. The live preview and Enter
     /// ask the same, so that neither says what the other does not do.
     pub(crate) fn candidate_refusal(&self, candidate: &ExactCandidate) -> Option<Rejection> {
-        let failure = candidate.failure.clone()?;
+        let Some(failure) = candidate.failure.clone() else {
+            return self.loose_groove_refusal(candidate);
+        };
         (!matches!(candidate.unfinished, Unfinished::NothingToBuild))
             .then(|| self.exact_refusal(candidate, failure))
     }

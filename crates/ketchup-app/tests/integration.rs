@@ -71,6 +71,7 @@ mod push_pull_reasons_ui;
 mod rectangle_context_ui;
 mod rectangle_spatial_ui;
 mod rename_ui;
+mod ring_push_pull_ui;
 mod scale_grips_ui;
 mod scene_snapping_ui;
 mod selection_window_ui;

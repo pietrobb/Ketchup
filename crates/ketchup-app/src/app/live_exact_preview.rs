@@ -6,6 +6,7 @@
 //! goes on waiting for the one being calculated, see `exact_confirmation`.
 use super::exact_candidate::ExactCandidate;
 use super::sweep_tool::SweepPreview;
+use crate::drawn_shape::DrawnShapePreview;
 use crate::*;
 use std::mem::Discriminant;
 use std::rc::Rc;
@@ -146,6 +147,9 @@ impl KetchupApp {
     fn previewed_edit(&self) -> Result<Option<(Snapshot, DefinitionId)>, Rejection> {
         if self.previews_face_offset() {
             return Ok(self.face_offset_edit());
+        }
+        if let Some(preview) = self.tool_preview.get::<DrawnShapePreview>() {
+            return self.previewed_drawn_shape(preview);
         }
         let finish = (self.tool_preview.get::<GeneralFinishPreview>())
             .map(|preview| (&preview.batch, preview.plan.source.definition_id));
@@ -306,6 +310,7 @@ impl KetchupApp {
     /// meanwhile, such as why a click took nothing.
     fn report_live_state(&mut self) {
         let moves_a_face = self.previews_face_offset();
+        let names_distance = moves_a_face || self.has_drawn_shape_preview();
         let said_last = self.digest == self.exact.live.said;
         match self.exact.live.state() {
             LivePreviewState::Refused(refusal) => {
@@ -316,10 +321,10 @@ impl KetchupApp {
                     self.report_exact_refusal(&refusal);
                 }
             }
-            LivePreviewState::Calculating if !moves_a_face && said_last => {
+            LivePreviewState::Calculating if !names_distance && said_last => {
                 self.digest = self.catalog.text("status-exact-calculating");
             }
-            LivePreviewState::Ready if !moves_a_face && said_last => {
+            LivePreviewState::Ready if !names_distance && said_last => {
                 return self.report_previewed_solid();
             }
             LivePreviewState::Calculating | LivePreviewState::Ready | LivePreviewState::Idle => {

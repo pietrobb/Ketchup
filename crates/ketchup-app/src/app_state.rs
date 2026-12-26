@@ -91,6 +91,8 @@ pub(crate) struct PushPullState {
     pub(crate) last: Option<LastPushPull>,
     /// How far the last Push/Pull went, which a double click does again to another face.
     pub(crate) repeats_mm: Option<f64>,
+    /// An outline drawn on the face pushed last runs to its edge, so all of the face moved.
+    pub(crate) reached_by_outline: bool,
     /// When and where the press that began the open gesture was.
     pub(crate) pressed: Option<(f64, Pos2)>,
     /// The last re-planned preview and the command digest it re-planned to,
@@ -208,6 +210,8 @@ pub(crate) struct HoverState {
     /// The face under the pointer as the drawing tools last read it.
     pub(crate) flat_face: RefCell<crate::app::flat_face::FlatFaceMemo>,
     pub(crate) sweep: RefCell<Option<crate::app::sweep_tool::HoveredSweep>>,
+    /// What Push/Pull takes of the picked and of the hovered face or outline.
+    pub(crate) rings: Vec<drawn_shape::HoveredRing>,
     pub(crate) projection_cache: RefCell<Option<InteractionProjectionCache>>,
     /// The parts below the open context, asked for by every pick and every painted frame.
     pub(crate) reach: RefCell<Option<crate::app::object_pick::PickReachCache>>,

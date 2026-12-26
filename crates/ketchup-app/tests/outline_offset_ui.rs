@@ -39,7 +39,8 @@ fn pulled(shell: &mut Shell, distance: &str) -> f64 {
 }
 
 /// Offset took neither a circle nor an ellipse nor an upright rectangle (PP-13), and what
-/// it made could not be pulled and stood in place of the drawn outline (PP-9).
+/// it made could not be pulled and stood in place of the drawn outline (PP-9). Drawn inside the
+/// outline it is pulled whole, around it between the two.
 #[test]
 fn an_offset_is_a_new_outline_that_can_be_pulled_and_the_drawn_one_stays() {
     // Perimeter of a 20 x 10 ellipse is 96.884.
@@ -92,13 +93,17 @@ fn an_offset_is_a_new_outline_that_can_be_pulled_and_the_drawn_one_stays() {
         assert_close(offset, expected, precision, &what);
         let volume = pulled(&mut shell, "20");
         let what = format!("{what}: {}", shell.app().action_digest());
-        assert_close(volume, offset * 20.0, 1e-5, &what);
-        assert_eq!(drawn_outlines(&shell).len(), 1, "{what}");
+        let (area, left) = if offset > drawn {
+            (offset - drawn, 0)
+        } else {
+            (offset, 1)
+        };
+        assert_close(volume, area * 20.0, precision.max(1e-5), &what);
+        assert_eq!(drawn_outlines(&shell).len(), left, "{what}");
     }
 }
 
-/// A ring: the outer outline is pulled, the one inside it, selected as a part, is pushed
-/// through. The value typed for it corrected the pull before it.
+/// A ring: an outline, its offset and one pull.
 #[test]
 fn a_ring_is_an_outline_and_its_offset() {
     let mut shell = empty();
@@ -106,14 +111,11 @@ fn a_ring_is_an_outline_and_its_offset() {
     let outer = drawn_outlines(&shell)[0].2;
     shell.press_key(Key::F);
     typed(&mut shell, "-5");
-    let inner = drawn_outlines(&shell)[1].2;
     assert!(shell.app_mut().headless_select_occurrence(outer));
-    assert_close(pulled(&mut shell, "20"), PI * 4500.0, 1e-5, "outer");
-    point_at(&mut shell, v(60.0, -40.0, 0.0));
-    assert!(shell.app_mut().headless_select_occurrence(inner));
     let ring = pulled(&mut shell, "20");
     let what = shell.app().action_digest().to_owned();
     assert_close(ring, PI * 2500.0, 1e-5, &what);
+    assert!(drawn_outlines(&shell).is_empty(), "{what}");
 }
 
 /// Offset keeps the program in charge, and the outline it draws becomes a part of it
@@ -217,13 +219,13 @@ fn an_offset_of_several_outlines_draws_every_one() {
     for (outline, expected) in drawn[1..].iter().zip(expected) {
         assert_close(outline.0, expected, 1e-6, &what);
     }
-    // The outline round it is selected and pulled; the hole is pushed through it.
-    assert_close(pulled(&mut shell, "10"), expected[0] * 10.0, 1e-5, "outer");
-    let inner = drawn[2].2;
-    point_at(&mut shell, v(80.0, -40.0, 0.0));
-    assert!(shell.app_mut().headless_select_occurrence(inner));
-    let left = pulled(&mut shell, "10");
-    assert_close(left, (expected[0] - expected[1]) * 10.0, 1e-5, "ring");
+    // Without the outline drawn first the one round it is pulled with the hole open.
+    assert!(shell.app_mut().headless_select_occurrence(drawn[0].2));
+    shell.press_key(Key::Delete);
+    assert_eq!(drawn_outlines(&shell).len(), 2);
+    assert!(shell.app_mut().headless_select_occurrence(drawn[1].2));
+    let ring = pulled(&mut shell, "10");
+    assert_close(ring, (expected[0] - expected[1]) * 10.0, 1e-5, "ring");
 }
 
 /// An ellipse 20 x 10 bends as tightly as 5 at its ends; shrunk by more it was refused.

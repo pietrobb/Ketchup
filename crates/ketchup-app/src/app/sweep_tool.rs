@@ -4,7 +4,6 @@
 use super::overlay_edges::seen_points;
 use super::profile_source::drawn_outline;
 use super::sweep_path::{PathPick, PathSource, SweepRefusal, chain_of};
-use super::viewport::face_color_from_normal;
 use crate::drawn_shape::{consumed, sweep_line};
 use crate::viewport_feedback::HOVERED_OUTLINE;
 use crate::*;
@@ -52,7 +51,7 @@ pub(crate) struct HoveredSweep {
 pub(crate) struct SweepPreview {
     pub(crate) batch: CommandBatch,
     pub(crate) definition_id: DefinitionId,
-    occurrence_id: OccurrenceId,
+    pub(crate) occurrence_id: OccurrenceId,
     parent: Option<GroupId>,
     placement: SweepPlacement,
     pub(crate) length_mm: f64,
@@ -589,7 +588,7 @@ impl KetchupApp {
     }
 
     /// Draws lines and arcs of the model over it.
-    fn paint_pieces(
+    pub(crate) fn paint_pieces(
         &self,
         painter: &egui::Painter,
         rect: Rect,
@@ -666,57 +665,6 @@ impl KetchupApp {
         });
         let stroke = Stroke::new(3.0_f32, HOVERED_OUTLINE);
         self.paint_pieces(painter, rect, &known.pieces, stroke);
-    }
-
-    /// The solid previewed for the scene painted without the GPU, which draws the parts of
-    /// the document and this one is none yet.
-    pub(crate) fn project_previewed_sweep(
-        &self,
-        rect: Rect,
-        forward: Vec3,
-        faces: &mut Vec<ProjectedFace>,
-    ) {
-        let Some((preview, solid)) =
-            (self.tool_preview.get::<SweepPreview>()).zip(self.live_preview_solid())
-        else {
-            return;
-        };
-        let placed = (solid.document.current())
-            .world_transform_for_occurrence(preview.occurrence_id)
-            .zip(solid.package(preview.definition_id));
-        let Some((world, package)) = placed else {
-            return;
-        };
-        let corner = |index: u32| {
-            let vertex = &package.vertices()[screen_projector::mesh_index(index)];
-            transform_model_point(world, Vec3::from(vertex.position_mm))
-        };
-        for (index, triangle) in package.triangles().iter().enumerate() {
-            let corners = triangle.vertex_indices.map(corner);
-            let normal = triangle_normal(corners);
-            let front = point_depth(normal, forward) < 0.0;
-            if !front && !self.paints_back_faces() {
-                continue;
-            }
-            let Some(polygon) = self.section_polygon(&corners, rect) else {
-                continue;
-            };
-            let depths = corners.map(|corner| point_depth(corner, forward));
-            faces.push(ProjectedFace {
-                selection: SelectionId {
-                    definition_id: preview.definition_id,
-                    instance_path: InstancePath::root(preview.occurrence_id),
-                    element: ElementId::TopologicalFace(
-                        package.triangle_face_ordinal(index).unwrap_or(0),
-                    ),
-                },
-                polygon,
-                color: self.section_face_color(front, face_color_from_normal(normal)),
-                depth: depths.into_iter().sum::<f64>() / 3.0,
-                previewed: true,
-                out_of_context: false,
-            });
-        }
     }
 }
 

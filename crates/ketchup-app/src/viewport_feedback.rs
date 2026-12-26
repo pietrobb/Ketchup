@@ -218,11 +218,13 @@ impl KetchupApp {
     /// The hovered target as the viewport paints it. Measure and the camera
     /// tools act on points or the view, not on the face under the pointer, so
     /// filling that face would only flicker from face to face while aiming. Fillet and
-    /// Chamfer take an edge, and Sweep and Offset mark the lines they take.
+    /// Chamfer take an edge, and Sweep, Offset and Push/Pull of the area between outlines
+    /// mark the lines they take.
     pub(crate) fn painted_hover_target(&self) -> Option<&SelectionId> {
-        self.hover.target.as_ref().filter(|_| {
+        self.hover.target.as_ref().filter(|target| {
             self.hover.object.is_none()
                 && !self.picks_solid_edges()
+                && !self.takes_a_ring_of(target)
                 && !matches!(
                     self.active_tool,
                     ActiveTool::Measure
@@ -297,7 +299,8 @@ impl KetchupApp {
                 if hovered != hovered_pass {
                     continue;
                 }
-                let selected = self.selection.paints(&face.selection);
+                let selected = self.selection.paints(&face.selection)
+                    && !self.takes_a_ring_of(&face.selection);
                 let fill = if dimmed {
                     Color32::from_rgba_unmultiplied(190, 195, 205, 95)
                 } else if hovered && choosing_hidden_target {

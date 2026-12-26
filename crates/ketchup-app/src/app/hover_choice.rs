@@ -4,41 +4,72 @@
 use crate::*;
 
 impl KetchupApp {
-    /// Puts a drawn outline before the solids on or over it for Push/Pull, and says
-    /// whether it did.
-    pub(crate) fn prioritize_push_pull_profile_pick(&self, pick: &mut PickResult) -> bool {
+    /// Puts the drawn outline around the pointer before the solids on or over it for Push/Pull,
+    /// of outlines in each other the innermost one, and says whether it did. An outline whose
+    /// corners only enclose the pointer lets it through.
+    pub(crate) fn prioritize_push_pull_profile_pick(&self, pick: &mut Option<PickResult>) -> bool {
         if self.active_tool != ActiveTool::PushPull {
             return false;
         }
-        let snapshot = self.document.current();
-        let profiles = self
-            .active_boxes()
-            .into_iter()
-            .filter(|item| {
-                item.extrusion_feature_id.is_none()
-                    && snapshot.feature(item.profile_feature_id).is_some_and(
-                        |feature| match feature.kind() {
-                            FeatureKind::Profile { closed, .. } => *closed,
-                            FeatureKind::Sketch(_) => true,
-                            _ => false,
-                        },
-                    )
-            })
-            .map(|item| item.instance_path)
-            .collect::<BTreeSet<_>>();
-        let Some(index) = pick.overlapping.iter().position(|hit| {
-            matches!(hit.reference.element, ElementId::Face { .. })
-                && profiles.contains(&hit.reference.instance_path)
-        }) else {
+        let Some(mut under) = pick.take() else {
             return false;
         };
-        pick.overlapping.rotate_left(index);
-        pick.primary = pick.overlapping[0].clone();
-        if pick.snap.kind == SnapKind::Face {
-            pick.snap.reference = pick.primary.reference.clone();
-            pick.snap.position_mm = pick.primary.position_mm;
+        let snapshot = self.document.current();
+        let closed_profile = |id| {
+            (snapshot.feature(id)).is_some_and(|feature| match feature.kind() {
+                FeatureKind::Profile { closed, .. } => *closed,
+                FeatureKind::Sketch(_) => true,
+                _ => false,
+            })
+        };
+        let profiles = (self.active_boxes().into_iter())
+            .filter(|item| item.extrusion_feature_id.is_none())
+            .filter(|item| closed_profile(item.profile_feature_id))
+            .map(|item| (item.instance_path, item.size_mm))
+            .collect::<BTreeMap<_, _>>();
+        let size_mm = |hit: &ExactHit| {
+            (matches!(hit.reference.element, ElementId::Face { .. }))
+                .then(|| profiles.get(&hit.reference.instance_path))
+                .flatten()
+        };
+        (under.overlapping).retain(|hit| {
+            size_mm(hit).is_none()
+                || drawn_shape::outline_holds(&snapshot, &hit.reference, hit.position_mm)
+        });
+        let Some(front) = under.overlapping.first().cloned() else {
+            return false;
+        };
+        let mut outlines = (under.overlapping.iter().enumerate())
+            .filter_map(|(index, hit)| Some((index, hit.ray_distance_mm, length(*size_mm(hit)?))));
+        let innermost = outlines.next().map(|(first, front_mm, first_mm)| {
+            let level = |(_, at_mm, _): &(_, f64, _)| {
+                (at_mm - front_mm).abs() <= DEFAULT_LINEAR_TOLERANCE_MM
+            };
+            let smaller = |best: (usize, f64), (index, _, size_mm)| {
+                if size_mm < best.1 {
+                    (index, size_mm)
+                } else {
+                    best
+                }
+            };
+            outlines.filter(level).fold((first, first_mm), smaller).0
+        });
+        let taken = match innermost {
+            Some(index) => {
+                under.overlapping[..=index].rotate_right(1);
+                under.overlapping[0].clone()
+            }
+            // What was in front is an outline the pointer is not in.
+            None if !under.overlapping.contains(&under.primary) => front,
+            None => under.primary.clone(),
+        };
+        if under.snap.kind == SnapKind::Face && under.snap.reference != taken.reference {
+            under.snap.reference = taken.reference.clone();
+            under.snap.position_mm = taken.position_mm;
         }
-        true
+        under.primary = taken;
+        *pick = Some(under);
+        innermost.is_some()
     }
 
     /// Follows the overlap choice to `pick`, the faces now under the pointer.

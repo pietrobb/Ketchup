@@ -123,6 +123,14 @@ impl KetchupApp {
         });
     }
 
+    /// What the pointer snaps to with Push/Pull: a place the face pulled now can go to.
+    pub(crate) fn push_pull_hover_snap(&self) -> Option<SnapResult> {
+        let anchor = self.gesture.drag.get::<PushPullAnchor>();
+        let drag = (self.gesture.drag.get::<PushPullDrag>()).or(anchor.map(|anchor| &anchor.0));
+        self.push_pull_target_snap()
+            .filter(|_| drag.is_none_or(|drag| self.push_pull_snap_distance(drag).is_some()))
+    }
+
     /// The Push/Pull the document still sits on, if a typed value may correct it.
     pub(crate) fn current_last_push_pull(&self) -> Option<&LastPushPull> {
         let current = self.document.current();
