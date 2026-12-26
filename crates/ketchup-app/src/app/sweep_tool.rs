@@ -15,9 +15,9 @@ use ketchup_model::sweep_placement::{
 /// What is picked is drawn in this colour, as what is selected is.
 pub(crate) const PICKED: Color32 = Color32::from_rgb(255, 199, 68);
 
-/// How near, in points, the pointer has to be to an edge of a solid to mean it and not the
-/// face it ends, as in Select.
-const EDGE_REACH: f32 = 3.0;
+/// How near, in points, the pointer has to be to an edge of a solid or a drawn outline to mean
+/// it and not the face it ends, as in Select.
+pub(crate) const EDGE_REACH: f32 = 3.0;
 
 /// Straight pieces an arc or a curve of a path is drawn with.
 const CURVE_STEPS: u16 = 48;

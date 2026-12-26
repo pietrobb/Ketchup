@@ -783,6 +783,35 @@ fn moved_aside() -> Transform {
     placed([200.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])
 }
 
+/// The section is taken by its line as well.
+#[test]
+fn a_section_is_taken_by_a_click_just_outside_its_line() {
+    for outline in [circle(20.0), rectangle([-20.0; 2], [20.0; 2])] {
+        for turn in [0.0_f64, 30.0, 45.0, 90.0, 135.0, 200.0, 270.0] {
+            let mut shell = empty();
+            draw(&mut shell, across_x([0.0; 3]), outline.clone(), true);
+            sweep(&mut shell);
+            let (sine, cosine) = turn.to_radians().sin_cos();
+            let reach = if outline.len() == 2 {
+                20.0
+            } else {
+                20.0 / sine.abs().max(cosine.abs())
+            };
+            let seen = |by: f64| {
+                let point = v(0.0, by * reach * cosine, by * reach * sine);
+                shell.app().viewport_position(point).unwrap()
+            };
+            let on_line = seen(1.0);
+            let pointer = on_line + (on_line - seen(0.0)).normalized() * 2.0;
+            shell.move_pointer(pointer);
+            shell.settle();
+            shell.click_at(pointer);
+            let taken = shell.app().sweep_path_picks();
+            assert_eq!(taken, Some(0), "{turn} {outline:?}");
+        }
+    }
+}
+
 /// An edge that makes the path longer than a document can hold is not taken: what is shown and
 /// made is the path without it.
 #[test]

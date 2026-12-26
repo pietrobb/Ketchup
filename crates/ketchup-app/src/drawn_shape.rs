@@ -614,6 +614,29 @@ pub(crate) fn outline_holds(snapshot: &Snapshot, outline: &SelectionId, point: V
     })
 }
 
+/// The corners of the drawn outline `outline` in the model, curves in steps; `None` when it is
+/// no outline of known corners.
+pub(crate) fn outline_corners(snapshot: &Snapshot, outline: &SelectionId) -> Option<Vec<Vec3>> {
+    let (polygon, world) = placed_polygon(snapshot, outline)?;
+    let placed = |[x, y]: [f64; 2]| world.transform_point([x, y, 0.0]).into();
+    Some(polygon.into_iter().map(placed).collect())
+}
+
+/// How far along `ray` it goes through the plane the outline `outline` is drawn in.
+pub(crate) fn outline_plane_mm(
+    snapshot: &Snapshot,
+    outline: &SelectionId,
+    ray: Ray,
+) -> Option<f64> {
+    let placed = snapshot.resolve_instance_path(&outline.instance_path);
+    let to_drawing = placed
+        .ok()
+        .and_then(|part| inverse_of(part.world_transform))?;
+    let above = |distance: f64| to_drawing.transform_point(ray.at(distance).into())[2];
+    let along = above(0.0) / (above(0.0) - above(1.0));
+    (along.is_finite() && along >= 0.0).then_some(along)
+}
+
 /// The bounds of a drawn loop in its own plane; an arc counts with its
 /// whole circle.
 fn loop_bounds(segments: &[ProfileSegment]) -> ([f64; 2], [f64; 2]) {

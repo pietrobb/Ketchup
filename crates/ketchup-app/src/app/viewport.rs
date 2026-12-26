@@ -3185,7 +3185,7 @@ impl KetchupApp {
             }
             None => self.pick_result_at_screen(pointer, rect, 12.0),
         });
-        let profile_in_front = self.prioritize_outline_pick(&mut pick);
+        let profile_in_front = self.prioritize_outline_pick(&mut pick, pointer, rect);
         let pointer_moved = self.hover.pointer != pointer;
         self.hover.pointer = pointer;
         self.follow_overlap_choice(pick.as_ref(), profile_in_front, pointer_moved);

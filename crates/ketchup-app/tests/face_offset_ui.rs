@@ -247,6 +247,44 @@ fn an_outline_on_the_face_comes_first_and_a_selected_face_is_taken_at_once() {
     assert_close(outline(&shell).0, 3200.0, 1e-9, shell.app().action_digest());
 }
 
+/// An outline is taken by its line as well: a click on that is as often a pixel outside.
+#[test]
+fn a_circle_is_offset_by_a_click_just_outside_its_line() {
+    for turn in [0.0_f64, 30.0, 45.0, 90.0, 135.0, 200.0, 270.0] {
+        for pixels in [1.0, 2.0, 2.9] {
+            let mut shell = boxed();
+            draw(&mut shell, moved(50.0, 30.0, 20.0), circle(15.0), true);
+            idle(&mut shell);
+            offset(&mut shell);
+            let (sine, cosine) = turn.to_radians().sin_cos();
+            let on_line = at(&shell, v(50.0 + 15.0 * cosine, 30.0 + 15.0 * sine, 20.0));
+            // Across the line as it is seen.
+            let next = at(
+                &shell,
+                v(
+                    50.0 + 15.0 * cosine - sine,
+                    30.0 + 15.0 * sine + cosine,
+                    20.0,
+                ),
+            );
+            let along = (next - on_line).normalized();
+            let across = eframe::egui::vec2(along.y, -along.x);
+            let middle = at(&shell, v(50.0, 30.0, 20.0));
+            let outwards = across * across.dot(on_line - middle).signum();
+            let pointer = on_line + outwards * pixels;
+            shell.move_pointer(pointer);
+            shell.settle();
+            shell.click_at(pointer);
+            typed(&mut shell, "-5");
+            let what = format!("{turn} {pixels}: {}", shell.app().action_digest());
+            let areas = outline_areas(&shell);
+            assert_eq!(areas.len(), 2, "{what}: {areas:?}");
+            let made = areas.iter().any(|area| (area - 100.0 * PI).abs() < 1e-3);
+            assert!(made, "{what}: {areas:?}");
+        }
+    }
+}
+
 /// Of outlines in each other the one right around the pointer is offset; a circle is none for a
 /// pointer in the corner of the square around it, and Tab takes the next one out.
 #[test]
