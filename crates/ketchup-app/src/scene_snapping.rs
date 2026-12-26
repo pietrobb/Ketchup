@@ -468,22 +468,31 @@ struct SnapCandidate {
 }
 
 /// Leaves out the snaps on guides where a part has one at the same place: the corner of a
-/// part drawn from guides is the part's, to be taken by and measured from.
-fn give_way_to_parts(candidates: &mut Vec<SnapCandidate>) {
+/// part drawn from guides is the part's, to be taken by and measured from, and so is every
+/// point of an edge that `runs_on_edge` says a guide runs along, which the two round apart.
+fn give_way_to_parts(
+    candidates: &mut Vec<SnapCandidate>,
+    runs_on_edge: impl Fn(&SelectionId, &[SelectionId]) -> bool,
+) {
     let on_guide = |candidate: &SnapCandidate| guide_of(&candidate.snap.reference).is_some();
     if !candidates.iter().any(on_guide) {
         return;
     }
     let of_parts = (candidates.iter())
         .filter(|candidate| !names_no_part(&candidate.snap.reference))
-        .map(|candidate| (candidate.snap.kind, candidate.snap.position_mm))
+        .map(|candidate| candidate.snap.clone())
+        .collect::<Vec<_>>();
+    let edges = (of_parts.iter())
+        .filter(|snap| snap.kind == SnapKind::Edge)
+        .map(|snap| snap.reference.clone())
         .collect::<Vec<_>>();
     candidates.retain(|candidate| {
+        let snap = &candidate.snap;
         !on_guide(candidate)
-            || !of_parts.iter().any(|(kind, at)| {
-                (*kind != SnapKind::Edge || candidate.snap.kind == SnapKind::Edge)
-                    && at.distance(candidate.snap.position_mm) <= DEFAULT_LINEAR_TOLERANCE_MM
-            })
+            || !(of_parts.iter().any(|part| {
+                (part.kind != SnapKind::Edge || snap.kind == SnapKind::Edge)
+                    && part.position_mm.distance(snap.position_mm) <= DEFAULT_LINEAR_TOLERANCE_MM
+            }) || snap.kind == SnapKind::Edge && runs_on_edge(&snap.reference, &edges))
     });
 }
 
@@ -1708,7 +1717,7 @@ impl KetchupApp {
                 );
             }
         }
-        let on_guides = self.guide_snaps(pointer, rect, reach_px, &near_edges);
+        let on_guides = self.guide_snaps(pointer, rect, reach_px, frame, &near_edges);
         for (index, snap) in on_guides.into_iter().enumerate() {
             let level =
                 |way: Vec3| (snap.along).is_none_or(|along| dot(along, way).abs() <= ROUNDING);
@@ -1769,7 +1778,9 @@ impl KetchupApp {
                 &|_| true,
             );
         }
-        give_way_to_parts(&mut candidates);
+        give_way_to_parts(&mut candidates, |guide, marked| {
+            self.guide_runs_on_edge(guide, &near_edges, marked)
+        });
         Some(candidates)
     }
 

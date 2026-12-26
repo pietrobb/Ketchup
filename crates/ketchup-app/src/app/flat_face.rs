@@ -27,6 +27,13 @@ pub(crate) struct SurfaceHit {
     face: HitFace,
 }
 
+impl SurfaceHit {
+    /// Whether `point` is behind the face.
+    pub(crate) fn hides(&self, point: Vec3) -> bool {
+        dot(point - self.point, self.normal) < -DEFAULT_LINEAR_TOLERANCE_MM
+    }
+}
+
 /// What a hit says about the face it is on.
 enum HitFace {
     /// A face of an exact body; none when the body does not name it.
@@ -258,6 +265,12 @@ impl KetchupApp {
         Some((frame_through(frame, hit.point), hit.point))
     }
 
+    /// The plane of a flat face, `None` on a curved one.
+    pub(crate) fn plane_of_face(&self, hit: &SurfaceHit) -> Option<WorkplaneFrame> {
+        let normal = self.flat_face_of(hit)?.normal;
+        Some(frame_through(frame_facing(normal, None), hit.point))
+    }
+
     pub(crate) fn flat_face_of(&self, hit: &SurfaceHit) -> Option<FlatFace> {
         let selection = match &hit.face {
             HitFace::Exact(selection) => selection.as_deref()?,
@@ -367,7 +380,7 @@ impl KetchupApp {
 
     /// Whether shapes take their plane from what is pointed at: not in a drawing, nor with
     /// a plane pinned, which a line has none of, as the arrow keys lock its direction.
-    fn plane_is_automatic(&self) -> bool {
+    pub(crate) fn plane_is_automatic(&self) -> bool {
         self.underlay_draw_target().is_none()
             && (!self.uses_drawing_plane() || self.pinned_drawing_plane().is_none())
     }
@@ -494,9 +507,7 @@ impl KetchupApp {
     /// not pinned.
     pub(crate) fn hidden_from_drawing(&self, point: Vec3, pointer: Pos2, rect: Rect) -> bool {
         self.plane_is_automatic()
-            && self.face_hit_at_screen(pointer, rect).is_some_and(|hit| {
-                dot(point - hit.point, hit.normal) < -DEFAULT_LINEAR_TOLERANCE_MM
-            })
+            && (self.face_hit_at_screen(pointer, rect)).is_some_and(|hit| hit.hides(point))
     }
 
     /// A small square at the pointer in the plane the next shape begins in, unless that is

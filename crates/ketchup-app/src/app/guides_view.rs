@@ -5,6 +5,7 @@
 
 use super::annotations_view::{PICK_REACH_POINTS, distance_to_segment};
 use super::directions::is_on_edge;
+use super::flat_face::{SurfaceHit, frame_through};
 use super::screen_projector::ScreenProjector;
 use super::section::clip_segment;
 use super::transform::travel_along;
@@ -231,13 +232,15 @@ impl KetchupApp {
     }
 
     /// The points of the shown guides within `reach_px` of the pointer: anywhere on a line,
-    /// a guide point, and where a line crosses another one or one of `edges`, the straight
-    /// pieces of edges found near the pointer.
+    /// a guide point, where a line crosses another one or one of `edges`, the straight
+    /// pieces of edges found near the pointer, and where it goes through what is worked on.
+    /// `frame` is the plane the tool keeps to, if it keeps to one.
     pub(crate) fn guide_snaps(
         &self,
         pointer: Pos2,
         rect: Rect,
         reach_px: f32,
+        frame: Option<WorkplaneFrame>,
         edges: &[(&SelectionId, [Vec3; 2])],
     ) -> Vec<GuideSnap> {
         let projector = self.screen_projector(rect);
@@ -246,27 +249,33 @@ impl KetchupApp {
         for (index, guide) in (0..).zip(self.shown_guides()) {
             let reference = guide_reference(index);
             match guide {
-                Guide::Point { at_mm } => snaps.push(GuideSnap {
-                    reference,
-                    kind: SnapKind::Endpoint,
-                    point: at_mm.into(),
-                    along: None,
-                }),
+                Guide::Point { at_mm } => {
+                    let point = Vec3::from(at_mm);
+                    if projector.project(point).distance(pointer) <= reach_px {
+                        snaps.push(GuideSnap {
+                            reference,
+                            kind: SnapKind::Endpoint,
+                            point,
+                            along: None,
+                        });
+                    }
+                }
                 Guide::Line { through_mm, along } => {
                     let line = Ray {
                         origin: through_mm.into(),
                         direction: along.into(),
                     };
-                    let on_screen = self.seen_segment(&projector, rect, ends(through_mm, along));
-                    let Some(at) = on_screen.and_then(|seen| nearest_on(seen, pointer)) else {
+                    let Some(seen) = self.seen_segment(&projector, rect, ends(through_mm, along))
+                    else {
                         continue;
                     };
-                    if at.distance(pointer) > reach_px {
+                    let on_screen = nearest_on(seen, pointer);
+                    if on_screen.unwrap_or(seen[0]).distance(pointer) > reach_px {
                         continue;
                     }
                     // The place on screen is not affine in perspective: its ray says where.
-                    if let Some(point) =
-                        (self.view_ray(at, rect)).and_then(|ray| nearest_to(&line, &ray))
+                    if let Some(point) = (on_screen.and_then(|at| self.view_ray(at, rect)))
+                        .and_then(|ray| nearest_to(&line, &ray))
                     {
                         snaps.push(GuideSnap {
                             reference: reference.clone(),
@@ -275,13 +284,18 @@ impl KetchupApp {
                             along: Some(line.direction),
                         });
                     }
-                    near.push((reference, line));
+                    near.push((reference, line, on_screen.is_none()));
                 }
             }
         }
-        for (index, (reference, line)) in near.iter().enumerate() {
+        if near.is_empty() && snaps.is_empty() {
+            return snaps;
+        }
+        let face = self.face_hit_at_screen(pointer, rect);
+        let planes = self.planes_worked_in(face.as_ref(), frame);
+        for (index, (reference, line, end_on)) in near.iter().enumerate() {
             let others = (near[index + 1..].iter())
-                .filter_map(|(_, other)| Some((reference, crossing(line, other)?)));
+                .filter_map(|(_, other, _)| Some((reference, crossing(line, other)?)));
             let on_edges = edges.iter().filter_map(|(edge, ends)| {
                 let along = Ray {
                     origin: ends[0],
@@ -291,15 +305,90 @@ impl KetchupApp {
                 let point = crossing(&along, line)?;
                 is_on_edge(*ends, point).then_some((*edge, point))
             });
-            snaps.extend(others.chain(on_edges).map(|(reference, point)| GuideSnap {
-                reference: reference.clone(),
-                kind: SnapKind::Intersection,
-                point,
-                along: None,
-            }));
+            // Seen end-on, its points are one behind the other: the first plane decides.
+            let through = (planes.iter())
+                .filter_map(|plane| Some((reference, piercing(line, plane)?)))
+                .take(if *end_on { 1 } else { planes.len() });
+            snaps.extend(
+                (others.chain(on_edges).chain(through)).map(|(reference, point)| GuideSnap {
+                    reference: reference.clone(),
+                    kind: SnapKind::Intersection,
+                    point,
+                    along: None,
+                }),
+            );
+        }
+        if self.begins_on_what_is_seen()
+            && let Some(face) = face
+        {
+            snaps.retain(|snap| guide_of(&snap.reference).is_none() || !face.hides(snap.point));
         }
         snaps
     }
+
+    /// The planes a guide gives a point in where it goes through them: `frame`, else the one
+    /// the tool goes on in from its first point, and that of the `face` pointed at or, beside
+    /// the parts, the ground.
+    fn planes_worked_in(
+        &self,
+        face: Option<&SurfaceHit>,
+        frame: Option<WorkplaneFrame>,
+    ) -> Vec<WorkplaneFrame> {
+        if let Some(frame) = frame {
+            return vec![frame];
+        }
+        let begun = self.way_start().map(|start| {
+            if self.draws_shape() {
+                self.drawing_frame(Some(start))
+            } else {
+                frame_through(self.plane_beside_parts(), start)
+            }
+        });
+        let pointed_at = match face {
+            Some(face) => self.plane_of_face(face),
+            None => Some(self.plane_beside_parts()),
+        };
+        begun.into_iter().chain(pointed_at).collect()
+    }
+
+    /// Whether the point taken now begins a shape on the face pointed at or grabs a part by
+    /// it: a guide behind the face would take the shape off it and the part far away from the
+    /// pointer.
+    fn begins_on_what_is_seen(&self) -> bool {
+        if self.draws_shape() {
+            self.gesture.sketch.start.is_none() && self.plane_is_automatic()
+        } else {
+            self.active_tool == ActiveTool::Move && self.move_session().is_none()
+        }
+    }
+
+    /// Whether the guide `reference` names runs along one of `edges` that is marked at one of
+    /// `marked`: the point there is the edge's.
+    pub(crate) fn guide_runs_on_edge(
+        &self,
+        reference: &SelectionId,
+        edges: &[(&SelectionId, [Vec3; 2])],
+        marked: &[SelectionId],
+    ) -> bool {
+        self.segment_of_guide(reference).is_some_and(|[from, to]| {
+            let along = (to - from) * (1.0 / length(to - from));
+            let through = (from + to) * 0.5;
+            let on_guide =
+                |point: Vec3| length(cross(point - through, along)) <= DEFAULT_LINEAR_TOLERANCE_MM;
+            (edges.iter())
+                .any(|(edge, ends)| ends.iter().all(|end| on_guide(*end)) && marked.contains(edge))
+        })
+    }
+}
+
+/// Where `line` goes through `plane`; `None` for a line along it.
+fn piercing(line: &Ray, plane: &WorkplaneFrame) -> Option<Vec3> {
+    let normal = Vec3::from(plane.normal);
+    let across = dot(line.direction, normal);
+    (across.abs() > APPROXIMATION).then(|| {
+        let away = dot(Vec3::from(plane.origin_mm) - line.origin, normal);
+        line.origin + line.direction * (away / across)
+    })
 }
 
 /// The point of a line on screen nearest to `pointer`; `None` for one seen end-on, which does

@@ -294,6 +294,204 @@ fn the_corner_of_a_part_where_guides_cross_is_the_parts() {
     assert_near(origin, v(0.0, 70.0, 0.0), "moved");
 }
 
+/// Along the edge of a part drawn between guides, anywhere on it, the point is the part's:
+/// a dimension from there follows the part, and Move takes the part from beside it.
+#[test]
+fn anywhere_along_an_edge_a_guide_runs_on_the_point_is_the_parts() {
+    let (shell, _) = scene(&[]);
+    let mut shell = with_guides(shell, &[along_x(0.0, 40.0), along_x(60.0, 40.0)]);
+    for perspective in [false, true] {
+        for x in [13.7, 21.3, 31.9, 63.1, 71.7, 84.9] {
+            shell.click_menu_command("menu-tools", AppCommand::DimensionIntoUnderlay);
+            for y in [0.0, 60.0] {
+                let near = at(&shell, v(x, y, 40.0)) + Vec2::new(0.0, 1.3);
+                shell.move_pointer(near);
+                shell.settle();
+                assert_eq!(shell.app().hovered_snap_kind(), Some(SnapKind::Edge));
+                shell.click_at(near);
+            }
+            click(&mut shell, v(50.0, 20.0, 40.0));
+            let snapshot = shell.app().document_snapshot();
+            let dimension = snapshot.annotations().last().expect("a dimension");
+            assert_eq!(
+                dimension.anchored_ends().count(),
+                2,
+                "{perspective} {x}: {}",
+                shell.app().action_digest()
+            );
+            shell.press_key(Key::Escape);
+            shell.press_key(Key::Escape);
+            shell.press_key(Key::M);
+            let outside = at(&shell, v(x, 0.0, 40.0)) + Vec2::new(0.0, 5.0);
+            let undo = shell.app().undo_step_count();
+            shell.move_pointer(outside);
+            shell.settle();
+            shell.click_at(outside);
+            point_at(&mut shell, v(x, 30.0, 40.0));
+            typed(&mut shell, "0;0;5");
+            assert_eq!(
+                shell.app().undo_step_count(),
+                undo + 1,
+                "{perspective} {x}: {}",
+                shell.app().action_digest()
+            );
+            shell.key(Key::Z, harness::ctrl());
+            idle(&mut shell);
+            shell.press_key(Key::Escape);
+        }
+        shell.app_mut().toggle_projection_mode();
+        shell.settle();
+    }
+}
+
+/// The point behind `front`, seen at the same place on screen, whose y is `y`.
+fn behind(shell: &Shell, front: Vec3, y: f64) -> Vec3 {
+    let target = at(shell, front);
+    let seen = |x: f64, z: f64| {
+        let at = shell.app().viewport_position(v(x, y, z)).unwrap();
+        [f64::from(at.x - target.x), f64::from(at.y - target.y)]
+    };
+    let (mut x, mut z) = (front.x, front.z);
+    for _ in 0..20 {
+        let [here, right, up] = [seen(x, z), seen(x + 10.0, z), seen(x, z + 10.0)];
+        let [a, c] = [0, 1].map(|i| (right[i] - here[i]) / 10.0);
+        let [b, d] = [0, 1].map(|i| (up[i] - here[i]) / 10.0);
+        let determinant = a * d - b * c;
+        x -= (here[0] * d - here[1] * b) / determinant;
+        z -= (here[1] * a - here[0] * c) / determinant;
+    }
+    v(x, y, z)
+}
+
+/// A shape begun on a face is on it, and a part is grabbed by its face, though the dashes of
+/// a guide behind the part cross there.
+#[test]
+fn a_guide_behind_the_face_pressed_does_not_take_the_first_point() {
+    let front = v(63.0, 0.0, 17.0);
+    for perspective in [false, true] {
+        let drawn = |guided: bool| {
+            let seen = |shell: Shell| {
+                let mut shell = shell;
+                if perspective {
+                    shell.app_mut().toggle_projection_mode();
+                }
+                shell.key(Key::Z, harness::shift());
+                shell.settle();
+                shell
+            };
+            let (shell, id) = scene(&[]);
+            let mut shell = seen(shell);
+            let hidden = behind(&shell, front, 200.0);
+            let near = at(&shell, front);
+            if guided {
+                let back = [along_x(200.0, hidden.z), along(hidden, Vec3::Z)];
+                shell = seen(with_guides(scene(&[]).0, &back));
+                assert!(at(&shell, front).distance(near) < 0.01, "the same view");
+                assert!(at(&shell, hidden).distance(near) < 0.1, "crosses there");
+            }
+            shell.press_key(Key::M);
+            shell.click_at(near);
+            let target = near + Vec2::new(90.0, 40.0);
+            shell.move_pointer(target);
+            shell.settle();
+            shell.click_at(target);
+            idle(&mut shell);
+            let (moved, _) = shell.app().occurrence_box_geometry(id.0).unwrap();
+            shell.press_key(Key::Escape);
+            shell.key(Key::Z, harness::ctrl());
+            idle(&mut shell);
+            shell.press_key(Key::R);
+            shell.click_at(near);
+            let other = at(&shell, v(80.0, 0.0, 30.0));
+            shell.move_pointer(other);
+            shell.settle();
+            shell.click_at(other);
+            idle(&mut shell);
+            let snapshot = shell.app().document_snapshot();
+            let shape = snapshot.occurrences().last().unwrap();
+            assert_ne!(shape.id(), id, "{}", shell.app().action_digest());
+            (moved, shape.transform().transform_point([0.0; 3]))
+        };
+        let (plain, plain_shape) = drawn(false);
+        let (guided, shape) = drawn(true);
+        assert!(
+            (guided - plain).length() < 1e-3,
+            "{guided:?}, not {plain:?}"
+        );
+        assert!(plain_shape[1].abs() < 1e-9, "{plain_shape:?}");
+        assert!(shape[1].abs() < 1e-9, "{shape:?} is off the face");
+    }
+}
+
+/// Where a guide goes through the ground, a face or the plane drawn in is a point of its own.
+#[test]
+fn a_guide_is_marked_where_it_goes_through_a_face_the_ground_and_the_plane_drawn_in() {
+    let upright = |x, y| along(v(x, y, 0.0), Vec3::Z);
+    let (shell, _) = scene(&[]);
+    let guides = [
+        upright(108.0, 20.0),
+        upright(35.0, 22.0),
+        upright(128.0, 50.0),
+    ];
+    let mut shell = with_guides(shell, &guides);
+    shell.press_key(Key::L);
+    for point in [v(108.0, 20.0, 0.0), v(35.0, 22.0, 40.0)] {
+        aim_at_crossing(&mut shell, point);
+        assert_eq!(
+            shell.app().hovered_snap_kind(),
+            Some(SnapKind::Intersection)
+        );
+    }
+    shell.press_key(Key::Escape);
+    shell.press_key(Key::R);
+    click_crossing(&mut shell, v(108.0, 20.0, 0.0));
+    click_crossing(&mut shell, v(128.0, 50.0, 0.0));
+    shell.press_key(Key::P);
+    click(&mut shell, v(118.0, 35.0, 0.0));
+    point_at(&mut shell, v(118.0, 35.0, 20.0));
+    typed(&mut shell, "25");
+    let solids = placed_solids(&shell.app().document_snapshot()).unwrap();
+    let [low, high] = bounds_of(&solids.last().unwrap().points).unwrap();
+    assert_near(low.into(), v(108.0, 20.0, 0.0), "low");
+    assert_near(high.into(), v(128.0, 50.0, 25.0), "high");
+}
+
+/// Seen end-on, a guide is a cross with one place on screen: every tool marks and takes it,
+/// level with where the tool works.
+#[test]
+fn a_guide_seen_end_on_is_marked() {
+    let upright = |x, y| along(v(x, y, 0.0), Vec3::Z);
+    let (shell, id) = scene(&[]);
+    let guides = [
+        upright(108.0, 20.0),
+        upright(35.0, 22.0),
+        upright(128.0, 50.0),
+    ];
+    let mut shell = with_guides(shell, &guides);
+    shell.click_menu_command("menu-view", AppCommand::ViewTop);
+    shell.close_menu("menu-view");
+    shell.press_key(Key::R);
+    click_crossing(&mut shell, v(108.0, 20.0, 0.0));
+    click_crossing(&mut shell, v(128.0, 50.0, 0.0));
+    let snapshot = shell.app().document_snapshot();
+    let shape = snapshot.occurrences().last().unwrap();
+    assert_ne!(shape.id(), id);
+    shell.key(Key::Z, harness::ctrl());
+    // On the face of the part, and level from there on.
+    shell.press_key(Key::T);
+    click_crossing(&mut shell, v(35.0, 22.0, 40.0));
+    click_crossing(&mut shell, v(108.0, 20.0, 40.0));
+    let (from, to) = shell.app().measured_points().unwrap();
+    assert_near(from, v(35.0, 22.0, 40.0), "from");
+    assert_near(to, v(108.0, 20.0, 40.0), "to");
+    shell.press_key(Key::Escape);
+    shell.press_key(Key::M);
+    click_crossing(&mut shell, v(35.0, 22.0, 40.0));
+    click_crossing(&mut shell, v(128.0, 50.0, 40.0));
+    let (origin, _) = shell.app().occurrence_box_geometry(id.0).unwrap();
+    assert_near(origin, v(93.0, 28.0, 0.0), "moved");
+}
+
 #[test]
 fn a_guide_crossing_an_edge_is_marked_there_unless_the_edge_is_hidden() {
     // Through the box, crossing its front upper edge and its back lower one.
@@ -306,10 +504,11 @@ fn a_guide_crossing_an_edge_is_marked_there_unless_the_edge_is_hidden() {
         shell.app().hovered_snap_kind(),
         Some(SnapKind::Intersection)
     );
+    // A line begun at the front goes on to the guide behind, not to the edge nobody sees.
+    click_crossing(&mut shell, v(35.0, 0.0, 40.0));
     let pointer = beside(&shell, v(35.0, 60.0, 0.0));
     shell.move_pointer(pointer);
     shell.settle();
-    // On the guide, not at the edge nobody sees.
     assert_eq!(shell.app().hovered_snap_kind(), Some(SnapKind::Edge));
 }
 
@@ -349,19 +548,11 @@ fn a_hidden_guide_is_not_snapped_to() {
     assert!(matches!(marked, None | Some(SnapKind::Face)), "{marked:?}");
 }
 
-/// What a Viewer package holds but for the digest of the document, which guides are part of.
+/// What a Viewer package holds.
 fn package_content(file: &[u8]) -> Vec<u8> {
     let package = Package::read(file).unwrap();
-    let digest = package.manifest.source.canonical_digest.clone();
-    let mut content = format!("{:?}", package.manifest)
-        .replace(&digest, "")
-        .into_bytes();
-    let mut glb = package.glb.as_slice();
-    while let Some(at) = (glb.windows(digest.len())).position(|bytes| bytes == digest.as_bytes()) {
-        content.extend(&glb[..at]);
-        glb = &glb[at + digest.len()..];
-    }
-    content.extend(glb);
+    let mut content = format!("{:?}", package.manifest).into_bytes();
+    content.extend(package.glb);
     content
 }
 
