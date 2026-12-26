@@ -377,8 +377,24 @@ impl Snapshot {
     pub fn canonical_digest(&self) -> String {
         self.product
             .canonical_digest
-            .0
+            .whole
             .get_or_init(|| digest_snapshot(self))
+            .clone()
+    }
+
+    /// [`Self::canonical_digest`] as if the document had no guides: of what is handed to others,
+    /// which guides are never in.
+    #[must_use]
+    pub fn digest_without_guides(&self) -> String {
+        if self.guides().is_empty() {
+            return self.canonical_digest();
+        }
+        (self.product.canonical_digest.without_guides)
+            .get_or_init(|| {
+                let mut product = ProductModel::clone(&self.product);
+                product.guides = Arc::default();
+                stable_digest::digest_product(&product)
+            })
             .clone()
     }
 
@@ -387,7 +403,7 @@ impl Snapshot {
     pub fn precompute_canonical_digest(&self) {
         self.product
             .canonical_digest
-            .0
+            .whole
             .get_or_init(|| digest_snapshot(self));
     }
 

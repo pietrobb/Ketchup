@@ -202,7 +202,7 @@ pub fn model_viewer_export(
             source: view::Source {
                 document_id: snapshot.document_id().0,
                 revision: snapshot.revision_id(),
-                canonical_digest: snapshot.canonical_digest(),
+                canonical_digest: snapshot.digest_without_guides(),
             },
             definitions,
             occurrences,

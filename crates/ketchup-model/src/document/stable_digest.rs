@@ -9,12 +9,16 @@
 use super::*;
 use serde::Serialize;
 
-/// The canonical digest of one immutable product model, computed at most once.
+/// The canonical digest of one immutable product model, whole and without its guides, each
+/// computed at most once.
 ///
 /// Immutable snapshots memoize the O(document) hash; clones for new revisions
 /// start with an empty cache.
 #[derive(Default)]
-pub(crate) struct DigestCache(pub(super) OnceLock<String>);
+pub(crate) struct DigestCache {
+    pub(super) whole: OnceLock<String>,
+    pub(super) without_guides: OnceLock<String>,
+}
 
 impl Clone for DigestCache {
     fn clone(&self) -> Self {

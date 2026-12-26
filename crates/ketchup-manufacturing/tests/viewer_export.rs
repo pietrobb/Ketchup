@@ -1234,6 +1234,32 @@ fn returned_comments_match_the_exported_nested_parts_by_identity() {
     );
 }
 
+/// A package holds no guides, so the author who set one out, before the export or after it,
+/// changed nothing the customer saw.
+#[test]
+fn guides_are_no_change_since_the_export() {
+    let mut document = nested_document();
+    let set = |document: &mut DocumentStore, guides| {
+        document
+            .apply_batch(&CommandBatch::new(vec![CanonicalCommand::SetGuides {
+                guides,
+            }]))
+            .unwrap();
+    };
+    let guide = |x: f64| ketchup_model::guide::Guide::Point {
+        at_mm: [x, 0.0, 0.0],
+    };
+    set(&mut document, vec![guide(1.0)]);
+    let comments = customer_comments(&exported_package(&document));
+    for guides in [vec![guide(1.0), guide(2.0)], Vec::new()] {
+        set(&mut document, guides);
+        assert_eq!(
+            received::export_state(&document.current(), &comments).unwrap(),
+            received::ExportState::Current
+        );
+    }
+}
+
 #[test]
 fn returned_comments_on_another_project_are_refused() {
     let document = nested_document();

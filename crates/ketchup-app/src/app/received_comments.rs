@@ -142,7 +142,7 @@ impl KetchupApp {
         entry: &ReceivedComment,
     ) -> CommentStatus {
         CommentStatus {
-            changed: entry.source.canonical_digest != snapshot.canonical_digest(),
+            changed: !received::is_unchanged(snapshot, &entry.source),
             missing: received::missing_parts(snapshot, &entry.comment).len(),
         }
     }
