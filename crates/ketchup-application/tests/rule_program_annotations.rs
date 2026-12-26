@@ -194,6 +194,62 @@ fn guides_keep_the_program_and_outlive_its_next_apply() {
     assert_eq!(session.snapshot().guides(), guides);
 }
 
+/// A program that takes over a document, drawn by hand or holding only guides, builds its
+/// model among the guides and on the drawing that are there.
+#[test]
+fn guides_and_a_drawing_outlive_a_program_that_replaces_the_document() {
+    use ketchup_model::document::{DefinitionId, TagId, Transform};
+    use ketchup_model::guide::Guide;
+    use ketchup_model::underlay::{Underlay, UnderlayId};
+    let guides = vec![Guide::line([0.0, 600.0, 0.0], [1.0, 0.0, 0.0]).unwrap()];
+    let source = RuleProgramSource {
+        variants: Default::default(),
+        file_name: "plan.star".into(),
+        source: "box('a', (10, 20, 30))\n".into(),
+        overrides: Default::default(),
+    };
+    for by_hand in [false, true] {
+        let mut commands = vec![CanonicalCommand::SetGuides {
+            guides: guides.clone(),
+        }];
+        if by_hand {
+            commands.push(CanonicalCommand::CreateDefinition {
+                id: DefinitionId(1),
+                name: "Drawn".to_owned(),
+            });
+            commands.push(CanonicalCommand::CreateTag {
+                id: TagId(7),
+                name: "Plan".to_owned(),
+                visible: false,
+            });
+            commands.push(CanonicalCommand::upsert_underlay(Underlay {
+                id: UnderlayId(1),
+                name: "Plan".to_owned(),
+                tag: TagId(7),
+                layers: Vec::new(),
+                lines_sha256: [1; 32],
+                offset_mm_bits: [0; 2],
+                placement: Transform::identity(),
+                edits: Default::default(),
+                view: Default::default(),
+                code_page: None,
+                raster: None,
+            }));
+        }
+        let mut session = DocumentSession::default();
+        let proposal = session.plan_commands(CommandBatch::new(commands)).unwrap();
+        session.apply_proposal(&proposal).unwrap();
+        let applied = session.apply_rule_program(source.clone(), true).unwrap();
+        assert!(applied.replaced_document);
+        let snapshot = session.snapshot();
+        assert_eq!(snapshot.occurrences().count(), 1);
+        assert_eq!(snapshot.guides(), guides, "by hand: {by_hand}");
+        assert_eq!(snapshot.underlays().count(), usize::from(by_hand));
+        assert_eq!(snapshot.tag(TagId(7)).is_some(), by_hand);
+        assert_eq!(session.rule_program(), Some(&source));
+    }
+}
+
 #[test]
 fn an_annotation_that_cannot_be_drawn_names_its_line() {
     let mut session = DocumentSession::default();

@@ -1630,13 +1630,19 @@ pad = extrude(\"pad\", profile = [(min(xs), min(ys)), (max(xs), min(ys)), (max(x
 }
 
 /// A program that replaces a saved document with a model drawn by hand keeps the
-/// document's underlay: it is the drawing the model is built on, not part of the model.
+/// document's underlay, the drawing the model is built on, and its guides: they are not part
+/// of the model.
 /// Undo brings the hand-drawn model back under the same underlay, and the saved file
 /// holds the program's model on it.
 #[test]
-fn a_program_that_replaces_a_saved_model_keeps_its_underlay() {
+fn a_program_that_replaces_a_saved_model_keeps_its_underlay_and_guides() {
     let (mut app, mut bridge, _) = imported(DRAWING);
     assert!(app.create_box());
+    let guides = vec![ketchup_model::guide::Guide::Point { at_mm: [5.0; 3] }];
+    let set_guides = CanonicalCommand::SetGuides {
+        guides: guides.clone(),
+    };
+    assert!(app.commit_batch(&CommandBatch::new(vec![set_guides])));
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("plan.ketchup");
     assert!(app.save_document_to(&path), "{}", app.digest);
@@ -1682,6 +1688,7 @@ fn a_program_that_replaces_a_saved_model_keeps_its_underlay() {
         drawing,
         "the program replaced the underlay"
     );
+    assert_eq!(app.document.current().guides(), guides);
     assert_eq!(read(&mut app, &mut bridge), objects);
 
     assert!(app.undo(), "{}", app.digest);

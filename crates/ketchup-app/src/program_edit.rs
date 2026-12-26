@@ -227,7 +227,7 @@ impl KetchupApp {
     }
 
     /// Publishes the model of `evaluated`, built in a document of its own that keeps the
-    /// window's underlays, in place of the window's model as one Undo step on the same
+    /// window's underlays and guides, in place of the window's model as one Undo step on the same
     /// document, so Undo brings back the model it replaced and the window keeps its file
     /// (review 2026-10-24 UI-22).
     fn publish_program_replacement(
@@ -235,13 +235,8 @@ impl KetchupApp {
         source: RuleProgramSource,
         evaluated: ketchup_program::Evaluated,
     ) -> Result<(ProgramEdit, ketchup_program::Evaluated), RuleProgramApplyError> {
-        let mut replacement = DocumentStore::new();
-        let underlays = underlay_commands(&self.document.current());
-        if !underlays.is_empty() {
-            replacement
-                .apply_batch(&CommandBatch::new(underlays))
-                .map_err(|error| RuleProgramApplyError::Session(SessionError::Canonical(error)))?;
-        }
+        let mut replacement = (self.document.new_replacement())
+            .map_err(|error| RuleProgramApplyError::Session(SessionError::Canonical(error)))?;
         let batch = ketchup_application::plan_rule_model_batch(
             &replacement,
             evaluated.reference_model(),
@@ -461,27 +456,4 @@ impl KetchupApp {
             "evaluation_error": error,
         }))
     }
-}
-
-/// The commands that copy `snapshot`'s underlays, with the tags that show them, into a
-/// model a program builds in its place: an underlay is the drawing the model is built
-/// on, not part of the model, so the replacement keeps it.
-fn underlay_commands(snapshot: &Snapshot) -> Vec<CanonicalCommand> {
-    let tags = snapshot
-        .underlays()
-        .flat_map(ketchup_model::underlay::Underlay::tags)
-        .collect::<std::collections::BTreeSet<_>>();
-    tags.into_iter()
-        .filter_map(|id| snapshot.tag(id))
-        .map(|tag| CanonicalCommand::CreateTag {
-            id: tag.id(),
-            name: tag.name().to_owned(),
-            visible: tag.visible(),
-        })
-        .chain(
-            snapshot
-                .underlays()
-                .map(|underlay| CanonicalCommand::upsert_underlay(underlay.clone())),
-        )
-        .collect()
 }

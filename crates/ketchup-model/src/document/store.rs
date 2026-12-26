@@ -1106,6 +1106,43 @@ impl DocumentStore {
         Ok(revision)
     }
 
+    /// A new document for a program to build its model in, to be published in place of this one
+    /// ([`Self::publish_replacement`]). It holds what is no part of the model and so stays: the
+    /// underlays the model is built on, with the tags that show them, and the user's guides.
+    ///
+    /// # Errors
+    /// The new document refuses one of them.
+    pub fn new_replacement(&self) -> Result<Self, CanonicalError> {
+        let snapshot = self.current();
+        let tags = snapshot
+            .underlays()
+            .flat_map(crate::underlay::Underlay::tags)
+            .collect::<BTreeSet<_>>();
+        let mut commands = tags
+            .into_iter()
+            .filter_map(|id| snapshot.tag(id))
+            .map(|tag| CanonicalCommand::CreateTag {
+                id: tag.id(),
+                name: tag.name().to_owned(),
+                visible: tag.visible(),
+            })
+            .collect::<Vec<_>>();
+        commands.extend(
+            (snapshot.underlays())
+                .map(|underlay| CanonicalCommand::upsert_underlay(underlay.clone())),
+        );
+        if !snapshot.guides().is_empty() {
+            commands.push(CanonicalCommand::SetGuides {
+                guides: snapshot.guides().to_vec(),
+            });
+        }
+        let mut replacement = Self::new();
+        if !commands.is_empty() {
+            replacement.apply_batch(&CommandBatch::new(commands))?;
+        }
+        Ok(replacement)
+    }
+
     /// Publishes the current revision of `replacement`, a document built apart
     /// to take this one's place (a program replacing it), as one new revision
     /// of this document, so Undo steps back to what this document held before
