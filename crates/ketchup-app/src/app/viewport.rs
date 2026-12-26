@@ -1343,8 +1343,8 @@ impl KetchupApp {
             self.select_solid_tool_occurrence(selection, keep_tool);
         } else if self.active_tool == ActiveTool::PushPull {
             self.press_push_pull(ui, pointer, response.rect);
-        } else if self.finish_kind().is_some() {
-            self.press_finish_tool(pointer, response.rect);
+        } else if self.collects_picks() {
+            self.press_collecting_tool(pointer, response.rect);
         } else if self.active_tool == ActiveTool::Move {
             if let Some(mut anchor) = self.take_move_session(Some(ToolSessionPhase::Anchor)) {
                 if !self.move_preview_is_current(&anchor) {
@@ -1928,6 +1928,9 @@ impl KetchupApp {
             &mut edges,
         );
         self.project_viewport_mesh_occurrences(&frame, &mut faces, &mut feedback_faces, &mut edges);
+        if !use_wgpu_scene {
+            self.project_previewed_sweep(rect, forward, &mut faces);
+        }
         let hidden_ghost_corners = if self.view.contains(ViewFlag::HiddenObjects) {
             self.hidden_ghost_corners(
                 &snapshot,
@@ -2204,10 +2207,7 @@ impl KetchupApp {
             occurrence_colors,
             ..
         } = *frame;
-        let live_solid = self.live_preview_solid();
-        if live_solid.is_none() {
-            self.forget_previewed_overlays();
-        }
+        let live_solid = self.previewed_solid_to_project();
         for (occurrence, copy_transform) in interaction_projection_cache
             .as_ref()
             .expect("interaction cache was built")
@@ -2610,7 +2610,7 @@ impl KetchupApp {
         self.paint_face_feedback(painter, faces.iter().chain(&feedback_faces));
         self.paint_hovered_object(painter, response.rect);
         self.paint_hovered_edge(painter, &edges);
-        self.paint_hovered_finish_pick(painter, response.rect);
+        self.paint_collected_picks(painter, response.rect);
         self.paint_projected_selection(painter, &edges);
         self.paint_selected_topological_edges(painter, response.rect);
         self.paint_picked_space(painter, response.rect);
@@ -3542,7 +3542,7 @@ pub(crate) fn point_depth(point: Vec3, forward: Vec3) -> f64 {
     point.x * forward.x + point.y * forward.y + point.z * forward.z
 }
 
-fn face_color_from_normal(normal: Vec3) -> Color32 {
+pub(crate) fn face_color_from_normal(normal: Vec3) -> Color32 {
     let element = face_element_from_normal(normal);
     box_faces()
         .into_iter()
@@ -3657,7 +3657,7 @@ struct ViewportProjectionFrame<'a> {
 pub(crate) struct ProjectedViewportScene {
     pub(crate) scene_plan: Option<Arc<InstancedRenderPlan>>,
     viewport_boxes: Vec<RenderBox>,
-    faces: Vec<ProjectedFace>,
+    pub(crate) faces: Vec<ProjectedFace>,
     pub(crate) feedback_faces: Vec<ProjectedFace>,
     pub(crate) edges: Vec<ProjectedEdge>,
     hidden_ghost_corners: Vec<[Vec3; 8]>,

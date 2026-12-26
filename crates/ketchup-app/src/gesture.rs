@@ -31,6 +31,8 @@ pub(crate) struct Gesture {
     /// While the Offset tool is active: the pointer's distance from the selected
     /// profile's outline in its plane, negative inside.
     pub(crate) planar_offset_mm: Option<f64>,
+    /// The section and the path picked in Sweep.
+    pub(crate) sweep: Option<crate::app::sweep_tool::SweepPick>,
     pub(crate) drag: Option<PointerDrag>,
     pub(crate) underlay_fit: crate::app::underlay_fit_tool::UnderlayFitGesture,
     /// The drawing and layer the Line, Rectangle, Circle and Arc tools draw into instead

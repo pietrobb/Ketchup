@@ -15,14 +15,25 @@ pub(super) struct PlanarFace {
     pub local_to_world_scale: f64,
 }
 
+/// The number of `reference` among the faces of its body.
 pub(super) fn face_ordinal(
+    package: &ExactBodyPackage,
+    reference: &TopologicalElementRef,
+) -> Option<u32> {
+    (reference.kind == TopologicalElementKind::Face)
+        .then(|| element_ordinal(package, reference))
+        .flatten()
+}
+
+/// The number of `reference` among the faces, edges or vertices of its body.
+pub(crate) fn element_ordinal(
     package: &ExactBodyPackage,
     reference: &TopologicalElementRef,
 ) -> Option<u32> {
     package
         .topological_references()
         .iter()
-        .filter(|reference| reference.kind == TopologicalElementKind::Face)
+        .filter(|candidate| candidate.kind == reference.kind)
         .position(|candidate| candidate == reference)
         .and_then(|ordinal| u32::try_from(ordinal).ok())
 }

@@ -290,27 +290,14 @@ fn standing_register_gestures() -> Vec<(&'static str, KetchupApp)> {
     assert!(finish.general_finish_preview_is_current());
 
     let mut sweep = KetchupApp::new();
-    assert!(sweep.create_sweep_inputs(
-        vec![[-5.0, -10.0], [5.0, -10.0], [5.0, 10.0], [-5.0, 10.0]],
-        [0.0, 0.0],
-        [0.0, 125.0],
-    ));
-    sweep.dispatch_command(AppCommand::Sweep);
-    assert!(sweep.sweep_preview_is_current());
-
-    let mut loft = KetchupApp::new();
-    assert!(loft.create_loft_inputs(vec![
-        (
-            vec![[-20.0, -10.0], [20.0, -10.0], [20.0, 10.0], [-20.0, 10.0]],
-            0.0,
-        ),
-        (
-            vec![[-10.0, -5.0], [10.0, -5.0], [10.0, 5.0], [-10.0, 5.0]],
-            80.0,
-        ),
+    assert!(sweep.create_closed_polyline(vec![
+        [-5.0, -10.0],
+        [5.0, -10.0],
+        [5.0, 10.0],
+        [-5.0, 10.0]
     ]));
-    loft.dispatch_command(AppCommand::Loft);
-    assert!(loft.loft_preview_is_current());
+    sweep.dispatch_command(AppCommand::Sweep);
+    assert_eq!(sweep.sweep_path_picks(), Some(0));
 
     let mut helix = KetchupApp::new();
     helix.dispatch_command(AppCommand::Helix);
@@ -320,12 +307,11 @@ fn standing_register_gestures() -> Vec<(&'static str, KetchupApp)> {
         ("Offset", offset),
         ("Shell", finish),
         ("Sweep", sweep),
-        ("Loft", loft),
         ("Helix", helix),
     ]
 }
 
-/// Review 2026-10-17 P3-G: Revolve, Offset, Shell/Fillet/Chamfer, Sweep, Loft
+/// Review 2026-10-17 P3-G: Revolve, Offset, Shell/Fillet/Chamfer, Sweep
 /// and Helix were listed by hand in Esc and Ctrl+Z and never checked for a
 /// source that moved on. Through [`GESTURES`] each now answers like Move:
 /// Ctrl+Z and Esc end a standing gesture without touching the document, and
@@ -353,8 +339,8 @@ fn every_registered_gesture_ends_on_ctrl_z_and_esc_and_drops_when_stale() {
 
     for (tool, mut app) in standing_register_gestures() {
         app.selection.clear();
-        if tool == "Helix" {
-            // The Helix stands on no selection, so nothing can leave it.
+        if matches!(tool, "Helix" | "Sweep") {
+            // They stand on no selection, so nothing can leave them.
             assert!(app.gesture_holds_undo(), "{tool}");
             continue;
         }

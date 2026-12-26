@@ -79,6 +79,7 @@ mod sketch_tool_contract_ui;
 mod snap_points_ui;
 mod solid_tool_cut_ui;
 mod solids_by_hand;
+mod sweep_by_hand_ui;
 mod timber_frame_house;
 mod transform_tool_contract_ui;
 mod turned_group_ui;

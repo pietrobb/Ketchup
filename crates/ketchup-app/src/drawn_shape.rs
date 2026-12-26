@@ -11,8 +11,11 @@ use crate::app::new_outline::ShapeRefusal;
 use crate::program_evaluation::Lookup;
 use crate::program_transform::PlannedProgramEdit;
 use ketchup_geometry::linalg::{dot, dot2};
-use ketchup_model::document::{Occurrence, RuleProgramSource, TipReplacementProposalError};
+use ketchup_model::document::{
+    Occurrence, RuleProgramSource, TipReplacementProposalError, is_valid_spatial_sweep_path,
+};
 use ketchup_model::exact_product::ExactBodyPackage;
+use ketchup_model::sweep_placement::SweepPlacement;
 use ketchup_model::tolerance::{APPROXIMATION, ROUNDING};
 use ketchup_program::source_edit::{
     append_lines, number_literal, point_literal, quote, written, written_point,
@@ -514,6 +517,120 @@ fn loop_bounds(segments: &[ProfileSegment]) -> ([f64; 2], [f64; 2]) {
     (low, high)
 }
 
+/// A name for a part drawn into `program` that it does not use yet.
+fn free_part_name(evaluated: &ketchup_program::Evaluated, program: &RuleProgramSource) -> String {
+    let mut index = 1_u64;
+    loop {
+        let name = format!("shape {index}");
+        if !evaluated.part_sources.contains_key(&name) && !program.source.contains(&quote(&name)) {
+            return name;
+        }
+        index += 1;
+    }
+}
+
+/// Drawn in a group of the program, the part belongs to that group (R1223og-MV-16).
+fn join_program_group(
+    program: &mut RuleProgramSource,
+    evaluated: &ketchup_program::Evaluated,
+    snapshot: &Snapshot,
+    group: Option<GroupId>,
+    part: &str,
+) {
+    let group = group.and_then(|id| snapshot.group(id)).filter(|group| {
+        let made = &evaluated.model.groups;
+        made.iter().any(|made| made.name == group.name())
+    });
+    if let Some(group) = group {
+        let line = format!("add_to_group({}, [{}])\n", quote(group.name()), quote(part));
+        append_lines(&mut program.source, &line);
+    }
+}
+
+/// `program` with the line that carries a drawn outline along a path as a part of its own
+/// in `group`, and the name of the part; `None` for an outline no program can hold.
+pub(crate) fn sweep_line(
+    mut program: RuleProgramSource,
+    evaluated: &ketchup_program::Evaluated,
+    snapshot: &Snapshot,
+    group: Option<GroupId>,
+    placement: &SweepPlacement,
+) -> Option<(RuleProgramSource, String)> {
+    let section = world_segments(Transform::identity(), &placement.profile)?;
+    let profile = program_profile(&section, |point| [point.x, point.y], false);
+    let origin = placement.path.first()?.start_mm();
+    // Seen from its start. Six decimals are easier to read; where they would break the
+    // touch of an arc and a line, which the kernel takes exactly, every digit is kept.
+    let from_start = |tidy: bool| {
+        let point = |point: [f64; 3]| {
+            let point = [0, 1, 2].map(|axis| point[axis] - origin[axis]);
+            if tidy { written_point(point) } else { point }
+        };
+        let turned = |piece: &SpatialPathSegment| match *piece {
+            SpatialPathSegment::Line { start_mm, end_mm } => Some(SpatialPathSegment::Line {
+                start_mm: point(start_mm),
+                end_mm: point(end_mm),
+            }),
+            // The arcs of a program run anticlockwise about their normal.
+            SpatialPathSegment::CircularArc {
+                start_mm,
+                end_mm,
+                center_mm,
+                normal,
+                clockwise,
+            } => {
+                let normal = normal.map(|value| if clockwise { -value } else { value });
+                Some(SpatialPathSegment::CircularArc {
+                    start_mm: point(start_mm),
+                    end_mm: point(end_mm),
+                    center_mm: point(center_mm),
+                    normal: if tidy { written_point(normal) } else { normal },
+                    clockwise: false,
+                })
+            }
+            SpatialPathSegment::CubicBezier { .. } => None,
+        };
+        placement
+            .path
+            .iter()
+            .map(turned)
+            .collect::<Option<Vec<_>>>()
+    };
+    let tolerance_mm = snapshot.tolerance().linear_mm();
+    let path = from_start(true)
+        .filter(|path| is_valid_spatial_sweep_path(path, tolerance_mm))
+        .or_else(|| from_start(false))?;
+    let pieces = path.iter().map(|piece| {
+        let [start, end] = [piece.start_mm(), piece.end_mm()].map(point_literal);
+        match *piece {
+            SpatialPathSegment::CircularArc {
+                center_mm, normal, ..
+            } => format!(
+                "[{start}, {end}, {{\"center\": {}, \"normal\": {}}}]",
+                point_literal(center_mm),
+                point_literal(normal)
+            ),
+            _ => format!("[{start}, {end}]"),
+        }
+    });
+    let pieces = pieces.collect::<Vec<_>>().join(", ");
+    let up = placement.up.map_or_else(String::new, |up| {
+        let tidy = written_point(up);
+        let kept = (0..3).all(|axis| (tidy[axis] - up[axis]).abs() <= f64::EPSILON);
+        format!(", up = {}", point_literal(if kept { tidy } else { up }))
+    });
+    let name = free_part_name(evaluated, &program);
+    let line = format!(
+        "place(sweep({}, profile = {profile}, path = [{pieces}]{up}), origin = {}, \
+         z = (0, 0, 1), x = (1, 0, 0))\n",
+        quote(&name),
+        point_literal(written_point(origin)),
+    );
+    append_lines(&mut program.source, &line);
+    join_program_group(&mut program, evaluated, snapshot, group, &name);
+    Some((program, name))
+}
+
 /// The program line that extrudes a drawn shape lying on no part into a part
 /// of its own, `distance_mm` along the drawing's normal.
 fn free_shape_program_edit(
@@ -545,12 +662,7 @@ fn free_shape_program_edit(
     // The part rises from the drawing along its normal, or sinks below it.
     let amount_mm = distance_mm.abs();
     let base = origin + z * distance_mm.min(0.0);
-    let name = (1..)
-        .map(|index| format!("shape {index}"))
-        .find(|name| {
-            !evaluated.part_sources.contains_key(name) && !program.source.contains(&quote(name))
-        })
-        .expect("some name is free");
+    let name = free_part_name(evaluated, &program);
     let triple = |v: Vec3| point_literal(written_point([v.x, v.y, v.z]));
     let line = format!(
         "place(extrude({}, profile = {profile}, distance = {}), origin = {}, z = {}, x = {})\n",
@@ -561,21 +673,7 @@ fn free_shape_program_edit(
         triple(x),
     );
     append_lines(&mut program.source, &line);
-    // Drawn in a group of the program, the part belongs to that group (R1223og-MV-16).
-    let group = (drawn.parent())
-        .and_then(|id| snapshot.group(id))
-        .filter(|group| {
-            let made = &evaluated.model.groups;
-            made.iter().any(|made| made.name == group.name())
-        });
-    if let Some(group) = group {
-        let line = format!(
-            "add_to_group({}, [{}])\n",
-            quote(group.name()),
-            quote(&name)
-        );
-        append_lines(&mut program.source, &line);
-    }
+    join_program_group(&mut program, evaluated, snapshot, drawn.parent(), &name);
     Ok(DrawnShapeEdit {
         change: DrawnShapeChange::Program {
             source: program,
@@ -679,6 +777,18 @@ impl KetchupApp {
         }
     }
 
+    /// What `program` makes, once it was evaluated in the background.
+    pub(crate) fn evaluated_program(
+        &self,
+        program: &RuleProgramSource,
+    ) -> Result<Arc<ketchup_program::Evaluated>, DrawnShapeRefusal> {
+        match self.program_evaluations.try_get(program) {
+            Lookup::Pending => Err(DrawnShapeRefusal::ProgramPlanning),
+            Lookup::Ready(Err(error)) => Err(DrawnShapeRefusal::ProgramFails(error.to_string())),
+            Lookup::Ready(Ok(evaluated)) => Ok(evaluated),
+        }
+    }
+
     /// The edit a Push/Pull of `distance_mm` on the drawn shape `selection`
     /// makes, or `None` when `selection` is not a closed shape drawn on a
     /// planar face of a part. Errors name what cannot be done.
@@ -706,12 +816,9 @@ impl KetchupApp {
             // A Push/Pull drag asks on every pointer move and a house program
             // takes a second: until the background evaluation is ready the
             // tool says it is planning, and a failing program says why.
-            let evaluated = match self.program_evaluations.try_get(program) {
-                Lookup::Pending => return Some(Err(DrawnShapeRefusal::ProgramPlanning)),
-                Lookup::Ready(Err(error)) => {
-                    return Some(Err(DrawnShapeRefusal::ProgramFails(error.to_string())));
-                }
-                Lookup::Ready(Ok(evaluated)) => evaluated,
+            let evaluated = match self.evaluated_program(program) {
+                Ok(evaluated) => evaluated,
+                Err(refusal) => return Some(Err(refusal)),
             };
             if evaluated.part_sources.contains_key(occurrence.name()) {
                 return None;
@@ -1159,21 +1266,7 @@ impl KetchupApp {
     ) -> Result<Result<(), Rejection>, Rejection> {
         match &edit.change {
             DrawnShapeChange::Program { source, consumed } => {
-                let calculated =
-                    (self.exact.confirmed_plan.take()).filter(|planned| planned.source == *source);
-                let planned = match calculated {
-                    Some(planned) => planned,
-                    None => match ketchup_application::plan_rule_program(&self.document, source) {
-                        Ok(plan) => PlannedProgramEdit {
-                            changes: Vec::new(),
-                            source: source.clone(),
-                            plan,
-                        },
-                        Err(error) => return Ok(Err(self.program_refusal(error.rejection()))),
-                    },
-                };
-                let planned = self.check_program_part(planned, &edit.part)?;
-                Ok(self.publish_planned(planned, consumed.clone()))
+                self.publish_program_line(source, &edit.part, consumed.clone())
             }
             DrawnShapeChange::Definition {
                 definition_id,
@@ -1196,6 +1289,32 @@ impl KetchupApp {
                     .map_err(|error| self.catalog.refusal_because("error-preview-stale", error)))
             }
         }
+    }
+
+    /// Publishes `source`, the document's program with a line that makes or changes `part`,
+    /// once the exact worker has built that part, and uses up the drawn shapes `consumed`.
+    /// The outer refusal is the worker's or that it still builds the part.
+    pub(crate) fn publish_program_line(
+        &mut self,
+        source: &RuleProgramSource,
+        part: &str,
+        consumed: Vec<CanonicalCommand>,
+    ) -> Result<Result<(), Rejection>, Rejection> {
+        let calculated =
+            (self.exact.confirmed_plan.take()).filter(|planned| planned.source == *source);
+        let planned = match calculated {
+            Some(planned) => planned,
+            None => match ketchup_application::plan_rule_program(&self.document, source) {
+                Ok(plan) => PlannedProgramEdit {
+                    changes: Vec::new(),
+                    source: source.clone(),
+                    plan,
+                },
+                Err(error) => return Ok(Err(self.program_refusal(error.rejection()))),
+            },
+        };
+        let planned = self.check_program_part(planned, part)?;
+        Ok(self.publish_planned(planned, consumed))
     }
 
     /// Starts the Push/Pull of a drawn shape into or out of a part. `None`

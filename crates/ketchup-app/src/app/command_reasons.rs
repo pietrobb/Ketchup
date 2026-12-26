@@ -112,8 +112,7 @@ impl KetchupApp {
             AppCommand::PlanarOffset | AppCommand::Revolve => self
                 .profile_unavailable_key()
                 .unwrap_or("command-unavailable-pick-outline"),
-            AppCommand::Sweep => "digest-sweep-invalid-inputs",
-            AppCommand::Loft => "digest-loft-invalid-inputs",
+            AppCommand::Sweep => "command-unavailable-no-outline",
             AppCommand::Shell | AppCommand::Fillet | AppCommand::Chamfer => {
                 "command-unavailable-no-solid"
             }

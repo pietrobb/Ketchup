@@ -116,8 +116,7 @@ impl KetchupApp {
                 }
                 AppCommand::InvertSelection => self.invert_selection_source_plan().is_some(),
                 AppCommand::PlanarOffset => self.planar_offset_source().is_some(),
-                AppCommand::Sweep => self.sweep_preview_candidate().is_some(),
-                AppCommand::Loft => self.loft_preview_candidate().is_some(),
+                AppCommand::Sweep => self.holds_a_sweep_section(),
                 AppCommand::Revolve => self.selected_revolve_profile().is_some(),
                 AppCommand::Shell | AppCommand::Fillet | AppCommand::Chamfer => {
                     holds_a_solid(&snapshot)
@@ -301,9 +300,7 @@ impl KetchupApp {
             } else if tool == ActiveTool::Helix {
                 self.begin_helix_tool();
             } else if tool == ActiveTool::Sweep {
-                self.refresh_sweep_preview();
-            } else if tool == ActiveTool::Loft {
-                self.refresh_loft_preview();
+                self.begin_sweep_tool();
             } else if tool == ActiveTool::Revolve {
                 self.begin_revolve_tool();
             } else if self.finish_kind().is_some() {
@@ -579,7 +576,6 @@ impl KetchupApp {
             | AppCommand::PlanarOffset
             | AppCommand::Helix
             | AppCommand::Sweep
-            | AppCommand::Loft
             | AppCommand::Revolve
             | AppCommand::Shell
             | AppCommand::Fillet
@@ -712,7 +708,11 @@ impl KetchupApp {
             return false;
         };
         if awaited == self.awaited_value() {
-            self.apply_value_input();
+            if self.active_tool == ActiveTool::Sweep {
+                self.confirm_shown_preview();
+            } else {
+                self.apply_value_input();
+            }
             return true;
         }
         self.digest = self.catalog.format(

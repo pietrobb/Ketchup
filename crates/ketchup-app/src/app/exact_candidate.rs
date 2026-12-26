@@ -413,7 +413,9 @@ impl KetchupApp {
         if self.report_calculating(refusal) {
             return;
         }
-        ketchup_rejection::log!("exact edit refused: {}", refusal.causes().join(": "));
+        if !refusal.causes().is_empty() {
+            ketchup_rejection::log!("exact edit refused: {}", refusal.causes().join(": "));
+        }
         self.status_key = "digest-exact-refused";
         let reason = refusal.reason_text().to_owned();
         self.digest = self
@@ -427,7 +429,9 @@ impl KetchupApp {
     pub(crate) fn tool_hint(&self) -> String {
         if self.confirmation_running() {
             self.catalog.text("status-exact-calculating")
-        } else if self.status_key == "digest-exact-refused" && self.tool_preview.is_some() {
+        } else if self.status_key == "digest-exact-refused"
+            && (self.tool_preview.is_some() || self.active_tool == ActiveTool::Sweep)
+        {
             self.digest.clone()
         } else {
             self.catalog.text(self.tool_hint_key())

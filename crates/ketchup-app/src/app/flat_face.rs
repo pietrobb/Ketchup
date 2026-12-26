@@ -33,6 +33,14 @@ impl SurfaceHit {
     pub(crate) fn hides(&self, point: Vec3) -> bool {
         dot(point - self.point, self.normal) < -DEFAULT_LINEAR_TOLERANCE_MM
     }
+
+    /// The face hit; `None` on a mesh and where the exact body does not name it.
+    pub(crate) fn exact_face(&self) -> Option<&SnapshotBoundTopologicalSelection> {
+        match &self.face {
+            HitFace::Exact(face) => face.as_deref(),
+            HitFace::Facet => None,
+        }
+    }
 }
 
 /// What a hit says about the face it is on.

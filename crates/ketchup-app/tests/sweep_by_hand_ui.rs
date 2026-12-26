@@ -1,0 +1,712 @@
+//! A drawn outline swept along what is picked in the window, driven like a user does: the
+//! solid is evaluated again from the document, so its volume and bounds count
+//! (R1223og-PP-G2, R1223og-PP-11).
+#![cfg(unix)]
+
+use crate::finish_live_ui::{shows, volumes};
+use crate::harness;
+use crate::program_delete_ui::Program;
+use crate::solids_by_hand::{
+    assert_close, click, empty, hint_card_shows, idle, point_at, program_owns_the_document, solids,
+    v, worker,
+};
+use eframe::egui::Key;
+use harness::{Shell, ctrl};
+use ketchup_app::AppCommand;
+use ketchup_geometry::linalg::cross;
+use ketchup_model::document::{
+    CanonicalCommand, CommandBatch, DefinitionId, Dimension, FeatureId, FeatureKind, GroupId,
+    OccurrenceId, ProfileSegment, Transform,
+};
+use std::collections::BTreeMap;
+use std::f64::consts::PI;
+
+/// A part placed with its local x along `x` and y along `y`.
+fn placed(origin: [f64; 3], x: [f64; 3], y: [f64; 3]) -> Transform {
+    let z = cross(x, y);
+    let mut matrix = *Transform::identity().matrix();
+    for row in 0..3 {
+        matrix[row * 4] = x[row];
+        matrix[row * 4 + 1] = y[row];
+        matrix[row * 4 + 2] = z[row];
+        matrix[row * 4 + 3] = origin[row];
+    }
+    Transform::from_matrix(matrix).unwrap()
+}
+
+/// Upright and square to the world x axis: local x runs along y, local y up.
+fn across_x(origin: [f64; 3]) -> Transform {
+    placed(origin, [0.0, 1.0, 0.0], [0.0, 0.0, 1.0])
+}
+
+fn line(start_mm: [f64; 2], end_mm: [f64; 2]) -> ProfileSegment {
+    ProfileSegment::Line { start_mm, end_mm }
+}
+
+fn arc(start_mm: [f64; 2], end_mm: [f64; 2], center_mm: [f64; 2]) -> ProfileSegment {
+    ProfileSegment::CircularArc {
+        start_mm,
+        end_mm,
+        center_mm,
+        clockwise: false,
+    }
+}
+
+fn polygon(points: &[[f64; 2]]) -> Vec<ProfileSegment> {
+    let ends = points.iter().cycle().skip(1);
+    points.iter().zip(ends).map(|(a, b)| line(*a, *b)).collect()
+}
+
+fn rectangle([x0, y0]: [f64; 2], [x1, y1]: [f64; 2]) -> Vec<ProfileSegment> {
+    polygon(&[[x0, y0], [x1, y0], [x1, y1], [x0, y1]])
+}
+
+fn circle(radius: f64) -> Vec<ProfileSegment> {
+    let (left, right) = ([-radius, 0.0], [radius, 0.0]);
+    vec![arc(right, left, [0.0, 0.0]), arc(left, right, [0.0, 0.0])]
+}
+
+/// A 100 x 60 outline with corners of radius 10.
+fn rounded() -> Vec<ProfileSegment> {
+    vec![
+        line([10.0, 0.0], [90.0, 0.0]),
+        arc([90.0, 0.0], [100.0, 10.0], [90.0, 10.0]),
+        line([100.0, 10.0], [100.0, 50.0]),
+        arc([100.0, 50.0], [90.0, 60.0], [90.0, 50.0]),
+        line([90.0, 60.0], [10.0, 60.0]),
+        arc([10.0, 60.0], [0.0, 50.0], [10.0, 50.0]),
+        line([0.0, 50.0], [0.0, 10.0]),
+        arc([0.0, 10.0], [10.0, 0.0], [10.0, 10.0]),
+    ]
+}
+
+/// Adds a part with `kinds` as its features, numbered from the id it is given.
+fn add(
+    shell: &mut Shell,
+    parent: Option<GroupId>,
+    transform: Transform,
+    kinds: impl FnOnce(u64) -> Vec<FeatureKind>,
+) -> OccurrenceId {
+    let snapshot = shell.app().document_snapshot();
+    let next = |ids: &mut dyn Iterator<Item = u64>| ids.max().unwrap_or(0) + 1;
+    let definition_id = DefinitionId(next(&mut snapshot.definitions().map(|d| d.id().0)));
+    let first = next(&mut snapshot.features().map(|f| f.id().0));
+    let id = OccurrenceId(next(&mut snapshot.occurrences().map(|o| o.id().0)));
+    let mut commands = vec![CanonicalCommand::CreateDefinition {
+        id: definition_id,
+        name: format!("Drawn {}", id.0),
+    }];
+    commands.extend((first..).zip(kinds(first)).map(|(feature, kind)| {
+        CanonicalCommand::CreateFeature {
+            id: FeatureId(feature),
+            definition_id,
+            name: format!("Feature {feature}"),
+            kind,
+        }
+    }));
+    commands.push(CanonicalCommand::CreateOccurrence {
+        id,
+        definition_id,
+        name: format!("Drawn {}", id.0),
+        transform,
+        parent,
+        tags: Default::default(),
+        visible: true,
+    });
+    apply(shell, commands);
+    id
+}
+
+fn apply(shell: &mut Shell, commands: Vec<CanonicalCommand>) {
+    let batch = CommandBatch::new(commands);
+    let applied = shell.app_mut().headless_apply_batch(&batch);
+    assert!(applied, "{}", shell.app().action_digest());
+}
+
+/// Draws `segments` as they lie in the plane of `transform`.
+fn draw(
+    shell: &mut Shell,
+    transform: Transform,
+    segments: Vec<ProfileSegment>,
+    closed: bool,
+) -> OccurrenceId {
+    draw_in(shell, None, transform, segments, closed)
+}
+
+fn draw_in(
+    shell: &mut Shell,
+    parent: Option<GroupId>,
+    transform: Transform,
+    segments: Vec<ProfileSegment>,
+    closed: bool,
+) -> OccurrenceId {
+    add(shell, parent, transform, |_| {
+        vec![FeatureKind::Profile { segments, closed }]
+    })
+}
+
+/// A solid 20 mm high over `segments`.
+fn solid(shell: &mut Shell, transform: Transform, segments: Vec<ProfileSegment>) {
+    add(shell, None, transform, |first| {
+        vec![
+            FeatureKind::Profile {
+                segments,
+                closed: true,
+            },
+            FeatureKind::extrusion(FeatureId(first), Dimension::new("20", 20.0).unwrap()),
+        ]
+    });
+}
+
+/// The line and the arc that goes on from it, each a part of its own as the tools draw them.
+fn draw_line_and_arc(shell: &mut Shell) {
+    let flat = Transform::identity();
+    draw(shell, flat, vec![line([0.0, 0.0], [300.0, 0.0])], false);
+    let bend = arc([300.0, 0.0], [400.0, 100.0], [300.0, 100.0]);
+    draw(shell, flat, vec![bend], false);
+}
+
+/// Shows everything and starts Sweep with nothing selected.
+fn sweep(shell: &mut Shell) {
+    shell.click_menu_command("menu-view", AppCommand::ZoomFit);
+    idle(shell);
+    shell.click_menu_command("menu-model", AppCommand::Sweep);
+    assert_eq!(shell.app().sweep_path_picks(), None);
+}
+
+#[track_caller]
+fn assert_picks(shell: &Shell, picks: Option<usize>) {
+    let digest = shell.app().action_digest();
+    assert_eq!(shell.app().sweep_path_picks(), picks, "{digest}");
+}
+
+/// The status line and the hint card say `key`, a reason nothing was taken.
+#[track_caller]
+fn assert_refused(shell: &Shell, key: &str, arguments: &[(&'static str, &str)]) {
+    let arguments = arguments
+        .iter()
+        .map(|(name, value)| (*name, (*value).to_owned()));
+    let reason = shell.catalog().format(key, &arguments.collect());
+    let said = shell.catalog().format(
+        "digest-exact-refused",
+        &BTreeMap::from([("reason", reason)]),
+    );
+    assert_eq!(shell.app().action_digest(), said);
+    assert!(hint_card_shows(shell, &said), "{said}");
+}
+
+/// Presses Enter: one undo step makes one more solid, `volume_mm3` large.
+#[track_caller]
+fn makes(shell: &mut Shell, volume_mm3: f64) {
+    shows(shell, volume_mm3);
+    let (undo, before) = (shell.app().undo_step_count(), volumes(shell).len());
+    shell.press_key(Key::Enter);
+    idle(shell);
+    let digest = shell.app().action_digest().to_owned();
+    assert_eq!(shell.app().undo_step_count(), undo + 1, "{digest}");
+    let after = volumes(shell);
+    assert_eq!(after.len(), before + 1, "{digest}");
+    let made = after
+        .iter()
+        .any(|made| (made - volume_mm3).abs() < volume_mm3 * 1e-5);
+    assert!(made, "{after:?} without {volume_mm3}");
+    assert_picks(shell, None);
+}
+
+#[test]
+fn an_outline_follows_a_line_and_the_arc_that_goes_on_from_it() {
+    let mut shell = empty();
+    let section = draw(
+        &mut shell,
+        across_x([0.0; 3]),
+        rectangle([-5.0, -10.0], [5.0, 10.0]),
+        true,
+    );
+    draw_line_and_arc(&mut shell);
+    sweep(&mut shell);
+    let before = shell.app().canonical_digest();
+    assert!(hint_card_shows(&shell, &shell.catalog().text("hint-sweep")));
+    click(&mut shell, v(0.0, 3.0, 6.0));
+    assert_picks(&shell, Some(0));
+    click(&mut shell, v(150.0, 0.0, 0.0));
+    assert_picks(&shell, Some(1));
+    let length = 300.0 + 50.0 * PI;
+    assert_close(
+        shell.app().sweep_preview_length_mm().unwrap(),
+        length,
+        1e-9,
+        "the length of the path",
+    );
+    shows(&mut shell, 200.0 * length);
+    assert_eq!(shell.app().canonical_digest(), before);
+    makes(&mut shell, 200.0 * length);
+    // The outline is used up, the lines are not.
+    let snapshot = shell.app().document_snapshot();
+    assert!(snapshot.occurrence(section).is_none());
+    assert_eq!(snapshot.occurrences().count(), 3);
+    assert_eq!(shell.app().selected_occurrence_count(), 1);
+    // The tool goes on; one Ctrl+Z takes the part back.
+    assert_eq!(shell.app().tool_hint_key(), "hint-sweep");
+    shell.key(Key::Z, ctrl());
+    assert_eq!(shell.app().canonical_digest(), before);
+}
+
+/// An outline beside its path turns with it: its middle runs a shorter way around the bend.
+#[test]
+fn an_outline_beside_the_path_keeps_its_distance() {
+    for (from, radius) in [(15.0, 80.0), (-25.0, 120.0)] {
+        let mut shell = empty();
+        draw(
+            &mut shell,
+            across_x([0.0; 3]),
+            rectangle([from, 0.0], [from + 10.0, 20.0]),
+            true,
+        );
+        draw_line_and_arc(&mut shell);
+        sweep(&mut shell);
+        click(&mut shell, v(0.0, from + 4.0, 12.0));
+        click(&mut shell, v(150.0, 0.0, 0.0));
+        makes(&mut shell, 200.0 * (300.0 + radius * PI / 2.0));
+    }
+}
+
+/// The outline stands at the start, at the far end, in the middle or against the way the path
+/// was drawn: it is the same solid.
+#[test]
+fn it_does_not_matter_where_on_the_path_the_outline_stands() {
+    let corner = |turned: f64| {
+        polygon(&[
+            [0.0, 0.0],
+            [turned * 20.0, 0.0],
+            [turned * 20.0, 5.0],
+            [turned * 5.0, 5.0],
+            [turned * 5.0, 30.0],
+            [0.0, 30.0],
+        ])
+    };
+    let start = across_x([0.0; 3]);
+    let against = placed([0.0; 3], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]);
+    let end = placed([400.0, 100.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    let mut found = Vec::new();
+    for (transform, turned, inside) in [
+        (start, 1.0, v(0.0, 2.0, 2.0)),
+        (against, -1.0, v(0.0, 2.0, 2.0)),
+        (end, 1.0, v(398.0, 100.0, 2.0)),
+    ] {
+        let mut shell = empty();
+        draw(&mut shell, transform, corner(turned), true);
+        draw_line_and_arc(&mut shell);
+        sweep(&mut shell);
+        click(&mut shell, inside);
+        click(&mut shell, v(150.0, 0.0, 0.0));
+        assert_picks(&shell, Some(1));
+        let area_and_reach = 225.0 * 300.0 + PI / 2.0 * (100.0 * 90.0 + 125.0 * 97.5);
+        makes(&mut shell, area_and_reach);
+        found.push(solids(&shell).unwrap().remove(0).1);
+    }
+    for bounds in &found {
+        for (side, first) in bounds.iter().flatten().zip(found[0].iter().flatten()) {
+            assert!((side - first).abs() < 0.05, "{found:?}");
+        }
+    }
+}
+
+#[test]
+fn an_outline_goes_around_a_drawn_circle() {
+    // Square to the circle where it was started, and at a quarter of it.
+    let at_start = placed([100.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    let at_quarter = placed([0.0, 100.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+    for (transform, inside) in [
+        (at_start, v(104.0, 0.0, 2.0)),
+        (at_quarter, v(0.0, 104.0, 2.0)),
+    ] {
+        let mut shell = empty();
+        draw(
+            &mut shell,
+            transform,
+            rectangle([-10.0, -5.0], [10.0, 5.0]),
+            true,
+        );
+        draw(&mut shell, Transform::identity(), circle(100.0), true);
+        sweep(&mut shell);
+        click(&mut shell, inside);
+        click(&mut shell, v(0.0, 0.0, 0.0));
+        makes(&mut shell, 200.0 * 200.0 * PI);
+        let [low, high] = solids(&shell).unwrap()[0].1;
+        for (found, expected) in low
+            .iter()
+            .chain(&high)
+            .zip([-110.0, -110.0, -5.0, 110.0, 110.0, 5.0])
+        {
+            assert!((found - expected).abs() < 0.2, "{low:?} {high:?}");
+        }
+    }
+}
+
+#[test]
+fn an_outline_goes_around_a_flat_face_and_along_edges_picked_one_by_one() {
+    let mut shell = empty();
+    solid(&mut shell, Transform::identity(), rounded());
+    // Outside the front edge of the top, and its middle 4 mm away from it.
+    let outside = || rectangle([-6.0, -4.0], [-2.0, 0.0]);
+    draw(&mut shell, across_x([50.0, 0.0, 20.0]), outside(), true);
+    sweep(&mut shell);
+    let section = v(50.0, -5.0, 19.0);
+    click(&mut shell, section);
+    click(&mut shell, v(50.0, 30.0, 20.0));
+    assert_picks(&shell, Some(1));
+    makes(&mut shell, 16.0 * (240.0 + 28.0 * PI));
+    shell.key(Key::Z, ctrl());
+
+    // An edge, the round one after it and the next; the last is given back.
+    click(&mut shell, section);
+    click(&mut shell, v(30.0, 0.0, 20.0));
+    assert_picks(&shell, Some(1));
+    shows(&mut shell, 16.0 * 80.0);
+    let bend = 10.0 * (PI / 4.0).sin();
+    click(&mut shell, v(90.0 + bend, 10.0 - bend, 20.0));
+    assert_picks(&shell, Some(2));
+    shows(&mut shell, 16.0 * (80.0 + 7.0 * PI));
+    click(&mut shell, v(100.0, 30.0, 20.0));
+    assert_picks(&shell, Some(3));
+    shows(&mut shell, 16.0 * (120.0 + 7.0 * PI));
+    click(&mut shell, v(100.0, 30.0, 20.0));
+    assert_picks(&shell, Some(2));
+    // One that touches none of them is not taken, nor is a drawn line that branches off.
+    click(&mut shell, v(50.0, 60.0, 20.0));
+    assert_refused(&shell, "error-sweep-path-apart", &[]);
+    assert_picks(&shell, Some(2));
+    makes(&mut shell, 16.0 * (80.0 + 7.0 * PI));
+}
+
+#[test]
+fn an_outline_goes_around_the_end_of_a_cylinder() {
+    let mut shell = empty();
+    solid(&mut shell, Transform::identity(), circle(40.0));
+    let upright = placed([40.0, 0.0, 20.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    draw(&mut shell, upright, rectangle([0.0, 0.0], [6.0, 4.0]), true);
+    sweep(&mut shell);
+    let around = 24.0 * 86.0 * PI;
+    for path in [v(0.0, 0.0, 20.0), v(0.0, -40.0, 20.0)] {
+        click(&mut shell, v(43.0, 0.0, 22.0));
+        assert_picks(&shell, Some(0));
+        click(&mut shell, path);
+        makes(&mut shell, around);
+        shell.key(Key::Z, ctrl());
+    }
+}
+
+/// What cannot be a section or a path says why and leaves the document and the picks alone.
+#[test]
+fn what_does_not_fit_is_refused_with_its_reason() {
+    let mut shell = empty();
+    let flat = Transform::identity();
+    draw(
+        &mut shell,
+        across_x([0.0; 3]),
+        rectangle([-5.0, -10.0], [5.0, 10.0]),
+        true,
+    );
+    // Square to the outline, then a sharp corner.
+    draw(
+        &mut shell,
+        flat,
+        vec![line([0.0, 0.0], [100.0, 0.0])],
+        false,
+    );
+    draw(
+        &mut shell,
+        flat,
+        vec![line([100.0, 0.0], [100.0, 100.0])],
+        false,
+    );
+    // Nowhere square to it, and one that reaches no other.
+    draw(
+        &mut shell,
+        flat,
+        vec![line([0.0, 150.0], [100.0, 200.0])],
+        false,
+    );
+    draw(
+        &mut shell,
+        flat,
+        rectangle([150.0, 0.0], [250.0, 60.0]),
+        true,
+    );
+    sweep(&mut shell);
+    let before = (
+        shell.app().canonical_digest(),
+        shell.app().undo_step_count(),
+    );
+    let section = v(0.0, 3.0, 6.0);
+
+    click(&mut shell, v(50.0, 0.0, 0.0));
+    assert_refused(&shell, "error-sweep-open-section", &[]);
+    assert_picks(&shell, None);
+    click(&mut shell, section);
+    click(&mut shell, section);
+    assert_refused(&shell, "error-sweep-same-shape", &[]);
+    click(&mut shell, v(50.0, 0.0, 0.0));
+    assert_refused(&shell, "error-sweep-corner", &[("angle", "90")]);
+    assert_picks(&shell, Some(0));
+    click(&mut shell, v(200.0, 30.0, 0.0));
+    assert_refused(&shell, "error-sweep-corner", &[("angle", "90")]);
+    // Another line may still lead to the outline, so this one is kept, but makes nothing.
+    click(&mut shell, v(50.0, 175.0, 0.0));
+    assert_refused(&shell, "error-sweep-not-square", &[]);
+    assert_picks(&shell, Some(1));
+    shell.press_key(Key::Enter);
+    assert_refused(&shell, "error-sweep-not-square", &[]);
+    let after = (
+        shell.app().canonical_digest(),
+        shell.app().undo_step_count(),
+    );
+    assert_eq!(after, before);
+}
+
+/// The worker refuses a bend narrower than the outline; the picks wait for another path.
+#[test]
+fn a_bend_too_tight_makes_nothing_and_says_why() {
+    let mut shell = empty();
+    draw(
+        &mut shell,
+        across_x([0.0; 3]),
+        rectangle([-10.0, -10.0], [10.0, 10.0]),
+        true,
+    );
+    let flat = Transform::identity();
+    let bend = arc([50.0, 0.0], [53.0, 3.0], [50.0, 3.0]);
+    let bent = vec![
+        line([0.0, 0.0], [50.0, 0.0]),
+        bend,
+        line([53.0, 3.0], [53.0, 80.0]),
+    ];
+    draw(&mut shell, flat, bent, false);
+    sweep(&mut shell);
+    let before = (
+        shell.app().canonical_digest(),
+        shell.app().undo_step_count(),
+    );
+    click(&mut shell, v(0.0, 3.0, 6.0));
+    click(&mut shell, v(53.0, 40.0, 0.0));
+    shell.press_key(Key::Enter);
+    idle(&mut shell);
+    assert_refused(&shell, "error-exact-sweep", &[]);
+    assert_picks(&shell, Some(1));
+    let after = (
+        shell.app().canonical_digest(),
+        shell.app().undo_step_count(),
+    );
+    assert_eq!(after, before);
+}
+
+#[test]
+fn esc_takes_back_the_path_then_the_outline_and_ctrl_z_ends_the_picks() {
+    let mut shell = empty();
+    let section = draw(
+        &mut shell,
+        across_x([0.0; 3]),
+        rectangle([-5.0, -10.0], [5.0, 10.0]),
+        true,
+    );
+    draw_line_and_arc(&mut shell);
+    sweep(&mut shell);
+    let before = (
+        shell.app().canonical_digest(),
+        shell.app().undo_step_count(),
+    );
+    let pick = |shell: &mut Shell| {
+        click(shell, v(0.0, 3.0, 6.0));
+        click(shell, v(150.0, 0.0, 0.0));
+        assert_picks(shell, Some(1));
+    };
+    pick(&mut shell);
+    shell.press_key(Key::Escape);
+    assert_picks(&shell, Some(0));
+    assert_eq!(shell.app().live_preview_volume_mm3(), None);
+    shell.press_key(Key::Escape);
+    assert_picks(&shell, None);
+    assert_eq!(shell.app().tool_hint_key(), "hint-sweep");
+    pick(&mut shell);
+    shell.key(Key::Z, ctrl());
+    assert_picks(&shell, None);
+    let after = (
+        shell.app().canonical_digest(),
+        shell.app().undo_step_count(),
+    );
+    assert_eq!(after, before);
+
+    // An outline selected before the tool is chosen is its section.
+    shell.press_key(Key::Space);
+    assert!(shell.app_mut().headless_select_occurrence(section));
+    shell.click_menu_command("menu-model", AppCommand::Sweep);
+    assert_picks(&shell, Some(0));
+    click(&mut shell, v(150.0, 0.0, 0.0));
+    // Another part changes: the picks and the solid shown stay.
+    add(
+        &mut shell,
+        None,
+        Transform::from_translation(0.0, 300.0, 0.0).unwrap(),
+        |_| {
+            vec![FeatureKind::Profile {
+                segments: circle(5.0),
+                closed: true,
+            }]
+        },
+    );
+    shell.settle();
+    assert_picks(&shell, Some(1));
+    makes(&mut shell, 200.0 * (300.0 + 50.0 * PI));
+}
+
+fn group(shell: &mut Shell, transform: Transform) -> GroupId {
+    apply(
+        shell,
+        vec![CanonicalCommand::CreateGroup {
+            id: GroupId(1),
+            name: "Frame".to_owned(),
+            transform,
+            parent: None,
+        }],
+    );
+    GroupId(1)
+}
+
+/// Drawn and picked in an opened group that stands turned and enlarged, the solid lies along
+/// the path as it is seen, and belongs to the group.
+#[test]
+fn in_an_opened_group_the_part_belongs_to_the_group() {
+    let mut shell = empty();
+    let mut matrix = *placed([40.0, 20.0, 0.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]).matrix();
+    for row in 0..3 {
+        for column in 0..3 {
+            matrix[row * 4 + column] *= 2.0;
+        }
+    }
+    let frame = group(&mut shell, Transform::from_matrix(matrix).unwrap());
+    let outline = rectangle([-5.0, -10.0], [5.0, 10.0]);
+    draw_in(&mut shell, Some(frame), across_x([0.0; 3]), outline, true);
+    let flat = Transform::identity();
+    let bent = vec![
+        line([0.0, 0.0], [100.0, 0.0]),
+        arc([100.0, 0.0], [150.0, 50.0], [100.0, 50.0]),
+    ];
+    draw_in(&mut shell, Some(frame), flat, bent, false);
+    let beside = Transform::from_translation(100.0, 0.0, 0.0).unwrap();
+    solid(&mut shell, beside, rounded());
+    shell.click_menu_command("menu-view", AppCommand::ZoomFit);
+    let inside = v(34.0, 20.0, 12.0);
+    point_at(&mut shell, inside);
+    let position = shell.app().viewport_position(inside).unwrap();
+    shell.double_click_at(position);
+    sweep(&mut shell);
+    assert_eq!(shell.app().edit_context_depth(), 1);
+    click(&mut shell, inside);
+    assert_picks(&shell, Some(0));
+    // The border of a part outside the group is no path while it is open.
+    click(&mut shell, v(150.0, 30.0, 20.0));
+    assert_refused(
+        &shell,
+        "error-sweep-part-outside-context",
+        &[("part", "Drawn 3")],
+    );
+    click(&mut shell, v(40.0, 120.0, 0.0));
+    makes(&mut shell, 8.0 * 200.0 * (100.0 + 25.0 * PI));
+    let snapshot = shell.app().document_snapshot();
+    let made = snapshot.occurrences().max_by_key(|part| part.id()).unwrap();
+    assert_eq!(made.parent(), Some(frame));
+}
+
+/// An arc in a group stretched along one axis is no arc any more.
+#[test]
+fn an_arc_stretched_by_its_group_is_refused() {
+    let mut shell = empty();
+    let mut matrix = *Transform::identity().matrix();
+    matrix[0] = 2.0;
+    let frame = group(&mut shell, Transform::from_matrix(matrix).unwrap());
+    let flat = Transform::identity();
+    draw_in(&mut shell, Some(frame), flat, circle(50.0), true);
+    let upright = placed([100.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    draw(
+        &mut shell,
+        upright,
+        rectangle([-10.0, -5.0], [10.0, 5.0]),
+        true,
+    );
+    sweep(&mut shell);
+    click(&mut shell, v(104.0, 0.0, 2.0));
+    click(&mut shell, v(0.0, 0.0, 0.0));
+    assert_refused(&shell, "error-sweep-part-stretched", &[("part", "Drawn 1")]);
+    assert_picks(&shell, Some(0));
+}
+
+/// A program that owns the document gets a line for the part, which makes the same solid. The
+/// round outline stands on a path turned by 30°, whose numbers no six decimals hold.
+#[test]
+fn in_a_program_the_part_is_a_line_of_it() {
+    const SOURCE: &str =
+        "box(\"part\", (100, 60, 20))\nbox(\"other\", (50, 30, 20), at=(0, 100, 0))\n";
+    let mut program = Program::new(SOURCE);
+    program
+        .shell
+        .app_mut()
+        .connect_exact_worker(worker())
+        .unwrap();
+    let (sine, cosine) = (PI / 6.0).sin_cos();
+    let cases = [
+        (0.0, 1.0, rectangle([-5.0, -10.0], [5.0, 10.0]), 200.0),
+        (sine, cosine, circle(8.0), 64.0 * PI),
+    ];
+    for (sine, cosine, outline, area) in cases {
+        let shell = &mut program.shell;
+        shell.click_menu_command("menu-view", AppCommand::ViewIso);
+        let along = [cosine, sine, 0.0];
+        let left = [-sine, cosine, 0.0];
+        let origin = [0.0, 200.0, 0.0];
+        draw(shell, placed(origin, left, [0.0, 0.0, 1.0]), outline, true);
+        // An arc drawn clockwise.
+        let bend = ProfileSegment::CircularArc {
+            start_mm: [100.0, 0.0],
+            end_mm: [150.0, -50.0],
+            center_mm: [100.0, -50.0],
+            clockwise: true,
+        };
+        let bent = vec![line([0.0, 0.0], [100.0, 0.0]), bend];
+        draw(shell, placed(origin, along, left), bent, false);
+        sweep(shell);
+        click(shell, v(-3.0 * sine, 200.0 + 3.0 * cosine, 5.0));
+        click(shell, v(50.0 * cosine, 200.0 + 50.0 * sine, 0.0));
+        makes(shell, area * (100.0 + 25.0 * PI));
+        assert!(program_owns_the_document(shell));
+        let written = program.source().unwrap();
+        let line = written.strip_prefix(SOURCE).unwrap();
+        assert!(
+            line.starts_with("place(sweep(\"shape 1\", profile = ["),
+            "{line}"
+        );
+        assert_eq!(line.lines().count(), 1, "{line}");
+        // The part, the path and the outline are taken back.
+        for _ in 0..3 {
+            program.shell.key(Key::Z, ctrl());
+        }
+        assert_eq!(volumes(&program.shell).len(), 2);
+        assert_eq!(program.source().as_deref(), Some(SOURCE));
+    }
+}
+
+#[test]
+fn sweep_waits_for_an_outline_and_loft_is_a_function_of_programs_only() {
+    let mut shell = empty();
+    assert!(!shell.app().command_is_enabled(AppCommand::Sweep));
+    shell.open_menu("menu-model");
+    assert!(
+        shell
+            .menu_items()
+            .iter()
+            .all(|(label, ..)| !label.contains("Loft"))
+    );
+    shell.close_menu("menu-model");
+    draw(&mut shell, Transform::identity(), circle(10.0), true);
+    shell.settle();
+    assert!(shell.app().command_is_enabled(AppCommand::Sweep));
+}

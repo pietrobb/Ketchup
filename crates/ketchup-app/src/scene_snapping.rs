@@ -1480,8 +1480,9 @@ impl KetchupApp {
         tolerances_px: [f32; N],
         frame: Option<WorkplaneFrame>,
     ) -> Option<Vec<SnapCandidate>> {
-        // Fillet and Chamfer find the edge they take here, whether points snap or not.
-        if !self.face_workflow.snaps_enabled() && !self.picks_solid_edges() {
+        // Fillet, Chamfer and Sweep find the edge they take here, whether points snap or not.
+        let takes_edges = self.picks_solid_edges() || self.picks_sweep_path();
+        if !self.face_workflow.snaps_enabled() && !takes_edges {
             return None;
         }
         let tolerance_px = tolerances_px.into_iter().fold(0.0_f32, f32::max);

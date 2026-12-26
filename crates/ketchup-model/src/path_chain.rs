@@ -1,6 +1,6 @@
 //! Lines and arcs put in order to one path: which pieces hang together, one common point
 //! where two of them meet, a path gone the other way and a piece cut in two.
-use crate::document::{SpatialPathSegment, spatial_segment_metrics};
+use crate::document::{ProfileSegment, SpatialPathSegment, Transform, spatial_segment_metrics};
 use crate::edge_chain::{ChainStep, EdgeNet};
 use crate::tolerance::{APPROXIMATION, DEFAULT_LINEAR_TOLERANCE_MM, ROUNDING, limits};
 use ketchup_geometry::linalg::{Vec3, add, cross, distance, dot, length, normalize, scale, sub};
@@ -281,11 +281,19 @@ pub fn split_at(piece: &SpatialPathSegment, point: [f64; 3]) -> Option<[SpatialP
     }
 }
 
-/// The middle of a line or an arc.
+/// The middle of a piece.
 #[must_use]
 pub fn middle_of(piece: &SpatialPathSegment) -> Option<[f64; 3]> {
+    point_at(piece, 0.5)
+}
+
+/// The point after `share` of a piece, from none to all of it.
+#[must_use]
+pub fn point_at(piece: &SpatialPathSegment, share: f64) -> Option<[f64; 3]> {
     match *piece {
-        SpatialPathSegment::Line { start_mm, end_mm } => Some(scale(add(start_mm, end_mm), 0.5)),
+        SpatialPathSegment::Line { start_mm, end_mm } => {
+            Some(add(start_mm, scale(sub(end_mm, start_mm), share)))
+        }
         SpatialPathSegment::CircularArc {
             start_mm,
             center_mm,
@@ -294,13 +302,110 @@ pub fn middle_of(piece: &SpatialPathSegment) -> Option<[f64; 3]> {
             ..
         } => {
             let from = sub(start_mm, center_mm);
-            let angle = length_of(piece)? / length(from) * 0.5;
+            let angle = length_of(piece)? / length(from) * share;
             let (sin, cos) = angle.sin_cos();
             let ahead = scale(cross(normal, from), if clockwise { -sin } else { sin });
             Some(add(center_mm, add(scale(from, cos), ahead)))
         }
-        SpatialPathSegment::CubicBezier { .. } => None,
+        SpatialPathSegment::CubicBezier {
+            start_mm,
+            control_1_mm,
+            control_2_mm,
+            end_mm,
+        } => {
+            let rest = 1.0 - share;
+            let ends = add(
+                scale(start_mm, rest * rest * rest),
+                scale(end_mm, share * share * share),
+            );
+            let controls = add(
+                scale(control_1_mm, 3.0 * rest * rest * share),
+                scale(control_2_mm, 3.0 * rest * share * share),
+            );
+            Some(add(ends, controls))
+        }
     }
+}
+
+/// A piece where `placement` puts it; `None` for an arc it stretches to none.
+#[must_use]
+pub fn placed(piece: &SpatialPathSegment, placement: &Transform) -> Option<SpatialPathSegment> {
+    let at = |point| placement.transform_point(point);
+    Some(match *piece {
+        SpatialPathSegment::Line { start_mm, end_mm } => SpatialPathSegment::Line {
+            start_mm: at(start_mm),
+            end_mm: at(end_mm),
+        },
+        SpatialPathSegment::CircularArc {
+            start_mm,
+            end_mm,
+            center_mm,
+            normal,
+            clockwise,
+        } => {
+            let away = sub(start_mm, center_mm);
+            let [away, ahead] =
+                [away, cross(normal, away)].map(|way| placement.transform_vector(way));
+            let round = length(away);
+            if (length(ahead) - round).abs() > APPROXIMATION * round
+                || dot(away, ahead).abs() > APPROXIMATION * round * round
+            {
+                return None;
+            }
+            // Read off the plane where it is now, it turns the same way when mirrored.
+            let normal = normalize(cross(away, ahead))?;
+            arc_between(at(start_mm), at(end_mm), at(center_mm), normal, clockwise)
+        }
+        SpatialPathSegment::CubicBezier {
+            start_mm,
+            control_1_mm,
+            control_2_mm,
+            end_mm,
+        } => SpatialPathSegment::CubicBezier {
+            start_mm: at(start_mm),
+            control_1_mm: at(control_1_mm),
+            control_2_mm: at(control_2_mm),
+            end_mm: at(end_mm),
+        },
+    })
+}
+
+/// A piece of an outline drawn in the plane z = 0 of `placement`; `None` for a spline and for
+/// an arc it stretches to none.
+#[must_use]
+pub fn drawn_piece(segment: &ProfileSegment, placement: &Transform) -> Option<SpatialPathSegment> {
+    let flat = |[x, y]: [f64; 2]| [x, y, 0.0];
+    let piece = match *segment {
+        ProfileSegment::Line { start_mm, end_mm } => SpatialPathSegment::Line {
+            start_mm: flat(start_mm),
+            end_mm: flat(end_mm),
+        },
+        ProfileSegment::CircularArc {
+            start_mm,
+            end_mm,
+            center_mm,
+            clockwise,
+        } => SpatialPathSegment::CircularArc {
+            start_mm: flat(start_mm),
+            end_mm: flat(end_mm),
+            center_mm: flat(center_mm),
+            normal: [0.0, 0.0, 1.0],
+            clockwise,
+        },
+        ProfileSegment::CubicBezier {
+            start_mm,
+            control_1_mm,
+            control_2_mm,
+            end_mm,
+        } => SpatialPathSegment::CubicBezier {
+            start_mm: flat(start_mm),
+            control_1_mm: flat(control_1_mm),
+            control_2_mm: flat(control_2_mm),
+            end_mm: flat(end_mm),
+        },
+        ProfileSegment::Spline { .. } => return None,
+    };
+    placed(&piece, placement)
 }
 
 /// `piece` from `start` to `end`, which are where its ends are but for a hair.
@@ -546,5 +651,34 @@ mod tests {
             assert!((first + second - length_of(&piece).unwrap()).abs() < 1.0e-9);
             assert_eq!(parts[0].end_mm(), parts[1].start_mm());
         }
+    }
+    #[test]
+    fn a_drawn_arc_keeps_its_way_where_it_is_placed_and_none_is_left_when_stretched() {
+        let drawn = ProfileSegment::CircularArc {
+            start_mm: [10.0, 0.0],
+            end_mm: [0.0, 10.0],
+            center_mm: [0.0, 0.0],
+            clockwise: false,
+        };
+        let matrix = |x: [f64; 3], y: [f64; 3], z: [f64; 3]| {
+            let row = |row: usize| [x[row], y[row], z[row], 5.0];
+            let rows = [row(0), row(1), row(2), [0.0, 0.0, 0.0, 1.0]];
+            Transform::from_matrix(rows.concat().try_into().unwrap()).unwrap()
+        };
+        // Mirrored, stood upright and twice as large.
+        let upright = matrix([-2.0, 0.0, 0.0], [0.0, 0.0, 2.0], [0.0, 2.0, 0.0]);
+        let arc = drawn_piece(&drawn, &upright).unwrap();
+        assert!((length_of(&arc).unwrap() - 10.0 * PI).abs() < 1.0e-9);
+        let middle = middle_of(&arc).unwrap();
+        let half = 20.0 * (PI / 4.0).sin();
+        assert!(distance(middle, [5.0 - half, 5.0, 5.0 + half]) < 1.0e-9);
+        let stretched = matrix([2.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+        assert_eq!(drawn_piece(&drawn, &stretched), None);
+        let line = ProfileSegment::Line {
+            start_mm: [0.0, 0.0],
+            end_mm: [10.0, 0.0],
+        };
+        let line = drawn_piece(&line, &stretched).unwrap();
+        assert_eq!(length_of(&line), Some(20.0));
     }
 }

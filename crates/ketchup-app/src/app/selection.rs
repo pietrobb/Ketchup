@@ -1064,6 +1064,7 @@ impl KetchupApp {
         }
         self.refresh_selected_groups(&snapshot);
         self.carry_finish_picks(&snapshot);
+        self.carry_sweep_pick(&snapshot);
         if self.selection.primary.is_none()
             || self
                 .selection
@@ -1185,7 +1186,7 @@ impl KetchupApp {
         self.face_workflow.set_xray_preview(false);
         if self.feature_history_preview_pending() || self.feature_history_exact_running() {
             self.cancel_feature_history_preview();
-        } else if self.drop_finish_picks() {
+        } else if self.drop_finish_picks() || self.step_back_in_sweep() {
             self.digest = self.catalog.text("digest-cancelled");
         } else if matches!(
             self.active_tool,
@@ -1193,6 +1194,7 @@ impl KetchupApp {
                 | ActiveTool::Shell
                 | ActiveTool::Fillet
                 | ActiveTool::Chamfer
+                | ActiveTool::Sweep
                 | ActiveTool::PlanarOffset
                 | ActiveTool::Hole
                 | ActiveTool::Draft

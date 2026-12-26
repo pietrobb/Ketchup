@@ -19,7 +19,7 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 **Drawing and solids**
 
 - **Fillet**, **Chamfer** and **Shell** need nothing selected first: click the edges or faces and see the finished shape after each. After Enter the tool stays on. A program gets **Shell** as its own line and takes the edges and faces that cuts, rounds and walls left. Turning a large model stays fast while **Push/Pull** shows a moved face.
-- **Fillet**, **Chamfer** and **Shell** are built exactly before they are applied. A value that does not fit is refused with the reason and, for a fillet or chamfer, the largest size that fits; the part used to disappear. **Push/Pull** of a drawn shape and **Revolve** are checked in the same way. A cut of one solid by another that takes nothing away is refused. The window goes on meanwhile and Esc stops it; what you click, type or save in the meantime is done right after.
+- **Fillet**, **Chamfer** and **Shell** are built exactly before they are applied. A value that does not fit is refused in your language with what to change and, for a fillet or chamfer, the largest size that fits; the part used to disappear. **Push/Pull** of a drawn shape and **Revolve** are checked in the same way. A cut of one solid by another that takes nothing away is refused. The window goes on meanwhile and Esc stops it; what you click, type or save in the meantime is done right after.
 - Imported solids take **Fillet**, **Chamfer** and **Hole** as soon as they are open.
 - The drawing tools draw on the flat face under the pointer, also a turned or sloped one: a side of a board, a rafter, a roof. A small square at the pointer shows the plane; the arrow keys still pin one. In the Front, Back, Left and Right views shapes, **Move** and **Rotate** work in the plane of the view.
 - Lines and arcs are edges that make a face as soon as they close, drawn in any order and direction, on any plane and also in a file opened again. **Arc** draws only the arc, without its chord. While drawing a chain, L and A change between a line and an arc.
@@ -29,6 +29,7 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 - A drawn closed spline can be pushed and pulled. One saved by an older version has to be drawn again for that; Push/Pull says so.
 - **Offset** draws a new outline and leaves the selected one; the new one can be pushed and pulled, and a program stays in charge of its document. It takes circles, ellipses, splines, lines with arcs and upright outlines, and draws every outline where one falls apart or closes round a hole. **Revolve** takes upright outlines too.
 - A shape drawn on a part of a moved, turned, mirrored, scaled or nested group is cut where it is drawn. A shape drawn in an opened group belongs to it, and only parts of that group are cut. Hidden parts are no longer cut.
+- **Sweep** carries a drawn outline along a path you click: drawn lines and arcs, another outline, edges of a solid or the border of a flat face. The solid is seen before Enter. **Loft** left the menu, as nothing drawn could be used for it; programs and AI clients keep it.
 - **Hole** and **Draft** on a part of a closed component say to open it; they changed every copy without a word.
 - With an axis locked, **Line**, **Move** and **Measure** stop level with a marked corner beside it, so a post can be as tall as another one. **Rotate** turns exactly to a marked point, **Hole** drills at a marked end or centre, and **Measure** takes the face pointed at.
 - Near an axis, or parallel or square to the edge last pointed at, **Line**, **Move** and **Measure** now run exactly along that direction without a key, and name it on screen. They stop level with the corner last pointed at; the first point of a shape and the second corner of a rectangle line up with it too. Shift holds the direction shown, also in **Move** at a snap point.
@@ -47,7 +48,6 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 - A greyed-out command, tool or button says what to select or do first, such as which faces, edges or drawing it needs.
 - Orbit stops at the view from above and the view from below, so the model no longer turns upside down.
 - A scene, the view a file opens in and the Viewer show the whole frame that was saved, also in a window of another size. A file with such a scene needs this version of Kečup.
-- When a rounding, a chamfer, walls or another solid cannot be built, the status line says in your language what to change and which largest radius or chamfer fits. **Sweep** and **Loft** now check this too before they store anything.
 - The Outliner of a model with many parts no longer slows the window down.
 - The card of a selected line, outline or mesh no longer says that its volume is being computed.
 - Why a part has no mass is said in your language, and the Cancel button of the CAM, strength, heat, release and picture windows shows its name again.

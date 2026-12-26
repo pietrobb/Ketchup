@@ -63,7 +63,8 @@ impl<'a> EdgeMatcher<'a> {
     }
 
     /// The one edge between `faces` a side of the mesh with these ends may be on; `None`
-    /// when several may be meant.
+    /// when several may be meant. The ends of a line may lie on an arc over it, so a line
+    /// goes before an arc and both before a curve only its bounds are known of.
     #[must_use]
     pub fn edge_of(
         &self,
@@ -76,14 +77,18 @@ impl<'a> EdgeMatcher<'a> {
             .map_or(&[][..], Vec::as_slice);
         let mut matches = candidates
             .iter()
-            .filter(|index| {
-                faces.is_subset(&self.faces[**index])
-                    && ends
-                        .iter()
-                        .all(|end| may_be_on(&self.evidence[**index], *end))
-            })
-            .map(|index| &self.evidence[*index]);
-        matches.next().filter(|_| matches.next().is_none())
+            .filter(|index| faces.is_subset(&self.faces[**index]))
+            .map(|index| &self.evidence[*index])
+            .filter(|edge| ends.iter().all(|end| may_be_on(edge, *end)) && runs_as(edge, ends))
+            .collect::<Vec<_>>();
+        let rank = |edge: &ExactBRepGraphEdgeEvidence| match edge.curve_kind.as_str() {
+            "line" => 0,
+            "circle" => 1,
+            _ => 2,
+        };
+        let best = matches.iter().map(|edge| rank(edge)).min()?;
+        matches.retain(|edge| rank(edge) == best);
+        (matches.len() == 1).then(|| matches[0])
     }
 }
 
@@ -103,6 +108,16 @@ fn may_be_on(edge: &ExactBRepGraphEdgeEvidence, point: [f64; 3]) -> bool {
         }
 }
 
+/// Whether a side with these ends lies on the line through the middle of a straight edge: the
+/// legs of a triangle lie within the bounds of its slanted side.
+fn runs_as(edge: &ExactBRepGraphEdgeEvidence, [from, to]: [[f64; 3]; 2]) -> bool {
+    let across = || {
+        let along = normalize(sub(to, from))?;
+        Some(length(cross(sub(edge.centroid_mm, from), along)))
+    };
+    edge.curve_kind != "line" || across().is_none_or(|across| across <= APPROXIMATION)
+}
+
 /// The outlines of one face of an exact body.
 ///
 /// # Errors
@@ -112,7 +127,33 @@ pub fn face_outline(
     package: &ExactBodyPackage,
     face_ordinal: u32,
 ) -> Result<FaceOutline, FaceOutlineRefusal> {
-    let triangles = package
+    outline_of_mesh(
+        &face_triangles(package, face_ordinal),
+        face_ordinal,
+        package.edge_evidence(),
+    )
+}
+
+/// An edge of an exact body as the line or arc it is, a full circle as two halves.
+///
+/// # Errors
+/// When it is another curve or the body has no evidence of it.
+pub fn edge_pieces(
+    package: &ExactBodyPackage,
+    edge_ordinal: u32,
+) -> Result<Vec<SpatialPathSegment>, FaceOutlineRefusal> {
+    let evidence = package.edge_evidence();
+    let edge = (evidence.iter())
+        .find(|edge| edge.edge_ordinal == edge_ordinal)
+        .ok_or(FaceOutlineRefusal::NotEvaluated)?;
+    // Round a face the mesh may have several borders; the edge is on one of them.
+    (edge.adjacent_face_ordinals.iter())
+        .find_map(|face| edge_in_mesh(&face_triangles(package, *face), *face, edge, evidence))
+        .unwrap_or(Err(FaceOutlineRefusal::NotEvaluated))
+}
+
+fn face_triangles(package: &ExactBodyPackage, face_ordinal: u32) -> Vec<[[f64; 3]; 3]> {
+    package
         .triangles()
         .iter()
         .enumerate()
@@ -122,8 +163,38 @@ pub fn face_outline(
                 .vertex_indices
                 .map(|index| package.vertices()[at(index)].position_mm)
         })
-        .collect::<Vec<_>>();
-    outline_of_mesh(&triangles, face_ordinal, package.edge_evidence())
+        .collect()
+}
+
+/// `edge` where the border of a face runs along it; `None` when it does nowhere.
+fn edge_in_mesh(
+    triangles: &[[[f64; 3]; 3]],
+    face_ordinal: u32,
+    edge: &ExactBRepGraphEdgeEvidence,
+    evidence: &[ExactBRepGraphEdgeEvidence],
+) -> Option<Result<Vec<SpatialPathSegment>, FaceOutlineRefusal>> {
+    let matcher = EdgeMatcher::new(evidence);
+    let face = BTreeSet::from([face_ordinal]);
+    let on_edge = |ends| {
+        (matcher.edge_of(&face, ends)).is_some_and(|on| on.edge_ordinal == edge.edge_ordinal)
+    };
+    let axis = edge.unit_axis_direction.unwrap_or([0.0, 0.0, 1.0]);
+    border_loops(triangles).into_iter().find_map(|corners| {
+        let count = corners.len();
+        let corner = |index: usize| corners[index % count];
+        let sides = (0..count)
+            .map(|side| on_edge([corner(side), corner(side + 1)]))
+            .collect::<Vec<_>>();
+        let first = (0..count).find(|side| sides[*side] && !sides[(side + count - 1) % count]);
+        let Some(first) = first else {
+            return sides
+                .first()?
+                .then(|| round_pieces(edge, corner(0), corner(1), axis));
+        };
+        let along = (0..count).take_while(|step| sides[(first + step) % count]);
+        let ends = [corner(first), corner(first + along.count())];
+        Some(piece_along(edge, ends[0], corner(first + 1), ends[1], axis).map(|piece| vec![piece]))
+    })
 }
 
 /// A corner of the mesh, told apart by its exact coordinates.
@@ -334,7 +405,10 @@ mod tests {
             edge_ordinal: ordinal,
             curve_kind: kind.to_owned(),
             length_mm: length,
-            centroid_mm: [0.0; 3],
+            centroid_mm: point([0, 1].map(|axis| {
+                let of = |point: &[f64; 2]| point[axis];
+                (points.first().map_or(0.0, of) + points.last().map_or(0.0, of)) * 0.5
+            })),
             bounds_mm: [
                 bound(f64::min, f64::INFINITY),
                 bound(f64::max, f64::NEG_INFINITY),
@@ -474,6 +548,47 @@ mod tests {
         let outline = outline_of_mesh(&fan(&ring[..16]), FACE, &evidence).unwrap();
         assert_eq!(outline.outer.len(), 2);
         assert!((perimeter(&outline.outer) - 50.0 * PI).abs() < 1.0e-9);
+    }
+
+    #[test]
+    fn a_side_within_the_bounds_of_another_edge_is_not_part_of_it() {
+        let wedge = [[0.0, 0.0], [40.0, 0.0], [0.0, 30.0]];
+        let outline = outline_of_mesh(&fan(&wedge), FACE, &sides(&wedge)).unwrap();
+        assert_eq!(outline.outer.len(), 3);
+        assert_eq!(perimeter(&outline.outer), 120.0);
+
+        let half = turn([0.0, 0.0], 20.0, 0.0, 180.0);
+        let evidence = [
+            round(1, &half, [0.0, 0.0], 20.0),
+            edge(2, "line", &[half[16], half[0]]),
+        ];
+        let outline = outline_of_mesh(&fan(&half), FACE, &evidence).unwrap();
+        assert_eq!(outline.outer.len(), 2);
+        assert!((perimeter(&outline.outer) - 40.0 - 20.0 * PI).abs() < 1.0e-9);
+    }
+
+    #[test]
+    fn one_edge_is_read_off_the_border_it_is_on() {
+        let half = turn([0.0, 0.0], 20.0, 0.0, 180.0);
+        let line = [half[16], half[0]];
+        let evidence = [
+            round(1, &half, [0.0, 0.0], 20.0),
+            edge(2, "line", &line),
+            edge(3, "line", &BOX[..2]),
+        ];
+        let read = |edge: usize| {
+            edge_in_mesh(&fan(&half), FACE, &evidence[edge], &evidence).map(Result::unwrap)
+        };
+        let length =
+            |pieces: Vec<SpatialPathSegment>| pieces.iter().filter_map(length_of).sum::<f64>();
+        assert!((read(0).map(length).unwrap() - 20.0 * PI).abs() < 1.0e-9);
+        assert_eq!(read(1).map(length), Some(40.0));
+        assert_eq!(read(2), None);
+
+        let ring = turn([0.0, 0.0], 25.0, 0.0, 360.0);
+        let whole = [round(3, &ring, [0.0, 0.0], 25.0)];
+        let whole = edge_in_mesh(&fan(&ring[..16]), FACE, &whole[0], &whole);
+        assert_eq!(whole.map(|pieces| pieces.unwrap().len()), Some(2));
     }
 
     #[test]

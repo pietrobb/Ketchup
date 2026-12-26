@@ -69,8 +69,8 @@ use ketchup_model::document::{
     ConvertGroupPlan, DefinitionId, Dimension, DocumentId, DocumentStore, EdgeFinishKind, EdgeRef,
     EvaluationIdentity, EvaluatorParameterEdit, FaceRef, FeatureId, FeatureKind, Group, GroupId,
     HighRiskClass, HighRiskScope, InstancePath, InstancePathStep, LocalGroupKey,
-    LocalOccurrenceKey, LoftSection, MAX_HUMAN_CONFIRMATION_LIFETIME_MS, MeshBodySpec, NodeId,
-    Occurrence, OccurrenceId, PersistentDimensionId, ProfileSegment, Proposal, ProposalCommitError,
+    LocalOccurrenceKey, MAX_HUMAN_CONFIRMATION_LIFETIME_MS, MeshBodySpec, NodeId, Occurrence,
+    OccurrenceId, PersistentDimensionId, ProfileSegment, Proposal, ProposalCommitError,
     ProposalContext, ProposalPrepareError, ProposalPrincipal, SPLINE_MIN_POINTS, SceneOccurrence,
     SceneQueryContext, SectionPlane, SideEffectAuthorizationReceipt, Snapshot, SolidToolPlan,
     SpatialPathSegment, TagId, TipReplacementParent, TipReplacementProposal, Transform,
@@ -699,64 +699,6 @@ struct RevolvePreview {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct SweepSourcePlan {
-    source_document_id: DocumentId,
-    source_revision: u64,
-    source_digest: String,
-    source_primary: Option<SelectionId>,
-    source_groups: BTreeSet<GroupId>,
-    edit_context: Vec<EditContext>,
-    definition_id: DefinitionId,
-    profile_feature_id: FeatureId,
-    profile_kind: FeatureKind,
-    path_feature_id: FeatureId,
-    path_kind: FeatureKind,
-    world_transform: Transform,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct SweepPreviewPlan {
-    source: SweepSourcePlan,
-    generated_feature_id: FeatureId,
-    command: CanonicalCommand,
-    exact_graph: ExactBRepGraph,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct SweepPreview {
-    plan: SweepPreviewPlan,
-    batch: CommandBatch,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct LoftSourcePlan {
-    source_document_id: DocumentId,
-    source_revision: u64,
-    source_digest: String,
-    source_primary: Option<SelectionId>,
-    source_groups: BTreeSet<GroupId>,
-    edit_context: Vec<EditContext>,
-    definition_id: DefinitionId,
-    sections: Vec<LoftSection>,
-    profile_kinds: Vec<(FeatureId, FeatureKind)>,
-    world_transform: Transform,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct LoftPreviewPlan {
-    source: LoftSourcePlan,
-    generated_feature_id: FeatureId,
-    command: CanonicalCommand,
-    exact_graph: ExactBRepGraph,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct LoftPreview {
-    plan: LoftPreviewPlan,
-    batch: CommandBatch,
-}
-
-#[derive(Clone, Debug, PartialEq)]
 struct GeneralFinishSourcePlan {
     source_document_id: DocumentId,
     source_revision: u64,
@@ -864,7 +806,6 @@ struct ArcGeometry {
     clockwise: bool,
 }
 type ExactArcProfileGeometry = ([f64; 2], [f64; 2], [f64; 2], bool);
-pub type LoftPreviewParameters = (Vec<(FeatureId, f64)>, [[f64; 3]; 2]);
 
 /// Straight pieces that draw one curve of a drawing-tool preview.
 const PREVIEW_CURVE_SEGMENTS: usize = 64;
@@ -927,7 +868,6 @@ pub enum AppCommand {
     PlanarOffset,
     Helix,
     Sweep,
-    Loft,
     Revolve,
     Shell,
     Fillet,

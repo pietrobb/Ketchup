@@ -19,7 +19,6 @@ pub(crate) enum ActiveTool {
     PlanarOffset,
     Helix,
     Sweep,
-    Loft,
     Revolve,
     Shell,
     Fillet,
@@ -74,7 +73,6 @@ impl ActiveTool {
             Self::PlanarOffset => "feature-planar-offset",
             Self::Helix => "feature-helix",
             Self::Sweep => "feature-sweep",
-            Self::Loft => "feature-loft",
             Self::Revolve => "feature-revolve",
             Self::Shell => "feature-shell",
             Self::Fillet => "feature-fillet",
@@ -116,6 +114,7 @@ impl ActiveTool {
     pub(crate) fn asks_for(self, key: &str) -> bool {
         let steps: &[&str] = match self {
             Self::Mirror => &["status-underlay-mirror-"],
+            Self::Sweep => &["status-sweep-path", "status-sweep-confirm"],
             Self::FitUnderlay => &["status-fit-underlay-"],
             Self::TrimUnderlayLine => &["status-trim-boundaries", "status-underlay-trim"],
             Self::ExtendUnderlayLine => &["status-underlay-extend"],
@@ -162,7 +161,6 @@ impl ActiveTool {
             Self::PlanarOffset => "hint-planar-offset",
             Self::Helix => "hint-helix",
             Self::Sweep => "hint-sweep",
-            Self::Loft => "hint-loft",
             Self::Revolve => "hint-revolve",
             Self::Shell => "hint-shell",
             Self::Fillet => "hint-fillet",

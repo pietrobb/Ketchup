@@ -3,7 +3,7 @@
 use super::*;
 use ketchup_assistant::sidecar::AssistantCadEditOperation;
 use ketchup_assistant::sidecar::AssistantCadEntitySelector;
-use ketchup_model::document::CollectionId;
+use ketchup_model::document::{CollectionId, LoftSection};
 
 /// Commits a CAD edit program the way an MCP client's planned edit is committed.
 fn commit_cad_program(app: &mut KetchupApp, program: &AssistantCadEditProgram) {

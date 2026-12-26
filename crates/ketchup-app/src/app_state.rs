@@ -98,11 +98,10 @@ pub(crate) struct PushPullState {
     pub(crate) preview_check: std::cell::RefCell<Option<(PreviewCheckKey, Option<String>)>>,
 }
 
-/// Targets and typed inputs of the solid tools (revolve, loft, pocket editor).
+/// Targets and typed inputs of the solid tools (revolve, pocket editor).
 pub(crate) struct SolidToolInputs {
     pub(crate) target: Option<SelectionId>,
     pub(crate) revolve: Option<RevolveToolState>,
-    pub(crate) loft_input_sections: Option<(DefinitionId, Vec<LoftSection>)>,
     /// The value Fillet, Chamfer or Shell offers for what is picked next.
     pub(crate) finish_offer: String,
     pub(crate) pocket_editor_feature: Option<FeatureId>,
@@ -208,6 +207,7 @@ pub(crate) struct HoverState {
     pub(crate) pointer: Option<Pos2>,
     /// The face under the pointer as the drawing tools last read it.
     pub(crate) flat_face: RefCell<crate::app::flat_face::FlatFaceMemo>,
+    pub(crate) sweep: RefCell<Option<crate::app::sweep_tool::HoveredSweep>>,
     pub(crate) projection_cache: RefCell<Option<InteractionProjectionCache>>,
     /// The parts below the open context, asked for by every pick and every painted frame.
     pub(crate) reach: RefCell<Option<crate::app::object_pick::PickReachCache>>,

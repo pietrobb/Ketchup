@@ -209,6 +209,8 @@ mod stl_import_activity_tests;
 mod storey_table;
 mod structure;
 pub(crate) mod style_library;
+pub(crate) mod sweep_path;
+pub(crate) mod sweep_tool;
 #[cfg(test)]
 #[path = "app/tag_toggle_tests.rs"]
 mod tag_toggle_tests;
