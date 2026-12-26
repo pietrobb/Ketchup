@@ -1622,6 +1622,7 @@ fn worker_transforms_a_circle_pad_from_its_arbitrary_workplane_frame() {
                 face_ordinal: *face_ordinal,
             })
             .collect(),
+        shading: Default::default(),
     };
     for invalid_area in [1.0, f64::NAN] {
         assert!(matches!(

@@ -1037,6 +1037,7 @@ fn worker_evaluates_planar_offset_face_through_exact_brep_graph() {
                 face_ordinal: *face_ordinal,
             })
             .collect(),
+        shading: Default::default(),
     };
     let evidence = |area_mm2| ExactBRepGraphWorkerEvidence {
         mass: None,
@@ -1293,6 +1294,7 @@ fn worker_evaluates_signed_circle_offset_through_exact_brep_graph_v6() {
                     face_ordinal: *face_ordinal,
                 })
                 .collect(),
+            shading: Default::default(),
         };
         let evidence = ExactBRepGraphWorkerEvidence {
             mass: None,

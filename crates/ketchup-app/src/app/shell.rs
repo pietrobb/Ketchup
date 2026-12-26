@@ -519,11 +519,11 @@ impl KetchupApp {
     ///
     /// Deriving them costs seconds on an imported mesh, so recomputing them
     /// every frame freezes the viewport while a body is hovered or selected.
-    pub(crate) fn overlay_feature_edges<G: Copy + Ord>(
+    pub(crate) fn overlay_feature_edges(
         &self,
         definition_id: DefinitionId,
         identity: &str,
-        build: impl FnOnce() -> (Vec<[f32; 3]>, Vec<[u32; 3]>, Vec<Option<G>>),
+        build: impl FnOnce() -> Vec<([u32; 2], Vec<u32>)>,
     ) -> Arc<Vec<([u32; 2], Vec<u32>)>> {
         let mut cache = self.render.overlay_edge_cache.borrow_mut();
         if let Some(cached) = cache.get(&definition_id)
@@ -531,12 +531,7 @@ impl KetchupApp {
         {
             return Arc::clone(&cached.edges);
         }
-        let (positions, triangles, face_groups) = build();
-        let edges = Arc::new(renderer::feature_edge_triangles(
-            &positions,
-            &triangles,
-            &face_groups,
-        ));
+        let edges = Arc::new(build());
         cache.insert(
             definition_id,
             OverlayEdges {

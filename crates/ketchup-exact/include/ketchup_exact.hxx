@@ -13,6 +13,8 @@ struct NativeEdgeHistoryEvidence;
 struct NativeFaceEdgeEvidence;
 struct NativeFaceEvidence;
 struct NativeHistoryEvidence;
+struct NativeMeshNormal;
+struct NativeMeshSide;
 struct NativeMeshTriangle;
 struct NativeMeshVertex;
 struct NativeRejectedShape;
@@ -279,6 +281,8 @@ public:
   rust::String mesh_diagnostic() const;
   rust::Vec<NativeMeshVertex> mesh_vertices() const;
   rust::Vec<NativeMeshTriangle> mesh_triangles() const;
+  rust::Vec<NativeMeshNormal> mesh_normals() const;
+  rust::Vec<NativeMeshSide> mesh_smooth_sides() const;
 
 private:
   std::unique_ptr<Impl> impl_;

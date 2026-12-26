@@ -8,6 +8,7 @@ use ketchup_model::document::{
 };
 use ketchup_model::document::{MeshImage, MeshLook};
 use ketchup_model::exact_product::{ExactBodyPackage, ExactResultKey, ExactResultRegistry};
+use ketchup_model::import::MeshShading;
 use ketchup_model::persistence::Blobs;
 use ketchup_rejection::{Reason, dropped};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1089,11 +1090,7 @@ fn geometry_sources(
                 .iter()
                 .map(|triangle| triangle.vertex_indices)
                 .collect::<Vec<_>>();
-            let face_groups = package
-                .triangles()
-                .iter()
-                .map(|triangle| triangle.face_role)
-                .collect::<Vec<_>>();
+            let face_groups = exact_face_groups(package);
             let lines = if index == 0 { lines } else { &[] };
             let triangle_colors = face_colors.map_or_else(Vec::new, |face_colors| {
                 let colors = face_colors(package);
@@ -1109,7 +1106,7 @@ fn geometry_sources(
                 "exact",
                 &positions,
                 &triangles,
-                &face_groups,
+                (&face_groups, Some(package.shading())),
                 &triangle_colors,
                 lines,
             )
@@ -1144,7 +1141,7 @@ fn geometry_sources(
                 "canonical-mesh",
                 &positions,
                 &mesh.triangles,
-                &vec![None::<u8>; mesh.triangles.len()],
+                (&vec![None::<u8>; mesh.triangles.len()], None),
                 &[],
                 lines,
             );
@@ -1173,7 +1170,7 @@ fn geometry_sources(
             "canonical-feature-mesh",
             &positions,
             &triangles,
-            &vec![None::<u8>; triangles.len()],
+            (&vec![None::<u8>; triangles.len()], None),
             &[],
             lines,
         )];
@@ -1220,20 +1217,7 @@ fn geometry_sources(
         "canonical-box",
         &positions,
         &triangles,
-        &[
-            Some(0_u8),
-            Some(0),
-            Some(1),
-            Some(1),
-            Some(2),
-            Some(2),
-            Some(3),
-            Some(3),
-            Some(4),
-            Some(4),
-            Some(5),
-            Some(5),
-        ],
+        (&[0_u8, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5].map(Some), None),
         &[],
         lines,
     )]
@@ -1371,15 +1355,65 @@ pub(crate) fn feature_edge_triangles<G: Copy + Ord>(
     edges
 }
 
+/// The face each triangle of an exact package's mesh lies on.
+fn exact_face_groups(package: &ExactBodyPackage) -> Vec<Option<u32>> {
+    (0..package.triangles().len())
+        .map(|triangle| package.triangle_face_ordinal(triangle))
+        .collect()
+}
+
+/// The feature edges of an exact package's mesh, as its render geometry draws them.
+pub(crate) fn exact_feature_edges(package: &ExactBodyPackage) -> Vec<([u32; 2], Vec<u32>)> {
+    let positions = package
+        .vertices()
+        .iter()
+        .map(|vertex| single_precision(vertex.position_mm))
+        .collect::<Vec<_>>();
+    let triangles = package
+        .triangles()
+        .iter()
+        .map(|triangle| triangle.vertex_indices)
+        .collect::<Vec<_>>();
+    drawn_edge_triangles(
+        &positions,
+        &triangles,
+        &exact_face_groups(package),
+        Some(package.shading()),
+    )
+}
+
+/// The feature edges of a mesh but those where its surfaces run on smoothly.
+fn drawn_edge_triangles<G: Copy + Ord>(
+    positions: &[[f32; 3]],
+    triangles: &[[u32; 3]],
+    face_groups: &[Option<G>],
+    shading: Option<&MeshShading>,
+) -> Vec<([u32; 2], Vec<u32>)> {
+    let mut edges = feature_edge_triangles(positions, triangles, face_groups);
+    let smooth = shading.map(MeshShading::smooth_edges).unwrap_or_default();
+    if !smooth.is_empty() {
+        edges.retain(|(edge, _)| !smooth.contains(edge));
+    }
+    edges
+}
+
+/// The geometry of a mesh whose triangles lie on `face_groups`, lit by `shading` where
+/// its surfaces were measured and by the mean of each face's triangles elsewhere.
 fn build_render_geometry<G: Copy + Ord>(
     kind: &str,
     positions: &[[f32; 3]],
     triangles: &[[u32; 3]],
-    face_groups: &[Option<G>],
+    (face_groups, shading): (&[Option<G>], Option<&MeshShading>),
     triangle_colors: &[Option<[u8; 3]>],
     lines: &[[[f32; 3]; 2]],
 ) -> GeometrySource {
-    let edge_triangles = Arc::new(feature_edge_triangles(positions, triangles, face_groups));
+    let edge_triangles = Arc::new(drawn_edge_triangles(
+        positions,
+        triangles,
+        face_groups,
+        shading,
+    ));
+    let measured_normal = |index: u32| shading.and_then(|shading| shading.normal(index));
     let feature_edges = edge_triangles.iter().map(|(edge, _)| *edge).collect();
     let face_normals = triangles
         .iter()
@@ -1391,6 +1425,9 @@ fn build_render_geometry<G: Copy + Ord>(
             continue;
         };
         for index in triangle {
+            if measured_normal(*index).is_some() {
+                continue;
+            }
             let sum = grouped_vertex_normals
                 .entry((*index, *face_group))
                 .or_insert([0.0; 3]);
@@ -1411,9 +1448,11 @@ fn build_render_geometry<G: Copy + Ord>(
             // A triangle of no face is lit by its own facing, which the shader finds
             // where it lies: none named here, its corners are shared with its
             // neighbours' on the GPU.
-            let normal = face_group
-                .and_then(|group| grouped_vertex_normals.get(&(*index, group)).copied())
-                .map_or([0.0; 3], normalize);
+            let normal = measured_normal(*index).unwrap_or_else(|| {
+                face_group
+                    .and_then(|group| grouped_vertex_normals.get(&(*index, group)).copied())
+                    .map_or([0.0; 3], normalize)
+            });
             vertices.push(RenderVertex {
                 position: positions[*index as usize],
                 normal,
@@ -2664,6 +2703,7 @@ mod tests {
     use ketchup_interaction::mesh_projection::segment_profile_mesh;
     use ketchup_model::document::ProfileSegment;
     use ketchup_model::exact_product::ExactFaceRole;
+    use ketchup_model::import::MeshShading;
     use std::collections::BTreeSet;
 
     const POSITIONS: [[f32; 3]; 4] = [
@@ -2762,7 +2802,7 @@ mod tests {
                 "canonical-mesh",
                 &POSITIONS,
                 &TRIANGLES,
-                &[None::<u8>; 2],
+                (&[None::<u8>; 2], None),
                 &[],
                 &[],
             )
@@ -2810,6 +2850,35 @@ mod tests {
 
         assert_eq!(edges.len(), 5);
         assert!(edges.contains(&[0, 2]));
+    }
+
+    /// Two faces meeting smoothly draw no line between them, and are lit there by their
+    /// surfaces' normal instead of their triangles'.
+    #[test]
+    fn a_smooth_side_draws_no_edge_and_is_lit_by_its_surface() {
+        let up = [0.0, 0.6, 0.8];
+        let shading = MeshShading {
+            normals: vec![up, [0.0; 3], up, [0.0; 3]],
+            smooth_sides: vec![[2, 0]],
+        };
+        let geometry = super::build_render_geometry(
+            "exact",
+            &POSITIONS,
+            &TRIANGLES,
+            (&[Some(0_u32), Some(1)], Some(&shading)),
+            &[],
+            &[],
+        );
+        let edges = geometry
+            .edge_triangles
+            .iter()
+            .map(|(edge, _)| *edge)
+            .collect::<BTreeSet<_>>();
+        assert_eq!(edges, BTreeSet::from([[0, 1], [0, 3], [1, 2], [2, 3]]));
+        for (vertex, index) in geometry.vertices.iter().zip(TRIANGLES.iter().flatten()) {
+            let expected = if index % 2 == 0 { up } else { [0.0, 0.0, 1.0] };
+            assert_eq!(vertex.normal, expected);
+        }
     }
 
     #[test]

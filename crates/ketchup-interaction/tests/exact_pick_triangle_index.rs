@@ -263,6 +263,7 @@ fn sphere() -> StepImportMesh {
     StepImportMesh {
         vertices_mm,
         triangles,
+        shading: Default::default(),
     }
 }
 
@@ -303,6 +304,7 @@ fn plate() -> StepImportMesh {
     StepImportMesh {
         vertices_mm,
         triangles,
+        shading: Default::default(),
     }
 }
 

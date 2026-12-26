@@ -127,6 +127,7 @@ pub fn box_package(
         &StepImportMesh {
             vertices_mm,
             triangles,
+            shading: Default::default(),
         },
     )
     .map(ExactBodyPackage::Graph)

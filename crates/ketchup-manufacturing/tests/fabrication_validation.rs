@@ -4221,6 +4221,7 @@ fn graph_package_with_chord(
             vertex_indices: [0, 1, 2],
             face_ordinal: 0,
         }],
+        shading: Default::default(),
     };
     ExactBRepGraphPackage::from_worker_evidence(
         &graph,

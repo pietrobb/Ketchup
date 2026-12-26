@@ -11,7 +11,7 @@ use crate::exact_brep_graph::{
     ExactBRepPlanarSegment,
 };
 use crate::graph::{DerivedIdentity, sha256_hex};
-use crate::import::StepImportMesh;
+use crate::import::{MeshShading, StepImportMesh};
 use crate::tolerance::{APPROXIMATION, MAX_COORDINATE_MM, ROUNDING, TolerancePolicy};
 use crate::topology::{
     TopologicalElementKind, TopologicalElementRef, TopologicalReferenceError,
@@ -165,6 +165,7 @@ pub struct ImportedExactPackage {
     pub vertices: Arc<[ExactVertex]>,
     pub triangles: Arc<[ExactTriangle]>,
     pub triangle_face_ordinals: Arc<[u32]>,
+    pub shading: Arc<MeshShading>,
     pub topological_references: Arc<[TopologicalElementRef]>,
 }
 
@@ -186,6 +187,7 @@ pub struct ExactBRepGraphPackage {
     pub vertices: Arc<[ExactVertex]>,
     pub triangles: Arc<[ExactTriangle]>,
     pub triangle_face_ordinals: Arc<[u32]>,
+    pub shading: Arc<MeshShading>,
     pub topological_references: Arc<[TopologicalElementRef]>,
     pub face_evidence: Arc<[ExactBRepGraphFaceEvidence]>,
     pub edge_evidence: Arc<[ExactBRepGraphEdgeEvidence]>,
@@ -636,6 +638,7 @@ impl ExactBRepGraphPackage {
                 .iter()
                 .map(|triangle| triangle.face_ordinal)
                 .collect(),
+            shading: Arc::clone(&mesh.shading),
             topological_references: topological_references.into(),
             face_evidence: evidence.faces.into(),
             edge_evidence: evidence.edges.into(),
@@ -971,6 +974,7 @@ impl ImportedExactPackage {
                 .iter()
                 .map(|triangle| triangle.face_ordinal)
                 .collect(),
+            shading: Arc::clone(&mesh.shading),
             topological_references: topological_references.into(),
         })
     }
@@ -1163,6 +1167,15 @@ impl ExactBodyPackage {
             TopologicalElementKind::Face,
             self.triangle_face_ordinal(triangle_index)?,
         )
+    }
+
+    /// How the body's surfaces light its mesh and which of its sides draw no line.
+    #[must_use]
+    pub fn shading(&self) -> &MeshShading {
+        match self {
+            Self::Graph(package) => &package.shading,
+            Self::Imported(package) => &package.shading,
+        }
     }
 
     /// Ordinal among the face references of the face this triangle belongs to.

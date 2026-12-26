@@ -428,25 +428,7 @@ impl KetchupApp {
                 self.overlay_feature_edges(
                     definition_id,
                     &format!("exact:{}", package.result_fingerprint()),
-                    || {
-                        (
-                            package
-                                .vertices()
-                                .iter()
-                                .map(|vertex| vertex.position_mm.map(|value| value as f32))
-                                .collect(),
-                            package
-                                .triangles()
-                                .iter()
-                                .map(|triangle| triangle.vertex_indices)
-                                .collect(),
-                            package
-                                .triangles()
-                                .iter()
-                                .map(|triangle| triangle.face_role)
-                                .collect(),
-                        )
-                    },
+                    || renderer::exact_feature_edges(package),
                 )
             });
         let projector = self.screen_projector(rect);

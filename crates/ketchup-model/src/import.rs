@@ -1,8 +1,9 @@
 use crate::mesh_topology::{self, MeshTopologyError, at, numbered};
 use crate::tolerance::{APPROXIMATION, MAX_COORDINATE_MM, ROUNDING};
 use ketchup_tolerance::limits;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::document::{
@@ -859,7 +860,7 @@ pub(crate) fn refusal_lines<'a>(
 /// bounded so a hostile or pathological part cannot exhaust memory.
 pub const MAX_STEP_MESH_TRIANGLES: u32 = 2_000_000;
 pub const MAX_STEP_MESH_VERTICES: u32 = 6_000_000;
-pub const STEP_MESH_MAGIC: &[u8; 12] = b"KETCHUPMESH1";
+pub const STEP_MESH_MAGIC: &[u8; 12] = b"KETCHUPMESH2";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StepMeshTriangle {
@@ -867,11 +868,41 @@ pub struct StepMeshTriangle {
     pub face_ordinal: u32,
 }
 
+/// How a mesh is lit and which of its sides draw no line, as the surfaces it stands for
+/// run: the triangles alone cannot tell a bend from the chord of a curve.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MeshShading {
+    /// The surface's outward unit normal at each vertex, zero where it has none; empty
+    /// when no surface was measured.
+    pub normals: Vec<[f32; 3]>,
+    /// The triangle sides, by vertices, along edges where two faces meet smoothly.
+    pub smooth_sides: Vec<[u32; 2]>,
+}
+
+impl MeshShading {
+    /// The normal measured at `vertex`, when its surface has one.
+    #[must_use]
+    pub fn normal(&self, vertex: u32) -> Option<[f32; 3]> {
+        let normal = *self.normals.get(usize::try_from(vertex).ok()?)?;
+        normal.iter().any(|value| *value != 0.0).then_some(normal)
+    }
+
+    /// The smooth sides, each with its lower vertex first.
+    #[must_use]
+    pub fn smooth_edges(&self) -> BTreeSet<[u32; 2]> {
+        self.smooth_sides
+            .iter()
+            .map(|[first, second]| [*first.min(second), *first.max(second)])
+            .collect()
+    }
+}
+
 /// A derived display mesh of an imported exact STEP body.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StepImportMesh {
     pub vertices_mm: Vec<[f64; 3]>,
     pub triangles: Vec<StepMeshTriangle>,
+    pub shading: Arc<MeshShading>,
 }
 
 impl StepImportMesh {
@@ -881,6 +912,7 @@ impl StepImportMesh {
         let mut bytes = STEP_MESH_MAGIC.to_vec();
         bytes.extend_from_slice(&(self.vertices_mm.len() as u32).to_le_bytes());
         bytes.extend_from_slice(&(self.triangles.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&(self.shading.smooth_sides.len() as u32).to_le_bytes());
         for coordinate in self.vertices_mm.iter().flatten() {
             bytes.extend_from_slice(&coordinate.to_le_bytes());
         }
@@ -890,31 +922,54 @@ impl StepImportMesh {
             }
             bytes.extend_from_slice(&triangle.face_ordinal.to_le_bytes());
         }
+        for index in 0..self.vertices_mm.len() {
+            let normal = self.shading.normals.get(index).copied().unwrap_or_default();
+            for value in normal {
+                bytes.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+        for index in self.shading.smooth_sides.iter().flatten() {
+            bytes.extend_from_slice(&index.to_le_bytes());
+        }
         bytes
+    }
+
+    /// The bytes [`Self::encode`] makes of a mesh of these sizes.
+    #[must_use]
+    pub const fn encoded_len(vertices: u32, triangles: u32, smooth_sides: u32) -> u64 {
+        STEP_MESH_MAGIC.len() as u64
+            + 12
+            + vertices as u64 * 36
+            + triangles as u64 * 16
+            + smooth_sides as u64 * 8
     }
 
     /// Decode a transported mesh, refusing anything that is not a complete,
     /// in-range, finite indexed mesh of exactly the declared size.
     pub fn decode(bytes: &[u8]) -> Result<Self, StepMeshError> {
-        if bytes.len() < STEP_MESH_MAGIC.len() + 8 || !bytes.starts_with(STEP_MESH_MAGIC) {
+        if bytes.len() < STEP_MESH_MAGIC.len() + 12 || !bytes.starts_with(STEP_MESH_MAGIC) {
             return Err(StepMeshError::Malformed);
         }
-        let counts = &bytes[STEP_MESH_MAGIC.len()..STEP_MESH_MAGIC.len() + 8];
+        let counts = &bytes[STEP_MESH_MAGIC.len()..STEP_MESH_MAGIC.len() + 12];
         let vertex_count = u32::from_le_bytes(counts[0..4].try_into().expect("four bytes"));
         let triangle_count = u32::from_le_bytes(counts[4..8].try_into().expect("four bytes"));
+        let side_count = u32::from_le_bytes(counts[8..12].try_into().expect("four bytes"));
         if vertex_count == 0
             || triangle_count == 0
             || vertex_count > MAX_STEP_MESH_VERTICES
             || triangle_count > MAX_STEP_MESH_TRIANGLES
+            || side_count > triangle_count * 3
         {
             return Err(StepMeshError::OutOfEnvelope);
         }
         let vertex_bytes = vertex_count as usize * 24;
         let triangle_bytes = triangle_count as usize * 16;
-        let payload = &bytes[STEP_MESH_MAGIC.len() + 8..];
-        if payload.len() != vertex_bytes + triangle_bytes {
+        if bytes.len() as u64 != Self::encoded_len(vertex_count, triangle_count, side_count) {
             return Err(StepMeshError::Malformed);
         }
+        let payload = &bytes[STEP_MESH_MAGIC.len() + 12..];
+        let (payload, shading) = payload.split_at(vertex_bytes + triangle_bytes);
+        let (normal_bytes, side_bytes) = shading.split_at(vertex_count as usize * 12);
         let mut vertices_mm = Vec::with_capacity(vertex_count as usize);
         for vertex in payload[..vertex_bytes].chunks_exact(24) {
             let mut position = [0.0_f64; 3];
@@ -940,9 +995,41 @@ impl StepImportMesh {
                 face_ordinal: fields[3],
             });
         }
+        let normals = normal_bytes
+            .as_chunks::<12>()
+            .0
+            .iter()
+            .map(|normal| {
+                [0, 4, 8].map(|at| {
+                    f32::from_le_bytes([normal[at], normal[at + 1], normal[at + 2], normal[at + 3]])
+                })
+            })
+            .collect::<Vec<_>>();
+        let smooth_sides = side_bytes
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|side| {
+                [0, 4].map(|at| {
+                    u32::from_le_bytes([side[at], side[at + 1], side[at + 2], side[at + 3]])
+                })
+            })
+            .collect::<Vec<_>>();
+        if normals.iter().flatten().any(|value| !value.is_finite())
+            || smooth_sides
+                .iter()
+                .flatten()
+                .any(|index| *index >= vertex_count)
+        {
+            return Err(StepMeshError::Malformed);
+        }
         Ok(Self {
             vertices_mm,
             triangles,
+            shading: Arc::new(MeshShading {
+                normals,
+                smooth_sides,
+            }),
         })
     }
 

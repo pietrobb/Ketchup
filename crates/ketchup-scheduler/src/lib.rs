@@ -53,9 +53,8 @@ use ketchup_model::exact_product::{
 use ketchup_model::graph::sha256_hex;
 use ketchup_model::import::{
     IgesImportEvidence, IgesXdeImportEvidence, IgesXdeNodeEvidence, IgesXdePartEvidence,
-    ImportLengthUnit, MAX_STEP_MESH_TRIANGLES, MAX_STEP_MESH_VERTICES, STEP_MESH_MAGIC,
-    StepImportEvidence, StepImportMesh, StepXdeImportEvidence, StepXdeNodeEvidence,
-    StepXdePartEvidence,
+    ImportLengthUnit, MAX_STEP_MESH_TRIANGLES, MAX_STEP_MESH_VERTICES, StepImportEvidence,
+    StepImportMesh, StepXdeImportEvidence, StepXdeNodeEvidence, StepXdePartEvidence,
 };
 use process_wrap::std::JobMemoryLimit;
 #[cfg(unix)]
@@ -472,20 +471,20 @@ fn read_step_import_mesh_output(
     output_path: &Path,
     vertex_count: u32,
     triangle_count: u32,
+    smooth_side_count: u32,
 ) -> Result<Vec<u8>, WorkerError> {
     if vertex_count == 0
         || triangle_count == 0
         || vertex_count > MAX_STEP_MESH_VERTICES
         || triangle_count > MAX_STEP_MESH_TRIANGLES
+        || smooth_side_count > triangle_count * 3
     {
         return Err(WorkerError::Protocol(
             "exact worker mesh receipt exceeds its bounded envelope".to_owned(),
         ));
     }
-    let expected_bytes = STEP_MESH_MAGIC.len() as u64
-        + 8
-        + u64::from(vertex_count) * 24
-        + u64::from(triangle_count) * 16;
+    let expected_bytes =
+        StepImportMesh::encoded_len(vertex_count, triangle_count, smooth_side_count);
     let file =
         fs::File::open(output_path).map_err(|error| WorkerError::Transport(error.to_string()))?;
     let metadata = file
@@ -2942,12 +2941,12 @@ mod tests {
         output.as_file().set_len(1024 * 1024).unwrap();
 
         assert!(matches!(
-            read_step_import_mesh_output(output.path(), 1, 1),
+            read_step_import_mesh_output(output.path(), 1, 1, 0),
             Err(WorkerError::Transport(message))
                 if message == "exact worker mesh output does not match its bounded receipt"
         ));
         assert!(matches!(
-            read_step_import_mesh_output(output.path(), MAX_STEP_MESH_VERTICES + 1, 1),
+            read_step_import_mesh_output(output.path(), MAX_STEP_MESH_VERTICES + 1, 1, 0),
             Err(WorkerError::Protocol(message))
                 if message == "exact worker mesh receipt exceeds its bounded envelope"
         ));

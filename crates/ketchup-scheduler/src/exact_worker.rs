@@ -37,7 +37,9 @@ use ketchup_model::exact_product::{
     EXACT_BREP_GRAPH_EVALUATOR_V1, ExactConeFaceEvidence, ExactFaceRole,
 };
 use ketchup_model::graph::{is_sha256_hex, sha256_hex};
-use ketchup_model::import::{MAX_STEP_MESH_TRIANGLES, StepImportMesh, StepMeshTriangle};
+use ketchup_model::import::{
+    MAX_STEP_MESH_TRIANGLES, MeshShading, StepImportMesh, StepMeshTriangle,
+};
 use ketchup_model::sheet_metal::{SheetMetalError, SheetMetalShape};
 use ketchup_model::tolerance::limits;
 use ketchup_model::tolerance::{APPROXIMATION, DEFAULT_LINEAR_TOLERANCE_MM, MAX_COORDINATE_MM};
@@ -360,6 +362,10 @@ fn write_display_mesh(
                 face_ordinal: triangle.face_ordinal,
             })
             .collect(),
+        shading: std::sync::Arc::new(MeshShading {
+            normals: mesh.normals,
+            smooth_sides: mesh.smooth_sides,
+        }),
     };
     let encoded = mesh.encode();
     std::fs::write(output_path, &encoded)
@@ -368,6 +374,7 @@ fn write_display_mesh(
         result_fingerprint: result_fingerprint.to_owned(),
         vertex_count: mesh.vertices_mm.len() as u32,
         triangle_count: mesh.triangles.len() as u32,
+        smooth_side_count: mesh.shading.smooth_sides.len() as u32,
         sha256: sha256_hex(&encoded),
     }))
 }
