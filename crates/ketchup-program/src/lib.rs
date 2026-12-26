@@ -55,6 +55,7 @@ pub mod source_edit;
 pub mod table;
 pub mod takeoff;
 pub mod thermal;
+mod unread_supports;
 pub mod validate;
 mod wire_names;
 pub mod workshop;
@@ -156,6 +157,9 @@ pub struct Report {
     /// The print of every part, to tell which parts an edit changed.
     #[serde(skip)]
     part_prints: BTreeMap<String, u64>,
+    /// What the loads do not look at, so that it does not read as gone.
+    #[serde(skip)]
+    unread_supports: unread_supports::UnreadSupports,
     /// Made by [`report_before_exact`]: only the collisions are listed yet.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     checks_pending: bool,
@@ -252,11 +256,13 @@ impl Report {
     }
 
     /// A report read back from the program worker names the program lines of
-    /// its parts again from the evaluation it describes, and knows their shapes.
+    /// its parts again from the evaluation it describes, and knows their shapes and
+    /// which supports its loads do not look at.
     #[must_use]
     pub fn with_part_sources(mut self, evaluated: &Evaluated) -> Self {
         self.part_sources.clone_from(&evaluated.part_sources);
         self.part_prints = part_prints(&evaluated.model);
+        self.unread_supports = unread_supports::UnreadSupports::of(&evaluated.model);
         self
     }
 
@@ -283,6 +289,7 @@ impl Report {
             truncated: None,
             part_sources: evaluated.part_sources.clone(),
             part_prints: part_prints(&evaluated.model),
+            unread_supports: unread_supports::UnreadSupports::of(&evaluated.model),
             checks_pending: false,
         };
         report.set_issues(vec![Issue {
@@ -531,6 +538,7 @@ pub fn report(evaluated: &Evaluated) -> Report {
         truncated: None,
         part_sources: evaluated.part_sources.clone(),
         part_prints: part_prints(&evaluated.model),
+        unread_supports: unread_supports::UnreadSupports::of(&evaluated.model),
         checks_pending: false,
     }
 }
@@ -560,6 +568,7 @@ pub fn report_before_exact(evaluated: &Evaluated) -> Report {
         truncated: None,
         part_sources: evaluated.part_sources.clone(),
         part_prints: part_prints(&evaluated.model),
+        unread_supports: unread_supports::UnreadSupports::of(&evaluated.model),
         checks_pending: true,
     };
     let mut issues = validate::collisions_only(&evaluated.model);

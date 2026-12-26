@@ -65,7 +65,11 @@ support carries is not known (`missing` says why), so it is neither lost nor cou
 loads of the other supports are those without it. So too where what hangs from or leans on the
 part that rests may not: its loads are those without it. And so where a load is not known (an
 `area_load()` without a value, a material without a weight, a part whose load reaches no
-member): the numbers leave it out, it was not taken away. `removed` is a support known to be gone.
+member): the numbers leave it out, it was not taken away. And so where one of the two reports does
+not look at the support though the parts were not moved apart: the part that rests is no
+`load_path()` member there or is grounded, the one under it is neither a member nor a carrier nor on
+the ground, or no loads are calculated. Loads that differ for that are `not_verified` too. `removed`
+is a support known to be gone; of a `joint` or `member` it is a check no longer made.
 `estimated` in `before` or `after` of a `carries` row says why `loads_n` there is only an assumed
 share: supports side by side under one end of a member, or what stands under them. That the
 support carries is known, how much it takes is not verified. Such a row with equal numbers is

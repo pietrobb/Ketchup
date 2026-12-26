@@ -422,7 +422,7 @@ type StaticKey = (&'static str, Option<String>, Vec<String>);
 /// verdict of every joint and member check. A bearing that is not verified, or
 /// whose loads are not all known, has that `status` and why (`missing`); one
 /// that takes an assumed share of a load says why in `estimated`.
-fn static_states(report: &Report, renames: &Renames) -> BTreeMap<StaticKey, Map<String, Value>> {
+fn static_states(report: &Report, renames: &Renames) -> StaticStates {
     let name = |part: &str| now(renames, part).to_owned();
     let mut borne: BTreeMap<[String; 2], (Loads, f64, bool)> = BTreeMap::new();
     for member in &report.loads.members {
@@ -437,7 +437,7 @@ fn static_states(report: &Report, renames: &Renames) -> BTreeMap<StaticKey, Map<
             *lifted &= reaction.lifted_off;
         }
     }
-    let mut states: BTreeMap<StaticKey, Map<String, Value>> = borne
+    let mut states: StaticStates = borne
         .into_iter()
         .map(|(parts, (loads, contact, lifted))| {
             let loads: Loads = (loads.into_iter())
@@ -500,9 +500,103 @@ fn static_states(report: &Report, renames: &Renames) -> BTreeMap<StaticKey, Map<
     states
 }
 
+type StaticStates = BTreeMap<StaticKey, Map<String, Value>>;
+
+/// Marks as not verified what `report` does not tell of the supports `other`
+/// has: each it does not look at, though both parts are there and nothing says
+/// they are apart, and the loads which differ for that. Both reports come with
+/// the names their parts have now.
+fn mark_unread(
+    states: &mut StaticStates,
+    (report, renames): (&Report, &Renames),
+    other: &StaticStates,
+    (other_report, other_renames): (&Report, &Renames),
+) {
+    let [names, other_names] = [renames, other_renames].map(|renames| -> BTreeMap<&str, &str> {
+        (renames.iter())
+            .map(|(was, now)| (now.as_str(), was.as_str()))
+            .collect()
+    });
+    let apart: BTreeMap<[&str; 2], bool> = (report.relations.iter())
+        .map(|relation| {
+            let mut pair = [relation.parts[0].as_str(), relation.parts[1].as_str()];
+            pair.sort_unstable();
+            let apart = relation.kind == RelationKind::Gap
+                && relation.joint.is_none()
+                && !unmeasured(relation);
+            (pair, apart)
+        })
+        .collect();
+    let mut open: Vec<(String, String)> = Vec::new();
+    for key in other.keys().filter(|key| key.0 == "carries") {
+        if states.contains_key(key) {
+            continue;
+        }
+        let [part, on] = [0, 1].map(|index| {
+            let name = key.2[index].as_str();
+            names.get(name).copied().unwrap_or(name)
+        });
+        let mut pair = [part, on];
+        pair.sort_unstable();
+        if pair
+            .iter()
+            .any(|&name| !report.part_prints.contains_key(name))
+            || apart.get(&pair).copied().unwrap_or(true)
+        {
+            continue;
+        }
+        let now = key.2[1].as_str();
+        let declared = (other_report.unread_supports)
+            .declared_to_carry(other_names.get(now).copied().unwrap_or(now));
+        if let Some(reason) = report.unread_supports.why(part, on, declared) {
+            let state = object(json!({"status": NOT_VERIFIED, "missing": [reason]}));
+            states.insert(key.clone(), state);
+            open.extend(key.2.iter().map(|name| (name.clone(), reason.clone())));
+        }
+    }
+    // The other supports of the part take what that one does not, and so does
+    // what stands under either.
+    let mut below: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for key in other.keys().filter(|key| key.0 == "carries") {
+        below.entry(&key.2[0]).or_default().insert(&key.2[1]);
+    }
+    let mut seen = BTreeSet::new();
+    while let Some((part, reason)) = open.pop() {
+        if !seen.insert((part.clone(), reason.clone())) {
+            continue;
+        }
+        let rows = states
+            .range_mut(("carries", None, vec![part.clone()])..)
+            .take_while(|(key, _)| key.0 == "carries" && key.2[0] == part);
+        for (key, state) in rows {
+            if !state.contains_key("loads_n") {
+                continue;
+            }
+            open.push((key.2[1].clone(), reason.clone()));
+            if other.get(key).and_then(|other| other.get("loads_n")) == state.get("loads_n") {
+                continue;
+            }
+            state.insert("status".to_owned(), json!(NOT_VERIFIED));
+            let missing = state.entry("missing").or_insert_with(|| json!([]));
+            if let Value::Array(missing) = missing
+                && !missing.contains(&json!(reason))
+            {
+                missing.push(json!(reason));
+            }
+        }
+        for on in below.get(part.as_str()).into_iter().flatten() {
+            open.push(((*on).to_owned(), reason.clone()));
+        }
+    }
+}
+
 fn static_changes(before: &Report, renames: &Renames, after: &Report) -> Vec<Change> {
     let mut old = static_states(before, renames);
     let mut new = static_states(after, &Renames::new());
+    let told = old.clone();
+    let none = Renames::new();
+    mark_unread(&mut old, (before, renames), &new, (after, &none));
+    mark_unread(&mut new, (after, &none), &told, (before, renames));
     let edited = edited(before, renames, after);
     let keys: BTreeSet<_> = old.keys().chain(new.keys()).cloned().collect();
     let mut changes = Vec::new();

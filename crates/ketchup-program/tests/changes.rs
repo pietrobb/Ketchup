@@ -685,6 +685,127 @@ box(\"beam\", (3000, 100, {height}), at=(0, 0, 1000), material=\"C24\", tags=[\"
     }
 }
 
+/// Review run 1767: what one of the two reports does not look at read as lost,
+/// or as won, though nothing moved.
+#[test]
+fn a_support_only_one_report_looks_at_is_neither_lost_nor_won() {
+    let bearing = |changes: &ReportChanges, parts: [&str; 2]| {
+        (changes.statics.iter())
+            .find(|change| change.about == "carries" && change.parts == parts)
+            .cloned()
+    };
+    // `load_path()` last: it names parts.
+    let path = "load_path(only=[\"f\"])\n";
+    let base = BEAM.replace(path, "") + path;
+    let ignored = base.replace(path, "load_path(only=[\"f\"], ignore=[\"beam\"])\n");
+    let unchecked = base.replace("timber_design({\"C24\": \"C24\"})\n", "");
+    // A beam on a post that stands on a block, and on a wall.
+    let on_post = "load_path(only=[\"f\"])
+self_weight([\"f\"])
+box(\"foot\", (100, 100, 100), grounded=True)
+box(\"a\", (100, 100, 900), at=(0, 0, 100), material=\"C24\", tags=[\"f\"])
+box(\"b\", (100, 100, 1000), at=(2900, 0, 0), grounded=True)
+box(\"beam\", (3000, 100, 200), at=(0, 0, 1000), material=\"C24\", tags=[\"f\"])
+"
+    .to_owned();
+    let post_tag = "at=(0, 0, 100), material=\"C24\", tags=[\"f\"]";
+    for (whole, narrowed, lost, reason) in [
+        (
+            &base,
+            ignored.clone(),
+            &["a", "b"][..],
+            "beam is no load_path() member: what it rests on is not looked at",
+        ),
+        (
+            &unchecked,
+            unchecked.replace("self_weight([\"f\"])\n", ""),
+            &["a", "b"],
+            "no loads are calculated: no load is declared (self_weight() or area_load())",
+        ),
+        (
+            &unchecked,
+            unchecked.replace(path, ""),
+            &["a", "b"],
+            "no loads are calculated: the program has no load_path()",
+        ),
+        (
+            &base,
+            base.replace("(0, 0, 1000), ", "(0, 0, 1000), grounded=True, "),
+            &["a", "b"],
+            "beam is grounded or stands on the floor: what else it rests on is not looked at",
+        ),
+        (
+            &on_post,
+            on_post.replace(post_tag, "at=(0, 0, 100), material=\"C24\""),
+            &["a"],
+            "a is neither a load_path() member nor a carrier, nor on the ground: what rests on it is not looked at",
+        ),
+    ] {
+        assert_ne!(whole, &narrowed);
+        let (before, after) = (report(whole), report(&narrowed));
+        let there = ReportChanges::between(&before, &Renames::new(), &after);
+        let back = ReportChanges::between(&after, &Renames::new(), &before);
+        assert_eq!(there.relations, [], "nothing moved");
+        for on in lost {
+            let row = bearing(&there, ["beam", on]).unwrap();
+            assert_eq!(row.change, ChangeKind::NotComparable, "{row:#?}");
+            assert!(row.before.as_ref().unwrap()["loads_n"].is_object());
+            let state = json!({"status": "not_verified", "missing": [reason]});
+            assert_eq!(row.after, Some(state.clone()), "{row:#?}");
+            let row = bearing(&back, ["beam", on]).unwrap();
+            assert_eq!(row.change, ChangeKind::NotComparable, "{row:#?}");
+            assert_eq!(row.before, Some(state), "{row:#?}");
+        }
+    }
+
+    // What the wall takes once the post is not looked at is the load without it.
+    let narrowed = on_post.replace(post_tag, "at=(0, 0, 100), material=\"C24\"");
+    let on_wall = bearing(&between(&on_post, &narrowed), ["beam", "b"]).unwrap();
+    assert_eq!(on_wall.change, ChangeKind::NotComparable, "{on_wall:#?}");
+    assert_eq!(on_wall.after.unwrap()["status"], "not_verified");
+
+    // So it is under a post of a beam that is not looked at, whose weight is
+    // then shared out otherwise; the same load is no change.
+    let narrowed = format!("{}{path}", on_post.replace(path, ""))
+        .replace("only=[\"f\"]", "only=[\"f\"], ignore=[\"beam\"]");
+    let on_foot = bearing(&between(&on_post, &narrowed), ["a", "foot"]);
+    assert_eq!(on_foot, None);
+    let wide =
+        |source: &str| source.replace("(100, 100, 1000), at=(2900", "(700, 100, 1000), at=(2300");
+    let on_foot = bearing(&between(&wide(&on_post), &wide(&narrowed)), ["a", "foot"]).unwrap();
+    assert_eq!(on_foot.change, ChangeKind::NotComparable, "{on_foot:#?}");
+    let state = on_foot.after.unwrap();
+    assert_eq!(state["status"], "not_verified");
+    assert!(state["loads_n"].is_object(), "{state:#}");
+
+    // Known to be gone, whatever is looked at: the post, or their meeting.
+    let post = "box(\"a\", (100, 100, 1000), grounded=True, material=\"C24\")\n";
+    for gone in ["", &post.replace("1000", "900")] {
+        for source in [&base, &ignored] {
+            let edited = source.replace(post, gone);
+            let row = bearing(&between(&base, &edited), ["beam", "a"]).unwrap();
+            assert_eq!((row.change, row.after), (ChangeKind::Removed, None));
+            let row = bearing(&between(&edited, &base), ["beam", "a"]).unwrap();
+            assert_eq!((row.change, row.before), (ChangeKind::Added, None));
+        }
+    }
+
+    // So it is when the post loses the ground, though the beam still lies on it.
+    let standing = base.replacen(", grounded=True", "", 1);
+    let cut = format!("{standing}trim(\"a\", (0, 0, 100), (0, 0, -1))\n");
+    let row = bearing(&between(&standing, &cut), ["beam", "a"]).unwrap();
+    assert_eq!((row.change, row.after), (ChangeKind::Removed, None));
+
+    // A new name does not hide that the part is still there.
+    let renames = Renames::from([("a".to_owned(), "leg".to_owned())]);
+    let renamed = report(&ignored.replace("\"a\"", "\"leg\""));
+    let row = bearing(
+        &ReportChanges::between(&report(&base), &renames, &renamed),
+        ["beam", "leg"],
+    );
+    assert_eq!(row.unwrap().change, ChangeKind::NotComparable);
+}
+
 #[test]
 fn a_report_that_left_something_out_does_not_list_everything() {
     let whole = report(SHELF);

@@ -480,6 +480,62 @@ area_load(\"snow\", kind=\"snow\", kn_m2=2.0, on=[\"s\"], source=\"test\")
     }
 }
 
+/// Review run 1767: a beam the edit only left out of `load_path()` read as one
+/// whose posts were taken away.
+#[test]
+fn a_member_an_edit_left_out_of_the_load_path_keeps_its_supports() {
+    let source = "self_weight([\"f\"])
+box(\"a\", (100, 100, 1000), grounded=True, material=\"C24\")
+box(\"b\", (100, 100, 1000), at=(2900, 0, 0), grounded=True, material=\"C24\")
+box(\"beam\", (3000, 100, 200), at=(0, 0, 1000), material=\"C24\", tags=[\"f\"])
+load_path(only=[\"f\"])
+";
+    let ignored = source.replace("only=[\"f\"]", "only=[\"f\"], ignore=[\"beam\"]");
+    let unloaded = source.replace("self_weight([\"f\"])\n", "");
+    let mut wire = Wire::new();
+    let mut new = true;
+    // There and back: each side of a row is once the one that does not look.
+    for (source, side) in [
+        (source, None),
+        (&*ignored, Some(("after", "beam is no load_path() member"))),
+        (source, Some(("before", "beam is no load_path() member"))),
+        (
+            &*unloaded,
+            Some(("after", "no loads are calculated: no load")),
+        ),
+        (source, Some(("before", "no loads are calculated: no load"))),
+    ] {
+        let applied = wire
+            .call_within(apply(source, new), Duration::from_secs(60))
+            .result
+            .unwrap();
+        new = false;
+        if !applied["exact_collisions"].is_null() {
+            settled_exact_check(&mut wire, &applied);
+        }
+        let Some((side, reason)) = side else { continue };
+        let paged = wire
+            .answer_within(
+                page(wire.app.live_bridge_stamp(), 0),
+                Duration::from_secs(60),
+            )
+            .result
+            .unwrap();
+        let rows = paged["rows"].as_array().unwrap();
+        assert!(!rows.iter().any(|row| row["about"] == "relation"));
+        let carries: Vec<&Value> = (rows.iter())
+            .filter(|row| row["about"] == "carries")
+            .collect();
+        assert_eq!(carries.len(), 2, "{paged:#}");
+        for row in carries {
+            assert_eq!(row["change"], "not_comparable", "{row:#}");
+            assert_eq!(row[side]["status"], "not_verified", "{row:#}");
+            let why = row[side]["missing"][0].as_str().unwrap();
+            assert!(why.starts_with(reason), "{row:#}");
+        }
+    }
+}
+
 /// Review run 1766: how two posts side by side share the end of a beam is an
 /// estimate, told as such with the load of each.
 #[test]
