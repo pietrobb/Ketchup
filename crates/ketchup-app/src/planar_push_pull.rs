@@ -1,4 +1,5 @@
 use super::*;
+use crate::live_bridge::program_pick;
 use ketchup_geometry::linalg::normalize_within;
 use ketchup_interaction::exact_projection::ExactSurfaceHit;
 use ketchup_model::tolerance::{ACCUMULATED_ROUNDING, ROUNDING};
@@ -209,12 +210,6 @@ impl KetchupApp {
         };
         let refusal =
             |code, reason| Rejection::new(code, RejectionPhase::Validation).reason(reason);
-        let reference = source.topological_reference.as_ref().ok_or_else(|| {
-            refusal(
-                "push_pull.program_face_unnamed",
-                "Push/Pull on a program-owned part requires a named face",
-            )
-        })?;
         let snapshot = self.document.current();
         let occurrence = snapshot
             .occurrence(source.target.instance_path.root_occurrence())
@@ -230,15 +225,14 @@ impl KetchupApp {
                 "Push/Pull program face is no longer planar",
             )
         })?;
-        // The evaluator exposes a program extrusion's caps under the standard
-        // extrusion roles; in the program they are `end` and `start`.
-        let face_name = match reference.producer_element_id.as_str() {
-            role if role == ExactFaceRole::Top.semantic_role() => "end",
-            role if role == ExactFaceRole::Bottom.semantic_role() => "start",
-            name => name,
+        let path = &source.target.instance_path;
+        let named = (source.topological_reference.as_ref())
+            .and_then(|face| program_pick::face_name(self, &snapshot, path, face));
+        let Some(face_name) = named else {
+            return Err(self.unnamed_in_program("program-face-unnamed", occurrence.name()));
         };
         let change = ketchup_application::PartChange::PushPull {
-            face: face_name.to_owned(),
+            face: face_name,
             distance: distance_mm / face.local_to_world_scale,
         };
         ketchup_application::rewrite_rule_program_parts(

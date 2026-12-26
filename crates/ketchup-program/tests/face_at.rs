@@ -1,23 +1,26 @@
 //! A face picked on a part is named the way the program names it.
-use ketchup_program::{frame, model::Part, run};
+use ketchup_program::{FaceSample, frame, model::Part, run};
+
+/// The name of the face of `part` with these `corners`.
+fn name(
+    part: &Part,
+    corners: &[[f64; 3]],
+    normal: [f64; 3],
+    label: Option<&str>,
+) -> Option<String> {
+    let count = corners.len() as f64;
+    let face = FaceSample {
+        corners: corners.to_vec(),
+        point: std::array::from_fn(|i| corners.iter().map(|corner| corner[i]).sum::<f64>() / count),
+        normal,
+        label,
+    };
+    part.face_names(&[face]).remove(0)
+}
 
 fn part(source: &str, name: &str) -> Part {
     let (evaluated, _) = run("test.star", source, &Default::default()).expect("evaluates");
     evaluated.model.part(name).expect("part exists").clone()
-}
-
-/// World point and outward normal, as the window sees them, in `part`'s frame.
-fn picked(
-    part: &Part,
-    world: [f64; 3],
-    normal_world: [f64; 3],
-    role: Option<&str>,
-) -> Option<String> {
-    part.face_at(
-        part.to_local(world),
-        frame::apply_transposed(&part.rotation, normal_world),
-        role,
-    )
 }
 
 #[test]
@@ -31,7 +34,7 @@ fn faces_of_a_rotated_box_are_named_in_its_own_frame() {
     );
     let (min, max) = rail.world_bounds();
     let centre: [f64; 3] = std::array::from_fn(|i| 0.5 * (min[i] + max[i]));
-    for (local, name) in [
+    for (local, expected) in [
         ([1.0, 0.0, 0.0], "x+"),
         ([-1.0, 0.0, 0.0], "x-"),
         ([0.0, 1.0, 0.0], "y+"),
@@ -47,12 +50,18 @@ fn faces_of_a_rotated_box_are_named_in_its_own_frame() {
                         - ketchup_geometry::linalg::dot(centre, world_normal))
         });
         assert_eq!(
-            picked(&rail, world, world_normal, Some("top")).as_deref(),
-            Some(name)
+            name(
+                &rail,
+                &[rail.to_local(world)],
+                frame::apply_transposed(&rail.rotation, world_normal),
+                None
+            )
+            .as_deref(),
+            Some(expected)
         );
     }
     assert_eq!(
-        rail.face_at([200.0, 20.0, 5.0], [0.0, 0.0, 1.0], None),
+        name(&rail, &[[200.0, 20.0, 5.0]], [0.0, 0.0, 1.0], None),
         None,
         "a plane inside the box is no face of it"
     );
@@ -65,40 +74,95 @@ fn profile_faces_are_the_caps_and_segment_names() {
         "top",
     );
     assert_eq!(
-        top.face_at([400.0, 250.0, 18.0], [0.0, 0.0, 1.0], None)
-            .as_deref(),
+        name(&top, &[[400.0, 250.0, 18.0]], [0.0, 0.0, 1.0], None).as_deref(),
         Some("end")
     );
     assert_eq!(
-        top.face_at([400.0, 250.0, 0.0], [0.0, 0.0, -1.0], None)
-            .as_deref(),
+        name(&top, &[[400.0, 250.0, 0.0]], [0.0, 0.0, -1.0], None).as_deref(),
         Some("start")
     );
     assert_eq!(
-        top.face_at([400.0, 0.0, 9.0], [0.0, -1.0, 0.0], None)
-            .as_deref(),
+        name(&top, &[[400.0, 0.0, 9.0]], [0.0, -1.0, 0.0], None).as_deref(),
         Some("segment1")
     );
-    // A point on the rounded corner at (800, 0), slightly inside the arc as a
-    // tessellated face would give it.
-    let d = 40.0 - 40.0 / 2f64.sqrt() + 0.05;
-    let corner = top.face_at([800.0 - d, d, 9.0], [0.7, -0.7, 0.0], None);
+    // A strip of the rounded corner at (800, 0) as its mesh gives it: only its corners lie on
+    // the arc. The edge of the straight side beside it is no part of the corner.
+    let arc = |degrees: f64, z: f64| {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        [760.0 + 40.0 * cos, 40.0 + 40.0 * sin, z]
+    };
+    let strip = [arc(-50.0, 0.0), arc(-40.0, 0.0), arc(-40.0, 18.0)];
+    let corner = name(&top, &strip, [0.7, -0.7, 0.0], None);
     assert!(
-        corner
-            .as_deref()
-            .is_some_and(|name| name.starts_with("corner")),
+        (corner.as_deref()).is_some_and(|name| name.starts_with("corner")),
         "{corner:?}"
     );
-    // The solid's own name for a face wins when the program knows it.
     assert_eq!(
-        top.face_at([0.0; 3], [0.0, 0.0, 1.0], Some("segment3#2"))
-            .as_deref(),
-        Some("segment3#2")
-    );
-    assert_eq!(
-        top.face_at([400.0, 250.0, 9.0], [0.0, 0.0, 1.0], Some("nonsense")),
+        name(
+            &top,
+            &[arc(-45.0, 0.0), [400.0, 0.0, 9.0]],
+            [0.7, -0.7, 0.0],
+            None
+        ),
         None
     );
+}
+
+/// What the kernel calls a face is read back as what the program calls it, whatever made it.
+#[test]
+fn a_label_of_the_kernel_is_the_name_it_was_made_of() {
+    let block = part(
+        "b = box(\"b\", (400, 300, 18))\n\
+         subtract(b, box(\"t\", (50, 300, 5), at=(100, 0, 13)), name = \"cut\")\n\
+         shell(b, thickness = 2, open = [\"z-\"], name = \"hull\")\n",
+        "b",
+    );
+    for (label, expected) in [
+        ("end", Some("z+")),
+        ("segment_2", Some("x+")),
+        ("end#2", Some("z+#2")),
+        ("cut.start", Some("cut.z-")),
+        ("hull.segment_2", Some("hull.x+")),
+        ("hull.cut.segment_4", Some("hull.cut.x-")),
+        ("hull.end#1", Some("hull.z+#1")),
+        ("fillet(end,segment_2)", Some("fillet(z+,x+)")),
+        ("fillet(end#1,segment_2)#2", Some("fillet(z+#1,x+)#2")),
+        (
+            "chamfer(fillet(end,segment_2),segment_1)",
+            Some("chamfer(fillet(z+,x+),y-)"),
+        ),
+        ("end+cut.end", None),
+        ("segment_9", None),
+        ("cut_4.end", None),
+        ("side", None),
+    ] {
+        assert_eq!(block.face_of_label(label).as_deref(), expected, "{label}");
+        // The label decides alone: a face it does not name is not taken for one it lies by.
+        assert_eq!(
+            name(&block, &[[400.0, 100.0, 5.0]], [1.0, 0.0, 0.0], Some(label)).as_deref(),
+            expected
+        );
+        if let Some(name) = expected {
+            assert_eq!(block.exact_face_label(name).as_deref(), Ok(label));
+        }
+    }
+}
+
+/// A step half a millimetre deep faces the way the side beside it does, and is another face.
+#[test]
+fn a_face_beside_a_side_is_not_taken_for_it() {
+    let block = part(
+        "b = box(\"b\", (400, 300, 18))\n\
+         subtract(b, box(\"t\", (0.5, 300, 5), at=(399.5, 0, 13)), name = \"step\")\n",
+        "b",
+    );
+    let wall = |x: f64, z: [f64; 2]| {
+        let corners = [[x, 0.0, z[0]], [x, 300.0, z[0]], [x, 300.0, z[1]]];
+        name(&block, &corners, [1.0, 0.0, 0.0], None)
+    };
+    assert_eq!(wall(400.0, [0.0, 13.0]).as_deref(), Some("x+"));
+    assert_eq!(wall(399.5, [13.0, 18.0]).as_deref(), Some("step.x-"));
+    assert_eq!(wall(399.7, [13.0, 18.0]), None);
 }
 
 #[test]
@@ -108,15 +172,15 @@ fn a_revolved_face_is_found_from_its_radius() {
          [\"top\", [150, 20], [0, 20]], [\"axis\", [0, 20], [0, 0]]], axis = [(0, 0), (0, 1)])\n",
         "seat",
     );
-    let rim = seat.face_at(
-        [150.0 / 2f64.sqrt(), 10.0, 150.0 / 2f64.sqrt()],
+    let rim = name(
+        &seat,
+        &[[150.0 / 2f64.sqrt(), 10.0, 150.0 / 2f64.sqrt()]],
         [0.7, 0.0, 0.7],
         None,
     );
     assert_eq!(rim.as_deref(), Some("rim"));
     assert_eq!(
-        seat.face_at([40.0, 20.0, -30.0], [0.0, 1.0, 0.0], None)
-            .as_deref(),
+        name(&seat, &[[40.0, 20.0, -30.0]], [0.0, 1.0, 0.0], None).as_deref(),
         Some("top")
     );
 }

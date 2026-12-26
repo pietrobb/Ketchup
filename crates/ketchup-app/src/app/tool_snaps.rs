@@ -33,6 +33,35 @@ pub(crate) fn is_flat_shape(snapshot: &Snapshot, definition_id: DefinitionId) ->
         })
 }
 
+/// Whether the model holds a body, on its own or inside a component. A component has no
+/// features itself.
+pub(crate) fn holds_a_solid(snapshot: &Snapshot) -> bool {
+    let is_solid = |definition: DefinitionId| !is_flat_shape(snapshot, definition);
+    let mut used: BTreeSet<_> = (snapshot.occurrences())
+        .map(|part| part.definition_id())
+        .collect();
+    if used.iter().any(|definition| is_solid(*definition)) {
+        return true;
+    }
+    let mut parts = BTreeMap::<_, Vec<_>>::new();
+    for part in snapshot.local_occurrences() {
+        let inside = parts.entry(part.key().definition_id).or_default();
+        inside.push(part.definition_id());
+    }
+    let mut open: Vec<_> = used.iter().copied().collect();
+    while let Some(component) = open.pop() {
+        for definition in parts.remove(&component).unwrap_or_default() {
+            if is_solid(definition) {
+                return true;
+            }
+            if used.insert(definition) {
+                open.push(definition);
+            }
+        }
+    }
+    false
+}
+
 impl KetchupApp {
     /// What a click of Select takes at `pointer`: an edge or a point where it is close enough
     /// to be meant, otherwise the face under the pointer.
@@ -148,7 +177,8 @@ impl KetchupApp {
         })
     }
 
-    /// The snap to mark for the active tool: the hovered one, for the Dimension tool on the
+    /// The snap to mark for the active tool: the hovered one, for Fillet and Chamfer the edge
+    /// they take of those that coincide, for the Dimension tool on the
     /// model the corner it takes rather than a line of a drawing hidden behind the part.
     pub(crate) fn snap_for_tool(&self, rect: Rect) -> Option<SnapResult> {
         let snap = self.hover.snap.clone();
@@ -156,9 +186,12 @@ impl KetchupApp {
             self.active_tool,
             ActiveTool::UnderlayDimension | ActiveTool::UnderlayAlignedDimension
         );
-        let Some(pointer) = self.hover.pointer.filter(|_| dimension) else {
+        let Some(pointer) = self.hover.pointer else {
             return snap;
         };
+        if !dimension {
+            return snap.map(|snap| self.finish_edge_snap(snap, pointer, rect));
+        }
         self.model_dimension_snap(pointer, rect).or_else(|| {
             snap.filter(|snap| {
                 !self.dimensions_the_model() || !self.hidden_behind_a_part(snap, pointer, rect)

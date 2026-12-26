@@ -360,7 +360,7 @@ impl Reading {
                 .or(match &part.body {
                     ProgramPartBody::Extrusion {
                         distance_mm, caps, ..
-                    } if face == "end" || *face == caps[1] => Some(*distance_mm),
+                    } if *face == caps[1] => Some(*distance_mm),
                     _ => None,
                 }),
             Self::Feature { feature, path } => part
@@ -1313,22 +1313,13 @@ impl Edit<'_> {
         {
             return Ok((rewritten, self.reads(reading, before + distance)));
         }
-        let part = self.evaluated.model.part(self.name);
-        // The editor names an extrusion's caps "start" and "end"; the
-        // program names them as the extrusion does.
-        let written_face = match (part.map(|part| &part.body), face) {
-            (Some(ProgramPartBody::Extrusion { caps, .. }), "start") => caps[0].as_str(),
-            (Some(ProgramPartBody::Extrusion { caps, .. }), "end") => caps[1].as_str(),
-            _ => face,
-        };
         let line = format!(
             "push_pull({}, face={}, distance={}, name={})\n",
             quote(self.name),
-            quote(written_face),
+            quote(face),
             number_literal(written(distance)),
             quote(&self.push_pull_name())
         );
-        let reading = Reading::Face(written_face.to_owned());
         Ok((self.appended(&line), self.reads(reading, written(distance))))
     }
 
@@ -1867,8 +1858,7 @@ fn own_values_changed(old: &Part, new: &Part, reading: &Reading) -> Vec<String> 
                 })
         }
         Reading::Face(face) => {
-            (feature.kind == ProgramFeatureKind::Pad
-                && caps.is_some_and(|caps| face == "end" || *face == caps[1]))
+            (feature.kind == ProgramFeatureKind::Pad && caps.is_some_and(|caps| *face == caps[1]))
                 || offset_face(&feature.name) == Some(face.as_str())
         }
         Reading::Operations => false,

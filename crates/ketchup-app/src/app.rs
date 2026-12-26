@@ -165,7 +165,7 @@ pub(crate) mod scene_plan;
 #[cfg(test)]
 #[path = "app/scene_tabs_tests.rs"]
 mod scene_tabs_tests;
-mod screen_projector;
+pub(crate) mod screen_projector;
 mod section;
 mod selection;
 pub(crate) mod selection_history;

@@ -58,6 +58,7 @@ mod outliner_ui;
 mod performance_ai_house;
 mod production_performance;
 mod program_delete_ui;
+mod program_finish_ui;
 mod push_pull_again_ui;
 mod push_pull_contract_ui;
 mod push_pull_reasons_ui;

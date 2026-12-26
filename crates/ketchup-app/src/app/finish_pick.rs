@@ -60,6 +60,41 @@ impl KetchupApp {
         self.solid_tools.finish_offer = value;
     }
 
+    /// The edge a click of Fillet or Chamfer takes at `pointer` where `nearest` is the nearest
+    /// one. Where parts lie flush their edges are one line: it is the edge of the part already
+    /// picked on, otherwise of the part pointed at, which Tab changes.
+    pub(crate) fn finish_edge_snap(
+        &self,
+        nearest: SnapResult,
+        pointer: Pos2,
+        rect: Rect,
+    ) -> SnapResult {
+        /// How much farther, in points, an edge may lie and still be the same line.
+        const SAME_LINE: f32 = 0.5;
+        if !self.picks_solid_edges() || nearest.kind != SnapKind::Edge {
+            return nearest;
+        }
+        let picked = (self.selection.topological.first()).map(|(picked, _)| &picked.instance_path);
+        let pointed = (self.hover.target.as_ref()).map(|hit| &hit.instance_path);
+        let near = self.scene_snaps_near(pointer, rect, 8.0);
+        let reach = (near.iter())
+            .filter(|(_, snap)| snap.reference == nearest.reference)
+            .map(|(distance, _)| *distance)
+            .fold(f32::INFINITY, f32::min)
+            + SAME_LINE;
+        let of = |part: Option<&InstancePath>| {
+            (near.iter())
+                .filter(|(distance, snap)| {
+                    snap.kind == SnapKind::Edge
+                        && *distance <= reach
+                        && Some(&snap.reference.instance_path) == part
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(_, snap)| snap.clone())
+        };
+        of(picked).or_else(|| of(pointed)).unwrap_or(nearest)
+    }
+
     /// The edge or face a click takes now.
     fn hovered_finish_pick(&self) -> Option<&SelectionId> {
         if self.picks_solid_edges() {
@@ -189,7 +224,7 @@ impl KetchupApp {
         };
         if self.picks_solid_edges() {
             let stroke = Stroke::new(3.0_f32, viewport_feedback::HOVERED_OUTLINE);
-            for path in self.topological_edge_paths(&[hit]) {
+            for path in self.topological_edge_paths(&[hit], false) {
                 let points = path.into_iter().map(|point| self.project(point, rect));
                 painter.add(egui::Shape::line(points.collect(), stroke));
             }
@@ -354,8 +389,8 @@ impl KetchupApp {
             }
         }
         self.status_key = "status-general-finish-preview";
-        self.report_previewed_finish();
         self.preview_changed();
+        self.report_previewed_finish();
         true
     }
 

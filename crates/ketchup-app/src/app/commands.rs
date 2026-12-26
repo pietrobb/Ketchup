@@ -1,6 +1,6 @@
 //! Command dispatch, command search, value input, parameter editor and validator panel.
 
-use super::tool_snaps::is_flat_shape;
+use super::tool_snaps::holds_a_solid;
 use crate::*;
 
 impl KetchupApp {
@@ -119,9 +119,9 @@ impl KetchupApp {
                 AppCommand::Sweep => self.sweep_preview_candidate().is_some(),
                 AppCommand::Loft => self.loft_preview_candidate().is_some(),
                 AppCommand::Revolve => self.selected_revolve_profile().is_some(),
-                AppCommand::Shell | AppCommand::Fillet | AppCommand::Chamfer => (snapshot
-                    .occurrences())
-                .any(|part| !is_flat_shape(&snapshot, part.definition_id())),
+                AppCommand::Shell | AppCommand::Fillet | AppCommand::Chamfer => {
+                    holds_a_solid(&snapshot)
+                }
                 AppCommand::SolidSubtract
                 | AppCommand::SolidTrim
                 | AppCommand::SolidUnion

@@ -3,12 +3,14 @@
 //! point and outward normal in the part's frame and in the world, so the AI
 //! can use the pick directly in `on`, `hole`, `push_pull` or `fillet`.
 use super::*;
+use crate::app::screen_projector::mesh_index;
+use ketchup_geometry::linalg::{cross, dot};
 use ketchup_model::document::InstancePath;
-use ketchup_model::exact_product::{ExactBodyPackage, ExactFaceRole};
+use ketchup_model::exact_product::ExactBodyPackage;
 use ketchup_model::tolerance::{APPROXIMATION, ROUNDING};
 use ketchup_model::topology::{TopologicalElementKind, TopologicalElementRef};
 use ketchup_program::{
-    frame,
+    Evaluated, FaceSample, frame,
     model::{Part, ProgramModel},
 };
 mod provenance;
@@ -25,47 +27,74 @@ fn round(values: [f64; 3]) -> [f64; 3] {
     values.map(|value| (value * 1000.0).round() / 1000.0 + 0.0)
 }
 
-/// Point and outward unit normal of face `ordinal`, in the part's frame: the
-/// centroid of its largest triangle and that triangle's normal.
-fn face_sample(package: &ExactBodyPackage, ordinal: u32) -> Option<([f64; 3], [f64; 3])> {
-    let reference = package.topological_reference(TopologicalElementKind::Face, ordinal)?;
-    let vertex = |index: u32| package.vertices()[index as usize].position_mm;
-    package
-        .triangles()
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| package.topological_reference_for_triangle(*index) == Some(reference))
-        .map(|(_, triangle)| {
-            let [a, b, c] = triangle.vertex_indices.map(vertex);
-            let u: [f64; 3] = std::array::from_fn(|i| b[i] - a[i]);
-            let v: [f64; 3] = std::array::from_fn(|i| c[i] - a[i]);
-            let n = ketchup_geometry::linalg::cross(u, v);
-            let centroid = std::array::from_fn(|i| (a[i] + b[i] + c[i]) / 3.0);
-            (ketchup_geometry::linalg::dot(n, n).sqrt(), centroid, n)
-        })
-        .filter(|(area, ..)| *area > ROUNDING)
-        .max_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(area, centroid, n)| (centroid, n.map(|value| value / area)))
+/// The faces of a part's solid in its own frame and the program's name of each, by ordinal.
+struct PickedFaces<'a> {
+    samples: Vec<FaceSample<'a>>,
+    names: Vec<Option<String>>,
 }
 
-/// The name the solid's topology gives a face, in program terms.
-fn role(reference: &TopologicalElementRef) -> Option<&str> {
-    match reference.producer_element_id.as_str() {
-        "" => None,
-        role if role == ExactFaceRole::Top.semantic_role() => Some("end"),
-        role if role == ExactFaceRole::Bottom.semantic_role() => Some("start"),
-        name => Some(name),
+impl<'a> PickedFaces<'a> {
+    fn of(part: &Part, package: &'a ExactBodyPackage) -> Self {
+        let mut samples = (package.topological_references().iter())
+            .filter(|reference| reference.kind == TopologicalElementKind::Face)
+            .map(|face| FaceSample {
+                corners: Vec::new(),
+                point: [0.0; 3],
+                normal: [0.0; 3],
+                // A label stands for the face in every feature: both names are it.
+                label: (face.source_element_id == face.producer_element_id)
+                    .then_some(face.producer_element_id.as_str()),
+            })
+            .collect::<Vec<_>>();
+        let mut largest = vec![ROUNDING; samples.len()];
+        for (index, triangle) in package.triangles().iter().enumerate() {
+            let Some(face) = (package.triangle_face_ordinal(index)).map(mesh_index) else {
+                continue;
+            };
+            let Some(sample) = samples.get_mut(face) else {
+                continue;
+            };
+            let corners = (triangle.vertex_indices)
+                .map(|vertex| package.vertices()[mesh_index(vertex)].position_mm);
+            sample.corners.extend(corners);
+            let [a, b, c] = corners;
+            let across = |to: [f64; 3]| std::array::from_fn(|i| to[i] - a[i]);
+            let normal = cross(across(b), across(c));
+            let area = dot(normal, normal).sqrt();
+            if area > largest[face] {
+                largest[face] = area;
+                sample.point = std::array::from_fn(|i| (a[i] + b[i] + c[i]) / 3.0);
+                sample.normal = normal.map(|value| value / area);
+            }
+        }
+        let names = part.face_names(&samples);
+        Self { samples, names }
+    }
+
+    fn named(&self, ordinal: u32) -> Option<&str> {
+        self.names.get(mesh_index(ordinal))?.as_deref()
+    }
+
+    /// The name that stands for this face alone: the pieces a groove cut a face into are
+    /// numbered by the kernel once a later operation names one of them.
+    fn own_name(&self, ordinal: u32) -> Option<&str> {
+        let name = self.named(ordinal)?;
+        let faces = self.names.iter().flatten().filter(|other| *other == name);
+        (faces.count() == 1).then_some(name)
     }
 }
 
 fn describe_face(
     model: &ProgramModel,
     part: &Part,
-    package: &ExactBodyPackage,
+    faces: &PickedFaces<'_>,
     ordinal: u32,
 ) -> Option<Value> {
-    let reference = package.topological_reference(TopologicalElementKind::Face, ordinal)?;
-    let (point, normal) = face_sample(package, ordinal)?;
+    let sample = faces.samples.get(mesh_index(ordinal))?;
+    let (point, normal) = (sample.point, sample.normal);
+    if sample.corners.is_empty() || normal == [0.0; 3] {
+        return None;
+    }
     let normal_world = frame::apply(&part.rotation, normal);
     let on_face = (0..3)
         .find(|axis| normal[*axis].abs() > 1.0 - APPROXIMATION)
@@ -79,9 +108,9 @@ fn describe_face(
                 ))
             },
         );
-    let holes = provenance::describe(model, part, package, ordinal);
+    let holes = provenance::describe(model, part, sample);
     Some(
-        json!({"face": part.face_at(point, normal, role(reference)), "holes": holes, "machining_provenance": {"state": if holes.is_empty() { "not_identified" } else { "surface_matches" }, "scope": "finished_hole_operations", "reason": if holes.is_empty() { json!("This face is not matched to a supported drilling operation; it may be an exterior, pocket or boolean surface. No ownership is inferred.") } else { Value::Null }},
+        json!({"face": faces.named(ordinal), "holes": holes, "machining_provenance": {"state": if holes.is_empty() { "not_identified" } else { "surface_matches" }, "scope": "finished_hole_operations", "reason": if holes.is_empty() { json!("This face is not matched to a supported drilling operation; it may be an exterior, pocket or boolean surface. No ownership is inferred.") } else { Value::Null }},
             "on_face": on_face,
             "point_local_mm": round(point),
             "normal_local": round(normal),
@@ -89,6 +118,52 @@ fn describe_face(
             "normal_world": round(normal_world),
         }),
     )
+}
+
+/// What a pick on a part a program made points at.
+struct Picked<'a> {
+    model: Arc<Evaluated>,
+    name: String,
+    package: &'a ExactBodyPackage,
+    ordinal: u32,
+}
+
+impl Picked<'_> {
+    fn part(&self) -> Option<&Part> {
+        self.model.model.part(&self.name)
+    }
+
+    /// The two faces the picked edge lies between.
+    fn edge_faces(&self) -> Option<&[u32]> {
+        (self.package.edge_evidence().iter())
+            .find(|evidence| evidence.edge_ordinal == self.ordinal)
+            .map(|evidence| evidence.adjacent_face_ordinals.as_slice())
+    }
+}
+
+/// `None` when no program owns the picked part or its solid is not evaluated yet.
+fn picked<'a>(
+    app: &'a KetchupApp,
+    snapshot: &'a Snapshot,
+    instance_path: &InstancePath,
+    reference: &TopologicalElementRef,
+) -> Option<Picked<'a>> {
+    let program = app.document.current_rule_program()?;
+    let name = part_name(snapshot, instance_path)?;
+    let occurrence = snapshot.resolve_instance_path(instance_path).ok()?;
+    // Only the parts' geometry is read, from the window's kept evaluation. A
+    // bridge request waits for it; Fillet/Chamfer asks only once it is ready.
+    let model = app.program_evaluations.get_blocking(program).ok()?;
+    let package = (app.exact.topology_results).get_render(snapshot, occurrence.definition_id)?;
+    let ordinal = (package.topological_references().iter())
+        .filter(|candidate| candidate.kind == reference.kind)
+        .position(|candidate| candidate == reference)?;
+    Some(Picked {
+        model,
+        name,
+        package,
+        ordinal: u32::try_from(ordinal).ok()?,
+    })
 }
 
 /// The two program face names of a picked edge, or `None` when the edge
@@ -99,11 +174,19 @@ pub(crate) fn edge_names(
     instance_path: &InstancePath,
     reference: &TopologicalElementRef,
 ) -> Option<[String; 2]> {
-    let described = describe(app, snapshot, instance_path, reference)?;
-    let [first, second] = described["edge"].as_array()?.as_slice() else {
+    let picked = picked(app, snapshot, instance_path, reference)?;
+    let faces = PickedFaces::of(picked.part()?, picked.package);
+    named_edge(&faces, picked.edge_faces()?)
+}
+
+fn named_edge(faces: &PickedFaces<'_>, sides: &[u32]) -> Option<[String; 2]> {
+    let [first, second] = sides else {
         return None;
     };
-    Some([first.as_str()?.to_owned(), second.as_str()?.to_owned()])
+    Some([
+        faces.own_name(*first)?.to_owned(),
+        faces.own_name(*second)?.to_owned(),
+    ])
 }
 
 /// The name a picked face has in the program, or `None` when it cannot be told in program
@@ -114,8 +197,9 @@ pub(crate) fn face_name(
     instance_path: &InstancePath,
     reference: &TopologicalElementRef,
 ) -> Option<String> {
-    let described = describe(app, snapshot, instance_path, reference)?;
-    Some(described["face"].as_str()?.to_owned())
+    let picked = picked(app, snapshot, instance_path, reference)?;
+    let faces = PickedFaces::of(picked.part()?, picked.package);
+    Some(faces.own_name(picked.ordinal)?.to_owned())
 }
 
 /// The program's view of the one picked face or edge, or `None` when no
@@ -126,50 +210,18 @@ pub(super) fn describe(
     instance_path: &InstancePath,
     reference: &TopologicalElementRef,
 ) -> Option<Value> {
-    let program = app.document.current_rule_program()?;
-    let name = part_name(snapshot, instance_path)?;
-    let occurrence = snapshot.resolve_instance_path(instance_path).ok()?;
-    // Only the parts' geometry is read, from the window's kept evaluation. A
-    // bridge request waits for it; Fillet/Chamfer asks only once it is ready.
-    let evaluated = app.program_evaluations.get_blocking(program).ok()?;
-    let part = evaluated.model.part(&name)?;
-    let package = app
-        .exact
-        .topology_results
-        .get_render(snapshot, occurrence.definition_id)?;
-    let ordinal = |kind| {
-        package
-            .topological_references()
-            .iter()
-            .filter(|candidate| candidate.kind == kind)
-            .position(|candidate| candidate == reference)
-            .and_then(|ordinal| u32::try_from(ordinal).ok())
-    };
+    let picked = picked(app, snapshot, instance_path, reference)?;
+    let part = picked.part()?;
+    let model = &picked.model.model;
+    let faces = PickedFaces::of(part, picked.package);
     let mut described = match reference.kind {
-        TopologicalElementKind::Face => describe_face(
-            &evaluated.model,
-            part,
-            package,
-            ordinal(TopologicalElementKind::Face)?,
-        )?,
+        TopologicalElementKind::Face => describe_face(model, part, &faces, picked.ordinal)?,
         TopologicalElementKind::Edge => {
-            let edge = ordinal(TopologicalElementKind::Edge)?;
-            let faces = package
-                .edge_evidence()
-                .iter()
-                .find(|evidence| evidence.edge_ordinal == edge)?
-                .adjacent_face_ordinals
-                .iter()
-                .map(|face| describe_face(&evaluated.model, part, package, *face))
+            let sides = picked.edge_faces()?;
+            let described = (sides.iter())
+                .map(|face| describe_face(model, part, &faces, *face))
                 .collect::<Option<Vec<_>>>()?;
-            let names = faces
-                .iter()
-                .map(|face| face["face"].as_str())
-                .collect::<Option<Vec<_>>>();
-            json!({
-                "edge": names.filter(|names| names.len() == 2),
-                "faces": faces,
-            })
+            json!({"edge": named_edge(&faces, sides), "faces": described})
         }
         TopologicalElementKind::Vertex => return None,
     };

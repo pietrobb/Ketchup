@@ -14,6 +14,7 @@ use eframe::egui::{Color32, Key, Modifiers, Shape};
 use harness::Shell;
 use ketchup_app::AppCommand;
 use ketchup_interaction::Vec3;
+use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
 const BOX_MM3: f64 = 120_000.0;
@@ -29,7 +30,7 @@ fn rounded_mm3(radius_mm: f64) -> f64 {
 }
 
 /// `command` chosen with nothing picked.
-fn tool(mut shell: Shell, command: AppCommand) -> Shell {
+pub(crate) fn tool(mut shell: Shell, command: AppCommand) -> Shell {
     shell.click_menu_command("menu-model", command);
     assert_eq!(shell.app().live_preview_volume_mm3(), None);
     shell
@@ -37,7 +38,7 @@ fn tool(mut shell: Shell, command: AppCommand) -> Shell {
 
 /// The solid shown instead of the committed one is `volume_mm3` large in a moment.
 #[track_caller]
-fn shows(shell: &mut Shell, volume_mm3: f64) {
+pub(crate) fn shows(shell: &mut Shell, volume_mm3: f64) {
     let shown = shell.wait_until(|shell| {
         shell.step();
         (shell.app().live_preview_volume_mm3())
@@ -55,7 +56,7 @@ fn type_text(shell: &mut Shell, text: &str) {
 }
 
 /// The volumes of the solids in the document, the smallest first.
-fn volumes(shell: &Shell) -> Vec<f64> {
+pub(crate) fn volumes(shell: &Shell) -> Vec<f64> {
     let mut found: Vec<_> = (solids(shell).unwrap().into_iter())
         .map(|(volume, _)| volume)
         .collect();
@@ -340,7 +341,9 @@ fn a_swept_part_of_a_program_is_not_hollowed() {
     click(&mut shell, v(0.0, 0.0, 40.0));
     typed(&mut shell, "2");
     let status = shell.app().action_digest();
-    assert!(status.contains("has no program name"), "{status}");
+    let unnamed = BTreeMap::from([("part", "part".to_owned())]);
+    let unnamed = shell.catalog().format("program-face-unnamed", &unnamed);
+    assert!(status.contains(&unnamed), "{status}");
     assert_eq!(shell.app().canonical_digest(), before);
     assert!(program_owns_the_document(&shell));
 }
@@ -358,4 +361,63 @@ fn a_click_that_picks_nothing_says_why() {
 
     let shell = empty();
     assert!(!shell.app().command_is_enabled(AppCommand::Fillet));
+}
+
+/// With every part inside a component the tools still have edges to pick, once it is open.
+#[test]
+fn an_edge_inside_an_open_component_is_rounded() {
+    let mut shell = two_boxes();
+    shell.click_menu_command("menu-edit", AppCommand::SelectAll);
+    shell.click_menu_command("menu-model", AppCommand::MakeComponent);
+    idle(&mut shell);
+    assert!(shell.app().command_is_enabled(AppCommand::Fillet));
+    let top = at(&shell, TOP);
+    shell.double_click_at(top);
+    let mut shell = tool(shell, AppCommand::Fillet);
+    click(&mut shell, FRONT);
+    shows(&mut shell, BOX_MM3 - rounded_mm3(1.0));
+    shell.press_key(Key::Enter);
+    idle(&mut shell);
+    assert_volumes(&shell, &[12_000.0, BOX_MM3 - rounded_mm3(1.0)]);
+}
+
+/// The lines painted in `color`, 3 points wide or less, that go through more than two points.
+fn curves(shell: &Shell, color: Color32) -> usize {
+    (shell.output_shapes().iter())
+        .filter(|clipped| match &clipped.shape {
+            Shape::Path(path) => {
+                path.stroke.color == eframe::egui::epaint::ColorMode::Solid(color)
+                    && path.points.len() > 2
+            }
+            _ => false,
+        })
+        .count()
+}
+
+/// The rims of a tube share their centre and not their edge: only the one a click takes is
+/// marked, and a click on the other one adds it.
+#[test]
+fn of_two_rims_only_the_one_taken_is_marked() {
+    let source = "part = revolve(\"part\", profile=[[30, 0], [50, 0], [50, 20], [30, 20]], \
+                  axis=[(0, 0), (0, 1)])\nrotate(part, axis=(1, 0, 0), angle=90)\n";
+    let mut shell = tool(program_document(source, 1), AppCommand::Chamfer);
+    let hovered = Color32::from_rgb(76, 156, 216);
+    let picked = Color32::from_rgb(240, 78, 35);
+    let [outer, inner] = [50.0, 30.0].map(|radius: f64| {
+        let along = radius * std::f64::consts::FRAC_1_SQRT_2;
+        v(along, -along, 20.0)
+    });
+    point_at(&mut shell, outer);
+    assert_eq!(curves(&shell, hovered), 1);
+    click(&mut shell, outer);
+    let volume = PI * (2500.0 - 900.0) * 20.0;
+    let cut = |radius: f64, inside: f64| PI * (radius - inside / 3.0);
+    shows(&mut shell, volume - cut(50.0, 1.0));
+    assert_eq!(curves(&shell, picked), 1);
+    click(&mut shell, inner);
+    shows(&mut shell, volume - cut(50.0, 1.0) - cut(30.0, -1.0));
+    assert_eq!(curves(&shell, picked), 2);
+    click(&mut shell, outer);
+    shows(&mut shell, volume - cut(30.0, -1.0));
+    assert_eq!(curves(&shell, picked), 1);
 }

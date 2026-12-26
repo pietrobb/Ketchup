@@ -357,20 +357,19 @@ impl KetchupApp {
                 }),
         };
         let Some(change) = change else {
-            let (code, pick, call) = match source.kind {
-                GeneralFinishKind::Fillet => ("program.edge_unnamed", "edge", "fillet()"),
-                GeneralFinishKind::Chamfer => ("program.edge_unnamed", "edge", "chamfer()"),
-                GeneralFinishKind::Shell => ("program.face_unnamed", "face", "shell()"),
+            let key = match source.kind {
+                GeneralFinishKind::Fillet | GeneralFinishKind::Chamfer => "program-edge-unnamed",
+                GeneralFinishKind::Shell => "program-face-unnamed",
             };
-            let name = occurrence.name();
-            let refusal = Rejection::new(code, RejectionPhase::Validation)
-                .target(name.to_owned())
-                .reason(format!(
-                    "a picked {pick} of {name:?} has no program name, so {call} cannot take it"
-                ));
-            return Some(Err(self.program_refusal(refusal)));
+            return Some(Err(self.unnamed_in_program(key, occurrence.name())));
         };
         self.publish_part_changes(&program, &[(occurrence.name().to_owned(), change)])
+    }
+
+    /// The refusal of an edit of what is picked on `part`: the program cannot tell it.
+    pub(crate) fn unnamed_in_program(&self, key: &'static str, part: &str) -> Rejection {
+        let words = BTreeMap::from([("part", part.to_owned())]);
+        self.program_refusal(self.catalog.refusal_with(key, &words))
     }
 
     /// True while the document's program is being evaluated in the background,
