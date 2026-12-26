@@ -2,13 +2,17 @@
 use ketchup_program::{ExactPair, ExactShapes, Issue, exact_candidates, refine, run};
 
 /// A shelf between two sides, `gap` mm short of the right one.
-fn shelf(gap: f64, more: &str) -> Vec<Issue> {
+fn report(gap: f64, more: &str) -> Vec<Issue> {
     let source = format!(
         "left=box('left',(18,300,700),grounded=True)\nright=box('right',(18,300,700),at=(582,0,0),grounded=True)\nshelf=box('shelf',({},300,18),at=(18,0,300))\n{more}",
         564.0 - gap
     );
     let (_, report) = run("shelf.star", &source, &Default::default()).unwrap();
-    gaps(report.issues)
+    report.issues
+}
+
+fn shelf(gap: f64, more: &str) -> Vec<Issue> {
+    gaps(report(gap, more))
 }
 
 fn gaps(issues: Vec<Issue>) -> Vec<Issue> {
@@ -56,6 +60,46 @@ fn a_joint_across_a_wider_reveal_does_not_say_a_hair_is_meant() {
     assert!(shelf(2.0, wide).is_empty());
     let stated = format!("{wide}\nexpect_gap(shelf,right,0.3)");
     assert!(shelf(0.3, &stated).is_empty());
+}
+
+/// Only a condition that pins the gap says a hair is meant (capability review 1779).
+#[test]
+fn a_condition_a_hair_happens_to_meet_does_not_say_it_is_meant() {
+    let reveal =
+        |rest: &str| format!("expect('reveal',terms=[(1,('distance',shelf,right))],{rest})");
+    for (more, named) in [
+        (reveal("op='<=',value=3"), true),
+        (reveal("op='>=',value=0.2"), true),
+        (reveal("op='>',value=0"), true),
+        (reveal("value=2,tolerance=1.9"), true),
+        (reveal("op='<=',value=0.5,tolerance=3"), true),
+        (reveal("op='<=',value=0.5"), false),
+        ("expect_gap(shelf,right,0.3)".to_owned(), false),
+    ] {
+        assert_eq!(shelf(0.3, &more).len(), usize::from(named), "{more}");
+    }
+    // The stated clearance is an error of its own here.
+    for more in [
+        reveal("op='>=',value=2"),
+        "expect_gap(shelf,right,2)".to_owned(),
+        "expect_contact(shelf,right)".to_owned(),
+    ] {
+        let issues = report(0.3, &more);
+        assert!(
+            (issues.iter()).any(|issue| issue.kind == "expectation_failed"),
+            "{more}"
+        );
+        assert!(gaps(issues).is_empty(), "{more}");
+    }
+}
+
+/// Two reveals only compared with each other may both be a slip.
+#[test]
+fn equal_reveals_do_not_say_a_hair_is_meant() {
+    let source = "left=box('left',(18,300,700),grounded=True)\nright=box('right',(18,300,700),at=(582,0,0),grounded=True)\ndoor=box('door',(563.4,18,600),at=(18.3,0,50))\nexpect('equal reveals',terms=[(1,('distance',door,left)),(-1,('distance',door,right))])\n";
+    let (_, report) = run("door.star", source, &Default::default()).unwrap();
+    assert!(report.issues.iter().all(|i| i.kind != "expectation_failed"));
+    assert_eq!(gaps(report.issues).len(), 2);
 }
 
 #[test]

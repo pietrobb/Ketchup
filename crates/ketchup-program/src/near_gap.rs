@@ -1,16 +1,18 @@
 //! Parts that almost touch: a gap wider than the contact fit but under
 //! [`NEAR_GAP_MM`] is usually a slip of a sum, and neither a collision nor a
 //! missing contact names it. A gap the program states is meant: `expect_gap()`
-//! (any distance condition of the pair) checks it, and a joint of the pair whose
-//! `max_gap` is itself no wider than [`NEAR_GAP_MM`] checks it against that. A
-//! wider `max_gap` (a door across its reveal) only bounds the gap from above and
-//! says nothing of a hair of one (capability review 1777). A part standing snugly between two opposite
-//! walls of the other (a pin in its bore, a tongue in its groove) is a fit, not a
-//! gap, and is left alone, whichever operation made the walls. Other parts whose
+//! or another condition that [`states_gap`] checks it, and a joint of the pair
+//! whose `max_gap` is itself no wider than [`NEAR_GAP_MM`] checks it against that.
+//! A wider limit (a door across its reveal) or two gaps only compared with each
+//! other say nothing of a hair of one (capability reviews 1777 and 1779). A part
+//! standing snugly between two opposite walls of the other (a pin in its bore, a
+//! tongue in its groove) is a fit, not a gap, and is left alone, whichever
+//! operation made the walls. Other parts whose
 //! boxes overlap while a solid is smaller than its box (one in the corner of an
 //! angle or of a large cut-out) are asked like any others, on the exact solids.
 
-use crate::exact::{ExactShapes, box_is_solid, measured_pairs};
+use crate::exact::{ExactShapes, box_is_solid};
+use crate::expect::{Comparison, Expectation, Measure};
 use crate::frame::{self, Obb};
 use crate::imported::same_assembly_placement;
 use crate::model::{Part, ProgramModel};
@@ -49,6 +51,28 @@ impl Near<'_> {
     }
 }
 
+/// The pair whose near gap `expectation` settles: it pins the gap, or no near
+/// gap meets it, so one is an error of its own. A condition that a hair of a gap
+/// merely happens to meet settles nothing.
+fn states_gap(expectation: &Expectation) -> Option<(&str, &str)> {
+    let [(coefficient, Measure::Distance { a, b })] = expectation.terms.as_slice() else {
+        return None;
+    };
+    if *coefficient <= 0.0 {
+        return None;
+    }
+    let value = expectation.value / coefficient;
+    let tolerance = expectation.tolerance / coefficient;
+    let pins = tolerance <= NEAR_GAP_MM / 2.0;
+    let settled = match expectation.comparison {
+        Comparison::Equal => pins || value - tolerance >= NEAR_GAP_MM,
+        Comparison::AtMost => pins && value <= NEAR_GAP_MM,
+        Comparison::AtLeast => value - tolerance >= NEAR_GAP_MM,
+        Comparison::Above => value + tolerance >= NEAR_GAP_MM,
+    };
+    settled.then_some((a, b))
+}
+
 /// The pairs that may almost touch without the program saying so, in model
 /// order; those whose boxes meet, short of a whole contact fit apart, only when
 /// `meeting`.
@@ -80,10 +104,8 @@ fn unstated(model: &ProgramModel, meeting: bool) -> Vec<Near<'_>> {
         return Vec::new();
     }
     found.sort_unstable_by_key(|(a, b, _)| (*a, *b));
-    let distances = measured_pairs(model);
-    let stated: BTreeSet<(&str, &str)> = distances
-        .iter()
-        .map(|(a, b)| (a.as_str(), b.as_str()))
+    let stated: BTreeSet<(&str, &str)> = (model.expectations.iter())
+        .filter_map(states_gap)
         .chain(
             (model.joints.iter())
                 .filter(|joint| joint.max_gap_mm <= NEAR_GAP_MM)

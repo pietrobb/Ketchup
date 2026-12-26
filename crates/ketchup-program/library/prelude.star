@@ -2611,7 +2611,8 @@ def slot_profile(name, designation, length, section = None, section_source = Non
 #   expect_gap(part, target, mm, tolerance=0.1)  clearance of mm between them;
 #     parts under 1 mm apart that do not touch are a near_gap warning until
 #     expect_gap, or a joint of the two with max_gap of at most 1, says that
-#     the gap is meant (a wider max_gap or a hinge() does not); a part
+#     the gap is meant (a wider max_gap, a hinge(), or an expect() that a
+#     slip also meets, as "<=" 3 or two equal reveals, does not); a part
 #     snug between two opposite walls of the other (pin in its bore, panel in
 #     its groove) is a fit, not asked; one near a single wall is
 #   expect_flush(part, target, face, tolerance=0.1)  level with target's face
