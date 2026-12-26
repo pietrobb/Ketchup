@@ -599,7 +599,11 @@ fn mark_unread(
             if !state.contains_key("loads_n") {
                 continue;
             }
-            if other.get(key).and_then(|other| other.get("loads_n")) == state.get("loads_n") {
+            // A load of no known size (review run 1769) shows in no number.
+            if other.get(key).is_some_and(|other| {
+                other.get("loads_n") == state.get("loads_n")
+                    && (not_verified(state) || !not_verified(other))
+            }) {
                 continue;
             }
             state.insert("status".to_owned(), json!(NOT_VERIFIED));
@@ -616,8 +620,9 @@ fn mark_unread(
     }
     // A check made with those loads tells no more than they do.
     for (key, state) in states.iter_mut().filter(|(key, _)| key.0 != "carries") {
-        let differs = (other.get(key))
-            .is_some_and(|other| other.get("utilization") != state.get("utilization"));
+        let differs = (other.get(key)).is_some_and(|other| {
+            other.get("utilization") != state.get("utilization") || not_verified(other)
+        });
         if !differs || not_verified(state) {
             continue;
         }

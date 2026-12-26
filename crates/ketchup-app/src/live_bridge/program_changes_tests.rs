@@ -602,6 +602,52 @@ box(\"crate\", (1000, 100, 200), at=(1000, 0, 1240), material=\"C24\", tags=[\"g
     }
 }
 
+/// Review run 1769: a crate of no known weight on a deck that is no carrier any
+/// more left the beam below it with a pass.
+#[test]
+fn an_unknown_load_on_a_deck_that_carries_no_more_is_no_pass() {
+    let source = "load_path(only=[\"f\"], carriers=[\"c\"])
+self_weight([\"f\", \"c\", \"g\"])
+timber_design({\"C24\": \"C24\"})
+box(\"a\", (100, 100, 1000), grounded=True, material=\"C24\")
+box(\"b\", (100, 100, 1000), at=(2900, 0, 0), grounded=True, material=\"C24\")
+box(\"beam\", (3000, 100, 200), at=(0, 0, 1000), material=\"C24\", tags=[\"f\"])
+box(\"deck\", (3000, 1000, 40), at=(0, -450, 1200), material=\"C24\", tags=[\"c\"])
+box(\"crate\", (1000, 100, 200), at=(1000, 0, 1240), material=\"mystery\", tags=[\"g\"])
+";
+    let edited = source.replace(", carriers=[\"c\"]", "");
+    let mut wire = Wire::new();
+    for (source, new) in [(source, true), (&edited, false)] {
+        let applied = wire
+            .call_within(apply(source, new), Duration::from_secs(60))
+            .result
+            .unwrap();
+        let checked = &applied["validation"]["load_capacity"];
+        assert_eq!(checked["not_verified"], 1, "{checked:#}");
+        assert_eq!(checked["state"], "incomplete", "{checked:#}");
+        assert_eq!(checked["unassigned_loads"], u8::from(!new), "{checked:#}");
+        if !applied["exact_collisions"].is_null() {
+            settled_exact_check(&mut wire, &applied);
+        }
+    }
+    let paged = wire
+        .answer_within(
+            page(wire.app.live_bridge_stamp(), 0),
+            Duration::from_secs(60),
+        )
+        .result
+        .unwrap();
+    let rows = paged["rows"].as_array().unwrap();
+    assert!(
+        (rows.iter()).any(|row| row["about"] == "load_unassigned"),
+        "{paged:#}"
+    );
+    assert!(
+        !(rows.iter()).any(|row| row["about"] == "member"),
+        "{paged:#}"
+    );
+}
+
 /// Review run 1766: how two posts side by side share the end of a beam is an
 /// estimate, told as such with the load of each.
 #[test]

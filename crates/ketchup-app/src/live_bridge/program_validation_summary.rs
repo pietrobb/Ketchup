@@ -707,8 +707,9 @@ box('deck', (4000, 600, 20), at = (0, -270, 2100), material = 'OSB', tags = ['de
     #[test]
     fn a_load_that_reaches_no_member_leaves_the_load_check_incomplete() {
         // The cover lies on laths that are neither members nor carriers: its
-        // load reaches nothing, though the beam itself passes.
-        let source = "load_path(only = ['frame'])
+        // load reaches nothing. Laths on the beam leave its check open too,
+        // laths beside it do not.
+        let on_the_beam = "load_path(only = ['frame'])
 self_weight(['frame'])
 area_load('live', kind = 'imposed', kn_m2 = 2.0, on = ['cover'], source = 'test')
 timber_design({'C24': 'C24'})
@@ -718,20 +719,23 @@ box('beam', (4000, 100, 200), at = (0, 0, 2000), material = 'C24', tags = ['fram
 box('lath 1', (50, 600, 30), at = (500, -250, 2200), material = 'C24')
 box('lath 2', (50, 600, 30), at = (3400, -250, 2200), material = 'C24')
 box('cover', (4000, 600, 10), at = (0, -250, 2230), material = 'OSB', tags = ['cover'])";
-        let (evaluated, report) =
-            ketchup_program::run("lost.star", source, &BTreeMap::new()).unwrap();
-        assert_eq!(report.errors, 0, "{:?}", report.issues);
-        assert_eq!(
-            report.loads.unassigned.keys().collect::<Vec<_>>(),
-            ["cover"]
-        );
-        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
-        let summary = summary(&report, &evaluated.model, Some(&exact));
-        assert_eq!(summary["load_capacity"]["not_verified"], 0);
-        assert_eq!(summary["load_capacity"]["fail"], 0);
-        assert_eq!(summary["load_capacity"]["unassigned_loads"], 1);
-        assert_eq!(summary["load_capacity"]["state"], "incomplete");
-        assert_eq!(summary["state"], "incomplete");
+        let beside_it = on_the_beam.replace("-250, 22", "1000, 22");
+        for (source, open) in [(on_the_beam, 1), (beside_it.as_str(), 0)] {
+            let (evaluated, report) =
+                ketchup_program::run("lost.star", source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.issues);
+            assert_eq!(
+                report.loads.unassigned.keys().collect::<Vec<_>>(),
+                ["cover"]
+            );
+            let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+            let summary = summary(&report, &evaluated.model, Some(&exact));
+            assert_eq!(summary["load_capacity"]["not_verified"], open);
+            assert_eq!(summary["load_capacity"]["fail"], 0);
+            assert_eq!(summary["load_capacity"]["unassigned_loads"], 1);
+            assert_eq!(summary["load_capacity"]["state"], "incomplete");
+            assert_eq!(summary["state"], "incomplete");
+        }
     }
 
     #[test]

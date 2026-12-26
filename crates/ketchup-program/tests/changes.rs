@@ -920,6 +920,91 @@ box(\"deck2\", (1500, 1000, 40), at=(1500, -450, 1200), material=\"C24\", tags=[
     }
 }
 
+/// Review run 1769: a load of which the size is not known stopped at what
+/// carries it no more, and the check of the beam below turned to a pass.
+#[test]
+fn an_unknown_load_on_what_carries_no_more_leaves_the_beam_open() {
+    let base = BEAM
+        .replace("only=[\"f\"]", "only=[\"f\"], carriers=[\"c\", \"c2\"]")
+        .replace("self_weight([\"f\"])", "self_weight([\"f\", \"c\", \"g\"])");
+    let deck =
+        "box(\"deck\", (3000, 1000, 40), at=(0, -450, 1200), material=\"C24\", tags=[\"c\"])\n";
+    let weight = "the weight of material \"mystery\" is not known";
+    let status = |report: &Report| {
+        let beam = report.design.members.iter().find(|m| m.part == "beam");
+        json!(beam.unwrap().status)
+    };
+    for (part, load, reason) in [
+        (
+            "crate",
+            "box(\"crate\", (1000, 100, 200), at=(1000, 0, 1240), material=\"mystery\", tags=[\"g\"])\n",
+            weight,
+        ),
+        (
+            "top",
+            "box(\"top\", (100, 100, 1000), at=(1000, 0, 1240), material=\"mystery\", tags=[\"f\"])\n",
+            weight,
+        ),
+        (
+            "slab",
+            "box(\"slab\", (1000, 1000, 40), at=(1000, -450, 1240), material=\"C24\", tags=[\"s\"])
+area_load(\"snow\", kind=\"snow\", kn_m2=None, on=[\"s\"], source=\"test\")\n",
+            "snow (snow) has no value",
+        ),
+    ] {
+        let whole = format!("{base}{deck}{load}");
+        let (before, after) = (
+            report(&whole),
+            report(&whole.replace("[\"c\", \"c2\"]", "[\"c2\"]")),
+        );
+        for report in [&before, &after] {
+            let beam = report.loads.members.iter().find(|m| m.part == "beam");
+            assert_eq!(beam.unwrap().missing, [reason], "{part}");
+            assert_eq!(status(report), "not_verified", "{part}");
+        }
+        // A member that rests on nothing says so in its own check.
+        assert_eq!(after.loads.unassigned.contains_key(part), part != "top");
+        for (one, other) in [(&before, &after), (&after, &before)] {
+            let changes = ReportChanges::between(one, &Renames::new(), other);
+            let told = (changes.statics.iter()).filter(|change| change.parts[0] == "beam");
+            assert_eq!(told.collect::<Vec<_>>(), Vec::<&Change>::new(), "{part}");
+        }
+    }
+
+    // So it is of one that only touches the beam's side.
+    let beside = "box(\"crate\", (1000, 100, 200), at=(1000, 100, 1000), material=\"mystery\", tags=[\"g\"])\n";
+    let after = report(&format!("{base}{beside}"));
+    assert_eq!(after.loads.members[0].missing, [weight]);
+
+    // A crate on the decks of two beams, one of which carries no more: what
+    // that one's beam took is not known to be gone.
+    let second = "box(\"a2\", (100, 100, 1000), at=(0, 1000, 0), grounded=True, material=\"C24\")
+box(\"b2\", (100, 100, 1000), at=(2900, 1000, 0), grounded=True, material=\"C24\")
+box(\"beam2\", (3000, 100, 200), at=(0, 1000, 1000), material=\"C24\", tags=[\"f\"])
+box(\"deck\", (3000, 600, 40), at=(0, -50, 1200), material=\"C24\", tags=[\"c\"])
+box(\"deck2\", (3000, 550, 40), at=(0, 550, 1200), material=\"C24\", tags=[\"c2\"])
+box(\"crate\", (1000, 1000, 200), at=(1000, 50, 1240), material=\"mystery\", tags=[\"g\"])
+";
+    let whole = format!("{base}{second}");
+    let edited = whole.replace("[\"c\", \"c2\"]", "[\"c\"]");
+    let unread = "deck2 is neither a load_path() member nor a carrier, nor on the ground: what rests on it is not looked at";
+    let (there, back) = (between(&whole, &edited), between(&edited, &whole));
+    for (changes, open) in [(&there, false), (&back, true)] {
+        let row = of(&changes.statics, &["beam2"]);
+        assert_eq!(row.change, ChangeKind::NotComparable, "{row:#?}");
+        let open = if open { &row.before } else { &row.after };
+        let state = open.as_ref().unwrap();
+        assert_eq!(state["missing"], json!([unread]), "{row:#?}");
+        // What its posts take is as open as it was, with the same number.
+        let borne = (changes.statics.iter()).find(|change| change.parts.len() == 2);
+        assert_eq!(borne, None);
+    }
+
+    // A crate that is taken away leaves nothing open.
+    let changes = between(&whole, &whole.replace("box(\"crate\"", "#"));
+    assert_eq!(of(&changes.statics, &["beam2"]).change, ChangeKind::Changed);
+}
+
 #[test]
 fn a_report_that_left_something_out_does_not_list_everything() {
     let whole = report(SHELF);

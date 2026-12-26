@@ -2569,6 +2569,8 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
 
     let own = own_loads(model, &frames);
     let (mut patches, mut missing) = (own.patches, own.missing);
+    // Why the size of a load is not known, wherever it goes.
+    let unknown: BTreeSet<String> = missing.iter().flatten().cloned().collect();
     // Loads that reach no member, by the part they only touch or may rest on.
     let mut lost: Vec<(usize, String)> = Vec::new();
     for (reasons, doubts) in missing.iter_mut().zip(&doubted) {
@@ -2623,11 +2625,14 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
         done[item] = true;
         let list = &supports[item];
         if list.is_empty() {
-            if !sink[item]
-                && patches[item]
-                    .iter()
-                    .any(|p| p.loads_n.values().any(|v| *v > 0.0))
-            {
+            let newtons: f64 = patches[item]
+                .iter()
+                .flat_map(|patch| patch.loads_n.values())
+                .filter(|value| **value > 0.0)
+                .sum();
+            let unsized_loads: Vec<String> =
+                missing[item].intersection(&unknown).cloned().collect();
+            if !sink[item] && (newtons > 0.0 || !unsized_loads.is_empty()) {
                 let reason = unsupported(&parts[item], &touches[item], parts);
                 if !member[item] {
                     report
@@ -2643,26 +2648,29 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
                 }
                 open_loads.insert(reason.clone());
                 missing[item].insert(reason);
+                // What it is lost to does not know a load without a size either
+                // (review run 1769: the beam below passed).
+                let mut lose = |to: usize, reason: String| {
+                    lost.extend(unsized_loads.iter().map(|why| (to, why.clone())));
+                    if newtons > 0.0 {
+                        lost.push((to, reason));
+                    }
+                };
                 // What it touches does not carry it, and does not know it (PG-40).
-                let newtons: f64 = patches[item]
-                    .iter()
-                    .flat_map(|patch| patch.loads_n.values())
-                    .filter(|value| **value > 0.0)
-                    .sum();
                 for &carrier in &touches[item] {
-                    lost.push((
+                    lose(
                         carrier,
                         format!(
                             "{} touches it without a joint; its {:.2} kN is not counted",
                             parts[item].name,
                             newtons / 1000.0
                         ),
-                    ));
+                    );
                 }
                 // Nor does what it stands on, which may rest on a member (review
                 // run 1768: the beam under a deck that is no carrier passed).
                 for &under in &stands_on[item] {
-                    lost.push((
+                    lose(
                         under,
                         format!(
                             "{} stands on {}, which is neither a load_path() member nor a carrier; its {:.2} kN is not counted",
@@ -2670,13 +2678,13 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
                             parts[under].name,
                             newtons / 1000.0
                         ),
-                    ));
+                    );
                 }
                 // Nor does a member it nearly meets: hung 0.5 mm under a beam, it
                 // touched nothing and the beam passed (review 2026-10-31 P3, PG-40).
                 if touches[item].is_empty() {
                     for (carrier, gap) in nearly_met(item, parts, &member) {
-                        lost.push((
+                        lose(
                             carrier,
                             format!(
                                 "{} lies {} mm from it, touching nothing that carries it; its {:.2} kN is not counted",
@@ -2684,7 +2692,7 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
                                 round(gap),
                                 newtons / 1000.0
                             ),
-                        ));
+                        );
                     }
                 }
             }
@@ -2837,6 +2845,7 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
                     }
                 }
             }
+            let mut passes = !carried.is_disjoint(&unknown);
             for (loads, range) in pieces {
                 // An upward pull is not passed down as relief of the supporter.
                 let loads: Loads = loads
@@ -2846,11 +2855,7 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
                 if loads.is_empty() {
                     continue;
                 }
-                if !member[item] {
-                    (report.passed_on.entry(parts[item].name.clone()))
-                        .or_default()
-                        .insert(parts[target].name.clone());
-                }
+                passes = true;
                 let (lo, hi) = range.unwrap_or((from_mm, to_mm));
                 patches[target].push(Patch {
                     from_mm: lo.max(0.0),
@@ -2859,6 +2864,11 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
                     source: parts[item].name.clone(),
                     footprint: support.points.clone(),
                 });
+            }
+            if passes && !member[item] {
+                (report.passed_on.entry(parts[item].name.clone()))
+                    .or_default()
+                    .insert(parts[target].name.clone());
             }
             missing[target].extend(carried.iter().cloned());
             pending[target] -= 1;
