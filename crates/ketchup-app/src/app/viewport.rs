@@ -2768,7 +2768,7 @@ impl KetchupApp {
             }
         }
 
-        self.paint_annotations(painter, response.rect);
+        self.paint_marks(painter, response.rect);
         self.paint_face_feedback(painter, faces.iter().chain(&feedback_faces));
         self.paint_hovered_object(painter, response.rect);
         self.paint_hovered_edge(painter, &edges);

@@ -81,6 +81,7 @@ pub(crate) mod followed_dimensions;
 pub(crate) mod followed_dimensions_tests;
 pub(crate) mod frame_bounds;
 mod grouping;
+pub(crate) mod guides_view;
 #[cfg(test)]
 #[path = "app/hidden_selection_tests.rs"]
 mod hidden_selection_tests;

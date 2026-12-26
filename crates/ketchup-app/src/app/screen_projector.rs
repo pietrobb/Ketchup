@@ -67,6 +67,44 @@ impl ScreenProjector {
         bits
     }
 
+    /// The part of the line between `ends` that shows in `rect`, in front of the eye. Worked
+    /// out in the world, so a line kilometres long keeps its place to a fraction of a pixel.
+    pub(crate) fn cut_to(&self, rect: Rect, ends: [Vec3; 2]) -> Option<[Pos2; 2]> {
+        let way = ends[1] - ends[0];
+        // Every bound is linear along the line: how far inside it the two ends are.
+        let inside = |point: Vec3| {
+            let centered = point - self.target;
+            let (depth, in_front) = if self.perspective {
+                let depth = self.distance + dot(centered, self.forward);
+                (depth, depth - PERSPECTIVE_NEAR_MM)
+            } else {
+                (1.0, 1.0)
+            };
+            let x = self.origin[0] * depth + dot(centered, self.right) * self.scale;
+            let y = self.origin[1] * depth - dot(centered, self.up) * self.scale;
+            [
+                x - f64::from(rect.left()) * depth,
+                f64::from(rect.right()) * depth - x,
+                y - f64::from(rect.top()) * depth,
+                f64::from(rect.bottom()) * depth - y,
+                in_front,
+            ]
+        };
+        let [from, to] = ends.map(inside);
+        let mut shown = [0.0_f64, 1.0];
+        for (from, to) in from.into_iter().zip(to) {
+            if from < 0.0 && to < 0.0 {
+                return None;
+            }
+            if from < 0.0 {
+                shown[0] = shown[0].max(from / (from - to));
+            } else if to < 0.0 {
+                shown[1] = shown[1].min(from / (from - to));
+            }
+        }
+        (shown[0] <= shown[1]).then(|| shown.map(|share| self.project(ends[0] + way * share)))
+    }
+
     /// Screen bounds that contain the projection of the convex hull of
     /// `points`, or `None` when part of it lies at or behind the eye (where the
     /// projection is clamped and no longer convex).

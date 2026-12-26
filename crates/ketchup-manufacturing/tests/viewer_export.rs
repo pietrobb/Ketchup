@@ -1063,7 +1063,7 @@ fn saved_scene_export_maps_root_and_shared_nested_layers_without_mutating_model(
                 id: SavedViewId(32),
                 name: "Nested hidden".into(),
                 camera: desktop_camera(false),
-                style: ["wireframe".into()].into(),
+                style: ["wireframe".into(), "guides-hidden".into()].into(),
                 hidden_tags: [TagId(22)].into(),
                 section: None,
             }),
@@ -1126,7 +1126,9 @@ fn saved_scene_export_maps_root_and_shared_nested_layers_without_mutating_model(
             .scene_camera(&desktop_camera(false))
             .unwrap()
     );
+    // A package never holds guides, so a scene that hides them lost nothing.
     assert!(export.loss_report.contains("omitted_display_flags=xray"));
+    assert!(!export.loss_report.contains("guides"));
     assert!(!document.current().tag(TagId(22)).unwrap().visible());
     assert_eq!(
         document.current().saved_view(SavedViewId(31)).unwrap(),

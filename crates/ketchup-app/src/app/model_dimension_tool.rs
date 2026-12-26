@@ -6,7 +6,7 @@
 //! on a part follows it from then on (R1223og-SN-2).
 
 use crate::app::annotations_view::paint_drawn_annotation;
-use crate::app::underlay_snapping::underlay_of;
+use crate::app::guides_view::names_no_part;
 use crate::*;
 use ketchup_model::annotation::anchor::{DimensionAnchors, NoAnchor, anchor_at};
 use ketchup_model::annotation::{Annotation, AnnotationMark, DimensionLayout};
@@ -58,7 +58,7 @@ impl KetchupApp {
             return None;
         }
         let on = |snap: &SnapResult| {
-            let on_a_part = underlay_of(&snap.reference).is_none();
+            let on_a_part = !names_no_part(&snap.reference);
             let part = on_a_part.then(|| snap.reference.instance_path.clone());
             (snap.position_mm, part)
         };

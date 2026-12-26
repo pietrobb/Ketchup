@@ -35,7 +35,10 @@ fn origin(shell: &Shell, id: OccurrenceId) -> Vec3 {
 
 /// Three 20 × 60 × 40 boards at x = 0, 60 and 300 in an inner group placed by `inner`, in
 /// an outer one placed by `outer`, and their ids in that order.
-fn grouped(inner: Transform, outer: Transform) -> (tempfile::TempDir, Shell, [OccurrenceId; 3]) {
+pub(crate) fn grouped(
+    inner: Transform,
+    outer: Transform,
+) -> (tempfile::TempDir, Shell, [OccurrenceId; 3]) {
     let outline = [[0.0, 0.0], [20.0, 0.0], [20.0, 60.0], [0.0, 60.0]];
     let mut commands = vec![
         CanonicalCommand::CreateDefinition {

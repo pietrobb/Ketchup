@@ -53,7 +53,7 @@ impl KetchupApp {
         let look = self.line_look(start, end);
         let color = look.as_ref().map_or(color, |look| look.color);
         if let Some(edge) = look.as_ref().and_then(|look| look.edge)
-            && let Some(ends) = self.project_visible_segment(edge.ends, rect)
+            && let Some(ends) = self.seen_segment(&self.screen_projector(rect), rect, edge.ends)
         {
             painter.line_segment(ends, Stroke::new(2.0_f32, color));
         }

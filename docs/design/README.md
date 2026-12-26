@@ -45,7 +45,7 @@ Menu contents (✓ = checkable toggle, ● = wired in the prototype):
 |---|---|
 | File | ● New model (Ctrl+N) · Open… (Ctrl+O) · Save (Ctrl+S) · Save As… (Ctrl+Shift+S) — Import… · Export exact (STEP)… · Export mesh (OBJ)… — ● Document info… · Exit (Alt+F4) |
 | Edit | ● Undo (Ctrl+Z) · ● Redo (Ctrl+Y) — ● Delete (Del) · ● Make unique — ● Select all (Ctrl+A) · ● Deselect (Esc) — Preferences… |
-| View | ● Isometric · ● Top · ● Front · ● Zoom fit (Shift+Z) — ✓● Ground grid · ✓● Axes · ✓● Dimensions · ✓● Snapping — ✓● Dark interface |
+| View | ● Isometric · ● Top · ● Front · ● Zoom fit (Shift+Z) — ✓● Ground grid · ✓● Axes · ✓● Guides · ✓● Dimensions · ✓● Snapping — ✓● Dark interface |
 | Draw | ● Line (L) · ● Rectangle (R) · ● Circle (C) · ● Arc (A) · ● Polygon (N) · ● Ellipse (E) · ● Spline (S) |
 | Tools | ● Select (Space) · ● Push / Pull (P) · ● Move (M) · ● Rotate (Q) · ● Mirror (I) · ● Scale · ● Measure (T) — ● Orbit (O) · ● Pan (H) |
 | Model | ● Planar Offset (F) · ● Make unique · ● Purge unused definitions — ● Statistics… · Reference audit… |
@@ -103,6 +103,7 @@ Viewport render content (all in mm, Z-up, right-handed):
 - Axis lines through origin: X `#c0453a`, Y `#3f8f57`, Z `#3f6fbf`, 1.4px.
 - Solids: flat-shaded faces, light direction `normalize(0.38, −0.55, 0.74)`, `k = 0.62 + 0.38·max(0, n·L)`, base face color `rgb(206,211,218)` dark theme / `rgb(252,252,253)` light. Edges 1px `#14171a` (dark) / `#4a525c` (light).
 - Hovered face: `rgba(76,141,255,.20)` overlay. Selected occurrence: faces tinted toward accent, edges `#F04E23` at 1.8px.
+- Construction guides: endless lines, 1px, dash 5/4, colour `--dim`, painted over the model from one side of the viewport to the other; guide points as a cross 5px each way. Tools snap to them and to where they cross each other or an edge of a part; Select does not. They are no part: nothing made of the model holds them, and **View → Display → Guides** hides them. A saved view remembers that they were hidden.
 - Snap marker: 4.5px filled dot + 1.2px white ring, color by snap class — Endpoint `#39d98a`, Midpoint `#4C8DFF`, Origin `#F04E23`, Grid/plane `#8A93A0`; label chip 14px up-right, `rgba(0,0,0,.6)`, mono 11px white.
 - Dimensions: 1.6px `#4C8DFF` line with a centered mono label chip.
 - Rubber-band preview: rect fill `rgba(240,78,35,.16)`, dashed 5/4 `#F04E23` outline 1.6px; line segments solid 1.8px accent with a dashed leader to the cursor.

@@ -4,9 +4,10 @@
 use crate::*;
 
 /// The display switches, in the order the menus list them.
-const DISPLAY: [AppCommand; 25] = [
+const DISPLAY: [AppCommand; 26] = [
     AppCommand::View(ViewFlag::Grid),
     AppCommand::View(ViewFlag::Axes),
+    AppCommand::View(ViewFlag::Guides),
     AppCommand::View(ViewFlag::WhiteBackground),
     AppCommand::View(ViewFlag::Shadows),
     AppCommand::View(ViewFlag::Fog),

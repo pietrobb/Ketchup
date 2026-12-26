@@ -1,4 +1,5 @@
 use super::app::directions::is_on_edge;
+use super::app::guides_view::{guide_of, names_no_part};
 use super::*;
 use ketchup_model::tolerance::{
     ACCUMULATED_ROUNDING, APPROXIMATION, DEFAULT_LINEAR_TOLERANCE_MM, ROUNDING,
@@ -459,11 +460,31 @@ struct SnapCandidate {
     distance: f32,
     snap: SnapResult,
     /// Its place in a full scan (points, edge segments, circles, underlay,
-    /// tangents; then the layer and the place in it): it breaks exact ties
-    /// the same way however the spatial groups are visited.
+    /// tangents, the snap held, guides; then the layer and the place in it): it breaks
+    /// exact ties the same way however the spatial groups are visited.
     order: [usize; 4],
     /// For an underlay snap, which of the asked tolerances it was searched for.
     underlay: Option<usize>,
+}
+
+/// Leaves out the snaps on guides where a part has one at the same place: the corner of a
+/// part drawn from guides is the part's, to be taken by and measured from.
+fn give_way_to_parts(candidates: &mut Vec<SnapCandidate>) {
+    let on_guide = |candidate: &SnapCandidate| guide_of(&candidate.snap.reference).is_some();
+    if !candidates.iter().any(on_guide) {
+        return;
+    }
+    let of_parts = (candidates.iter())
+        .filter(|candidate| !names_no_part(&candidate.snap.reference))
+        .map(|candidate| (candidate.snap.kind, candidate.snap.position_mm))
+        .collect::<Vec<_>>();
+    candidates.retain(|candidate| {
+        !on_guide(candidate)
+            || !of_parts.iter().any(|(kind, at)| {
+                (*kind != SnapKind::Edge || candidate.snap.kind == SnapKind::Edge)
+                    && at.distance(candidate.snap.position_mm) <= DEFAULT_LINEAR_TOLERANCE_MM
+            })
+    });
 }
 
 /// Corners of the square in the circle's plane that the circle lies inside.
@@ -1402,8 +1423,8 @@ impl KetchupApp {
         snap
     }
 
-    /// Every snap of the model within `tolerance_px` of `pointer` with its distance in
-    /// pixels, for a tool that chooses among them itself.
+    /// Every snap of the model and the guides within `tolerance_px` of `pointer` with its
+    /// distance in pixels, for a tool that chooses among them itself.
     pub(super) fn scene_snaps_near(
         &self,
         pointer: Pos2,
@@ -1520,7 +1541,7 @@ impl KetchupApp {
                     || locked_way.is_none_or(|way| self.gives_level(pointer, rect, way, point)))
                 && self.tool_takes_snap(reference, kind, point, drilled.as_ref())
             {
-                if underlay.is_none()
+                if !names_no_part(reference)
                     && frame.is_none()
                     && !self.snap_visible(cache, pointer_ray, point)
                 {
@@ -1542,6 +1563,8 @@ impl KetchupApp {
             }
         };
         let reach_px = tolerance_px * 1.5 + 1.0;
+        // The straight pieces of edges near the pointer, which a guide may cross.
+        let mut near_edges = Vec::new();
         for (layer, snaps) in layers.iter().enumerate() {
             let geometry = snaps.geometry;
             let moved = projector.moved(snaps.offset);
@@ -1594,6 +1617,9 @@ impl KetchupApp {
                         f64::from(factor)
                     };
                     let mut on_edge = segment[0] + edge * t;
+                    if centre.is_none() && screen.distance(pointer) <= reach_px {
+                        near_edges.push((reference, segment));
+                    }
                     // On the arc, not on its chord.
                     if let Some(centre) = centre {
                         let arm = on_edge - centre;
@@ -1682,6 +1708,13 @@ impl KetchupApp {
                 );
             }
         }
+        let on_guides = self.guide_snaps(pointer, rect, reach_px, &near_edges);
+        for (index, snap) in on_guides.into_iter().enumerate() {
+            let level =
+                |way: Vec3| (snap.along).is_none_or(|along| dot(along, way).abs() <= ROUNDING);
+            let order = [6, index, 0, 0];
+            add(&snap.reference, snap.kind, snap.point, order, None, &level);
+        }
         if self.active_tool == ActiveTool::Arc
             && self.gesture.sketch.end.is_none()
             && let Some(anchor) = self.gesture.sketch.start
@@ -1736,6 +1769,7 @@ impl KetchupApp {
                 &|_| true,
             );
         }
+        give_way_to_parts(&mut candidates);
         Some(candidates)
     }
 
@@ -1747,6 +1781,9 @@ impl KetchupApp {
         }
         if matches!(snap.reference.element, ElementId::Underlay { .. }) {
             return self.segment_of_drawing(&snap.reference);
+        }
+        if guide_of(&snap.reference).is_some() {
+            return self.segment_of_guide(&snap.reference);
         }
         let snapshot = self.document.current();
         self.refresh_interaction_projection_cache(&snapshot);

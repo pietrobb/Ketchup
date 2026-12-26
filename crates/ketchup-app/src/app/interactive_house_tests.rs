@@ -5,6 +5,7 @@ use super::push_pull_house_tests::*;
 use crate::tests::shell::step_until;
 use crate::*;
 use egui_kittest::Harness;
+use ketchup_model::guide::Guide;
 use std::time::{Duration, Instant};
 
 const TOP: f64 = PULL_STEP_MM * PULL_STEPS as f64;
@@ -93,7 +94,33 @@ fn perf_timed_click(harness: &mut Harness<'_, KetchupApp>, at: Vec3, what: &str)
 #[ignore = "perf: release timing budget, runs nightly"]
 fn perf_house_hovering_and_selecting_across_the_house_stays_interactive() {
     let _turn = one_at_a_time();
+    perf_hovering_within_budget(harness(house()));
+}
+
+/// Every guide is painted and asked for the point under the pointer in each frame.
+#[test]
+#[ignore = "perf: release timing budget, runs nightly"]
+fn perf_house_hovering_across_two_hundred_guides_stays_interactive() {
+    let _turn = one_at_a_time();
     let mut harness = harness(house());
+    let guides = (0..100_u32).flat_map(|index| {
+        let away = f64::from(index) * 100.0;
+        [
+            ([away, 0.0, 0.0], [0.0, 1.0, 0.0]),
+            ([0.0, away, 0.0], [1.0, 0.0, 0.0]),
+        ]
+        .map(|(through, along)| Guide::line(through, along).unwrap())
+    });
+    let guides = CanonicalCommand::SetGuides {
+        guides: guides.collect(),
+    };
+    assert!((harness.state_mut()).commit_batch(&CommandBatch::new(vec![guides])));
+    settle(&mut harness);
+    assert_eq!(harness.state().shown_guides().len(), 200);
+    perf_hovering_within_budget(harness);
+}
+
+fn perf_hovering_within_budget(mut harness: Harness<'_, KetchupApp>) {
     let rect = harness.state().camera.viewport_rect.unwrap();
     // Line looks for its ways from the point it has.
     for command in [AppCommand::Line, AppCommand::Select] {

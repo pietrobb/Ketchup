@@ -122,6 +122,10 @@ pub enum ElementId {
         underlay: ketchup_model::underlay::UnderlayId,
         segment: u32,
     },
+    /// A construction guide, by its place in the document's list. It is no part either.
+    Guide {
+        index: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

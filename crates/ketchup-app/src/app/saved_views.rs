@@ -29,6 +29,10 @@ fn flag_name(flag: ViewFlag) -> &'static str {
         .trim_start_matches("view-")
 }
 
+/// The name of the switch of the guides, which a view keeps when it is off: a view saved
+/// before there were guides shows them.
+const GUIDES_HIDDEN: &str = "guides-hidden";
+
 /// What shows and hides the layers as `view` was saved.
 fn layer_switches(snapshot: &Snapshot, view: &SavedView) -> Vec<CanonicalCommand> {
     snapshot
@@ -95,12 +99,15 @@ impl KetchupApp {
         }
     }
 
-    /// The display switches that are on, by name, as a saved view keeps them.
+    /// The display switches that are on, by name, as a saved view keeps them; of the guides
+    /// that they are hidden.
     pub(crate) fn view_style(&self) -> BTreeSet<String> {
         ViewFlag::ALL
             .into_iter()
-            .filter(|flag| self.view.contains(*flag))
-            .map(|flag| flag_name(flag).to_owned())
+            .filter(|flag| *flag != ViewFlag::Guides && self.view.contains(*flag))
+            .map(flag_name)
+            .chain((!self.view.contains(ViewFlag::Guides)).then_some(GUIDES_HIDDEN))
+            .map(str::to_owned)
             .collect()
     }
 
@@ -110,8 +117,11 @@ impl KetchupApp {
         // them together as "grid-axes".
         let both = style.contains("grid-axes");
         for flag in ViewFlag::ALL {
-            let shown = style.contains(flag_name(flag))
-                || (both && matches!(flag, ViewFlag::Grid | ViewFlag::Axes));
+            let shown = match flag {
+                ViewFlag::Guides => !style.contains(GUIDES_HIDDEN),
+                ViewFlag::Grid | ViewFlag::Axes if both => true,
+                _ => style.contains(flag_name(flag)),
+            };
             self.view.set(flag, shown);
         }
     }
@@ -713,6 +723,24 @@ mod tests {
         };
         opened.set_saved_camera(&old);
         assert_eq!(opened.saved_camera().viewport, Some([1500.0, 940.0]));
+    }
+
+    /// A scene keeps that the guides were hidden, and one saved before there were guides, or
+    /// with them, shows them.
+    #[test]
+    fn a_scene_hides_the_guides_only_when_they_were_hidden_in_it() {
+        let mut app = KetchupApp::new();
+        let shown = app.save_view("Shown").expect("the scene is saved");
+        app.view.set(ViewFlag::Guides, false);
+        let hidden = app.save_view("Hidden").expect("the scene is saved");
+        let snapshot = app.document.current();
+        let style = |id| snapshot.saved_view(id).expect("the scene").style.clone();
+        assert!(style(shown).iter().all(|name| !name.contains("guides")));
+        assert!(style(hidden).contains(GUIDES_HIDDEN));
+        for (id, visible) in [(shown, true), (hidden, false), (shown, true)] {
+            assert!(app.activate_saved_view(id));
+            assert_eq!(app.view.contains(ViewFlag::Guides), visible);
+        }
     }
 
     /// The Viewer shows the frame of the scene, not its pan in points of the export window.

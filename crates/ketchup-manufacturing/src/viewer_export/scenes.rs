@@ -226,7 +226,8 @@ pub(super) fn saved_scene(
     let omitted = saved
         .style
         .iter()
-        .filter(|flag| !matches!(flag.as_str(), "wireframe" | "edges"))
+        // A package never holds guides, so nothing of them is left out.
+        .filter(|flag| !matches!(flag.as_str(), "wireframe" | "edges" | "guides-hidden"))
         .cloned()
         .collect();
     let scene = view::Scene {

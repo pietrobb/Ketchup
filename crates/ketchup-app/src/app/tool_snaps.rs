@@ -4,6 +4,7 @@
 //! them, and only those are marked (MV-6, PP-10, SN-9).
 use super::directions::Way;
 use super::flat_face::SurfaceHit;
+use super::guides_view::{guide_of, names_no_part};
 use super::underlay_snapping::underlay_of;
 use crate::*;
 
@@ -82,7 +83,7 @@ impl KetchupApp {
     pub(crate) fn move_target(&self, drag: &MoveDrag) -> Option<&SnapResult> {
         self.hover.snap.as_ref().filter(|snap| {
             snap.kind != SnapKind::Face
-                && (matches!(snap.reference.element, ElementId::Underlay { .. })
+                && (names_no_part(&snap.reference)
                     || !self.move_drag_applies_to_path(drag, &snap.reference.instance_path))
         })
     }
@@ -143,16 +144,18 @@ impl KetchupApp {
                 dot(point - hit.point, hit.normal).abs() <= DEFAULT_LINEAR_TOLERANCE_MM
                     && (kind == SnapKind::Center || self.is_drawn_only(reference))
             }),
+            // Select takes no points but for a grip it drags, and what lies under a guide is
+            // picked as if the guide was not there.
+            ActiveTool::Select => guide_of(reference).is_none() || self.gesture.drag.is_some(),
             _ => true,
         }
     }
 
-    /// Whether what `reference` names has no body: a drawing or a flat shape. A hole on an
-    /// edge or a corner of a body, the drilled part's or its neighbour's, would lie half
-    /// outside the part.
+    /// Whether what `reference` names has no body: a drawing, a guide or a flat shape. A hole
+    /// on an edge or a corner of a body, the drilled part's or its neighbour's, would lie
+    /// half outside the part.
     fn is_drawn_only(&self, reference: &SelectionId) -> bool {
-        underlay_of(reference).is_some()
-            || is_flat_shape(&self.document.current(), reference.definition_id)
+        names_no_part(reference) || is_flat_shape(&self.document.current(), reference.definition_id)
     }
 
     /// Whether an arm of the turn goes to `point`. Along an edge the angle is the pointer's,
@@ -209,13 +212,18 @@ impl KetchupApp {
         if self.underlay_draw_target().is_none() && !self.has_drawing_to_draw_into() {
             return true;
         }
-        if let Some(snap) = &self.hover.snap {
+        // A guide says nothing: what lies there is asked for.
+        let snap = self.hover.snap.as_ref();
+        if let Some(snap) = snap.filter(|snap| guide_of(&snap.reference).is_none()) {
             let on_a_part = || {
                 let (_, _, forward) = self.camera_basis();
                 let from_above = forward.z <= ROUNDING - 1.0;
                 let near = self.hover.pointer.zip(self.camera.viewport_rect);
                 near.is_some_and(|(pointer, rect)| {
                     let same_place = |part: &SnapResult| {
+                        if guide_of(&part.reference).is_some() {
+                            return false;
+                        }
                         let ends = [part, snap].map(|snap| self.project(snap.position_mm, rect));
                         let both_edges = [part, snap].iter().all(|s| s.kind == SnapKind::Edge);
                         length(part.position_mm - snap.position_mm) <= DEFAULT_LINEAR_TOLERANCE_MM
