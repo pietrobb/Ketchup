@@ -152,6 +152,8 @@ impl KetchupApp {
         self.render.forget_plans();
         self.exact.source = None;
         self.exact.retry_at = None;
+        self.exact.refused.clear();
+        self.exact.named_refused = None;
         self.status_key = "status-ready";
     }
 

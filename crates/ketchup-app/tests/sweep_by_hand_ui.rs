@@ -8,7 +8,7 @@ use crate::harness;
 use crate::program_delete_ui::Program;
 use crate::solids_by_hand::{
     assert_close, boxed_with, click, empty, hint_card_shows, idle, point_at,
-    program_owns_the_document, solids, typed, v, worker,
+    program_owns_the_document, quitting_worker, solids, typed, v, worker,
 };
 use eframe::egui::Key;
 use harness::{Shell, ctrl};
@@ -660,6 +660,25 @@ fn a_solid_that_would_run_into_itself_is_not_made_and_says_why() {
 #[test]
 fn a_part_no_solid_can_be_built_of_is_named() {
     let mut shell = boxed_with(ScriptedFileDialogs::new());
+    add_a_part_without_solid(&mut shell);
+    idle(&mut shell);
+    let named = named_without_solid(&shell, "Drawn 2");
+    assert_eq!(shell.app().action_digest(), named);
+    // It goes on being asked for, but is not said again.
+    shell.press_key(Key::P);
+    click(&mut shell, v(50.0, 30.0, 20.0));
+    typed(&mut shell, "5");
+    assert!(shell.wait_until(|shell| {
+        shell.settle();
+        shell.app().exact_evaluation_running()
+    }));
+    idle(&mut shell);
+    let said = shell.app().action_digest();
+    assert!(said.contains("5 mm") && !said.contains("Drawn 2"), "{said}");
+}
+
+/// A sweep of a part of its own that runs into itself.
+fn add_a_part_without_solid(shell: &mut Shell) -> OccurrenceId {
     let line = |start_mm, end_mm| SpatialPathSegment::Line { start_mm, end_mm };
     let bend = SpatialPathSegment::CircularArc {
         start_mm: [50.0, 0.0, 0.0],
@@ -674,7 +693,7 @@ fn a_part_no_solid_can_be_built_of_is_named() {
         line([53.0, 3.0, 0.0], [53.0, 80.0, 0.0]),
     ];
     let aside = placed([200.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
-    add(&mut shell, None, aside, |first| {
+    add(shell, None, aside, |first| {
         vec![
             FeatureKind::Profile {
                 segments: rectangle([-10.0, -10.0], [10.0, 10.0]),
@@ -687,22 +706,81 @@ fn a_part_no_solid_can_be_built_of_is_named() {
                 up: None,
             },
         ]
-    });
+    })
+}
+
+fn named_without_solid(shell: &Shell, part: &str) -> String {
+    let parts = BTreeMap::from([("parts", part.to_owned())]);
+    (shell.catalog()).format("digest-parts-without-solid", &parts)
+}
+
+/// The message goes with the last part it names, and the next document has its own.
+#[test]
+fn a_part_without_solid_is_named_while_it_is_there_and_in_each_document() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("through-itself.ketchup");
+    let mut shell = boxed_with(
+        ScriptedFileDialogs::new()
+            .queue_save(&path)
+            .queue_open(&path),
+    );
+    let part = add_a_part_without_solid(&mut shell);
     idle(&mut shell);
-    let parts = BTreeMap::from([("parts", "Drawn 2".to_owned())]);
-    let named = (shell.catalog()).format("digest-parts-without-solid", &parts);
+    let named = named_without_solid(&shell, "Drawn 2");
     assert_eq!(shell.app().action_digest(), named);
-    // It goes on being asked for, but is not said again.
-    shell.press_key(Key::P);
-    click(&mut shell, v(50.0, 30.0, 20.0));
-    typed(&mut shell, "5");
-    assert!(shell.wait_until(|shell| {
-        shell.settle();
-        shell.app().exact_evaluation_running()
-    }));
+    shell.click_menu_command("menu-file", AppCommand::SaveAs);
     idle(&mut shell);
-    let said = shell.app().action_digest();
-    assert!(said.contains("5 mm") && !said.contains("Drawn 2"), "{said}");
+    shell.click_menu_command("menu-file", AppCommand::Open);
+    let again = shell.wait_until(|shell| {
+        shell.settle();
+        shell.app().action_digest() == named
+    });
+    assert!(again, "{}", shell.app().action_digest());
+    apply(
+        &mut shell,
+        vec![CanonicalCommand::DeleteOccurrence { id: part }],
+    );
+    let gone = shell.wait_until(|shell| {
+        shell.settle();
+        shell.app().action_digest() != named
+    });
+    assert!(gone, "it is still named without the part");
+}
+
+/// A worker that ends in the middle of its work says nothing about the shape: the part is no
+/// word of the status line and is there as soon as one answers.
+#[test]
+fn a_part_the_worker_did_not_get_to_is_not_called_impossible() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut shell = boxed_with(ScriptedFileDialogs::new());
+    let before = shell.app().action_digest().to_owned();
+    shell
+        .app_mut()
+        .headless_force_exact_worker_path(quitting_worker(directory.path()));
+    let cube = rectangle([0.0; 2], [30.0; 2]);
+    solid(&mut shell, moved_aside(), cube);
+    // It is asked for again after a second.
+    for _ in 0..2 {
+        let asked = shell.wait_until(|shell| {
+            shell.settle();
+            shell.app().exact_evaluation_running()
+        });
+        assert!(asked, "it is asked for again");
+        idle(&mut shell);
+        assert_eq!(shell.app().exact_render_body_count(), 1);
+        assert_eq!(shell.app().action_digest(), before);
+    }
+    shell.app_mut().headless_force_exact_worker_path(worker());
+    let there = shell.wait_until(|shell| {
+        shell.settle();
+        shell.app().exact_render_body_count() == 2
+    });
+    assert!(there, "{}", shell.app().action_digest());
+    assert_eq!(shell.app().action_digest(), before);
+}
+
+fn moved_aside() -> Transform {
+    placed([200.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])
 }
 
 /// An edge that makes the path longer than a document can hold is not taken: what is shown and

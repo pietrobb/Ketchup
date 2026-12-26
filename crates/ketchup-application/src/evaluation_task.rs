@@ -15,12 +15,30 @@ pub struct ProducerKey {
 pub enum EvidenceStatus {
     Current,
     Evaluated,
-    Failed { reason: String },
-    NotEvaluated { reason: String },
+    /// The answer never came, or not in time; asked again it may.
+    Failed {
+        reason: String,
+    },
+    /// No solid can be built of what the part is, however often it is asked for.
+    Refused {
+        reason: String,
+    },
+    NotEvaluated {
+        reason: String,
+    },
 }
 impl EvidenceStatus {
     pub fn is_evaluated(&self) -> bool {
         matches!(self, Self::Current | Self::Evaluated)
+    }
+    /// Why there is no solid.
+    pub fn reason(&self) -> Option<&str> {
+        match self {
+            Self::Current | Self::Evaluated => None,
+            Self::Failed { reason } | Self::Refused { reason } | Self::NotEvaluated { reason } => {
+                Some(reason)
+            }
+        }
     }
     pub(super) fn not_evaluated(reason: &str) -> Self {
         Self::NotEvaluated {
@@ -78,10 +96,13 @@ impl EvaluationReport {
         })
     }
 
-    /// The definitions no solid could be built of.
-    pub fn failed_definitions(&self) -> BTreeSet<DefinitionId> {
+    /// The definitions whose solid is `asked`.
+    pub fn definitions_with(
+        &self,
+        asked: impl Fn(&EvidenceStatus) -> bool,
+    ) -> BTreeSet<DefinitionId> {
         (self.producers.iter())
-            .filter(|entry| matches!(entry.render, EvidenceStatus::Failed { .. }))
+            .filter(|entry| asked(&entry.render))
             .map(|entry| entry.key.definition_id)
             .collect()
     }

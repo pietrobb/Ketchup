@@ -685,18 +685,29 @@ fn a_finish_the_exact_worker_refuses_commits_nothing_and_says_why() {
     }
 }
 
-/// A worker that greets and then never answers: only the greeting reaches the
-/// real one.
+/// A worker that greets and then never answers.
 #[cfg(unix)]
 pub(crate) fn hanging_worker(directory: &std::path::Path) -> std::path::PathBuf {
+    greeting_worker(directory, "hanging-worker", "; exec sleep 20")
+}
+
+/// A worker that greets and ends when it is asked for something.
+#[cfg(unix)]
+pub(crate) fn quitting_worker(directory: &std::path::Path) -> std::path::PathBuf {
+    greeting_worker(directory, "quitting-worker", "; exec head -c 1 >/dev/null")
+}
+
+/// Only the greeting reaches the real worker, then its input does what `onward` says.
+#[cfg(unix)]
+fn greeting_worker(directory: &std::path::Path, name: &str, onward: &str) -> std::path::PathBuf {
     use ketchup_scheduler::protocol::{MAX_REQUEST_FRAME_BYTES, WorkerRequest, encode_frame};
     use std::os::unix::fs::PermissionsExt as _;
     let greeting = encode_frame(&WorkerRequest::Hello, MAX_REQUEST_FRAME_BYTES).unwrap();
-    let path = directory.join("hanging-worker");
+    let path = directory.join(name);
     std::fs::write(
         &path,
         format!(
-            "#!/bin/sh\n(head -c {}; exec sleep 20) | '{}'\n",
+            "#!/bin/sh\n(head -c {}{onward}) | '{}'\n",
             greeting.len(),
             worker().display()
         ),

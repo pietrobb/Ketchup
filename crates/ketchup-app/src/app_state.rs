@@ -435,8 +435,10 @@ pub(crate) struct ExactState {
     pub(crate) topology_result_history: BTreeMap<ExactSource, ExactResultRegistry>,
     pub(crate) source: Option<ExactSource>,
     pub(crate) retry_at: Option<Instant>,
-    /// What no solid could be built of when it was last evaluated.
-    pub(crate) failed: BTreeSet<DefinitionId>,
+    /// What no solid can be built of.
+    pub(crate) refused: BTreeSet<DefinitionId>,
+    /// Those of it the status line named last, and in which words.
+    pub(crate) named_refused: Option<(BTreeSet<DefinitionId>, String)>,
     /// Status-bar body and reference counts for (document, revision, exact
     /// contents): counting checks every package's freshness, too slow per frame.
     pub(crate) status_counts: std::cell::Cell<Option<(ExactCacheKey, usize, usize)>>,

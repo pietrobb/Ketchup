@@ -104,7 +104,9 @@ fn refusal_reason(report: &EvaluationReport) -> Option<&str> {
         .producers
         .iter()
         .find_map(|producer| match &producer.render {
-            EvidenceStatus::Failed { reason } => Some(reason.as_str()),
+            EvidenceStatus::Failed { reason } | EvidenceStatus::Refused { reason } => {
+                Some(reason.as_str())
+            }
             _ => None,
         })
 }
