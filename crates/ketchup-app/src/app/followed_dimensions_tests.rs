@@ -1,7 +1,7 @@
 //! What a dimension on the model says while its part changes, for the window, the files and
 //! the clients (R1223og-SN-2).
 use crate::*;
-use ketchup_model::annotation::anchor::{DimensionAnchors, anchor_at};
+use ketchup_model::annotation::anchor::{DimensionAnchors, NoAnchor, anchor_at};
 use ketchup_model::annotation::{Annotation, AnnotationMark, DecimalMark};
 use ketchup_model::document::RuleProgramSource;
 
@@ -36,9 +36,9 @@ fn measure(app: &mut KetchupApp, name: &str, points: [[f64; 3]; 2]) {
 /// [`measure`] on the part with this place in the document.
 pub(crate) fn measure_part(app: &mut KetchupApp, part: usize, name: &str, points: [[f64; 3]; 2]) {
     let snapshot = app.document.current();
-    let bodies = app.interaction_exact_registry(&snapshot);
+    let bodies = app.bodies_to_measure(&snapshot);
     let part = snapshot.scene_query()[part].instance_path.clone();
-    let [from, to] = points.map(|point| anchor_at(&snapshot, &bodies, &part, point));
+    let [from, to] = points.map(|point| anchor_at(&snapshot, &bodies, &part, point).ok());
     assert!(from.is_some() && to.is_some());
     let mut annotations = snapshot.annotations().to_vec();
     annotations.push(Annotation {
@@ -281,4 +281,191 @@ fn a_dimension_on_a_hidden_part_still_follows_it() {
         (text(&app, "width"), follows(&app, "width")),
         ("400".into(), "attached")
     );
+}
+
+/// Applies `source` with this value of its parameter and evaluates what it makes.
+fn apply_and_evaluate(app: &mut KetchupApp, source: &str, width: f64) {
+    app.apply_program_source(program(source, width), false)
+        .unwrap();
+    crate::drawn_shape::tests::evaluate_exact(app);
+}
+
+#[track_caller]
+fn assert_reads(app: &KetchupApp, name: &str, value: &str, state: &str) {
+    assert_eq!(
+        (text(app, name).as_str(), follows(app, name)),
+        (value, state),
+        "{name}"
+    );
+}
+
+/// A point of an edge is lost when the edge goes away from under it, also where a face is
+/// there instead: the edge of a step, moved outwards, leaves the top of the board behind.
+#[test]
+fn a_point_of_an_edge_does_not_stay_behind_in_the_face_the_edge_leaves() {
+    const STEP: &str = "w = param('width', 300)\n\
+        box('board', (300, 160, 40))\npocket('board', 'z+', rect=(w - 100, 0, 300, 160), depth=20)\n";
+    let mut app = window(STEP);
+    let corner = [0.0, 0.0, 40.0];
+    measure(&mut app, "middle", [corner, [200.0, 80.0, 40.0]]);
+    measure(&mut app, "along", [corner, [200.0, 30.0, 40.0]]);
+    measure(&mut app, "end", [corner, [200.0, 0.0, 40.0]]);
+    measure(&mut app, "face", [corner, [120.0, 30.0, 40.0]]);
+    assert_reads(&app, "middle", "215.4", "attached");
+    apply_and_evaluate(&mut app, STEP, 350.0);
+    for name in ["middle", "along", "end"] {
+        assert_reads(&app, name, "?", "lost");
+        let lost = app.dimension_summary(name).unwrap().1.unwrap();
+        assert_eq!(lost["reason"], "point_gone", "{name}");
+    }
+    assert_reads(&app, "face", "123.7", "attached");
+}
+
+/// The middle of an edge goes with the middle of the board it is as long as.
+#[test]
+fn the_middle_of_an_edge_stays_the_middle() {
+    let mut app = window(PART);
+    measure(&mut app, "half", [[0.0; 3], [150.0, 0.0, 0.0]]);
+    apply_and_evaluate(&mut app, PART, 400.0);
+    assert_reads(&app, "half", "200", "attached");
+}
+
+/// A disc of `w / 3` across drawn as two half circles that begin at 10 degrees, as wide as
+/// the Circle tool draws it, with a hole through its middle.
+const DISC: &str = "w = param('width', 300)\nr = w / 6\n\
+    x, y = r * 0.984807753012208, r * 0.17364817766693033\n\
+    extrude('disc', profile=[('a', (x, y), (-x, -y), {'center': (0, 0)}), \
+    ('b', (-x, -y), (x, y), {'center': (0, 0)})], distance=20)\n\
+    hole('disc', 'end', world=(0, 0, 20), diameter=w / 10, depth=20)\n";
+
+fn on_circle(radius: f64, degrees: f64, z: f64) -> [f64; 3] {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    [radius * cos, radius * sin, z]
+}
+
+#[test]
+fn a_diameter_measured_from_rim_to_rim_grows_with_the_circle() {
+    let mut app = window(DISC);
+    for degrees in [0.0, 45.0, 90.0, 137.0] {
+        let across = |radius| [degrees, degrees + 180.0].map(|at| on_circle(radius, at, 20.0));
+        measure(&mut app, &format!("disc {degrees}"), across(50.0));
+        measure(&mut app, &format!("hole {degrees}"), across(15.0));
+        measure(
+            &mut app,
+            &format!("wall {degrees}"),
+            [
+                on_circle(15.0, degrees, 20.0),
+                on_circle(50.0, degrees, 20.0),
+            ],
+        );
+    }
+    for (width, disc, hole, wall) in [(300.0, "100", "30", "35"), (360.0, "120", "36", "42")] {
+        apply_and_evaluate(&mut app, DISC, width);
+        for degrees in [0.0, 45.0, 90.0, 137.0] {
+            assert_reads(&app, &format!("disc {degrees}"), disc, "attached");
+            assert_reads(&app, &format!("hole {degrees}"), hole, "attached");
+            assert_reads(&app, &format!("wall {degrees}"), wall, "attached");
+        }
+    }
+    // Without the hole its rim is gone, and the disc is not taken for it.
+    let mut plain = DISC.lines().take(4).collect::<Vec<_>>().join("\n");
+    plain.push('\n');
+    apply_and_evaluate(&mut app, &plain, 300.0);
+    assert_reads(&app, "disc 45", "100", "attached");
+    assert_reads(&app, "hole 45", "?", "lost");
+}
+
+/// Where a body is made of triangles only near its true shape, a point of it that no
+/// dimension would find again is an end that stays where it is, not one lost at once.
+#[test]
+fn a_point_a_dimension_would_not_find_again_is_no_point_to_follow() {
+    let mut app = window(DISC);
+    apply_and_evaluate(&mut app, DISC, 9000.0);
+    let snapshot = app.document.current();
+    let bodies = app.bodies_to_measure(&snapshot);
+    let part = snapshot.scene_query()[0].instance_path.clone();
+    let mut annotations = Vec::new();
+    for degrees in (0..360).step_by(3).map(|at| f64::from(at) + 0.7) {
+        for z in [0.0, 7.0, 20.0] {
+            let from_mm = on_circle(1500.0, degrees, z);
+            let Ok(from) = anchor_at(&snapshot, &bodies, &part, from_mm) else {
+                assert_eq!(z, 7.0, "{degrees}");
+                continue;
+            };
+            annotations.push(Annotation {
+                name: format!("{degrees} {z}"),
+                tags: Default::default(),
+                mark: AnnotationMark::Dimension {
+                    from_mm,
+                    to_mm: [0.0, 0.0, 500.0],
+                    offset_mm: 0.0,
+                    height_mm: 2.5,
+                    across: None,
+                    anchors: Some(Box::new(DimensionAnchors {
+                        from: Some(from),
+                        to: None,
+                    })),
+                },
+            });
+        }
+    }
+    // Both rims, and none between the lines the mesh makes of the round side.
+    let found = annotations.len();
+    assert!((240..360).contains(&found), "{found}");
+    app.document
+        .apply_batch(&CommandBatch::new(vec![CanonicalCommand::SetAnnotations {
+            annotations,
+        }]))
+        .unwrap();
+    crate::drawn_shape::tests::evaluate_exact(&mut app);
+    let read = app.followed_annotations();
+    assert_eq!((read.lost().count(), read.unchecked().count()), (0, 0));
+    // Beside it, there is nothing of it.
+    let beside = anchor_at(&snapshot, &bodies, &part, [1490.0, 1490.0, 20.0]);
+    assert_eq!(beside, Err(NoAnchor::Nothing));
+}
+
+/// One hole of a row, in the middle of the board by chance, is not the one that is in the
+/// middle once the board is longer; a lone hole kept in the middle is.
+#[test]
+fn a_hole_of_a_row_is_not_taken_for_the_one_now_in_the_middle() {
+    const ROW: &str = "w = param('width', 300)\nbox('board', (w, 80, 20))\n\
+        for i in range(5):\n    \
+        hole('board', 'z+', world=(50 * (i + 1), 40, 20), diameter=12, depth=20, id='h%d' % i)\n";
+    let mut app = window(ROW);
+    measure(&mut app, "third", [[0.0; 3], [150.0, 40.0, 0.0]]);
+    measure(&mut app, "fourth", [[0.0; 3], [200.0, 40.0, 0.0]]);
+    assert_reads(&app, "third", "155.2", "attached");
+    apply_and_evaluate(&mut app, ROW, 400.0);
+    assert_reads(&app, "third", "?", "lost");
+    let lost = app.dimension_summary("third").unwrap().1.unwrap();
+    assert_eq!(lost["reason"], "ambiguous");
+    assert_reads(&app, "fourth", "204", "attached");
+
+    let middle = PART.replace("world=(150,", "world=(w / 2,");
+    let mut app = window(&middle);
+    measure(&mut app, "hole", [[0.0; 3], [150.0, 100.0, 0.0]]);
+    apply_and_evaluate(&mut app, &middle, 400.0);
+    assert_reads(&app, "hole", "223.6", "attached");
+}
+
+/// Hiding a body of a part changes nothing about what is measured on it.
+#[test]
+fn a_dimension_on_a_hidden_body_still_follows_it() {
+    let mut app = window(PART);
+    measure(&mut app, "width", [[0.0; 3], [300.0, 0.0, 0.0]]);
+    let snapshot = app.document.current();
+    let definition = snapshot.scene_query()[0].definition_id;
+    let body = snapshot.definition(definition).unwrap().bodies().next();
+    app.document
+        .apply_batch(&CommandBatch::new(vec![
+            CanonicalCommand::SetBodyVisibility {
+                definition_id: definition,
+                id: body.unwrap().id(),
+                visible: false,
+            },
+        ]))
+        .unwrap();
+    crate::drawn_shape::tests::evaluate_exact(&mut app);
+    assert_reads(&app, "width", "300", "attached");
 }

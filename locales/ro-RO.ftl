@@ -2441,6 +2441,7 @@ digest-underlay-leader-full = O linie de indicație are cel mult 32 de puncte; t
 digest-underlay-dimension-drawn = Cota { $value } este în desen, pe stratul { $layer }
 digest-model-dimension-drawn = Cota { $value } este pe model
 digest-model-dimension-drawn-fixed = Cota { $value } este pe model. Un capăt care nu este pe o piesă rămâne pe loc.
+digest-model-dimension-wait = Piesa încă se calculează, așa că nu se știe ce măsoară cota. Faceți clic din nou peste un moment în locul liniei ei
 model-dimension-name = Cota { $number }
 digest-underlay-dimension-points-apart = O cotă necesită două puncte diferite
 digest-underlay-dimension-line-distance = Scrieți la ce distanță de puncte merge linia de cotă, de exemplu 500, sau -500 pentru cealaltă parte

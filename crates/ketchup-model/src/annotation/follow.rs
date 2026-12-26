@@ -4,21 +4,23 @@
 //! A corner goes with the sides of its body it was on: on a part made longer by Push/Pull it
 //! is on the new end. A side it cannot have gone with, as when only a part of the top was
 //! raised, leaves it where it was. Nothing is guessed to be the nearest corner: one that was
-//! cut away or rounded off is lost.
+//! cut away or rounded off is lost, and so is a point of an edge that went away from it. A
+//! point on a circle stays on it when it becomes bigger or smaller. What was in the middle of
+//! its body and is found both there and where it was could be either, and is said to be.
 //!
 //! What it does not follow: a point on no side of its body, as the corner of a pocket, only
 //! moves and turns with the part and is lost when the pocket moves; so does one of a body that
 //! lies slanted in its own coordinates.
 
-use super::anchor::{PointAnchor, Side};
-use super::bodies::{Bodies, Body};
+use super::anchor::{Place, PointAnchor, Side};
+use super::bodies::{Bodies, Body, PartBody};
 use super::{
     Annotation, AnnotationMark, DecimalMark, DimensionLayout, dimension_text_with, distance,
 };
 use crate::document::Snapshot;
 use crate::exact_product::ExactResultRegistry;
 use crate::tolerance::{APPROXIMATION, MIN_DIMENSION_MM};
-use ketchup_geometry::linalg::{dot, normalize_within, scale, sub};
+use ketchup_geometry::linalg::{add, dot, normalize_within, scale, sub};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -338,7 +340,7 @@ fn part_name(snapshot: &Snapshot, anchor: &PointAnchor) -> String {
     now.unwrap_or_else(|| anchor.part_name.clone())
 }
 
-enum Trouble {
+pub(super) enum Trouble {
     Unchecked,
     Lost(LostWhy),
 }
@@ -373,8 +375,8 @@ fn found(
 }
 
 /// [`found`] in the coordinates of the definition `bodies` are of.
-fn found_on(
-    bodies: &[(Option<crate::document::BodyId>, Option<Body<'_>>)],
+pub(super) fn found_on(
+    bodies: &[PartBody<'_>],
     anchor: &PointAnchor,
     tolerance: f64,
 ) -> ([f64; 3], Option<Trouble>) {
@@ -401,12 +403,17 @@ fn found_on(
     let levels = levels(&bodies, anchor);
     for level in &levels {
         let mut hits: Vec<[f64; 3]> = Vec::new();
-        for (body, candidate) in level {
-            if let Some(hit) = body.find(anchor.place, *candidate, tolerance)
-                && hits.iter().all(|known| distance(*known, hit) > tolerance)
-            {
-                hits.push(hit);
-            }
+        for candidate in level {
+            let Some(hit) = candidate.found(anchor.place, tolerance) else {
+                continue;
+            };
+            let differs = |known: &[f64; 3]| distance(*known, hit) > tolerance;
+            hits.extend(hits.iter().all(differs).then_some(hit));
+            // In the middle by chance, as one hole of a row, it may have stayed where it was.
+            let stayed = (candidate.not_in_the_middle(anchor).into_iter())
+                .filter_map(|stayed| stayed.found(anchor.place, tolerance))
+                .find(|stayed| distance(*stayed, hit) > tolerance);
+            hits.extend(stayed);
         }
         match hits[..] {
             [] => {}
@@ -419,12 +426,51 @@ fn found_on(
     let gone = Some(Trouble::Lost(LostWhy::PointGone));
     // Where a corner rounded off would be, not where it was when the part had another size.
     let nearest = levels.first().and_then(|level| level.first());
-    (nearest.map_or(anchor.local_mm, |(_, point)| *point), gone)
+    let nearest = nearest.map_or(anchor.local_mm, |candidate| match anchor.place {
+        Place::Rim(rim) => add(candidate.base_mm, rim.arm_mm),
+        _ => candidate.base_mm,
+    });
+    (nearest, gone)
 }
 
-/// The points to look for `anchor` at, by how many of the sides it was on it goes with: all
+/// A place to look for an anchor at.
+#[derive(Clone, Copy)]
+struct Candidate<'a> {
+    body: &'a Body<'a>,
+    base_mm: [f64; 3],
+    /// Whether it went with the side of the body it was on, along each axis.
+    went: [bool; 3],
+}
+
+impl Candidate<'_> {
+    fn found(&self, place: Place, tolerance: f64) -> Option<[f64; 3]> {
+        self.body.find(place, self.base_mm, tolerance)
+    }
+
+    /// The same without having gone with the middle of the body along one axis or more; none
+    /// for a point of a face, whose middle is one by itself.
+    fn not_in_the_middle(&self, anchor: &PointAnchor) -> Vec<Self> {
+        if matches!(anchor.place, Place::Surface | Place::OnPart) {
+            return Vec::new();
+        }
+        let base_mm = anchor.base_mm();
+        let middle = (0..3).filter(|axis| self.went[*axis] && anchor.sides[*axis] == Side::Middle);
+        let mut stayed: Vec<Self> = Vec::new();
+        for axis in middle {
+            for from in std::iter::once(*self).chain(stayed.clone()) {
+                let mut candidate = from;
+                candidate.base_mm[axis] = base_mm[axis];
+                candidate.went[axis] = false;
+                stayed.push(candidate);
+            }
+        }
+        stayed
+    }
+}
+
+/// The places to look for `anchor` at, by how many of the sides it was on it goes with: all
 /// of them first, its own coordinates last.
-fn levels<'a>(bodies: &[&'a Body<'a>], anchor: &PointAnchor) -> Vec<Vec<(&'a Body<'a>, [f64; 3])>> {
+fn levels<'a>(bodies: &[&'a Body<'a>], anchor: &PointAnchor) -> Vec<Vec<Candidate<'a>>> {
     let sided: Vec<usize> = (0..3)
         .filter(|axis| anchor.sides[*axis] != Side::Free)
         .collect();
@@ -432,19 +478,24 @@ fn levels<'a>(bodies: &[&'a Body<'a>], anchor: &PointAnchor) -> Vec<Vec<(&'a Bod
     for body in bodies {
         let extent = body.extent();
         for chosen in 0_u32..1 << sided.len() {
-            let mut point = anchor.local_mm;
+            let mut candidate = Candidate {
+                body,
+                base_mm: anchor.base_mm(),
+                went: [false; 3],
+            };
             for (bit, axis) in sided.iter().enumerate() {
                 let side = extent
                     .filter(|_| chosen & (1 << bit) != 0)
                     .and_then(|extent| extent.at(*axis, anchor.sides[*axis]));
                 if let Some(at) = side {
-                    point[*axis] = at;
+                    candidate.base_mm[*axis] = at;
+                    candidate.went[*axis] = true;
                 }
             }
             let stayed = (0..sided.len())
                 .filter(|bit| chosen & (1 << bit) == 0)
                 .count();
-            levels[stayed].push((*body, point));
+            levels[stayed].push(candidate);
         }
     }
     levels

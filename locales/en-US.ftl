@@ -2399,6 +2399,7 @@ digest-underlay-leader-full = A leader has at most 32 points; type its text and 
 digest-underlay-dimension-drawn = Dimension { $value } is in the drawing, on layer { $layer }
 digest-model-dimension-drawn = Dimension { $value } is on the model
 digest-model-dimension-drawn-fixed = Dimension { $value } is on the model. An end that is not on a part stays where it is.
+digest-model-dimension-wait = The part is still being computed, so it is not known what the dimension measures. Click the place of its line again in a moment
 model-dimension-name = Dimension { $number }
 digest-underlay-dimension-points-apart = A dimension needs two different points
 digest-underlay-dimension-line-distance = Type how far from the points the dimension line goes, such as 500, or -500 for the other side

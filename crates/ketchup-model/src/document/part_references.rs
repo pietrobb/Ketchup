@@ -8,6 +8,7 @@
 //! depends on every prunable entry of the parts it touches, so an entry the user
 //! adds after the review makes the proposal stale instead of being dropped.
 use super::*;
+use crate::annotation::anchor::PointAnchor;
 use crate::annotation::{Annotation, AnnotationMark};
 use serde::Serialize;
 
@@ -137,6 +138,47 @@ fn prunable_references<'a>(
             .map(|annotation| annotation.name.as_str())
             .collect::<Vec<_>>(),
     )
+}
+
+/// Lets the dimensions on the part `from` measure the part `into`, which it is joined to by
+/// the next command: its points are points of the joined one. Which sides of that one they are
+/// on is not known before it is evaluated, so they keep their coordinates.
+pub(super) fn join_dimensions(product: &mut ProductModel, from: OccurrenceId, into: OccurrenceId) {
+    let [from, into] = [from, into].map(InstancePath::root);
+    let on_it = |end: &PointAnchor| end.part.as_ref() == Some(&from);
+    if !(product.annotations.iter()).any(|a| a.anchored_ends().any(on_it)) {
+        return;
+    }
+    let placed = |path| match instance_path::resolve(product, path) {
+        Ok(placed) => Some(placed.world_transform),
+        // The command itself refuses to join them.
+        Err(error) => {
+            ketchup_rejection::log!("Dimensions stay on a part that is not joined: {error}");
+            None
+        }
+    };
+    let Some((there, name)) = placed(&into)
+        .and_then(Transform::inverse)
+        .zip(placed(&from))
+        .map(|(back, there)| back.compose(there))
+        .zip(part_name(product, &into).map(ToOwned::to_owned))
+    else {
+        return;
+    };
+    let mut annotations = product.annotations.as_ref().clone();
+    for annotation in &mut annotations {
+        let AnnotationMark::Dimension {
+            anchors: Some(anchors),
+            ..
+        } = &mut annotation.mark
+        else {
+            continue;
+        };
+        for end in anchors.ends_mut().filter(|end| on_it(end)) {
+            end.move_to_part(into.clone(), &name, there);
+        }
+    }
+    product.annotations = Arc::new(annotations);
 }
 
 /// Lets the dimensions on the model go of the parts that are `gone`, right before the command

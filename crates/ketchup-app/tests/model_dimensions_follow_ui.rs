@@ -196,3 +196,47 @@ fn a_dimension_between_two_parts_lives_through_make_component_and_explode() {
     idle(&mut shell);
     assert!(shell.paints_text("?"), "{}", shell.app().action_digest());
 }
+
+/// The depth of the part joined to another one is still the depth of that end of it; a part
+/// cut with is gone.
+#[test]
+fn a_dimension_of_a_part_lives_through_its_union_with_another_one() {
+    for (command, shown) in [
+        (AppCommand::SolidUnion, "150"),
+        (AppCommand::SolidSubtract, "?"),
+    ] {
+        let mut shell = Shell::new();
+        let boxed = |name, size_mm, origin_mm| BoxPart {
+            name,
+            size_mm,
+            origin_mm,
+        };
+        replace_scene_with_boxes(
+            shell.app_mut(),
+            &[
+                boxed("A", [300.0, 200.0, 100.0], [0.0; 3]),
+                boxed("B", [200.0, 150.0, 100.0], [250.0, 0.0, 0.0]),
+            ],
+        );
+        shell.show_exact_parts(3);
+        dimension(
+            &mut shell,
+            [
+                v(450.0, 0.0, 100.0),
+                v(450.0, 150.0, 100.0),
+                v(560.0, 75.0, 100.0),
+            ],
+        );
+        assert!(shell.paints_text("150"));
+        shell.click_menu_command("menu-model", command);
+        click(&mut shell, v(100.0, 180.0, 100.0));
+        click(&mut shell, v(400.0, 100.0, 100.0));
+        shell.press_key(Key::Enter);
+        idle(&mut shell);
+        let said = shell.app().action_digest().to_owned();
+        let left = shell.app().document_snapshot().occurrences().count();
+        assert_eq!(left, 1, "{command:?}: {said}");
+        assert!(shell.paints_text(shown), "{command:?}: {said}");
+        assert_eq!(shell.paints_text("150"), shown == "150", "{command:?}");
+    }
+}

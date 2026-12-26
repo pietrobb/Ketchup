@@ -505,3 +505,114 @@ fn the_dimension_tool_marks_the_corner_it_takes() {
         assert_eq!(app.marked_point(), Some(taken), "{away}");
     }
 }
+
+/// While a part is being evaluated what is under a click is not known: the third click is
+/// not taken, the two points stay, and the same click works once the part is there.
+#[test]
+fn a_dimension_waits_for_the_part_it_is_drawn_on() {
+    let mut app = KetchupApp::new();
+    let source = program(
+        "box('board', (300, 200, 20))\nhole('board', 'z+', world=(150, 100, 20), diameter=30, depth=20)",
+    );
+    app.apply_program_source(source, true).unwrap();
+    crate::drawn_shape::tests::evaluate_exact(&mut app);
+    let mut harness = shell_of(app);
+    harness
+        .state_mut()
+        .dispatch_command(AppCommand::DimensionIntoUnderlay);
+    for corner in [v(0.0, 0.0, 20.0), v(300.0, 0.0, 20.0)] {
+        click(&mut harness, corner);
+        settle(&mut harness);
+    }
+    let app = harness.state_mut();
+    let evaluated = (
+        std::mem::take(&mut app.exact.results),
+        std::mem::take(&mut app.exact.topology_results),
+        std::mem::take(&mut app.exact.result_history),
+        std::mem::take(&mut app.exact.topology_result_history),
+        app.exact.source.take(),
+    );
+    let undo = app.undo_step_count();
+    let line = app.gesture.underlay_dimension.clone();
+    assert!(app.awaits_bodies(&app.document.current()));
+    assert!(!app.draw_model_dimension(v(150.0, -80.0, 20.0)));
+    assert_eq!(app.undo_step_count(), undo);
+    assert_eq!(app.digest, app.catalog.text("digest-model-dimension-wait"));
+    assert_eq!(app.gesture.underlay_dimension, line);
+
+    (
+        app.exact.results,
+        app.exact.topology_results,
+        app.exact.result_history,
+        app.exact.topology_result_history,
+        app.exact.source,
+    ) = evaluated;
+    assert!(app.draw_model_dimension(v(150.0, -80.0, 20.0)));
+    assert_eq!(app.undo_step_count(), undo + 1);
+    let snapshot = app.document.current();
+    let AnnotationMark::Dimension { anchors, .. } = &snapshot.annotations()[0].mark else {
+        panic!("{:?}", snapshot.annotations());
+    };
+    assert_eq!(anchors.as_ref().unwrap().ends().count(), 2);
+}
+
+/// A click in a face or on its edge follows the part, on a flat face and on a round one.
+#[test]
+fn a_click_anywhere_on_a_part_is_a_point_to_follow() {
+    use ketchup_model::annotation::anchor::Place;
+    let mut app = KetchupApp::new();
+    let source = program(
+        "x, y = 98.4807753012208, 17.364817766693033\n\
+         extrude('disc', profile=[('a', (x, y), (-x, -y), {'center': (0, 0)}), \
+         ('b', (-x, -y), (x, y), {'center': (0, 0)})], distance=80)",
+    );
+    app.apply_program_source(source, true).unwrap();
+    crate::drawn_shape::tests::evaluate_exact(&mut app);
+    let mut harness = shell_of(app);
+    harness.state_mut().dispatch_command(AppCommand::ViewIso);
+    settle(&mut harness);
+    let mut seen = Vec::new();
+    for (near, kind) in [
+        (v(20.0, -31.0, 80.0), "face"),
+        (v(3.0, -99.9, 37.0), "side"),
+        (v(70.7, -70.7, 80.0), "rim"),
+        (v(-1.7, -99.98, 80.0), "rim"),
+    ] {
+        harness
+            .state_mut()
+            .dispatch_command(AppCommand::DimensionIntoUnderlay);
+        for point in [near, v(-30.0, -20.0, 80.0)] {
+            click(&mut harness, point);
+            settle(&mut harness);
+        }
+        let app = harness.state_mut();
+        assert!(
+            app.draw_model_dimension(v(150.0, -80.0, 20.0)),
+            "{}",
+            app.digest
+        );
+        let snapshot = app.document.current();
+        let AnnotationMark::Dimension {
+            anchors, from_mm, ..
+        } = &snapshot.annotations().last().unwrap().mark
+        else {
+            panic!("{:?}", snapshot.annotations());
+        };
+        let anchors = anchors.as_ref().unwrap();
+        assert_eq!(anchors.ends().count(), 2, "{kind}: {}", app.digest);
+        let place = anchors.from.as_ref().unwrap().place;
+        assert_eq!(
+            matches!(place, Place::Rim(_)),
+            kind == "rim",
+            "{kind} {place:?}"
+        );
+        if kind == "rim" {
+            assert!(
+                (from_mm[0].hypot(from_mm[1]) - 100.0).abs() < 1e-9,
+                "{from_mm:?}"
+            );
+        }
+        seen.push(place);
+    }
+    assert_eq!(seen[..2], [Place::Surface; 2]);
+}

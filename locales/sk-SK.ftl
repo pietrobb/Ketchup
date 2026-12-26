@@ -2355,6 +2355,7 @@ digest-underlay-leader-full = Odkaz má najviac 32 bodov; napíš jeho text a st
 digest-underlay-dimension-drawn = Kóta { $value } je vo výkrese, vo vrstve { $layer }
 digest-model-dimension-drawn = Kóta { $value } je na modeli
 digest-model-dimension-drawn-fixed = Kóta { $value } je na modeli. Koniec, ktorý neleží na diele, zostáva na mieste.
+digest-model-dimension-wait = Diel sa ešte počíta, preto sa zatiaľ nevie, čo kóta meria. O chvíľu kliknite znova na miesto jej čiary
 model-dimension-name = Kóta { $number }
 digest-underlay-dimension-points-apart = Kóta potrebuje dva rôzne body
 digest-underlay-dimension-line-distance = Napíš, ako ďaleko od bodov má byť kótovacia čiara, napríklad 500, alebo -500 na druhú stranu

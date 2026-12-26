@@ -244,6 +244,10 @@ pub(super) fn apply(
         CanonicalCommand::ApplySolidTool(plan) => {
             if !plan.keep_tool {
                 let tool = plan.tool_occurrence_id;
+                if plan.operation == BooleanOperation::Union {
+                    let target = plan.target_occurrence_id;
+                    part_references::join_dimensions(&mut edit.product, tool, target);
+                }
                 part_references::release_dimensions(&mut edit.product, |_, path| {
                     path.root_occurrence() == tool
                 });

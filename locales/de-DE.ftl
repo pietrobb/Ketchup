@@ -2393,6 +2393,7 @@ digest-underlay-leader-full = Eine Hinweislinie hat höchstens 32 Punkte; geben 
 digest-underlay-dimension-drawn = Maß { $value } ist in der Zeichnung, auf Ebene { $layer }
 digest-model-dimension-drawn = Maß { $value } ist am Modell
 digest-model-dimension-drawn-fixed = Maß { $value } ist am Modell. Ein Ende, das nicht an einem Teil liegt, bleibt an seiner Stelle.
+digest-model-dimension-wait = Das Teil wird noch berechnet, daher steht noch nicht fest, was das Maß misst. Klicken Sie gleich noch einmal dorthin, wo die Maßlinie liegen soll
 model-dimension-name = Maß { $number }
 digest-underlay-dimension-points-apart = Ein Maß braucht zwei verschiedene Punkte
 digest-underlay-dimension-line-distance = Geben Sie ein, wie weit die Maßlinie von den Punkten entfernt liegt, zum Beispiel 500, oder -500 für die andere Seite

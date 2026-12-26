@@ -570,7 +570,7 @@ fn a_dimension_on_a_part_of_an_exploded_component_still_follows_it() {
         let path = InstancePath::root(id);
         let place = snapshot.resolve_instance_path(&path).unwrap();
         let world = place.world_transform.transform_point(local);
-        (world, anchor_at(&snapshot, &nothing, &path, world))
+        (world, anchor_at(&snapshot, &nothing, &path, world).ok())
     });
     let [(from_mm, from), (to_mm, to)] = corners;
     assert!(from.is_some() && to.is_some());

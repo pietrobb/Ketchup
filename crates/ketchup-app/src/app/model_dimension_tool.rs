@@ -8,7 +8,7 @@
 use crate::app::annotations_view::paint_drawn_annotation;
 use crate::app::underlay_snapping::underlay_of;
 use crate::*;
-use ketchup_model::annotation::anchor::{DimensionAnchors, anchor_at};
+use ketchup_model::annotation::anchor::{DimensionAnchors, NoAnchor, anchor_at};
 use ketchup_model::annotation::{Annotation, AnnotationMark, DimensionLayout};
 use ketchup_model::tolerance::MIN_DIMENSION_MM;
 
@@ -80,17 +80,25 @@ impl KetchupApp {
         }
     }
 
-    /// The parts the two points clicked are on, for the dimension to follow; none when
-    /// neither is on one.
-    fn dimension_anchors(&self, from_mm: [f64; 3], to_mm: [f64; 3]) -> Option<DimensionAnchors> {
+    /// The parts the two points clicked are on, for the dimension to follow; an end on none
+    /// stays where it is. `None` while such a part is being evaluated, as what is at the point
+    /// is not known then.
+    fn dimension_anchors(&self, points_mm: [[f64; 3]; 2]) -> Option<DimensionAnchors> {
         let snapshot = self.document.current();
-        let bodies = self.interaction_exact_registry(&snapshot);
-        let on = |index: usize, point| {
-            let part = self.gesture.dimension_parts.get(index)?.as_ref()?;
-            anchor_at(&snapshot, &bodies, part, point)
-        };
-        let (from, to) = (on(0, from_mm), on(1, to_mm));
-        (from.is_some() || to.is_some()).then_some(DimensionAnchors { from, to })
+        let bodies = self.bodies_to_measure(&snapshot);
+        let mut anchors = DimensionAnchors::default();
+        let ends = [&mut anchors.from, &mut anchors.to];
+        for ((end, point), part) in
+            (ends.into_iter().zip(points_mm)).zip(&self.gesture.dimension_parts)
+        {
+            let Some(part) = part else { continue };
+            *end = match anchor_at(&snapshot, &bodies, part, point) {
+                Ok(anchor) => Some(anchor),
+                Err(NoAnchor::NotEvaluated) if self.awaits_bodies(&snapshot) => return None,
+                Err(NoAnchor::NotEvaluated | NoAnchor::Nothing) => None,
+            };
+        }
+        Some(anchors)
     }
 
     /// The corner or edge of a part near `pointer` the Dimension tool measures to and marks.
@@ -231,9 +239,13 @@ impl KetchupApp {
             ..
         } = &mut dimension.mark
         {
-            let found = self.dimension_anchors(*from_mm, *to_mm);
-            follows = (found.as_ref()).is_some_and(|found| found.ends().count() == 2);
-            *anchors = found.map(Box::new);
+            let Some(found) = self.dimension_anchors([*from_mm, *to_mm]) else {
+                self.digest = self.catalog.text("digest-model-dimension-wait");
+                return false;
+            };
+            let ends = found.ends().count();
+            follows = ends == 2;
+            *anchors = (ends > 0).then(|| Box::new(found));
         }
         self.gesture.underlay_dimension.clear();
         self.status_key = "status-underlay-dimension-first";

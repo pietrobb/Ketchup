@@ -340,7 +340,8 @@ fn a_plan_writes_a_dimension_as_its_part_is_now_and_a_lost_one_as_a_question_mar
             &Default::default(),
             &InstancePath::root(id),
             point,
-        );
+        )
+        .ok();
         assert!(anchor.is_some());
         anchor
     };

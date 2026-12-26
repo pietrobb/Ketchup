@@ -1,6 +1,6 @@
 //! A dimension on the model follows the parts it measures: it moves, turns and grows with
 //! them, and says that it measures nothing once what it measured is gone (R1223og-SN-2).
-use ketchup_model::annotation::anchor::{DimensionAnchors, anchor_at};
+use ketchup_model::annotation::anchor::{DimensionAnchors, NoAnchor, Place, anchor_at};
 use ketchup_model::annotation::follow::{
     DimensionEnd, DimensionState, FollowedAnnotations, LostWhy, UNKNOWN_VALUE, followed,
 };
@@ -349,6 +349,130 @@ fn two_corners_that_could_be_it_are_said_to_be_two() {
         LostWhy::Ambiguous,
         "{:?}",
         annotations.get("half")
+    );
+}
+
+/// The middle of an edge is known before the body is evaluated: it goes with the middle of
+/// the board, and is lost when the edge of a step moves away from it.
+#[test]
+fn the_middle_of_an_edge_is_followed_before_the_body_is_evaluated() {
+    let part = InstancePath::root(FIRST);
+    let mut document = boards();
+    draw(
+        &mut document,
+        "half",
+        [
+            (Some(&part), [0.0, 0.0, 18.0]),
+            (Some(&part), [150.0, 0.0, 18.0]),
+        ],
+    );
+    let longer = [[0., 0.], [400., 0.], [400., 100.], [0., 100.]];
+    apply(&mut document, vec![outline(&longer)]);
+    assert_eq!(drawn(&now(&document), "half").2, "200");
+
+    let step = |x: f64| {
+        let corners = [[0., 0.], [300., 0.], [300., 60.], [x, 60.], [x, 100.]];
+        outline(&[&corners[..], &[[0., 100.]]].concat())
+    };
+    apply(&mut document, vec![step(200.0)]);
+    draw(
+        &mut document,
+        "step",
+        [
+            (Some(&part), [0.0, 0.0, 18.0]),
+            (Some(&part), [200.0, 80.0, 18.0]),
+        ],
+    );
+    apply(&mut document, vec![step(250.0)]);
+    assert_eq!(lost(&now(&document), "step").2, LostWhy::PointGone);
+}
+
+/// What is under a point in the middle of a face shows only once the body is evaluated.
+#[test]
+fn a_point_no_edge_tells_of_waits_for_the_body() {
+    let document = boards();
+    let snapshot = document.current();
+    let nothing = ExactResultRegistry::default();
+    let on = |id: u64, point| {
+        let part = InstancePath::root(OccurrenceId(id));
+        anchor_at(&snapshot, &nothing, &part, point)
+    };
+    assert_eq!(on(1, [100.0, 50.0, 18.0]), Err(NoAnchor::NotEvaluated));
+    assert_eq!(on(9, [100.0, 50.0, 18.0]), Err(NoAnchor::Nothing));
+    let edge = on(1, [100.0, 0.0, 18.0]).unwrap();
+    assert_eq!(edge.place, Place::Edge);
+}
+
+/// A circle that is only drawn has its rim: a diameter follows it when it is drawn larger,
+/// and a document keeps every kind of place as it is.
+#[test]
+fn a_diameter_of_a_drawn_circle_follows_it_and_reopens_as_saved() {
+    let mut document = DocumentStore::new();
+    let circle = |radius: f64| {
+        let half = |from: f64| ProfileSegment::CircularArc {
+            start_mm: [40.0 + from, 30.0],
+            end_mm: [40.0 - from, 30.0],
+            center_mm: [40.0, 30.0],
+            clockwise: false,
+        };
+        CanonicalCommand::CreateFeature {
+            id: OUTLINE,
+            definition_id: BOARD,
+            name: "Circle".into(),
+            kind: FeatureKind::Profile {
+                segments: vec![half(radius), half(-radius)],
+                closed: true,
+            },
+        }
+    };
+    apply(
+        &mut document,
+        vec![
+            CanonicalCommand::CreateDefinition {
+                id: BOARD,
+                name: "Disc".into(),
+            },
+            circle(50.0),
+            board(FIRST, "Disc", turned(0.0)),
+        ],
+    );
+    let part = InstancePath::root(FIRST);
+    // 3-4-5 from the centre, which a quarter turn put at (-30, 40).
+    draw(
+        &mut document,
+        "across",
+        [
+            (Some(&part), [0.0, 80.0, 0.0]),
+            (Some(&part), [-60.0, 0.0, 0.0]),
+        ],
+    );
+    draw(
+        &mut document,
+        "radius",
+        [
+            (Some(&part), [-30.0, 40.0, 0.0]),
+            (Some(&part), [0.0, 80.0, 0.0]),
+        ],
+    );
+    assert_eq!(drawn(&now(&document), "across").2, "100");
+    apply(
+        &mut document,
+        vec![
+            CanonicalCommand::DeleteFeature { id: OUTLINE },
+            circle(60.0),
+        ],
+    );
+    let annotations = now(&document);
+    assert_eq!(drawn(&annotations, "across").2, "120");
+    assert_eq!(drawn(&annotations, "radius").2, "60");
+    let reopened = persistence::load(&persistence::save(&document.current())).unwrap();
+    assert_eq!(
+        reopened.snapshot().annotations(),
+        document.current().annotations()
+    );
+    assert_eq!(
+        followed(&reopened.snapshot(), &ExactResultRegistry::default()),
+        annotations
     );
 }
 

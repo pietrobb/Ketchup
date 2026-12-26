@@ -54,52 +54,70 @@ fn separate_occurrence_union_keep_tool_preserves_both_occurrence_identities() {
     assert_eq!(document.redo().unwrap().canonical_digest(), applied);
 }
 
-/// The tool a union takes in is deleted by it: a dimension that measured it says so, one of
-/// the target goes on.
+/// A tool is deleted by the tool it is used in: a dimension of one joined to the target goes
+/// on measuring it there, one of a tool cut with says that its part is gone.
 #[test]
-fn a_dimension_of_the_tool_a_union_takes_in_is_lost() {
+fn a_dimension_of_a_tool_goes_on_with_a_union_and_is_lost_with_a_cut() {
     use ketchup_model::annotation::anchor::{DimensionAnchors, anchor_at};
     use ketchup_model::annotation::follow::{DimensionState, LostWhy, followed};
     use ketchup_model::annotation::{Annotation, AnnotationMark};
     use ketchup_model::exact_product::ExactResultRegistry;
     let nothing = ExactResultRegistry::default();
-    let mut document = seed_separate_solid_tool_document(80.0, 0.0, 80.0);
-    let snapshot = document.current();
-    let annotations = [(301, 0.0), (302, 80.0)].map(|(id, x)| {
-        let part = InstancePath::root(OccurrenceId(id));
-        let anchor = |point| anchor_at(&snapshot, &nothing, &part, point);
-        let (from_mm, to_mm) = ([x, 0.0, 0.0], [x + 10.0, 0.0, 0.0]);
-        Annotation {
-            name: format!("of {id}"),
-            tags: Default::default(),
-            mark: AnnotationMark::Dimension {
-                from_mm,
-                to_mm,
-                offset_mm: 40.0,
-                height_mm: 2.5,
-                across: None,
-                anchors: Some(Box::new(DimensionAnchors {
-                    from: anchor(from_mm),
-                    to: anchor(to_mm),
-                })),
-            },
+    for operation in [BooleanOperation::Union, BooleanOperation::Cut] {
+        let mut document = seed_separate_solid_tool_document(70.0, 0.0, 80.0);
+        let snapshot = document.current();
+        let annotations = [(301, 0.0), (302, 70.0)].map(|(id, x)| {
+            let part = InstancePath::root(OccurrenceId(id));
+            let anchor = |point| anchor_at(&snapshot, &nothing, &part, point).ok();
+            let (from_mm, to_mm) = ([x, 0.0, 0.0], [x + 80.0, 0.0, 0.0]);
+            Annotation {
+                name: format!("of {id}"),
+                tags: Default::default(),
+                mark: AnnotationMark::Dimension {
+                    from_mm,
+                    to_mm,
+                    offset_mm: 40.0,
+                    height_mm: 2.5,
+                    across: None,
+                    anchors: Some(Box::new(DimensionAnchors {
+                        from: anchor(from_mm),
+                        to: anchor(to_mm),
+                    })),
+                },
+            }
+        });
+        document
+            .apply_batch(&CommandBatch::new(vec![
+                CanonicalCommand::SetAnnotations {
+                    annotations: annotations.to_vec(),
+                },
+                CanonicalCommand::ApplySolidTool(separate_solid_tool_plan(operation, false)),
+            ]))
+            .unwrap();
+        let followed = followed(&document.current(), &nothing);
+        assert_eq!(followed.state("of 301"), Some(&DimensionState::Unchecked));
+        let state = followed.state("of 302");
+        if operation == BooleanOperation::Union {
+            assert_eq!(state, Some(&DimensionState::Unchecked));
+            let snapshot = document.current();
+            let AnnotationMark::Dimension {
+                anchors: Some(anchors),
+                ..
+            } = &snapshot.annotations()[1].mark
+            else {
+                panic!("the dimension lost its anchors");
+            };
+            for (end, x) in anchors.ends().zip([70.0, 150.0]) {
+                assert_eq!(end.part, Some(InstancePath::root(OccurrenceId(301))));
+                assert_eq!((end.local_mm, end.body), ([x, 0.0, 0.0], None));
+            }
+        } else {
+            let Some(DimensionState::Lost(lost)) = state else {
+                panic!("{state:?}");
+            };
+            assert_eq!(lost.why, LostWhy::PartDeleted);
         }
-    });
-    let union = separate_solid_tool_plan(BooleanOperation::Union, false);
-    document
-        .apply_batch(&CommandBatch::new(vec![
-            CanonicalCommand::SetAnnotations {
-                annotations: annotations.to_vec(),
-            },
-            CanonicalCommand::ApplySolidTool(union),
-        ]))
-        .unwrap();
-    let followed = followed(&document.current(), &nothing);
-    assert_eq!(followed.state("of 301"), Some(&DimensionState::Unchecked));
-    let Some(DimensionState::Lost(lost)) = followed.state("of 302") else {
-        panic!("{:?}", followed.state("of 302"));
-    };
-    assert_eq!(lost.why, LostWhy::PartDeleted);
+    }
 }
 
 #[test]

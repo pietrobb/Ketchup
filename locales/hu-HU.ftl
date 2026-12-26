@@ -2381,6 +2381,7 @@ digest-underlay-leader-full = Egy mutatóvonalnak legfeljebb 32 pontja lehet; í
 digest-underlay-dimension-drawn = A(z) { $value } méretezés a rajzban van, a(z) { $layer } rétegen
 digest-model-dimension-drawn = A(z) { $value } méretezés a modellen van
 digest-model-dimension-drawn-fixed = A(z) { $value } méretezés a modellen van. Az a vége, amely nem alkatrészen van, a helyén marad.
+digest-model-dimension-wait = Az alkatrész számítása még tart, ezért még nem tudni, mit mér a méretezés. Egy pillanat múlva kattints újra a méretvonal helyére
 model-dimension-name = Méretezés { $number }
 digest-underlay-dimension-points-apart = A méretezéshez két különböző pont kell
 digest-underlay-dimension-line-distance = Írd be, milyen messze legyen a méretvonal a pontoktól, például 500, vagy -500 a másik oldalra

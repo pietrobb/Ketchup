@@ -7,10 +7,12 @@
 //! faces of a box have none that lasts, and they change with the feature that made the face,
 //! so they would break exactly at a Push/Pull.
 
-use super::bodies::Bodies;
-use crate::document::{BodyId, InstancePath, Snapshot};
+use super::bodies::{Bodies, Body};
+use super::follow::{Trouble, found_on};
+use crate::document::{BodyId, InstancePath, Snapshot, Transform};
 use crate::exact_product::ExactResultRegistry;
 use crate::tolerance::MAX_COORDINATE_MM;
+use ketchup_geometry::linalg::{distance, sub};
 
 /// The parts the two ends of a dimension follow; an end without one stays where it is.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -31,7 +33,8 @@ pub struct PointAnchor {
     /// The point when it was clicked, in the coordinates of the part's definition; once the
     /// part is deleted, where it was then, in the world.
     pub local_mm: [f64; 3],
-    /// Which side of the body it was on along each axis of the definition.
+    /// Which side of the body it was on along each axis of the definition; on a full circle,
+    /// which its centre was on.
     pub sides: [Side; 3],
     pub place: Place,
 }
@@ -49,17 +52,39 @@ pub enum Side {
 
 /// What of the body is at the point, and must still be there for the point to be found; the
 /// first that is there counts.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Place {
+    Rim(RimPlace),
     Corner,
     /// The centre of a circle or an arc.
     Centre,
+    /// The middle of a straight edge.
+    Midpoint,
+    Edge,
     Surface,
-    /// Nothing of it, but within its extent.
+    /// Within its extent, on a part with no body to say more.
     OnPart,
+}
+
+/// A place on a full circle, as the rim of a hole or of a round top: it stays in its direction
+/// from the centre however big the circle becomes.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct RimPlace {
+    /// From the centre to the point.
+    pub arm_mm: [f64; 3],
+    /// Of the circles about that centre, how many are smaller and how many larger.
+    pub smaller: u32,
+    pub larger: u32,
+}
+
+/// Why no dimension can follow a point.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoAnchor {
+    /// What the part has there is not evaluated yet.
+    NotEvaluated,
+    /// The document has no such part, or the part has nothing there.
+    Nothing,
 }
 
 impl DimensionAnchors {
@@ -74,9 +99,34 @@ impl DimensionAnchors {
 }
 
 impl PointAnchor {
+    /// The point whose sides are kept: the centre for one on a circle.
+    pub(super) fn base_mm(&self) -> [f64; 3] {
+        match self.place {
+            Place::Rim(rim) => sub(self.local_mm, rim.arm_mm),
+            _ => self.local_mm,
+        }
+    }
+
+    /// Puts it on `part` at the same place in the world: `there` goes from the coordinates it
+    /// is in to those of that part.
+    pub(crate) fn move_to_part(&mut self, part: InstancePath, name: &str, there: Transform) {
+        let centre = there.transform_point(self.base_mm());
+        self.local_mm = there.transform_point(self.local_mm);
+        if let Place::Rim(rim) = &mut self.place {
+            rim.arm_mm = sub(self.local_mm, centre);
+        }
+        name.clone_into(&mut self.part_name);
+        (self.part, self.body, self.sides) = (Some(part), None, [Side::Free; 3]);
+    }
+
     pub(super) fn is_storable(&self) -> bool {
+        let arm_mm = match self.place {
+            Place::Rim(rim) => rim.arm_mm,
+            _ => [0.0; 3],
+        };
         self.local_mm
             .iter()
+            .chain(&arm_mm)
             .all(|value| value.is_finite() && value.abs() <= MAX_COORDINATE_MM)
     }
 }
@@ -137,53 +187,84 @@ impl Extent {
     }
 }
 
-/// The point `world_mm` of the part `path`, for a dimension to follow. None where the
-/// document has no such part or cannot place one there.
-#[must_use]
+/// The point `world_mm` of the part `path`, for a dimension to follow.
 pub fn anchor_at(
     snapshot: &Snapshot,
     registry: &ExactResultRegistry,
     path: &InstancePath,
     world_mm: [f64; 3],
-) -> Option<PointAnchor> {
+) -> Result<PointAnchor, NoAnchor> {
     let placed = match snapshot.resolve_instance_path(path) {
         Ok(placed) => placed,
         Err(error) => {
             ketchup_rejection::log!("A dimension follows no part: {error}");
-            return None;
+            return Err(NoAnchor::Nothing);
         }
     };
-    let local_mm = placed.world_transform.inverse()?.transform_point(world_mm);
+    let inverse = placed.world_transform.inverse().ok_or(NoAnchor::Nothing)?;
+    let local_mm = inverse.transform_point(world_mm);
     let tolerance = snapshot.tolerance().linear_mm();
     let mut bodies = Bodies::new(snapshot, registry);
+    let bodies = bodies.of(placed.definition_id);
     let on = bodies
-        .of(placed.definition_id)
         .iter()
         .filter_map(|(id, body)| Some((*id, body.as_ref()?)))
-        .filter_map(|(id, body)| {
-            let place = [Place::Corner, Place::Centre, Place::Surface, Place::OnPart]
-                .into_iter()
-                .find(|place| body.find(*place, local_mm, tolerance).is_some())?;
-            Some((id, body, place))
-        })
-        .min_by_key(|(_, _, place)| *place);
-    let (body, sides, place) = match on {
-        Some((id, body, place)) => (
-            id,
-            body.extent().map_or([Side::Free; 3], |extent| {
-                extent.sides_of(local_mm, tolerance)
-            }),
-            place,
-        ),
-        None => (None, [Side::Free; 3], Place::OnPart),
-    };
-    let anchor = PointAnchor {
+        .filter_map(|(id, body)| Some((id, body, body.place_at(local_mm, tolerance)?)))
+        .min_by_key(|(_, _, place)| rank(*place));
+    // A body that is evaluated only later may have more there than what was found.
+    let awaited = bodies
+        .iter()
+        .any(|(id, body)| id.is_some() && matches!(body, None | Some(Body::Drawn(_))));
+    let loose = on.is_none_or(|(_, _, place)| matches!(place, Place::Surface | Place::OnPart));
+    if awaited && loose {
+        return Err(NoAnchor::NotEvaluated);
+    }
+    if on.is_none() && !bodies.is_empty() {
+        return Err(NoAnchor::Nothing);
+    }
+    let mut anchor = PointAnchor {
         part: Some(path.clone()),
-        part_name: snapshot.part_name(path)?.to_owned(),
-        body,
+        part_name: snapshot
+            .part_name(path)
+            .ok_or(NoAnchor::Nothing)?
+            .to_owned(),
+        body: None,
         local_mm,
-        sides,
-        place,
+        sides: [Side::Free; 3],
+        place: Place::OnPart,
     };
-    anchor.is_storable().then_some(anchor)
+    if let Some((id, body, place)) = on {
+        (anchor.body, anchor.place) = (id, place);
+        if let Some(extent) = body.extent() {
+            anchor.sides = extent.sides_of(anchor.base_mm(), tolerance);
+        }
+        if place == Place::Edge {
+            // Only by chance: the middle of an edge has a place of its own.
+            anchor.sides = anchor.sides.map(|side| match side {
+                Side::Middle => Side::Free,
+                side => side,
+            });
+        }
+    }
+    // It has to be found where it was clicked, or the dimension would be lost at birth.
+    let is_there = matches!(
+        found_on(bodies, &anchor, tolerance),
+        (found, None | Some(Trouble::Unchecked)) if distance(found, local_mm) <= tolerance
+    );
+    (is_there && anchor.is_storable())
+        .then_some(anchor)
+        .ok_or(NoAnchor::Nothing)
+}
+
+/// The surest place first.
+const fn rank(place: Place) -> u8 {
+    match place {
+        Place::Rim(_) => 0,
+        Place::Corner => 1,
+        Place::Centre => 2,
+        Place::Midpoint => 3,
+        Place::Edge => 4,
+        Place::Surface => 5,
+        Place::OnPart => 6,
+    }
 }

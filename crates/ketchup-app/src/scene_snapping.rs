@@ -10,6 +10,8 @@ pub(super) struct SceneSnapGeometry {
     points: Vec<(SelectionId, SnapKind, Vec3)>,
     edges: Vec<(SelectionId, Vec<Vec3>)>,
     circles: Vec<(SelectionId, Vec3, Vec3, Vec3, f64)>,
+    /// The centres of the `edges` that are arcs, drawn as chords.
+    arc_centres: BTreeMap<usize, Vec3>,
     /// Spatial group trees of `points`, of runs of `edges` segments and of
     /// `circles`. A group whose box projects away from the pointer is skipped
     /// with everything under it: on a 19-part import testing every point and
@@ -590,6 +592,27 @@ impl SceneSnapGeometry {
         snap_groups(&mut circles, group_size, &mut self.circle_groups);
     }
 
+    /// [`Self::edge`] of an arc about `centre`, if there is one.
+    fn arc_or_edge(
+        &mut self,
+        reference: SelectionId,
+        points: Vec<Vec3>,
+        endpoints: bool,
+        centre: Option<Vec3>,
+    ) {
+        let index = self.edges.len();
+        let round = centre.filter(|centre| {
+            let radius = points[0].distance(*centre);
+            // Not so in a placement that scales it to an ellipse.
+            (points.iter())
+                .all(|p| (p.distance(*centre) - radius).abs() <= DEFAULT_LINEAR_TOLERANCE_MM)
+        });
+        self.edge(reference, points, endpoints);
+        if let Some(centre) = round.filter(|_| self.edges.len() > index) {
+            self.arc_centres.insert(index, centre);
+        }
+    }
+
     fn edge(&mut self, mut reference: SelectionId, points: Vec<Vec3>, endpoints: bool) {
         let (first, last) = match points.as_slice() {
             [first, .., last] => (*first, *last),
@@ -731,7 +754,12 @@ impl SceneSnapGeometry {
                 let linear = points
                     .windows(3)
                     .all(|p| cross(p[1] - p[0], p[2] - p[1]).length() <= ACCUMULATED_ROUNDING);
-                self.edge(edge_ref, points, !closed && linear);
+                let arc = ordinal
+                    .and_then(|ordinal| evidence.iter().find(|e| e.edge_ordinal == ordinal))
+                    .filter(|e| e.circle_radius_mm.is_some())
+                    .and_then(|e| e.axis_origin_mm)
+                    .map(|c| place(Vec3::new(c[0], c[1], c[2])));
+                self.arc_or_edge(edge_ref, points, !closed && linear, arc);
             }
         }
         for e in evidence {
@@ -870,10 +898,15 @@ impl SceneSnapGeometry {
             let Some(points) = profile_segment_polyline(segment, PROFILE_CURVE_STEPS) else {
                 continue;
             };
-            self.edge(
+            let arc = match segment {
+                ProfileSegment::CircularArc { center_mm, .. } => Some(world(*center_mm)),
+                _ => None,
+            };
+            self.arc_or_edge(
                 reference.clone(),
                 points.into_iter().map(world).collect(),
                 circle.is_none(),
+                arc,
             );
         }
         if let Some((center, radius)) = circle {
@@ -1507,6 +1540,8 @@ impl KetchupApp {
                 members_near(hull_bounds, &geometry.edge_groups, pointer, reach_px)
             {
                 let (reference, points) = &geometry.edges[edge_index];
+                let centre = geometry.arc_centres.get(&edge_index);
+                let centre = centre.map(|centre| snaps.at(*centre));
                 for (offset, segment) in points[start..end].windows(2).enumerate() {
                     let segment = [snaps.at(segment[0]), snaps.at(segment[1])];
                     let from = projector.project(segment[0]);
@@ -1535,10 +1570,17 @@ impl KetchupApp {
                     } else {
                         f64::from(factor)
                     };
+                    let mut on_edge = segment[0] + edge * t;
+                    // On the arc, not on its chord.
+                    if let Some(centre) = centre {
+                        let arm = on_edge - centre;
+                        let radius = segment[0].distance(centre);
+                        on_edge = centre + arm * (radius / arm.length().max(ROUNDING));
+                    }
                     add(
                         reference,
                         SnapKind::Edge,
-                        segment[0] + edge * t,
+                        on_edge,
                         [1, layer, edge_index, start + offset],
                         None,
                         &|way| dot(edge, way).abs() <= DEFAULT_LINEAR_TOLERANCE_MM,

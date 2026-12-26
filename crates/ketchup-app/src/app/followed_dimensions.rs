@@ -45,6 +45,34 @@ impl KetchupApp {
         self.exact.task.is_some() || (!evaluated && self.exact.retry_at.is_none())
     }
 
+    /// The evaluated bodies of `snapshot`, also those hidden in their part: hiding a body
+    /// changes nothing about what is measured on it.
+    pub(crate) fn bodies_to_measure(&self, snapshot: &Snapshot) -> ExactResultRegistry {
+        let mut registry = ExactResultRegistry::default();
+        let mut held = BTreeSet::new();
+        let evaluated = [
+            self.topology_results_for_snapshot(snapshot),
+            self.exact_results_for_snapshot(snapshot),
+        ];
+        for evaluated in evaluated.into_iter().flatten() {
+            let bodies = match evaluated.body_values(snapshot) {
+                Ok(bodies) => bodies,
+                Err(error) => {
+                    ketchup_rejection::log!("Dimensions follow no exact body: {error}");
+                    continue;
+                }
+            };
+            for body in bodies.into_values() {
+                if held.insert((body.definition_id(), body.producer_feature_id()))
+                    && let Err(error) = registry.insert_current(snapshot, Arc::clone(body))
+                {
+                    ketchup_rejection::log!("Dimensions follow a body as not evaluated: {error}");
+                }
+            }
+        }
+        registry
+    }
+
     fn read_followed<T>(&self, read: impl FnOnce(&FollowedCache) -> T) -> T {
         let snapshot = self.document.current();
         let awaited = self.awaits_bodies(&snapshot);
@@ -64,7 +92,7 @@ impl KetchupApp {
                 let follows = snapshot.annotations().iter().any(|a| a.anchors().is_some());
                 // The bodies are gathered only for a dimension that asks for them.
                 let bodies = if follows {
-                    self.interaction_exact_registry(&snapshot)
+                    self.bodies_to_measure(&snapshot)
                 } else {
                     ExactResultRegistry::default()
                 };
