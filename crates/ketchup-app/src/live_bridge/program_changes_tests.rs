@@ -308,8 +308,11 @@ box(\"beam\", (3000, 100, 200), at=(0, 0, 1000), material=\"C24\", tags=[\"f\"])
         "(3000, 100, 200), at=(0, 0, 1000)",
         "(2800, 100, 200), at=(100, 0, 800)",
     ) + "joint(\"beam\", \"a\", kind=\"hanger\", bearing=True)\njoint(\"beam\", \"b\", kind=\"hanger\", bearing=True)\n";
+    // Review run 1763: a tool that is not followed leaves the support open.
+    let taken = "t = loft(\"t\", sections=[([(0, 0), (100, 0), (100, 100), (0, 100)], 0), ([(20, 20), (80, 20), (80, 80), (20, 80)], 400)], tool=True, at=(0, 0, 700))\nsubtract(a, t)\n";
     let mut wire = Wire::new();
     for (beam, cut) in [
+        (&*hung, taken),
         (&*hung, "trim(a, (0, 0, 700), (0, 0, 1))\n"),
         (BEAM, "trim(a, (0, 0, 900), (0, 0, 1))\n"),
         (
@@ -349,6 +352,22 @@ box(\"beam\", (3000, 100, 200), at=(0, 0, 1000), material=\"C24\", tags=[\"f\"])
                 .find(|row| row["about"] == about && row["parts"] == parts)
                 .unwrap_or_else(|| panic!("{cut}: no {about} of {parts} in {paged:#}"))
         };
+        if cut == taken {
+            // Once measured the parts meet, so nothing says it is not carried.
+            let rows = paged["rows"].as_array().unwrap();
+            assert!(
+                !(rows.iter()).any(|row| row["about"] == "member_not_carried"),
+                "{paged:#}"
+            );
+            for on in ["a", "b"] {
+                let carries = row("carries", json!(["beam", on]));
+                assert_eq!(carries["change"], "not_comparable", "{carries:#}");
+                assert_eq!(carries["after"]["status"], "not_verified", "{carries:#}");
+                let why = carries["after"]["missing"][0].as_str().unwrap();
+                assert!(why.starts_with("whether joint hanger:beam+a reaches"));
+            }
+            continue;
+        }
         // The floor is no part: only the statics tell of a lost foot.
         if beam != standing {
             let relation = row("relation", json!(["a", "beam"]));

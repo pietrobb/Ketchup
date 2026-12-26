@@ -23,7 +23,10 @@ pub enum ChangeKind {
     Changed,
     /// A report has the pair only from the boxes of its parts: one of the two,
     /// so that their difference says nothing of the edit, or both alike while
-    /// the edit changed a part, whose solid may sit otherwise now.
+    /// the edit changed a part, whose solid may sit otherwise now. So too what
+    /// carries what, where a report does not know whether a support carries:
+    /// it neither came nor went, and the loads of the others are those
+    /// without it.
     NotComparable,
 }
 
@@ -258,6 +261,18 @@ fn ordered(relation: &Relation, renames: &Renames) -> Relation {
     relation
 }
 
+/// Whether the edit changed the part called so now.
+fn edited<'a>(
+    before: &'a Report,
+    renames: &'a Renames,
+    after: &'a Report,
+) -> impl Fn(&String) -> bool + 'a {
+    let prints: BTreeMap<&str, u64> = (before.part_prints.iter())
+        .map(|(name, print)| (now(renames, name), *print))
+        .collect();
+    move |name| prints.get(name.as_str()) != after.part_prints.get(name)
+}
+
 fn relation_changes(before: &Report, renames: &Renames, after: &Report) -> Vec<Change> {
     let none = Renames::new();
     let by_parts = |report: &Report, renames: &Renames| -> BTreeMap<[String; 2], Relation> {
@@ -269,16 +284,13 @@ fn relation_changes(before: &Report, renames: &Renames, after: &Report) -> Vec<C
             .collect()
     };
     let (old, new) = (by_parts(before, renames), by_parts(after, &none));
-    let prints: BTreeMap<&str, u64> = (before.part_prints.iter())
-        .map(|(name, print)| (now(renames, name), *print))
-        .collect();
-    let edited = |name: &String| prints.get(name.as_str()) != after.part_prints.get(name);
+    let edited = edited(before, renames, after);
     let pairs: BTreeSet<_> = old.keys().chain(new.keys()).collect();
     let mut changes = Vec::new();
     for parts in pairs {
         let (was, is) = (old.get(parts), new.get(parts));
         let same = was == is;
-        if same && !(is.is_some_and(unmeasured) && parts.iter().any(edited)) {
+        if same && !(is.is_some_and(unmeasured) && parts.iter().any(&edited)) {
             continue;
         }
         let comparable = !same && was.zip(is).is_none_or(|(was, is)| comparable(was, is));
@@ -381,12 +393,29 @@ fn tenths(value: f64) -> f64 {
     (value * 10.0).round() / 10.0 + 0.0
 }
 
+const NOT_VERIFIED: &str = "not_verified";
+
+fn not_verified(state: &Map<String, Value>) -> bool {
+    state.get("status") == Some(&json!(NOT_VERIFIED))
+}
+
+/// Whether two reports tell what the edit did to a bearing: whether it came or
+/// went where the one that has it counted it, else what it takes.
+fn bearing_known(was: Option<&Map<String, Value>>, is: Option<&Map<String, Value>>) -> bool {
+    match (was, is) {
+        (Some(was), Some(is)) => !not_verified(was) && !not_verified(is),
+        (Some(one), None) | (None, Some(one)) => one.contains_key("loads_n"),
+        (None, None) => true,
+    }
+}
+
 /// What identifies an entry of the statics: what it is about, the joint's
 /// name, and its parts.
 type StaticKey = (&'static str, Option<String>, Vec<String>);
 
 /// Every bearing of a member on a support, summed over its places, and the
-/// verdict of every joint and member check.
+/// verdict of every joint and member check. A bearing that is not verified, or
+/// whose loads leave out one that is not, has that `status` and why (`missing`).
 fn static_states(report: &Report, renames: &Renames) -> BTreeMap<StaticKey, Map<String, Value>> {
     let name = |part: &str| now(renames, part).to_owned();
     let mut borne: BTreeMap<[String; 2], (Loads, f64, bool)> = BTreeMap::new();
@@ -415,6 +444,25 @@ fn static_states(report: &Report, renames: &Renames) -> BTreeMap<StaticKey, Map<
             (("carries", None, parts.to_vec()), state)
         })
         .collect();
+    let doubts = &report.loads.doubtful_supports;
+    for member in &report.loads.members {
+        let missing: Vec<&str> = (member.missing.iter())
+            .filter(|reason| doubts.iter().any(|doubt| doubt.reason == **reason))
+            .map(String::as_str)
+            .collect();
+        if missing.is_empty() {
+            continue;
+        }
+        let may = (doubts.iter())
+            .filter(|doubt| doubt.part == member.part)
+            .filter_map(|doubt| doubt.on.as_ref());
+        for on in may.chain(member.reactions.iter().map(|reaction| &reaction.part)) {
+            let parts = vec![name(&member.part), name(on)];
+            let state = states.entry(("carries", None, parts)).or_default();
+            state.insert("status".to_owned(), json!(NOT_VERIFIED));
+            state.insert("missing".to_owned(), json!(missing));
+        }
+    }
     for joint in &report.joints {
         let parts = joint.parts.iter().map(|part| name(part)).collect();
         states.insert(
@@ -437,14 +485,28 @@ fn static_states(report: &Report, renames: &Renames) -> BTreeMap<StaticKey, Map<
 fn static_changes(before: &Report, renames: &Renames, after: &Report) -> Vec<Change> {
     let mut old = static_states(before, renames);
     let mut new = static_states(after, &Renames::new());
+    let edited = edited(before, renames, after);
     let keys: BTreeSet<_> = old.keys().chain(new.keys()).cloned().collect();
     let mut changes = Vec::new();
     for key in keys {
         let (was, is) = (old.remove(&key), new.remove(&key));
-        if was == is {
+        let carries = key.0 == "carries";
+        // The words of a reason alone (a part called otherwise) are no change.
+        let said = |state: &Option<Map<String, Value>>| {
+            let mut state = state.clone();
+            state.as_mut().map(|state| state.remove("missing"));
+            state
+        };
+        let same = said(&was) == said(&is);
+        let open = carries && is.as_ref().is_some_and(not_verified);
+        if same && !(open && key.2.iter().any(&edited)) {
             continue;
         }
-        let change = kind_of(was.is_some(), is.is_some());
+        let change = if carries && !bearing_known(was.as_ref(), is.as_ref()) {
+            ChangeKind::NotComparable
+        } else {
+            kind_of(was.is_some(), is.is_some())
+        };
         let fails = is
             .as_ref()
             .is_some_and(|state| state.get("status") == Some(&json!("fail")));
@@ -461,7 +523,11 @@ fn static_changes(before: &Report, renames: &Renames, after: &Report) -> Vec<Cha
             ChangeKind::Added => 3,
             _ => 4,
         };
-        let (before, after) = differing(was, is);
+        let (before, after) = if same {
+            (was.map(Value::Object), is.map(Value::Object))
+        } else {
+            differing(was, is)
+        };
         let (about, joint, parts) = key;
         changes.push((
             rank,

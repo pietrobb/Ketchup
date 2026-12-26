@@ -200,6 +200,107 @@ fn a_heavier_beam_shows_what_its_supports_carry_before_and_after() {
     assert!(check.after.as_ref().unwrap()["utilization"].is_number());
 }
 
+/// Review run 1763: a support whose shape is not followed was told as removed
+/// by the edit, and the load it left to the other one as a plain change.
+#[test]
+fn a_support_that_is_only_not_verified_is_not_told_as_lost() {
+    let hung = BEAM.replace(
+        "(3000, 100, 200), at=(0, 0, 1000)",
+        "(2800, 100, 200), at=(100, 0, 800)",
+    ) + "joint(\"beam\", \"a\", kind=\"hanger\", bearing=True)\njoint(\"beam\", \"b\", kind=\"hanger\", bearing=True)\n";
+    let taken = |z: u32, height: u32| {
+        format!(
+            "t = loft(\"t\", sections=[([(0, 0), (100, 0), (100, 100), (0, 100)], 0), ([(20, 20), (80, 20), (80, 80), (20, 80)], {height})], tool=True, at=(0, 0, {z}))\nsubtract(\"a\", t)\n"
+        )
+    };
+    let bearing = |changes: &ReportChanges, on: &str| {
+        (changes.statics.iter())
+            .find(|change| change.about == "carries" && change.parts == ["beam", on])
+            .cloned()
+    };
+    for (whole, tool, deeper, reason) in [
+        (
+            &*hung,
+            taken(700, 400),
+            taken(690, 410),
+            "whether joint hanger:beam+a reaches",
+        ),
+        (
+            BEAM,
+            taken(900, 200),
+            taken(890, 210),
+            "whether beam rests on a",
+        ),
+    ] {
+        let edited = format!("{whole}{tool}");
+        let changes = between(whole, &edited);
+        let on_a = bearing(&changes, "a").unwrap();
+        assert_eq!(on_a.change, ChangeKind::NotComparable, "{on_a:#?}");
+        let after = on_a.after.unwrap();
+        assert_eq!(after["status"], "not_verified", "{after:#}");
+        assert!(
+            after["missing"][0].as_str().unwrap().starts_with(reason),
+            "{after:#}"
+        );
+        assert!(after.get("loads_n").is_none(), "{after:#}");
+        // What the other post takes is the load without the first one.
+        let on_b = bearing(&changes, "b").unwrap();
+        assert_eq!(on_b.change, ChangeKind::NotComparable, "{on_b:#?}");
+        assert_eq!(on_b.after.unwrap()["status"], "not_verified");
+
+        // Not verified before and after: told where the edit shaped the post,
+        // not where it only calls it otherwise.
+        let on_a = bearing(&between(&edited, &format!("{whole}{deeper}")), "a").unwrap();
+        assert_eq!(on_a.change, ChangeKind::NotComparable, "{on_a:#?}");
+        let renames = Renames::from([("a".to_owned(), "leg".to_owned())]);
+        let renamed = report(&edited.replace("\"a\"", "\"leg\""));
+        let changes = ReportChanges::between(&report(&edited), &renames, &renamed);
+        assert_eq!(bearing(&changes, "leg"), None);
+
+        // One that is known to be gone is, though it was not verified before.
+        let gone = format!("{whole}trim(\"a\", (0, 0, 600), (0, 0, 1))\n");
+        let lost = bearing(&between(whole, &gone), "a").unwrap();
+        assert_eq!((lost.change, lost.after), (ChangeKind::Removed, None));
+        let back = bearing(&between(&edited, whole), "a").unwrap();
+        assert_eq!(back.change, ChangeKind::NotComparable, "{back:#?}");
+    }
+}
+
+/// The post a beam may hang on takes a load that is not counted, so its own
+/// check does not pass on what else it carries.
+#[test]
+fn a_member_that_may_carry_more_is_not_verified() {
+    const FRAME: &str = "load_path(only=[\"f\"])
+self_weight([\"f\"])
+timber_design({\"C24\": \"C24\"})
+box(\"foot\", (100, 100, 100), grounded=True, material=\"C24\")
+box(\"a\", (100, 100, 900), at=(0, 0, 100), material=\"C24\", tags=[\"f\"])
+box(\"b\", (100, 100, 1000), at=(2900, 0, 0), grounded=True, material=\"C24\")
+box(\"beam\", (2800, 100, 200), at=(100, 0, 800), material=\"C24\", tags=[\"f\"])
+joint(\"beam\", \"a\", kind=\"hanger\", bearing=True)
+joint(\"beam\", \"b\", kind=\"hanger\", bearing=True)
+";
+    let post = |source: &str| {
+        let members = report(source).design.members;
+        let post = members
+            .into_iter()
+            .find(|member| member.part == "a")
+            .unwrap();
+        (post.status.to_string(), post.missing)
+    };
+    assert_eq!(post(FRAME), ("pass".to_owned(), Vec::new()));
+    let (status, missing) = post(&format!(
+        "{FRAME}t = loft(\"t\", sections=[([(0, 0), (100, 0), (100, 100), (0, 100)], 0), ([(20, 20), (80, 20), (80, 80), (20, 80)], 400)], tool=True, at=(50, 0, 800))\nsubtract(\"beam\", t)\n"
+    ));
+    assert_eq!(status, "not_verified");
+    assert!(
+        missing
+            .iter()
+            .any(|reason| reason.starts_with("whether joint hanger:beam+a reaches")),
+        "{missing:?}"
+    );
+}
+
 #[test]
 fn a_report_that_left_something_out_does_not_list_everything() {
     let whole = report(SHELF);

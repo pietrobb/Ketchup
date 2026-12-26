@@ -224,6 +224,22 @@ pub struct LoadReport {
     /// Declared braces and diaphragms that hold nothing, each with its parts and why.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ignored_bracing: Vec<IgnoredBracing>,
+    /// Supports not counted because it is not known whether they carry: the
+    /// loads above are those without them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub doubtful_supports: Vec<DoubtfulSupport>,
+}
+
+/// What may carry `part` besides its reactions (review run 1763: told only in
+/// words, such a support read as one that is gone).
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
+pub struct DoubtfulSupport {
+    pub part: String,
+    /// None: the floor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<String>,
+    /// As the `missing` of every part and joint whose loads it leaves open.
+    pub reason: String,
 }
 
 /// A part declared to hold members' edge sideways (`brace()`, review
@@ -2271,8 +2287,9 @@ struct Bearings<'a> {
     supports: Vec<Vec<Support>>,
     /// Both orders of the parts a fastening joint ties together.
     joined_pairs: BTreeSet<(&'a str, &'a str)>,
-    /// Why more may carry a part than `supports` says.
-    doubted: Vec<BTreeSet<String>>,
+    /// What may carry a part besides its `supports` (None: the floor), and why
+    /// that is not known.
+    doubted: Vec<BTreeSet<(Option<usize>, String)>>,
 }
 
 /// Where each part rests, leans or hangs (a member through its bearing
@@ -2285,7 +2302,7 @@ fn bearings<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'a>) -> Bearin
         .iter()
         .map(|part| model.load_paths.iter().any(|path| path.member(part)))
         .collect();
-    let mut doubted: Vec<BTreeSet<String>> = parts.iter().map(|_| BTreeSet::new()).collect();
+    let mut doubted: Vec<BTreeSet<_>> = parts.iter().map(|_| BTreeSet::new()).collect();
     let mut sink = vec![false; parts.len()];
     // Parts that may stand on the floor: not known, so not counted as a sink.
     let mut unsure = vec![false; parts.len()];
@@ -2298,7 +2315,7 @@ fn bearings<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'a>) -> Bearin
         sink[item] = stands == Some(true);
         unsure[item] = stands.is_none();
         if unsure[item] {
-            doubted[item].insert(doubted_floor(&part.name));
+            doubted[item].insert((None, doubted_floor(&part.name)));
         }
     }
     let may_carry: Vec<bool> = parts
@@ -2391,12 +2408,12 @@ fn bearings<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'a>) -> Bearin
                         continue;
                     };
                     if unsure[lower] && !member[lower] && !sink[upper] {
-                        doubted[upper].insert(doubted_floor(&parts[lower].name));
+                        doubted[upper].insert((Some(lower), doubted_floor(&parts[lower].name)));
                     }
                     if contact.doubtful {
                         if may_carry[lower] && !sink[upper] {
-                            doubted[upper]
-                                .insert(doubted_rest(&parts[upper].name, &parts[lower].name));
+                            let reason = doubted_rest(&parts[upper].name, &parts[lower].name);
+                            doubted[upper].insert((Some(lower), reason));
                         }
                     } else if may_carry[lower] {
                         rests[upper].push(support(lower));
@@ -2417,14 +2434,15 @@ fn bearings<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'a>) -> Bearin
             continue;
         };
         if unsure[b] && !member[b] && !sink[a] {
-            doubted[a].insert(doubted_floor(&parts[b].name));
+            doubted[a].insert((Some(b), doubted_floor(&parts[b].name)));
         }
         match joint_reaches(joint, &ExactShapes::default(), faces, &parts[a], &parts[b]) {
             Some(true) => {}
             Some(false) => continue,
             None => {
                 if !sink[a] {
-                    doubted[a].insert(doubted_joint(&joint.name, &parts[a].name, &parts[b].name));
+                    let reason = doubted_joint(&joint.name, &parts[a].name, &parts[b].name);
+                    doubted[a].insert((Some(b), reason));
                 }
                 continue;
             }
@@ -2502,8 +2520,13 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
 
     let own = own_loads(model, &frames);
     let (mut patches, mut missing) = (own.patches, own.missing);
-    for (reasons, doubts) in missing.iter_mut().zip(doubted) {
-        reasons.extend(doubts);
+    // Loads that reach no member, by the part they only touch or may rest on.
+    let mut lost: Vec<(usize, String)> = Vec::new();
+    for (reasons, doubts) in missing.iter_mut().zip(&doubted) {
+        for (on, reason) in doubts {
+            reasons.insert(reason.clone());
+            lost.extend(on.map(|on| (on, reason.clone())));
+        }
     }
     let Braces {
         braced,
@@ -2544,8 +2567,6 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
     let mut done = vec![false; parts.len()];
     let mut reactions: Vec<Vec<Reaction>> = parts.iter().map(|_| Vec::new()).collect();
     let mut report = LoadReport::default();
-    // Loads that reach no member, by the part they only touch.
-    let mut lost: Vec<(usize, String)> = Vec::new();
     while let Some(item) = queue.pop() {
         done[item] = true;
         let list = &supports[item];
@@ -2781,8 +2802,18 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
                 }
                 below.push(support.supporter);
             }
+            below.extend(doubted[item].iter().filter_map(|(on, _)| *on));
         }
     }
+    report.doubtful_supports = (parts.iter().zip(&doubted))
+        .flat_map(|(part, doubts)| {
+            doubts.iter().map(|(on, reason)| DoubtfulSupport {
+                part: part.name.clone(),
+                on: on.map(|on| parts[on].name.clone()),
+                reason: reason.clone(),
+            })
+        })
+        .collect();
     for (item, part) in parts.iter().enumerate() {
         if !member[item] {
             continue;
