@@ -1,8 +1,9 @@
 //! The printable structural calculation in Slovak and Czech (review 2026-11-08
 //! §5.3): for each member its inputs, the clause and equation of each check,
 //! the governing combination and the stretches held sideways.
+use super::hand_calculation::run;
+use ketchup_program::Report;
 use ketchup_program::calculation::{Language, document};
-use ketchup_program::{Report, run};
 use std::collections::BTreeMap;
 
 fn report(source: &str) -> Report {

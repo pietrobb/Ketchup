@@ -3,8 +3,9 @@
 //! load-path member, every part on it at least as deep as the member (review
 //! 2026-11-13 R1113-PG-600, PG-601, PG-602).
 
+use super::hand_calculation::run;
+use ketchup_program::Report;
 use ketchup_program::member_check::MemberCheck;
-use ketchup_program::{Report, run};
 use std::collections::BTreeMap;
 
 fn report(source: &str) -> Report {

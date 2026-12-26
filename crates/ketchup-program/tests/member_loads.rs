@@ -1,6 +1,7 @@
+use super::hand_calculation::run;
+use ketchup_program::Report;
 use ketchup_program::joint_check::NO_RATING;
 use ketchup_program::loads::MemberLoad;
-use ketchup_program::{Report, run};
 use std::collections::BTreeMap;
 
 const HOUSE: &str = include_str!("../../../examples/programs/tiny-house.star");

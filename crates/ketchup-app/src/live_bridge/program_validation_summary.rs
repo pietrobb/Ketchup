@@ -268,7 +268,9 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
             "joints_open": open.iter().take(8).collect::<Vec<_>>(),
             "bearing_joints_failed": joints_failed,
             "unassigned_loads": unassigned,
-            "uncalculated": uncalculated
+            "uncalculated": uncalculated,
+            "own_weight_uncounted": &report.loads.own_weight.uncounted,
+            "own_weight_left_out": &report.loads.own_weight.left_out
         })
     };
     // A requested load, tool or thermal check is part of the verdict: an
@@ -988,6 +990,7 @@ box('deck', (4000, 600, 20), at = (0, -270, 2100), material = 'OSB', tags = ['de
         assert_eq!((&failed["state"], code), (&json!("failed"), 1));
         assert_eq!(failed["load_capacity"]["uncalculated"], json!([]));
         // A load of zero is left out of nothing.
+        let own = format!("{own}weight_left_out(['deck'], reason = 'light')\n");
         let none = live.replace("2.0", "0.0").replace("'deck'", "'dekc'");
         let (passed, code, _) = summarized(&format!("{path}{own}{none}{classes}"));
         assert_eq!((&passed["state"], code), (&json!("passed"), 0));
@@ -996,6 +999,92 @@ box('deck', (4000, 600, 20), at = (0, -270, 2100), material = 'OSB', tags = ['de
         let (passed, code, kinds) = summarized(&format!("{path}{own}{one}{classes}"));
         assert_eq!((&passed["state"], code), (&json!("passed"), 0));
         assert_eq!(kinds, [ketchup_program::loads::LOAD_TAG_UNUSED]);
+    }
+
+    /// Review run 1790: a beam that its own weight takes over the limit passed
+    /// without it, and nothing said so. The deck on it weighs as much.
+    #[test]
+    fn a_member_without_its_own_weight_is_no_pass_unless_that_is_meant() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let summarized = |kn_m2: f64, declared: &str| {
+            let source = format!(
+                "load_path(only = ['frame'], carriers = ['deck'])
+area_load('live', kind = 'imposed', kn_m2 = {kn_m2}, on = ['deck'], source = 'test')
+timber_design({{'C24': 'C24'}})
+{declared}
+box('post a', (100, 100, 2000), material = 'C24', grounded = True)
+box('post b', (100, 100, 2000), at = (3900, 0, 0), material = 'C24', grounded = True)
+box('beam', (4000, 100, 200), at = (0, 0, 2000), material = 'C24', tags = ['frame'])
+box('deck', (4000, 600, 20), at = (0, -250, 2200), material = 'OSB 3', tags = ['deck'])"
+            );
+            let (evaluated, mut report) =
+                ketchup_program::run("own.star", &source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.issues);
+            let said = summary(&report, &evaluated.model, Some(&exact));
+            // A list cut short does not hide it, nor does the exact check.
+            let short = summary(&report.first(0, 0), &evaluated.model, Some(&exact));
+            assert_eq!(short["load_capacity"], said["load_capacity"]);
+            let issues = report.issues.clone();
+            report.apply_refined(ketchup_program::refine(
+                &evaluated.model,
+                &ketchup_program::ExactShapes::default(),
+            ));
+            assert_eq!(report.issues, issues);
+            let kinds = issues.iter().map(|issue| issue.kind).collect::<Vec<_>>();
+            assert_eq!(said["state"], said["load_capacity"]["state"], "{said:#}");
+            (said["load_capacity"].clone(), report.exit_code(), kinds)
+        };
+        let told = [ketchup_program::loads::OWN_WEIGHT_UNCOUNTED];
+        // Without own weight the beam is used to 0.995, with it to 1.02.
+        for (declared, parts) in [
+            ("", json!(["beam", "deck"])),
+            ("self_weight(['frame'])", json!(["deck"])),
+            ("self_weight(['deck'])", json!(["beam"])),
+            (
+                "weight_left_out(['deck'], reason = 'in live')",
+                json!(["beam"]),
+            ),
+        ] {
+            let kn_m2 = if declared.starts_with("self") {
+                3.0
+            } else {
+                5.25
+            };
+            let (loads, code, kinds) = summarized(kn_m2, declared);
+            assert_eq!(
+                (&loads["state"], code),
+                (&json!("incomplete"), 3),
+                "{declared}{loads:#}"
+            );
+            assert_eq!(kinds, told, "{declared}");
+            let out = &loads["own_weight_uncounted"];
+            assert_eq!(out["parts"], parts, "{declared}");
+            assert_eq!(out["count"], parts.as_array().unwrap().len());
+            assert!(
+                out["hint"].as_str().unwrap().contains("self_weight([...])"),
+                "{out:#}"
+            );
+        }
+        // What fails without it fails.
+        let (loads, code, _) = summarized(6.0, "");
+        assert_eq!((&loads["state"], code), (&json!("failed"), 1));
+        // Counted, it decides.
+        let whole = "self_weight(['frame', 'deck'])";
+        for (kn_m2, state, code) in [(5.25, "failed", 1), (3.0, "passed", 0)] {
+            let (loads, got, kinds) = summarized(kn_m2, whole);
+            assert_eq!((&loads["state"], got), (&json!(state), code), "{loads:#}");
+            assert_eq!(loads["own_weight_uncounted"], Value::Null);
+            assert_eq!(loads["own_weight_left_out"], json!([]));
+            assert_eq!(kinds, Vec::<&str>::new());
+        }
+        // Left out on purpose the check is made, and says without what.
+        let (loads, code, kinds) = summarized(5.25, "weight_left_out(reason = 'by hand')");
+        assert_eq!((&loads["state"], code), (&json!("passed"), 0), "{loads:#}");
+        assert_eq!(kinds, Vec::<&str>::new());
+        assert_eq!(
+            loads["own_weight_left_out"],
+            json!([{"count": 2, "parts": ["beam", "deck"], "reason": "by hand"}])
+        );
     }
 
     #[test]
@@ -1040,6 +1129,7 @@ box('cover', (4000, 600, 10), at = (0, -250, 2230), material = 'OSB', tags = ['c
                 "load_path(only = ['frame'], carriers = ['deck'])
 area_load('live', kind = 'imposed', kn_m2 = 2.0, on = ['deck'], source = 'test')
 timber_design({{'C24': 'C24'}})
+weight_left_out(reason = 'calculated by hand without it')
 header = box('header', (120, 2000, 240), material = 'C24', grounded = True)
 joist = box('joist', (3000, 60, 200), at = (120, 500, 40), material = 'C24', tags = ['frame'])
 box('post', (100, 60, 240), at = (3020, 500, -200), material = 'C24', grounded = True)

@@ -1,8 +1,9 @@
+use super::hand_calculation::run;
+use ketchup_program::Report;
 use ketchup_program::joint_check::{
     NO_LOAD, NO_RATING, NO_SERVICE_CLASS, NO_TENSION_RATING, density_below, density_unknown,
     not_bearing, service_class_outside,
 };
-use ketchup_program::{Report, run};
 use std::collections::BTreeMap;
 
 fn report(source: &str) -> Report {

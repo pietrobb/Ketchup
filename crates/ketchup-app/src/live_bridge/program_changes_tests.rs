@@ -654,6 +654,8 @@ box(\"crate\", (1000, 100, 200), at=(1000, 0, 1240), material=\"mystery\", tags=
 fn a_load_shared_with_a_deck_that_carries_nothing_is_no_pass() {
     let source = "load_path(only=[\"f\"], carriers=[\"c\"])
 self_weight([\"f\", \"g\"])
+weight_left_out([\"c\"], reason=\"light\")
+weight_left_out([\"c2\"], reason=\"light\")
 timber_design({\"C24\": \"C24\"})
 box(\"a\", (100, 100, 1000), grounded=True, material=\"C24\")
 box(\"b\", (100, 100, 1000), at=(2900, 0, 0), grounded=True, material=\"C24\")

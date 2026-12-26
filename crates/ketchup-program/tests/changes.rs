@@ -1,6 +1,7 @@
 //! What an edit changed between two reports, with the numbers of both sides.
+use super::hand_calculation::run;
 use ketchup_program::changes::{Change, ChangeKind, Counts, Renames, renamed_by};
-use ketchup_program::{ExactPair, ExactShapes, Report, ReportChanges, refine, run};
+use ketchup_program::{ExactPair, ExactShapes, Report, ReportChanges, refine};
 use serde_json::json;
 use std::collections::BTreeMap;
 

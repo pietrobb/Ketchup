@@ -323,6 +323,7 @@ impl Report {
                         CHECKS_UNVERIFIED,
                         loads::LOAD_UNASSIGNED,
                         loads::LOADS_UNVERIFIED,
+                        loads::OWN_WEIGHT_UNCOUNTED,
                         loads::DECLARED_BRACING_IGNORED,
                         loads::FASTENER_OFF_CONTACT,
                         loads::AREA_LOAD_EDGE_ON,

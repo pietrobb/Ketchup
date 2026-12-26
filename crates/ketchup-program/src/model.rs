@@ -2301,6 +2301,9 @@ pub struct ProgramModel {
     /// Tags of the parts whose own weight loads the members (`weight_scope()`).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub weight_scope: BTreeSet<String>,
+    /// Own weight left out on purpose (`weight_left_out()`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub weights_left_out: Vec<crate::loads::WeightLeftOut>,
     /// Tags of the parts that are made (`production()`): the cut list, the
     /// hardware, the machining plan and the takeoff count only parts with one
     /// of them. Empty: every part is made.

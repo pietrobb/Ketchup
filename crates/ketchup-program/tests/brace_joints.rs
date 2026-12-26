@@ -3,8 +3,9 @@
 //! the ground sharing a part are one path, and a brace buckles over its whole
 //! length to the ground (review 2026-11-20 R1120ac-PG-900 to PG-903).
 
+use super::hand_calculation::run;
+use ketchup_program::Report;
 use ketchup_program::member_check::MemberCheck;
-use ketchup_program::{Report, run};
 use std::collections::BTreeMap;
 
 fn report(source: &str) -> Report {

@@ -1,8 +1,9 @@
 //! Which edge of a member a brace holds, in the member's own cross-section
 //! (review 2026-11-08 PG-240, PG-141(b)).
 
+use super::hand_calculation::run;
+use ketchup_program::Report;
 use ketchup_program::loads::MemberLoad;
-use ketchup_program::{Report, run};
 use std::collections::BTreeMap;
 
 fn report(source: &str) -> Report {

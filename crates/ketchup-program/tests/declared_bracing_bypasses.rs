@@ -2,8 +2,9 @@
 //! 2026-11-10 R1110-PG-400, PG-401), and a named `length_axis` does not turn a
 //! beam into a short column (PG-402).
 
+use super::hand_calculation::run;
+use ketchup_program::Report;
 use ketchup_program::member_check::MemberCheck;
-use ketchup_program::{Report, run};
 use std::collections::BTreeMap;
 
 fn report(source: &str) -> Report {

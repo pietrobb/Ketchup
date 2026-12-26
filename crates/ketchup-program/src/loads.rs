@@ -14,12 +14,15 @@ mod anchorage;
 mod beam;
 mod brace;
 mod lost;
+pub(crate) mod own_weight;
 mod shared;
 mod uncalculated;
 
 use crate::contact::{ContactFaces, doubted_hold, doubted_rest};
 use crate::exact::ExactShapes;
-use crate::load_path::{doubted_floor, doubted_joint, joint_points, joint_reaches, on_floor};
+use crate::load_path::{
+    LoadPath, doubted_floor, doubted_joint, joint_points, joint_reaches, on_floor,
+};
 use crate::model::{Joint, JointFastening, Part, ProgramModel, ProgramPartBody};
 use crate::near_pairs::near_pairs;
 use crate::validate::{Issue, Severity};
@@ -28,6 +31,7 @@ use beam::{LastBearing, support_shares};
 pub use brace::{Brace, BraceAnchorage, IgnoredBracing};
 use ketchup_geometry::linalg::{self, cross, dot, length, sub};
 use ketchup_model::tolerance::CONTACT_FIT_MM;
+pub use own_weight::{MaterialWeight, OWN_WEIGHT_UNCOUNTED, OwnWeight, WeightLeftOut};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
@@ -53,16 +57,6 @@ const BEARING_PROBE_MM: f64 = 5.0;
 
 /// Newtons by load kind.
 pub type Loads = BTreeMap<String, f64>;
-
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-pub struct MaterialWeight {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub kg_m3: Option<f64>,
-    /// Per m² of the part's largest face (a layer modelled as one slab).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub kg_m2: Option<f64>,
-    pub source: String,
-}
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct AreaLoad {
@@ -248,6 +242,8 @@ pub struct LoadReport {
     /// Declared loads and strength classes no member is checked with.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub uncalculated: Vec<Uncalculated>,
+    #[serde(default, skip_serializing_if = "OwnWeight::is_empty")]
+    pub own_weight: OwnWeight,
 }
 
 /// The parts `on` which the loaded `part` passes its load.
@@ -385,6 +381,7 @@ impl LoadReport {
             })
             .chain(stray)
             .chain(self.uncalculated.iter().map(Uncalculated::issue))
+            .chain(self.own_weight.uncounted.iter().map(|out| out.issue()))
             .chain(self.ignored_bracing.iter().map(|ignored| Issue {
                 severity: Severity::Warning,
                 kind: DECLARED_BRACING_IGNORED,
@@ -2591,6 +2588,11 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
 
     let own = own_loads(model, frames);
     let (mut patches, mut missing) = (own.patches, own.missing);
+    let own_weight = OwnWeight::of(model, &mut missing, |item| {
+        let carrier = |path: &LoadPath| !parts[item].tags.is_disjoint(&path.carrier_tags);
+        let carries = !supports[item].is_empty() && model.load_paths.iter().any(carrier);
+        !unloaded && (member[item] || carries)
+    });
     // Why the size of a load is not known, wherever it goes.
     let unknown: BTreeSet<String> = missing.iter().flatten().cloned().collect();
     // Loads that reach no member, by the part they only touch or may rest on.
@@ -2910,6 +2912,7 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
     }
     report.open_loads = open_loads;
     report.uncalculated = Uncalculated::of(model, &own.edge_on);
+    report.own_weight = own_weight;
     report.stray_fasteners = stray;
     report.edge_on = own.edge_on;
     report.unassigned.extend(own.unread);
