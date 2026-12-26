@@ -20,9 +20,7 @@ mod uncalculated;
 
 use crate::contact::{ContactFaces, doubted_hold, doubted_rest};
 use crate::exact::ExactShapes;
-use crate::load_path::{
-    LoadPath, doubted_floor, doubted_joint, joint_points, joint_reaches, on_floor,
-};
+use crate::load_path::{doubted_floor, doubted_joint, joint_points, joint_reaches, on_floor};
 use crate::model::{Joint, JointFastening, Part, ProgramModel, ProgramPartBody};
 use crate::near_pairs::near_pairs;
 use crate::validate::{Issue, Severity};
@@ -2588,11 +2586,11 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
 
     let own = own_loads(model, frames);
     let (mut patches, mut missing) = (own.patches, own.missing);
-    let own_weight = OwnWeight::of(model, &mut missing, |item| {
-        let carrier = |path: &LoadPath| !parts[item].tags.is_disjoint(&path.carrier_tags);
-        let carries = !supports[item].is_empty() && model.load_paths.iter().any(carrier);
-        !unloaded && (member[item] || carries)
-    });
+    let own_weight = if unloaded {
+        OwnWeight::default()
+    } else {
+        OwnWeight::of(model, &bearings, &mut missing)
+    };
     // Why the size of a load is not known, wherever it goes.
     let unknown: BTreeSet<String> = missing.iter().flatten().cloned().collect();
     // Loads that reach no member, by the part they only touch or may rest on.

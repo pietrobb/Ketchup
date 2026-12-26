@@ -2,12 +2,13 @@
 //! 1790: a member whose own weight takes it over the limit passed, and nothing
 //! said it was left out).
 
+use super::Bearings;
 use crate::model::ProgramModel;
 use crate::validate::{Issue, Severity, quoted};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Issue kind of members and carriers whose own weight is not counted.
+/// Issue kind of members and parts resting on them whose own weight is not counted.
 pub const OWN_WEIGHT_UNCOUNTED: &str = "own_weight_uncounted";
 /// In the `missing` of every part and joint such a weight would go to.
 pub(crate) const OWN_WEIGHT_MISSING: &str =
@@ -34,7 +35,7 @@ pub struct WeightLeftOut {
     pub reason: String,
 }
 
-/// The members and carriers whose own weight is not in the loads.
+/// The members and the parts resting on them whose own weight is not in the loads.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 pub struct OwnWeight {
     /// What they load is not verified.
@@ -72,19 +73,18 @@ impl OwnWeight {
         self.uncounted.is_none() && self.left_out.is_empty()
     }
 
-    /// Of the parts `loading` members with their weight, those `self_weight()`
-    /// does not cover; what is not meant so goes to `missing`, by part. A
-    /// carrier resting on nothing loads none, and where no load is declared at
-    /// all, that is what is missing.
+    /// Of the parts that load members with their weight, those `self_weight()`
+    /// does not cover; what is not meant so goes to `missing`, by part.
     pub(super) fn of(
         model: &ProgramModel,
+        bearings: &Bearings,
         missing: &mut [BTreeSet<String>],
-        loading: impl Fn(usize) -> bool,
     ) -> Self {
+        let loading = loading(model, bearings);
         let mut uncounted = Vec::new();
         let mut meant: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
         for (item, part) in model.parts.iter().enumerate() {
-            if !part.tags.is_disjoint(&model.weight_scope) || !loading(item) {
+            if !part.tags.is_disjoint(&model.weight_scope) || !loading[item] {
                 continue;
             }
             let stated = (model.weights_left_out.iter())
@@ -112,6 +112,36 @@ impl OwnWeight {
             left_out,
         }
     }
+}
+
+/// Whether each part is a member or its weight comes down on one, also through
+/// parts that are no carriers (review run 1791: a deck not named as one passed
+/// its load on, and its missing weight was not told). What shows a member in
+/// other detail (`alternatives()`) weighs nothing more.
+fn loading(model: &ProgramModel, bearings: &Bearings) -> Vec<bool> {
+    let shown_twice = |item: usize| {
+        !model.alternative_tags.is_empty()
+            && (model.parts.iter().zip(&bearings.member))
+                .any(|(part, member)| *member && model.are_alternatives(part, &model.parts[item]))
+    };
+    let mut above: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (item, supports) in bearings.supports.iter().enumerate() {
+        if !bearings.sink[item] && !shown_twice(item) {
+            for support in supports.iter().chain(&bearings.stands_on[item]) {
+                above.entry(support.supporter).or_default().push(item);
+            }
+        }
+    }
+    let mut loading = bearings.member.clone();
+    let mut next: Vec<usize> = (0..loading.len()).filter(|item| loading[*item]).collect();
+    while let Some(item) = next.pop() {
+        for &item in above.get(&item).into_iter().flatten() {
+            if !std::mem::replace(&mut loading[item], true) {
+                next.push(item);
+            }
+        }
+    }
+    loading
 }
 
 fn hint(model: &ProgramModel, uncounted: &[usize]) -> String {

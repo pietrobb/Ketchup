@@ -440,6 +440,7 @@ joint(\"board\", \"beam{n}\", kind=\"screw\")
 fn a_load_an_edit_left_without_a_value_is_told_with_what_it_carries() {
     let source = "load_path(only=[\"f\"])
 self_weight([\"f\"])
+weight_left_out([\"s\"], reason=\"light\")
 box(\"a\", (100, 100, 1000), grounded=True, material=\"C24\")
 box(\"b\", (100, 100, 1000), at=(2900, 0, 0), grounded=True, material=\"C24\")
 box(\"beam\", (3000, 100, 200), at=(0, 0, 1000), material=\"C24\", tags=[\"f\"])

@@ -1002,13 +1002,16 @@ box('deck', (4000, 600, 20), at = (0, -270, 2100), material = 'OSB', tags = ['de
     }
 
     /// Review run 1790: a beam that its own weight takes over the limit passed
-    /// without it, and nothing said so. The deck on it weighs as much.
+    /// without it, and nothing said so. The deck on it weighs as much, also where
+    /// it is not named as a carrier (review run 1791), and so does a board on that.
     #[test]
     fn a_member_without_its_own_weight_is_no_pass_unless_that_is_meant() {
         let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
-        let summarized = |kn_m2: f64, declared: &str| {
+        let carried = "load_path(only = ['frame'], carriers = ['deck'])";
+        let bare = "load_path(only = ['frame'])";
+        let summarized_by = |path: &str, kn_m2: f64, declared: &str| {
             let source = format!(
-                "load_path(only = ['frame'], carriers = ['deck'])
+                "{path}
 area_load('live', kind = 'imposed', kn_m2 = {kn_m2}, on = ['deck'], source = 'test')
 timber_design({{'C24': 'C24'}})
 {declared}
@@ -1034,6 +1037,7 @@ box('deck', (4000, 600, 20), at = (0, -250, 2200), material = 'OSB 3', tags = ['
             assert_eq!(said["state"], said["load_capacity"]["state"], "{said:#}");
             (said["load_capacity"].clone(), report.exit_code(), kinds)
         };
+        let summarized = |kn_m2: f64, declared: &str| summarized_by(carried, kn_m2, declared);
         let told = [ketchup_program::loads::OWN_WEIGHT_UNCOUNTED];
         // Without own weight the beam is used to 0.995, with it to 1.02.
         for (declared, parts) in [
@@ -1065,6 +1069,31 @@ box('deck', (4000, 600, 20), at = (0, -250, 2200), material = 'OSB 3', tags = ['
                 "{out:#}"
             );
         }
+        // At 5.1 kN/m² the deck decides: 0.993 without its weight, 1.02 with it.
+        let (loads, code, kinds) = summarized_by(bare, 5.1, "self_weight(['frame'])");
+        assert_eq!((&loads["state"], code), (&json!("incomplete"), 3));
+        assert_eq!(loads["own_weight_uncounted"]["parts"], json!(["deck"]));
+        assert_eq!(kinds, told);
+        let (loads, code, _) = summarized_by(bare, 5.1, "self_weight(['frame', 'deck'])");
+        assert_eq!((&loads["state"], code), (&json!("failed"), 1), "{loads:#}");
+        // A board on that deck loads the beam too; one on the floor does not.
+        let board = |y: i32, z: i32| {
+            format!(
+                "self_weight(['frame', 'deck'])
+box('board', (500, 300, 18), at = (1000, {y}, {z}), material = 'OSB 3')"
+            )
+        };
+        let (loads, code, _) = summarized_by(bare, 3.0, &board(-100, 2220));
+        assert_eq!((&loads["state"], code), (&json!("incomplete"), 3));
+        assert_eq!(loads["own_weight_uncounted"]["parts"], json!(["board"]));
+        let (loads, code, _) = summarized_by(bare, 3.0, &board(2000, 0));
+        assert_eq!((&loads["state"], code), (&json!("passed"), 0), "{loads:#}");
+        // The deck shown a second time in other detail weighs nothing more.
+        let twice = "alternatives(['sketch', 'frame'])
+self_weight(['frame', 'deck'])
+box('sketch', (500, 300, 18), at = (1000, -100, 2220), material = 'OSB 3', tags = ['sketch'])";
+        let (loads, code, _) = summarized_by(bare, 3.0, twice);
+        assert_eq!((&loads["state"], code), (&json!("passed"), 0), "{loads:#}");
         // What fails without it fails.
         let (loads, code, _) = summarized(6.0, "");
         assert_eq!((&loads["state"], code), (&json!("failed"), 1));

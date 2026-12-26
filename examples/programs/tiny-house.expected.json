@@ -421,6 +421,24 @@
     "open_loads": {
       "count": 158
     },
+    "own_weight": {
+      "left_out": [
+        {
+          "count": 28,
+          "parts": [
+            "podkrovie/zábradlie juh",
+            "podkrovie/zábradlie sever",
+            "podkrovie/zábradlie západ",
+            "komín/stropný prechod",
+            "okná/obývačka juh/frame bottom",
+            "okná/obývačka juh/frame top",
+            "okná/obývačka juh/frame left",
+            "okná/obývačka juh/frame right"
+          ],
+          "reason": "nábytok je v úžitkovom zaťažení; váha okien, zábradlia a prechodu komína závisí od výrobku a v kontrole nie je"
+        }
+      ]
+    },
     "passed_on": {
       "count": 499
     }

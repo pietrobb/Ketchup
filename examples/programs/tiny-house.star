@@ -594,6 +594,8 @@ self_weight(["konštrukcia"], weights = {
     "drevovláknitá doska": MATERIAL_WEIGHTS["wood fibre board"],
     "plechová krytina": MATERIAL_WEIGHTS["sheet metal roofing"],
 })
+# Čo na konštrukcii stojí a jej tiaž nemá: výsledok kontroly to vymenuje.
+weight_left_out(reason = "nábytok je v úžitkovom zaťažení; váha okien, zábradlia a prechodu komína závisí od výrobku a v kontrole nie je")
 
 # Šrafy rezov na výkresoch: tie isté slovenské mená, šrafy knižnice pod anglickými.
 for material, hatch in [("betón", "concrete"), ("sadrokartón", "gypsum board"),

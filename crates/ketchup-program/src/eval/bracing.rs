@@ -79,7 +79,7 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
         Ok(NoneType)
     }
 
-    /// The own weight of the members and carriers with one of these tags
+    /// The own weight of the members and what rests on them with one of these tags
     /// (without tags: of all) that weight_scope() does not cover is
     /// left out on purpose, or is in a declared load: `reason` says which.
     fn weight_left_out<'v>(
