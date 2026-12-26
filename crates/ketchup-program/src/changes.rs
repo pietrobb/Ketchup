@@ -415,7 +415,7 @@ type StaticKey = (&'static str, Option<String>, Vec<String>);
 
 /// Every bearing of a member on a support, summed over its places, and the
 /// verdict of every joint and member check. A bearing that is not verified, or
-/// whose loads leave out one that is not, has that `status` and why (`missing`).
+/// whose loads are not all known, has that `status` and why (`missing`).
 fn static_states(report: &Report, renames: &Renames) -> BTreeMap<StaticKey, Map<String, Value>> {
     let name = |part: &str| now(renames, part).to_owned();
     let mut borne: BTreeMap<[String; 2], (Loads, f64, bool)> = BTreeMap::new();
@@ -444,16 +444,15 @@ fn static_states(report: &Report, renames: &Renames) -> BTreeMap<StaticKey, Map<
             (("carries", None, parts.to_vec()), state)
         })
         .collect();
-    let doubts = &report.loads.doubtful_supports;
     for member in &report.loads.members {
         let missing: Vec<&str> = (member.missing.iter())
-            .filter(|reason| doubts.iter().any(|doubt| doubt.reason == **reason))
+            .filter(|reason| report.loads.open_loads.contains(*reason))
             .map(String::as_str)
             .collect();
         if missing.is_empty() {
             continue;
         }
-        let may = (doubts.iter())
+        let may = (report.loads.doubtful_supports.iter())
             .filter(|doubt| doubt.part == member.part)
             .filter_map(|doubt| doubt.on.as_ref());
         for on in may.chain(member.reactions.iter().map(|reaction| &reaction.part)) {

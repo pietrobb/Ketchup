@@ -446,6 +446,128 @@ joint(\"rail\", \"stud\", kind=\"screw\")
     );
 }
 
+/// Review run 1765: a load the edit left without a value read as one it took
+/// away, and so did the weight of a part of a material without one.
+#[test]
+fn a_load_that_is_not_known_is_not_told_as_a_smaller_one() {
+    const SNOW: &str =
+        "area_load(\"snow\", kind=\"snow\", kn_m2=2.0, on=[\"s\"], source=\"test\")\n";
+    // Snow lies on the deck: a beam on edge takes none.
+    let bare = format!(
+        "{BEAM}box(\"deck\", (3000, 1000, 20), at=(0, -450, 1200), material=\"C24\", tags=[\"s\"])\n"
+    );
+    let snowed = format!("{bare}{SNOW}");
+    let crated = BEAM.replace("self_weight([\"f\"])", "self_weight([\"f\", \"c\"])")
+        + "box(\"crate\", (1000, 100, 200), at=(1000, 0, 1200), material=\"C24\", tags=[\"c\"])\n";
+    let weightless = crated.replace(
+        "at=(1000, 0, 1200), material=\"C24\"",
+        "at=(1000, 0, 1200), material=\"mystery\"",
+    );
+    // A crate screwed to the beam's side carries nothing once the screw is gone.
+    let hung = crated.replace("at=(1000, 0, 1200)", "at=(1000, 100, 1000)")
+        + "joint(\"crate\", \"beam\", kind=\"screw\")\n";
+    let checked = "timber_design({\"C24\": \"C24\"})\n";
+    for (base, edited, reason) in [
+        (
+            &snowed,
+            snowed.replace("kn_m2=2.0", "kn_m2=None"),
+            "snow (snow) has no value",
+        ),
+        (
+            &crated,
+            weightless,
+            "the weight of material \"mystery\" is not known",
+        ),
+        (
+            &hung,
+            hung.replace("joint(\"crate\", \"beam\", kind=\"screw\")\n", ""),
+            "crate touches it without a joint; its 0.08 kN is not counted",
+        ),
+        (
+            &snowed,
+            snowed
+                .replace("self_weight([\"f\"])\n", "")
+                .replace(SNOW, ""),
+            "no load is declared (self_weight() or area_load())",
+        ),
+    ] {
+        for design in [true, false] {
+            // Without a load and a check there is no load report at all.
+            if !design && reason.starts_with("no load") {
+                continue;
+            }
+            let source = |whole: &str| match design {
+                true => whole.to_owned(),
+                false => whole.replace(checked, ""),
+            };
+            let before = report(&source(base));
+            assert!(before.loads.members[0].missing.is_empty());
+            let after = report(&source(&edited));
+            assert_eq!(after.loads.members[0].missing, [reason]);
+            let there = ReportChanges::between(&before, &Renames::new(), &after);
+            let back = ReportChanges::between(&after, &Renames::new(), &before);
+            for on in ["a", "b"] {
+                let borne = of(&there.statics, &["beam", on]);
+                assert_eq!(borne.change, ChangeKind::NotComparable, "{borne:#?}");
+                let state = borne.after.as_ref().unwrap();
+                assert_eq!(state["status"], "not_verified", "{state:#}");
+                assert_eq!(state["missing"], json!([reason]), "{state:#}");
+                assert_ne!(
+                    borne.before.as_ref().unwrap()["loads_n"],
+                    state["loads_n"],
+                    "{borne:#?}"
+                );
+                let borne = of(&back.statics, &["beam", on]);
+                assert_eq!(borne.change, ChangeKind::NotComparable, "{borne:#?}");
+            }
+        }
+    }
+
+    // A load that is taken away is known to be gone.
+    let cleared = between(&snowed, &bare);
+    let borne = of(&cleared.statics, &["beam", "a"]);
+    assert_eq!(borne.change, ChangeKind::Changed, "{borne:#?}");
+    assert!(borne.after.as_ref().unwrap().get("status").is_none());
+}
+
+/// What leaves only a check open is not told of the loads.
+#[test]
+fn a_load_that_is_known_stays_one_where_only_the_check_is_open() {
+    let source = |kind: &str, height: u32| {
+        BEAM.replace("(3000, 100, 200)", &format!("(3000, 100, {height})"))
+            + &format!("joint(\"beam\", \"a\", kind=\"{kind}\")\n")
+    };
+    let after = report(&source("wobble", 400));
+    assert!(!after.loads.members[0].missing.is_empty());
+    let changes = ReportChanges::between(&report(&source("screw", 200)), &Renames::new(), &after);
+    let borne = (changes.statics.iter())
+        .find(|change| change.about == "carries" && change.parts == ["beam", "a"])
+        .unwrap();
+    assert_eq!(borne.change, ChangeKind::Changed, "{borne:#?}");
+}
+
+/// Members that carry each other in a loop pass no load on, but none of their
+/// supports is known to be gone.
+#[test]
+fn a_support_in_a_loop_is_not_told_as_lost() {
+    let base = format!(
+        "{BEAM}box(\"top\", (3000, 100, 200), at=(0, 0, 1200), material=\"C24\", tags=[\"f\"])\n"
+    );
+    let looped = format!("{base}joint(\"beam\", \"top\", kind=\"hanger\", bearing=True)\n");
+    let after = report(&looped);
+    let changes = ReportChanges::between(&report(&base), &Renames::new(), &after);
+    for parts in [["beam", "a"], ["beam", "b"], ["top", "beam"]] {
+        let borne = (changes.statics.iter())
+            .find(|change| change.about == "carries" && change.parts == parts)
+            .unwrap();
+        assert_eq!(borne.change, ChangeKind::NotComparable, "{borne:#?}");
+        assert_eq!(
+            borne.after.as_ref().unwrap()["missing"],
+            json!(["the parts it carries lean on each other in a loop"])
+        );
+    }
+}
+
 #[test]
 fn a_report_that_left_something_out_does_not_list_everything() {
     let whole = report(SHELF);

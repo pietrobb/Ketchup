@@ -434,3 +434,48 @@ joint(\"board\", \"beam{n}\", kind=\"screw\")
         assert!(why.starts_with("whether board hangs from or leans on beam1"));
     }
 }
+
+/// Review run 1765: snow the edit left without a value read as snow it took off.
+#[test]
+fn a_load_an_edit_left_without_a_value_is_told_with_what_it_carries() {
+    let source = "load_path(only=[\"f\"])
+self_weight([\"f\"])
+box(\"a\", (100, 100, 1000), grounded=True, material=\"C24\")
+box(\"b\", (100, 100, 1000), at=(2900, 0, 0), grounded=True, material=\"C24\")
+box(\"beam\", (3000, 100, 200), at=(0, 0, 1000), material=\"C24\", tags=[\"f\"])
+box(\"deck\", (3000, 1000, 20), at=(0, -450, 1200), material=\"C24\", tags=[\"s\"])
+area_load(\"snow\", kind=\"snow\", kn_m2=2.0, on=[\"s\"], source=\"test\")
+";
+    let edited = source.replace("kn_m2=2.0", "kn_m2=None");
+    let mut wire = Wire::new();
+    for (source, new) in [(source, true), (&edited, false)] {
+        let applied = wire
+            .call_within(apply(source, new), Duration::from_secs(60))
+            .result
+            .unwrap();
+        if !applied["exact_collisions"].is_null() {
+            settled_exact_check(&mut wire, &applied);
+        }
+    }
+    let paged = wire
+        .answer_within(
+            page(wire.app.live_bridge_stamp(), 0),
+            Duration::from_secs(60),
+        )
+        .result
+        .unwrap();
+    let carries: Vec<&Value> = (paged["rows"].as_array().unwrap().iter())
+        .filter(|row| row["about"] == "carries")
+        .collect();
+    assert_eq!(carries.len(), 2, "{paged:#}");
+    for row in carries {
+        assert_eq!(row["change"], "not_comparable", "{row:#}");
+        assert_eq!(row["before"]["loads_n"]["snow"], 3000.0, "{row:#}");
+        assert_eq!(row["after"]["status"], "not_verified", "{row:#}");
+        assert_eq!(
+            row["after"]["missing"],
+            json!(["snow (snow) has no value"]),
+            "{row:#}"
+        );
+    }
+}

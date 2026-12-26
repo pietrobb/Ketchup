@@ -228,6 +228,11 @@ pub struct LoadReport {
     /// loads above are those without them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub doubtful_supports: Vec<DoubtfulSupport>,
+    /// The reasons in `missing` for which the loads themselves are not known: a
+    /// load without a value, or one that may go another way. Any other leaves
+    /// open only what is checked with them (review run 1765).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub open_loads: BTreeSet<String>,
 }
 
 /// What may carry `part` besides its reactions (review run 1763: told only in
@@ -2549,6 +2554,7 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
             lost.extend(on.map(|on| (on, reason.clone())));
         }
     }
+    let mut open_loads: BTreeSet<String> = missing.iter().flatten().cloned().collect();
     let Braces {
         braced,
         stray,
@@ -2610,6 +2616,7 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
                             .collect(),
                     );
                 }
+                open_loads.insert(reason.clone());
                 missing[item].insert(reason);
                 // What it touches does not carry it, and does not know it (PG-40).
                 let newtons: f64 = patches[item]
@@ -2805,6 +2812,7 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
     // it came up, so the lost load goes down its supports here, to every part
     // and bearing joint below.
     for (carrier, reason) in lost {
+        open_loads.insert(reason.clone());
         let mut below = vec![carrier];
         let mut seen = BTreeSet::new();
         while let Some(item) = below.pop() {
@@ -2840,13 +2848,25 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
             continue;
         }
         let mut reasons = missing[item].clone();
+        let mut open: BTreeSet<String> = own.unread.values().cloned().collect();
         if !done[item] {
-            reasons.insert("the parts it carries lean on each other in a loop".to_owned());
+            let reason = "the parts it carries lean on each other in a loop";
+            open.insert(reason.to_owned());
+            // It has no reactions, but its supports are there.
+            let on: BTreeSet<usize> = supports[item].iter().map(|s| s.supporter).collect();
+            report
+                .doubtful_supports
+                .extend(on.into_iter().map(|on| DoubtfulSupport {
+                    part: part.name.clone(),
+                    on: Some(parts[on].name.clone()),
+                    reason: reason.to_owned(),
+                }));
         }
         if unloaded {
-            reasons.insert("no load is declared (self_weight() or area_load())".to_owned());
+            open.insert("no load is declared (self_weight() or area_load())".to_owned());
         }
-        reasons.extend(own.unread.values().cloned());
+        reasons.extend(open.iter().cloned());
+        open_loads.extend(open);
         report.members.push(member_load(
             part,
             &frames[item],
@@ -2857,6 +2877,7 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
             reasons,
         ));
     }
+    report.open_loads = open_loads;
     report.stray_fasteners = stray;
     report.edge_on = own.edge_on;
     report.unassigned.extend(own.unread);
