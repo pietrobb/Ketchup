@@ -1,7 +1,7 @@
 # Review 2026-12-23 (og): stav opráv
 
 Review (`docs/archive/reviews/review-2026-12-23-og.md`) bol robený na `7cdbf6d6` (0.6.7).
-Opravené sú kroky 1 až 9 z jeho §8. Opravy sú na vetve spolu s review a na `main` ešte nie sú.
+Opravené sú kroky 1 až 9 z jeho §8 a z kroku 10 všetko okrem návrhov 9 a 10. Opravy sú na vetve spolu s review a na `main` ešte nie sú.
 Každá má test; čo sa bez opravy pred ňou nevidelo zlyhať, je v riadku napísané.
 
 Stavy: **opravené**, **čiastočne** (v riadku je, čo ostáva), **otvorené** (nezačaté).
@@ -136,7 +136,21 @@ Vedome ostáva: v programe ručná kópia iná než Mirror odpojí program (s oz
 | UL-G8, UL-G9 | hotové | Ctrl+A, Ctrl+X a Ctrl+D platia pre objekty výkresu; po Move s Ctrl ide aj `3x` a `/3`. |
 | SE-G2 | hotové | Výber oknom sa dá začať na diele, napríklad na podlahe. |
 
-Vedome ostáva: PP-11 (Sweep a Loft z nakreslených tvarov) a SN-2 (kóta na modeli nesleduje diel) patria do kroku 10. Mierka kóty zapísaná len v štýle výkresu, nie pri kóte samej, sa nečíta. Move s krokom a Rotate s uhlom napísaným pred prvým klikom nerobia pri objektoch výkresu nič a stav to povie. Dôvody z plánovača a karta variantov sú po anglicky v každom jazyku.
+Vedome ostáva: mierka kóty zapísaná len v štýle výkresu, nie pri kóte samej, sa nečíta. Move s krokom a Rotate s uhlom napísaným pred prvým klikom nerobia pri objektoch výkresu nič a stav to povie. Dôvody z plánovača a karta variantov sú po anglicky v každom jazyku.
+
+## Krok 10
+
+| ID | Stav | Oprava |
+|---|---|---|
+| R1223og-SN-2 a návrh 12 (AN-G1) | opravené | Kóta na modeli sleduje roh, hranu alebo kružnicu, na ktorej sa nakreslila: po posune, otočení, zmene rozmeru aj po Union (formát 138). Keď meraný diel zanikne, ukáže „?“ a povie prečo, aj v exportoch. Kóty vo výkrese idú s čiarami, ktoré merajú. |
+| Návrh 1 (SN-G1, MV-G4) | hotové | Line, Move a Measure idú presne po osi, pri ktorej je kurzor, a rovnobežne alebo kolmo na hranu, na ktorú sa naposledy ukázalo. Shift smer podrží. |
+| Návrh 4 (SN-G2) | hotové | Ťah od hrany alebo rohu v Measure nechá vodiacu čiaru alebo bod (formát 139). Prichytáva sa na ne každý nástroj; v exportoch ani výkazoch nie sú. |
+| Návrh 7 (DR-G2) | hotové | Veľkosť napísaná hneď po nakreslení opraví kruh, mnohouholník, obdĺžnik, elipsu, oblúk aj čiaru. |
+| Návrh 8 (PP-G1) | hotové | Fillet, Chamfer a Shell sa spustia bez výberu, hrany a plochy sa klikajú v nástroji a hotové teleso sa ukazuje po každom kliku. Shell program neodpojí. |
+| Návrh 11 (DR-G3, DR-G4) | hotové | Čiary a oblúky sa uzavrú do plochy v ľubovoľnom poradí a rovine. Oblúk sa dá kresliť v reťazi čiar. |
+| R1223og-PP-11 a návrh 9 (PP-G2), návrh 10 (PP-G3) | otvorené | Sweep z nakreslených tvarov, Offset plochy telesa a ťahanie medzikružia sa programujú. |
+
+Vedome ostáva: stratená kóta sa nedá znova pripojiť, treba ju nakresliť znova; Subtract a Intersect ju stratia. Steny vŕtanej diery a plocha spojená z dvoch telies nemajú v jazyku programu meno, takže ich hranu v dokumente s programom Fillet ani Chamfer nevezme a povie prečo. Vo veľkom dome trvá záber pri otáčaní asi 32 ms a pri ťahaní plochy asi 50 ms, cieľ je 16,7 ms.
 
 ## Nové, nájdené pri opravách
 
@@ -151,4 +165,4 @@ Vedome ostáva: PP-11 (Sweep a Loft z nakreslených tvarov) a SN-2 (kóta na mod
 | R1223og-PP-19 (P3) | opravené | Diel sa zareže jeden ako predtým, ale stav menuje diely, na ktorých tvar leží a nezarezal ich, a povie, čo s tým. |
 | R1223og-AN-13 (P3) | opravené | Nová kóta je v jednotke a s počtom desatinných miest výkresu. |
 
-Ostatné nálezy z review (krok 10) sú **otvorené**.
+Ostatné nálezy z review majú stav v tabuľkách vyššie; čo v nich nie je, je **otvorené**.
