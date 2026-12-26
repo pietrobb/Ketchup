@@ -2927,22 +2927,7 @@ impl KetchupApp {
                 Color32::WHITE,
             );
         }
-        let measure_vertex = (self.active_tool == ActiveTool::Measure)
-            .then(|| {
-                ui.input(|input| input.pointer.hover_pos())
-                    .and_then(|pointer| {
-                        self.scene_snap_at_screen(pointer, response.rect, 8.0, None)
-                            .map(|snap| snap.position_mm)
-                    })
-            })
-            .flatten();
-        if let Some(position) = measure_vertex.or_else(|| {
-            self.hover
-                .snap
-                .as_ref()
-                .filter(|snap| snap.kind != SnapKind::Face)
-                .map(|snap| snap.position_mm)
-        }) {
+        if let Some(position) = self.marked_point() {
             let centre = self.project(position, response.rect);
             let stroke = Stroke::new(1.5_f32, Color32::from_rgb(80, 206, 190));
             painter.circle_stroke(centre, 6.0, stroke);

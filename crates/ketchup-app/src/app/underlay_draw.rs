@@ -281,6 +281,17 @@ impl KetchupApp {
             .then(|| target.clone())
     }
 
+    /// The plane of the plan the tools draw into; none while they draw into the model.
+    pub(crate) fn underlay_draw_frame(&self) -> Option<WorkplaneFrame> {
+        let target = self.underlay_draw_target()?;
+        let height = self
+            .document
+            .current()
+            .underlay(target.underlay)?
+            .plan_height()?;
+        Some(WorkplaneFrame::principal(PrincipalPlane::Xy).offset(height))
+    }
+
     /// While drawing into a plan, the point the pointer gives in the plan's own plane: a
     /// snap lying in it, else where the pointer meets it, so a plan raised off the ground
     /// (a floor above the first) is drawn into where it lies (review 2026-10-31 UI-80).
@@ -290,16 +301,14 @@ impl KetchupApp {
         pointer: Pos2,
         rect: Rect,
     ) -> Option<Option<Vec3>> {
-        let target = self.underlay_draw_target()?;
-        let height = self
-            .document
-            .current()
-            .underlay(target.underlay)?
-            .plan_height()?;
-        let frame = WorkplaneFrame::principal(PrincipalPlane::Xy).offset(height);
+        let frame = self.underlay_draw_frame()?;
+        let height = frame.origin_mm[2];
         let snap = self.scene_snap_at_screen(pointer, rect, DRAWING_SNAP_PIXELS, Some(frame));
+        let origin = self.datum_snap_at_screen(pointer, rect, Some(frame));
         Some(
-            self.snapped_or_on_way(snap, self.way_start(), pointer, rect)
+            (origin.filter(|(_, axis)| axis.is_none()))
+                .map(|(point, _)| point)
+                .or_else(|| self.snapped_or_on_way(snap, self.way_start(), pointer, rect))
                 .or_else(|| {
                     self.datum_snap_at_screen(pointer, rect, Some(frame))
                         .map(|(point, _)| point)

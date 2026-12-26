@@ -487,11 +487,16 @@ impl KetchupApp {
         frame: Option<WorkplaneFrame>,
     ) -> Option<(Vec3, Option<Axis>)> {
         let (point, axis) = self.datum_snap_at_screen(pointer, rect, frame)?;
-        let hidden = self.plane_is_automatic()
+        (!self.hidden_from_drawing(point, pointer, rect)).then_some((point, axis))
+    }
+
+    /// Whether `point` of an axis is behind the face pointed at and the plane drawn in is
+    /// not pinned.
+    pub(crate) fn hidden_from_drawing(&self, point: Vec3, pointer: Pos2, rect: Rect) -> bool {
+        self.plane_is_automatic()
             && self.face_hit_at_screen(pointer, rect).is_some_and(|hit| {
                 dot(point - hit.point, hit.normal) < -DEFAULT_LINEAR_TOLERANCE_MM
-            });
-        (!hidden).then_some((point, axis))
+            })
     }
 
     /// A small square at the pointer in the plane the next shape begins in, unless that is

@@ -15,6 +15,9 @@ const REACH: f32 = 8.0;
 const KEEP: f32 = 12.0;
 /// So near the start, in points, no way is shown.
 const AT_START: f32 = 12.0;
+/// So far from the start, in points, the way Shift holds is settled when it was down already
+/// at the start: nearer it still follows the pointer.
+const SETTLED: f32 = 36.0;
 /// Ways this near each other on screen, in points, are told apart by the plane drawn in.
 const SAME_PLACE: f32 = 1.0;
 /// A pointer moved less than this, in points, rests.
@@ -64,9 +67,11 @@ impl WayName {
 pub(crate) struct Directions {
     shown: Option<Shown>,
     held: Option<Held>,
+    /// Shift is down since before there was a way to hold.
+    unsettled: bool,
     edge: Option<KnownEdge>,
-    /// The corner, middle or centre pointed at last.
-    corner: Option<Vec3>,
+    /// The corner, middle or centre pointed at last, and what it is of.
+    corner: Option<(Vec3, SelectionId)>,
     /// Where the point is level with `corner`, for the pointer there.
     level: Option<(Pos2, Vec3)>,
     /// Where `edge` and `corner` were pointed at: with which tool and in which document. They
@@ -89,13 +94,19 @@ struct Shown {
 #[derive(Clone, Copy)]
 struct Held {
     start: Vec3,
-    /// The way shown when Shift went down; without one, straight along the nearest axis.
-    way: Option<Way>,
-    /// Where the pointer was then, until it moves.
+    /// What was shown when Shift went down; without a way, straight along the nearest axis.
+    shown: Option<Shown>,
+    /// Where the pointer was then, until it moves: a character typed there needed Shift.
     pressed_at: Option<Pos2>,
     /// Where the pointer was when Shift was let go: the way stays until it moves, for a
     /// length to be typed.
     released_at: Option<Pos2>,
+}
+
+impl Held {
+    fn way(&self) -> Option<Way> {
+        self.shown.map(|shown| shown.way)
+    }
 }
 
 impl Directions {
@@ -128,14 +139,15 @@ impl Directions {
 
     /// Whether Shift went down with no way shown from `start`.
     pub(crate) fn straight_from(&self, start: Vec3) -> bool {
-        self.held_from(start).is_some_and(|held| held.way.is_none())
+        self.held_from(start)
+            .is_some_and(|held| held.shown.is_none())
     }
 
     #[cfg(test)]
     pub(crate) fn go_straight_from(&mut self, start: Vec3) {
         self.held = Some(Held {
             start,
-            way: None,
+            shown: None,
             pressed_at: None,
             released_at: None,
         });
@@ -213,6 +225,16 @@ impl Way {
         self.under(&along).filter(|point| is_on_edge(ends, *point))
     }
 
+    /// Where the way crosses `other`.
+    fn crosses(&self, other: &Self) -> Option<Vec3> {
+        let other_ray = Ray {
+            origin: other.start,
+            direction: other.unit,
+        };
+        self.under(&other_ray)
+            .filter(|point| other.runs_through(*point))
+    }
+
     pub(crate) fn runs_through(&self, point: Vec3) -> bool {
         length(point - self.foot(point)) <= DEFAULT_LINEAR_TOLERANCE_MM
     }
@@ -260,7 +282,7 @@ impl KetchupApp {
     pub(crate) fn locked_way(&self) -> Option<Way> {
         self.pinned_way().or_else(|| {
             let start = self.way_start()?;
-            self.gesture.directions.held_from(start)?.way
+            self.gesture.directions.held_from(start)?.way()
         })
     }
 
@@ -290,7 +312,9 @@ impl KetchupApp {
         directions.seen = Some(seen);
         directions.started = started;
         let start = self.way_start().filter(|_| self.pinned_way().is_none());
+        let at_start = start.is_some_and(|start| self.is_at_start(start, pointer));
         let directions = &mut self.gesture.directions;
+        directions.unsettled &= shift && !typing;
         let Some(start) = start else {
             directions.held = None;
             return;
@@ -298,11 +322,24 @@ impl KetchupApp {
         directions.held = directions.held_from(start);
         let moved = |from: Pos2| pointer.is_some_and(|to| to.distance(from) >= RESTS);
         if let Some(held) = &mut directions.held {
-            let typed_with_shift = typing && shift && held.pressed_at.is_some();
-            if typed_with_shift || (!typing && !shift && held.released_at.is_some_and(moved)) {
+            // A hand that rests is not quite still: straight along an axis is meant only when
+            // the pointer went on with Shift down.
+            let went_on = |from: Pos2| {
+                let reach = if held.shown.is_some() {
+                    RESTS
+                } else {
+                    AT_START
+                };
+                pointer.is_some_and(|to| to.distance(from) >= reach)
+            };
+            if typing && shift && held.pressed_at.is_some() {
+                // The way shown is kept as if Shift had not gone down.
+                directions.shown = held.shown;
+                directions.held = None;
+            } else if !typing && !shift && held.released_at.is_some_and(moved) {
                 directions.held = None;
             } else {
-                held.pressed_at = held.pressed_at.filter(|from| !moved(*from));
+                held.pressed_at = held.pressed_at.filter(|from| !went_on(*from));
                 if shift {
                     held.released_at = None;
                 } else {
@@ -311,13 +348,24 @@ impl KetchupApp {
             }
         } else if shift && !typing {
             let shown = directions.shown.filter(|shown| shown.way.start == start);
+            if shown.is_none() && at_start {
+                // Nothing is shown there: what to hold is found on the way out.
+                directions.unsettled = true;
+                return;
+            }
             directions.held = Some(Held {
                 start,
-                way: shown.map(|shown| shown.way),
+                shown,
                 pressed_at: pointer,
                 released_at: None,
             });
         }
+    }
+
+    /// Whether the pointer is so near `start` that no way is shown.
+    fn is_at_start(&self, start: Vec3, pointer: Option<Pos2>) -> bool {
+        (pointer.zip(self.camera.viewport_rect))
+            .is_some_and(|(at, rect)| self.project(start, rect).distance(at) < AT_START)
     }
 
     /// Finds the way the pointer is near; the last thing the hover of a frame does.
@@ -339,15 +387,42 @@ impl KetchupApp {
                 SnapKind::Endpoint | SnapKind::Intersection | SnapKind::Midpoint | SnapKind::Center
             )
         {
-            self.gesture.directions.corner = Some(snap.position_mm);
+            self.gesture.directions.corner = Some((snap.position_mm, snap.reference.clone()));
         }
         if takes_ways {
-            self.take_way(&aim, last);
+            if self.gesture.directions.unsettled {
+                self.settle_way(&aim, last);
+            } else {
+                self.take_way(&aim, last);
+            }
         }
         if self.draws_shape() {
             let level = self.level_with_corner(&aim);
             self.gesture.directions.level = level.map(|point| (aim.pointer, point));
         }
+    }
+
+    /// [`Self::take_way`] with Shift down since the start: the way found is held from then
+    /// on, or with none the nearest axis, but until the pointer is well off the start another
+    /// one is taken as soon as the pointer is near it.
+    fn settle_way(&mut self, aim: &Aim, last: Option<Shown>) {
+        let Some(start) = self.way_start().filter(|_| self.pinned_way().is_none()) else {
+            return;
+        };
+        self.gesture.directions.held = None;
+        self.take_way(aim, last);
+        let away = self.project(start, aim.rect).distance(aim.pointer);
+        if away < AT_START {
+            return;
+        }
+        let directions = &mut self.gesture.directions;
+        directions.unsettled = away < SETTLED;
+        directions.held = Some(Held {
+            start,
+            shown: directions.shown,
+            pressed_at: None,
+            released_at: None,
+        });
     }
 
     fn take_way(&mut self, aim: &Aim, last: Option<Shown>) {
@@ -377,7 +452,10 @@ impl KetchupApp {
     /// The way the pointer is near, unless the point being placed is held to another one.
     fn way_at(&self, aim: &Aim, last: Option<Way>) -> Option<Shown> {
         let start = self.way_start()?;
-        if self.window.ortho
+        // Ortho squares nothing else.
+        let ortho =
+            self.window.ortho && matches!(self.active_tool, ActiveTool::Line | ActiveTool::Move);
+        if ortho
             || self.pinned_way().is_some()
             || self.gesture.directions.held_from(start).is_some()
             || self.project(start, aim.rect).distance(aim.pointer) < AT_START
@@ -475,6 +553,21 @@ impl KetchupApp {
                 .is_some_and(|hit| drawing_plane::point_in_frame(hit.point, frame))
     }
 
+    /// The corner pointed at last, unless it is one of what is being moved: that is not where
+    /// it was any more.
+    fn known_corner(&self) -> Option<Vec3> {
+        let (corner, of) = self.gesture.directions.corner.as_ref()?;
+        let goes_along = self.move_session().is_some_and(|(drag, _)| {
+            !drag.copy
+                && drag.profile_target.is_none()
+                && match underlay_of(of) {
+                    Some(drawing) => underlay_of(&drag.selection) == Some(drawing),
+                    None => self.move_drag_applies_to_path(drag, &of.instance_path),
+                }
+        });
+        (!goes_along).then_some(*corner)
+    }
+
     /// The ways through `start` the pointer may take.
     fn ways_from(&self, start: Vec3, plane: &PlaneOfWays) -> Vec<Way> {
         let mut ways = [Axis::X, Axis::Y, Axis::Z]
@@ -496,6 +589,15 @@ impl KetchupApp {
             let normal = Vec3::from(plane.frame.normal);
             if let Some(square) = cross(normal, along).normalized() {
                 add(square, WayName::Square(edge));
+            }
+        }
+        if plane.bound || self.draws_shape() {
+            let normal = Vec3::from(plane.frame.normal);
+            for way in (ways.iter_mut()).filter(|way| lies_in(way.unit, plane.frame)) {
+                // Not a hair out of the plane, which far along the way is too much for it.
+                if let Some(unit) = (way.unit - normal * dot(way.unit, normal)).normalized() {
+                    way.unit = unit;
+                }
             }
         }
         ways.retain(|way| !plane.bound || lies_in(way.unit, plane.frame));
@@ -538,8 +640,9 @@ impl KetchupApp {
     }
 
     /// Where the pointer puts the point on `way`: level with the corner pointed at last, where
-    /// the way crosses the marked edge or the face pointed at, else `on_way`, `away` from the pointer. `None` nearer to an edge
-    /// the way does not meet, and in front of a face, which is what is pointed at.
+    /// the way crosses the marked edge, an axis of the model or the face pointed at, else
+    /// `on_way`, `away` from the pointer. `None` nearer to an edge the way does not meet, and
+    /// in front of a face, which is what is pointed at.
     fn way_point(&self, way: &Way, on_way: Vec3, away: f32, aim: &Aim) -> Option<Vec3> {
         let near = |point: &Vec3| self.project(*point, aim.rect).distance(aim.pointer) <= REACH;
         let on_face = |point: Vec3| match aim.face {
@@ -549,13 +652,9 @@ impl KetchupApp {
                 dot(point - at, normal).abs() <= DEFAULT_LINEAR_TOLERANCE_MM
             }
         };
-        if let Some(foot) = (self
-            .gesture
-            .directions
-            .corner
-            .map(|corner| way.foot(corner)))
-        .filter(|foot| way.travel(*foot).abs() > limits::MIN_LENGTH_MM)
-        .filter(|foot| near(foot) && on_face(*foot))
+        let goes_on = |point: &Vec3| way.travel(*point).abs() > limits::MIN_LENGTH_MM;
+        if let Some(foot) = (self.known_corner().map(|corner| way.foot(corner)))
+            .filter(|foot| goes_on(foot) && near(foot) && on_face(*foot))
         {
             return Some(foot);
         }
@@ -566,6 +665,16 @@ impl KetchupApp {
             if edge.away < away && !way.runs_through(edge.point) {
                 return None;
             }
+        }
+        // Measure has no use for the axes.
+        if self.active_tool != ActiveTool::Measure
+            && let Some(point) = [Axis::X, Axis::Y, Axis::Z]
+                .into_iter()
+                .filter_map(|axis| way.crosses(&Way::along(Vec3::ZERO, axis)))
+                .filter(|point| goes_on(point) && near(point))
+                .find(|point| !self.hidden_from_drawing(*point, aim.pointer, aim.rect))
+        {
+            return Some(point);
         }
         match aim.face {
             None => Some(on_way),
@@ -585,14 +694,14 @@ impl KetchupApp {
     pub(crate) fn way_of_line(&self, start: Vec3, end: Vec3) -> Option<Way> {
         let directions = &self.gesture.directions;
         (directions.shown.map(|shown| shown.way))
-            .or_else(|| directions.held?.way)
+            .or_else(|| directions.held?.way())
             .filter(|way| way.start == start && way.runs_through(end))
     }
 
     /// Where a point drawn is level with the corner pointed at last, along an axis of the
     /// plane it is drawn in; `None` where something else gives the point.
     fn level_with_corner(&self, aim: &Aim) -> Option<Vec3> {
-        let corner = self.gesture.directions.corner?;
+        let corner = self.known_corner()?;
         let start = self.gesture.sketch.start;
         let marked = (self.hover.snap.as_ref()).is_some_and(|snap| snap.kind != SnapKind::Face);
         if marked
@@ -604,10 +713,8 @@ impl KetchupApp {
         {
             return None;
         }
-        let frame = match self.underlay_draw_target() {
-            Some(_) => WorkplaneFrame::principal(PrincipalPlane::Xy).offset(corner.z),
-            None => self.drawing_input_frame(aim.pointer, aim.rect),
-        };
+        let frame = (self.underlay_draw_frame())
+            .unwrap_or_else(|| self.drawing_input_frame(aim.pointer, aim.rect));
         if !drawing_plane::point_in_frame(corner, frame)
             || (self.seen_datum_snap_at_screen(aim.pointer, aim.rect, self.snapping_frame()))
                 .is_some()
@@ -648,7 +755,7 @@ impl KetchupApp {
             return Some(ends);
         }
         let directions = &self.gesture.directions;
-        let corner = directions.corner?;
+        let corner = self.known_corner()?;
         let sketch = &self.gesture.sketch;
         if let Some((_, point)) = directions.level
             && (sketch.start.is_none() || sketch.cursor == Some(point))
@@ -725,9 +832,7 @@ impl KetchupApp {
         }
         let point = way.under(&self.view_ray(pointer, rect)?)?;
         let held = self.gesture.directions.held_from(way.start);
-        let level = held
-            .and(self.gesture.directions.corner)
-            .map(|corner| way.foot(corner));
+        let level = held.and(self.known_corner()).map(|corner| way.foot(corner));
         let near = |foot: &Vec3| {
             way.travel(*foot).abs() > limits::MIN_LENGTH_MM
                 && self
@@ -750,7 +855,7 @@ impl KetchupApp {
     ) {
         let start = drag.pointer_start_world;
         let target = self.move_target(drag).cloned();
-        if let Some(way) = (self.gesture.directions.held_from(start)).and_then(|held| held.way) {
+        if let Some(way) = (self.gesture.directions.held_from(start)).and_then(|held| held.way()) {
             let marked = target.map(|snap| snap.position_mm);
             if let Some(point) = self.on_locked_way(way, marked, pointer, rect) {
                 drag.delta_mm = point - start;

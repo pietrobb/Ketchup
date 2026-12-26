@@ -621,3 +621,205 @@ fn escape_forgets_the_corner() {
     aim(&mut shell, level);
     assert!(!dashed_from(&shell, corner));
 }
+
+/// Where the mark of the point a tool takes is painted.
+fn mark(shell: &Shell) -> Option<Pos2> {
+    shell
+        .output_shapes()
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            Shape::Circle(circle)
+                if circle.radius == 6.0
+                    && circle.stroke.color == Color32::from_rgb(80, 206, 190) =>
+            {
+                Some(circle.center)
+            }
+            _ => None,
+        })
+}
+
+/// Measured along an axis to an edge that crosses it, the mark is where the reading ends and
+/// not beside it on the edge.
+#[test]
+fn the_mark_of_a_measurement_is_where_it_ends() {
+    let [along, _] = turned_by_30();
+    let (mut shell, _) = turned_board();
+    shell.press_key(Key::T);
+    let foot = along * 60.0;
+    let start = foot - Vec3::Y * 70.0;
+    click(&mut shell, start);
+    let near = beside(&shell, start, foot, 5.0);
+    aim(&mut shell, near);
+    let marked = mark(&shell).expect("a mark on the edge");
+    shell.click_at(near);
+    let (from, end) = shell.app().measured_points().unwrap();
+    assert!(off_axis(from, end, Vec3::Y).length() < 1e-6, "{end:?}");
+    let ended = shell.app().viewport_position(end).unwrap();
+    assert!(marked.distance(ended) < 0.5, "{marked:?} and {ended:?}");
+}
+
+/// Where the way crosses an axis of the model the line ends on both, and there the axis is
+/// marked.
+#[test]
+fn a_line_along_an_axis_ends_on_the_axis_of_the_model_it_crosses() {
+    let start = v(60.0, 50.0, 0.0);
+    let mut shell = line_from(start);
+    let foot = v(60.0, 0.0, 0.0);
+    let near = beside(&shell, start, foot, 4.0) + Vec2::new(0.0, 3.0);
+    aim(&mut shell, near);
+    assert_eq!(axis_mark(&shell, "X"), Some(at(&shell, foot)));
+    click_there(&mut shell, near);
+    let [_, to] = line_ends(&shell);
+    assert!(to.y.abs() < 1e-9, "on the red axis: {to:?}");
+    assert!((to.x - line_ends(&shell)[0].x).abs() < 1e-9, "{to:?}");
+}
+
+/// The place of the mark of the axis with this name.
+fn axis_mark(shell: &Shell, name: &str) -> Option<Pos2> {
+    let mut shapes = shell.output_shapes().iter().map(|clipped| &clipped.shape);
+    let named = |shape: &Shape| matches!(shape, Shape::Text(text) if text.galley.text() == name);
+    let ring = |shape: &Shape| match shape {
+        Shape::Circle(circle) if circle.radius == 9.0 => Some(circle.center),
+        _ => None,
+    };
+    let marked = shapes.clone().find_map(ring);
+    marked.filter(|_| shapes.any(named))
+}
+
+/// An axis the line does not end on is not marked: here it goes along a pinned one.
+#[test]
+fn an_axis_of_the_model_the_line_does_not_end_on_is_not_marked() {
+    let start = v(60.0, 50.0, 0.0);
+    let mut shell = line_from(start);
+    shell.press_key(Key::ArrowLeft);
+    let on_red = at(&shell, v(110.0, 0.0, 0.0));
+    aim(&mut shell, on_red);
+    assert_eq!(axis_mark(&shell, "X"), None);
+}
+
+/// With Shift for the first digit the length still goes along the way shown, also when it was
+/// kept a little farther than it is taken.
+#[test]
+fn shift_for_a_digit_keeps_the_way_shown() {
+    let mut shell = line_from(START);
+    for pixels in [3.0, 10.5] {
+        let near = beside(&shell, START, START + Vec3::X * 60.0, pixels);
+        aim(&mut shell, near);
+    }
+    shift(&mut shell, true);
+    shell.type_text("1");
+    shift(&mut shell, false);
+    typed(&mut shell, "250");
+    let [from, to] = line_ends(&shell);
+    assert_near(to, from + Vec3::X * 1250.0, "typed");
+}
+
+/// A hand that is not quite still between Shift and the digit does not turn the line.
+#[test]
+fn shift_for_a_digit_keeps_a_free_direction_with_an_unsteady_hand() {
+    let mut shell = line_from(START);
+    let way = v(90.0, 40.0, 0.0);
+    point_at(&mut shell, START + way);
+    shift(&mut shell, true);
+    let there = at(&shell, START + way) + Vec2::new(3.0, 1.0);
+    aim(&mut shell, there);
+    shell.type_text("4");
+    shift(&mut shell, false);
+    typed(&mut shell, "00");
+    let [from, to] = line_ends(&shell);
+    let ran = (to - from).normalized().unwrap();
+    assert!(ran.dot(way.normalized().unwrap()) > 0.998, "{to:?}");
+}
+
+/// A move goes level with corners of the other parts only: where its own corner was is empty.
+#[test]
+fn a_move_does_not_stop_level_with_its_own_old_corner() {
+    let (mut shell, id) = scene(&[]);
+    let grabbed = v(20.0, 0.0, 40.0);
+    shell.press_key(Key::M);
+    point_at(&mut shell, v(100.0, 60.0, 40.0));
+    click(&mut shell, grabbed);
+    let aimed = beside(&shell, grabbed, v(99.0, 0.0, 40.0), 3.0);
+    aim(&mut shell, aimed);
+    assert!(!dashed_from(&shell, v(100.0, 60.0, 40.0)));
+    click_there(&mut shell, aimed);
+    idle(&mut shell);
+    let (origin, _) = shell.app().occurrence_box_geometry(id.0).unwrap();
+    assert!(
+        off_axis(Vec3::ZERO, origin, Vec3::X).length() < 1e-9,
+        "{origin:?}"
+    );
+    assert!((origin.x - 80.0).abs() > 0.1, "{origin:?}");
+}
+
+/// Ortho squares lines and moves; a measurement still goes along the axis it is near.
+#[test]
+fn a_measurement_goes_along_an_axis_with_ortho_on() {
+    let mut shell = between_walls();
+    shell.press_key(Key::Escape);
+    shell.app_mut().set_ortho(true);
+    let (from, to) = (v(100.0, 60.0, 40.0), v(100.0, 200.0, 40.0));
+    click(&mut shell, from);
+    let near = beside(&shell, from, to, 5.0);
+    click_there(&mut shell, near);
+    let (_, end) = shell.app().measured_points().unwrap();
+    assert_near(end, to, "end");
+}
+
+/// With Shift down all the time the outline of a turned house goes parallel and square to
+/// the edge pointed at, one line after the other.
+#[test]
+fn shift_held_through_a_click_holds_the_next_way() {
+    let [along, square] = turned_by_30();
+    let (mut shell, _) = turned_board();
+    shell.press_key(Key::L);
+    let edge = [v(0.0, 0.0, 40.0), along * 100.0 + v(0.0, 0.0, 40.0)];
+    point_at(&mut shell, edge[0].lerp(edge[1], 0.3));
+    let start = square * -50.0 + along * 60.0;
+    click(&mut shell, start);
+    let near = beside(&shell, start, start - along * 50.0, 3.0);
+    aim(&mut shell, near);
+    shift(&mut shell, true);
+    for pressed in [true, false] {
+        shell.set_primary_button(near, harness::shift(), pressed);
+    }
+    shell.settle();
+    let corner = all_line_ends(&shell)[0][1];
+    // Along the way out of the corner, step by step.
+    for travel in [2.0, 6.0, 12.0, 20.0, 30.0, 36.0] {
+        let near = beside(&shell, corner, corner + square * travel, 2.0);
+        aim(&mut shell, near);
+    }
+    let aside = beside(&shell, corner, corner + square * 36.0, 30.0);
+    aim(&mut shell, aside);
+    shell.click_at_with(aside, harness::shift());
+    let lines = all_line_ends(&shell);
+    let [from, to] = lines[1];
+    assert!(off_axis(lines[0][0], corner, along).length() < 1e-6);
+    assert!(off_axis(from, to, square).length() < 1e-6, "{to:?}");
+}
+
+/// An edge that is level but for the rounding of its file gives a direction in the plane.
+#[test]
+fn an_arc_parallel_to_an_edge_a_hair_out_of_level_is_drawn() {
+    let [along, square] = turned_by_30();
+    let (mut shell, id) = turned_board();
+    for degrees in [10.0, -10.0 + 3e-5] {
+        let about = square.to_array();
+        harness::rotate_occurrence(shell.app_mut(), id.0, [0.0; 3], about, degrees);
+    }
+    idle(&mut shell);
+    shell.press_key(Key::A);
+    let edge = [v(0.0, 0.0, 40.0), along * 100.0 + v(0.0, 0.0, 40.0)];
+    point_at(&mut shell, edge[0].lerp(edge[1], 0.3));
+    let start = square * -60.0 + along * 10.0;
+    click(&mut shell, start);
+    let near = beside(&shell, start, start + along * 80.0, 4.0);
+    aim(&mut shell, near);
+    let text = format!("{} · ", shell.catalog().text("way-parallel"));
+    assert!(shell.paints_text_beginning(&text));
+    click_there(&mut shell, near);
+    click(&mut shell, start + along * 40.0 + square * 20.0);
+    let [from, to] = line_ends(&shell);
+    assert!(off_axis(from, to, along).length() < 1e-3, "{to:?}");
+}

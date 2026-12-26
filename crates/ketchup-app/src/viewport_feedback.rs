@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::directions::Way;
 use ketchup_model::tolerance::APPROXIMATION;
 
 const HOVER_FILL: Color32 = Color32::from_rgba_premultiplied(24, 94, 120, 120);
@@ -189,7 +190,17 @@ impl KetchupApp {
         {
             return;
         }
-        let point = self.project(origin, rect);
+        // The mark shows the point taken, which a way or a pinned direction may give instead.
+        let sketch = &self.gesture.sketch;
+        let taken = sketch.cursor.filter(|_| sketch.start.is_some());
+        let marked = |point: Vec3| match axis {
+            Some(axis) => Way::along(Vec3::ZERO, axis).runs_through(point),
+            None => length(point - origin) <= DEFAULT_LINEAR_TOLERANCE_MM,
+        };
+        if taken.is_some_and(|point| !marked(point)) {
+            return;
+        }
+        let point = self.project(taken.unwrap_or(origin), rect);
         painter.circle_filled(point, 4.0, Color32::from_rgb(80, 230, 190));
         painter.circle_stroke(point, 9.0, Stroke::new(2.0_f32, Color32::WHITE));
         painter.text(
