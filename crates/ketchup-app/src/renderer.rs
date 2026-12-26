@@ -1390,8 +1390,8 @@ fn drawn_edge_triangles<G: Copy + Ord>(
     shading: Option<&MeshShading>,
 ) -> Vec<([u32; 2], Vec<u32>)> {
     let mut edges = feature_edge_triangles(positions, triangles, face_groups);
-    let smooth = shading.map(MeshShading::smooth_edges).unwrap_or_default();
-    if !smooth.is_empty() {
+    if let Some(shading) = shading {
+        let smooth = shading.smooth_edges();
         edges.retain(|(edge, _)| !smooth.contains(edge));
     }
     edges

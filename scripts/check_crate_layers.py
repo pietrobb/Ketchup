@@ -90,13 +90,13 @@ FROZEN_MODULES = {
     "crates/ketchup-geometry/src/sketch.rs": 3055,
     "crates/ketchup-headless/src/protocol.rs": 2935,
     "crates/ketchup-model/src/drawing.rs": 4442,
-    "crates/ketchup-model/src/exact_product.rs": 4210,
+    "crates/ketchup-model/src/exact_product.rs": 4205,
     "crates/ketchup-model/src/persistence.rs": 4253,
     "crates/ketchup-model/src/persistence/legacy.rs": 4675,
     "crates/ketchup-model/src/shared_change.rs": 3191,
     "crates/ketchup-program/src/eval.rs": 3192,
-    "crates/ketchup-scheduler/src/exact_worker.rs": 4180,
-    "crates/ketchup-scheduler/src/lib.rs": 3038,
+    "crates/ketchup-scheduler/src/exact_worker.rs": 4153,
+    "crates/ketchup-scheduler/src/lib.rs": 3037,
 }
 
 # A production module past this size must be listed in FROZEN_MODULES (review
@@ -511,7 +511,7 @@ CASTS_AND_ALLOWS = {
     # %APPDATA% names them), so 19 -> 20. `#[cfg_attr(…, allow(…))]` counted too (review
     # 2026-11-21 ac P3): ten on items used on some platforms only, so 20 -> 30.
     "ketchup-app allows": 30,
-    "ketchup-app casts": 191,
+    "ketchup-app casts": 190,
     # One `#[expect(` on the CAM review's export (review 2026-11-20 ac P3), so 9 -> 10.
     "ketchup-application allows": 10,
     "ketchup-application casts": 24,
@@ -539,7 +539,7 @@ CASTS_AND_ALLOWS = {
     "ketchup-program allows": 9,
     "ketchup-program casts": 50,
     "ketchup-scheduler allows": 3,
-    "ketchup-scheduler casts": 70,
+    "ketchup-scheduler casts": 69,
     # One on each item calling the system to read or change this thread's user and
     # groups, on Linux and macOS (review 2026-11-13 P3: one on the module hid them), and
     # one `cfg_attr` allowance counted since review 2026-11-21 ac P3.

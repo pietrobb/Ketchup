@@ -1169,25 +1169,6 @@ impl ExactBodyPackage {
         )
     }
 
-    /// How the body's surfaces light its mesh and which of its sides draw no line.
-    #[must_use]
-    pub fn shading(&self) -> &MeshShading {
-        match self {
-            Self::Graph(package) => &package.shading,
-            Self::Imported(package) => &package.shading,
-        }
-    }
-
-    /// Ordinal among the face references of the face this triangle belongs to.
-    #[must_use]
-    pub fn triangle_face_ordinal(&self, triangle_index: usize) -> Option<u32> {
-        match self {
-            Self::Graph(package) => package.triangle_face_ordinals.get(triangle_index),
-            Self::Imported(package) => package.triangle_face_ordinals.get(triangle_index),
-        }
-        .copied()
-    }
-
     #[must_use]
     pub fn reference(&self, role: ExactFaceRole) -> Option<&BodySubshapeRef> {
         self.references()
@@ -4219,5 +4200,6 @@ fn exact_circle_profile(segments: &[ProfileSegment], closed: bool) -> Option<Exa
 }
 
 mod cosmetic_threads;
+mod mesh_faces;
 #[cfg(test)]
 mod tests;
