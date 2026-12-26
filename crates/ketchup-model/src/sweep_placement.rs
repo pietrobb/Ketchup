@@ -1,0 +1,559 @@
+//! Where a section drawn somewhere in the model stands on the path it is swept along: the end
+//! or the place of the path it is square to, and its outline in the coordinates a sweep reads
+//! it in.
+use crate::document::{ProfileSegment, SpatialPathSegment};
+use crate::path_chain::{PathChain, directions_of, length_of, middle_of, split_at, turn_between};
+use crate::tolerance::{
+    ACCUMULATED_ROUNDING, APPROXIMATION, DEFAULT_LINEAR_TOLERANCE_MM, ROUNDING, limits,
+};
+use ketchup_geometry::linalg::{add, cross, distance, dot, length, normalize, scale, sub};
+use std::f64::consts::PI;
+
+type Point = [f64; 3];
+
+/// A closed flat outline in the coordinates of the path.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SweepSection {
+    pub outline: Vec<SpatialPathSegment>,
+    /// Square to its plane, to either side.
+    pub normal: Point,
+    /// About its middle; of two places on the path the nearer one is taken.
+    pub middle: Point,
+}
+
+/// What a sweep is made of.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SweepPlacement {
+    /// The section in the plane square to the path where it starts.
+    pub profile: Vec<ProfileSegment>,
+    pub path: Vec<SpatialPathSegment>,
+    /// The direction the section keeps along a flat path that bends.
+    pub up: Option<Point>,
+}
+
+/// Why a section cannot be swept along a path.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SweepPlacementRefusal {
+    /// The path is square to the section at none of its ends, or nowhere when it is closed.
+    NotSquare,
+    /// Two pieces of the path meet at an angle.
+    Corner {
+        at_mm: Point,
+        degrees: f64,
+    },
+    /// A piece of the path is neither a line nor an arc.
+    CurvedPath,
+    TooLong {
+        pieces: usize,
+    },
+}
+
+/// Stands `section` on the path: at the nearer end square to it of an open one, at the
+/// nearest place square to it of a closed one. It keeps its place across the path.
+///
+/// # Errors
+/// When the path is not smooth or not square to the section.
+pub fn place_section(
+    section: &SweepSection,
+    chain: &PathChain,
+) -> Result<SweepPlacement, SweepPlacementRefusal> {
+    let chain = &chain.clone().smoothed();
+    refuse_corner(chain)?;
+    let normal = normalize(section.normal).ok_or(SweepPlacementRefusal::NotSquare)?;
+    let square = SquareTo::new(section, normal);
+    let started = if chain.closed {
+        start_within(chain, &square)
+    } else {
+        start_at_end(chain, &square)
+    };
+    let path = started
+        .ok_or(SweepPlacementRefusal::NotSquare)?
+        .into_iter()
+        .flat_map(short_arcs)
+        .collect::<Vec<_>>();
+    if path.len() > limits::PATH_SEGMENTS {
+        return Err(SweepPlacementRefusal::TooLong { pieces: path.len() });
+    }
+    let up = bend_normal(&path);
+    let frame = path.first().and_then(|first| SectionFrame::at(first, up));
+    let frame = frame.ok_or(SweepPlacementRefusal::NotSquare)?;
+    Ok(SweepPlacement {
+        profile: (section.outline.iter())
+            .map(|piece| frame.flattened(piece))
+            .collect(),
+        path,
+        up,
+    })
+}
+
+/// Checks that each piece is a line or an arc and goes on in the direction the one before it
+/// ends in.
+fn refuse_corner(chain: &PathChain) -> Result<(), SweepPlacementRefusal> {
+    let mut directions = Vec::with_capacity(chain.pieces.len());
+    for piece in &chain.pieces {
+        if matches!(piece, SpatialPathSegment::CubicBezier { .. }) {
+            return Err(SweepPlacementRefusal::CurvedPath);
+        }
+        directions.push(directions_of(piece).ok_or(SweepPlacementRefusal::CurvedPath)?);
+    }
+    let count = chain.pieces.len();
+    let joins = if chain.closed {
+        count
+    } else {
+        count.saturating_sub(1)
+    };
+    for join in 0..joins {
+        let [out, into] = [directions[join][1], directions[(join + 1) % count][0]];
+        let turn = turn_between(out, into);
+        if turn > ROUNDING {
+            return Err(SweepPlacementRefusal::Corner {
+                at_mm: chain.pieces[join].end_mm(),
+                degrees: turn.to_degrees(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// What a path has to be square to.
+struct SquareTo {
+    normal: Point,
+    middle: Point,
+    /// How far the section reaches from its middle.
+    reach_mm: f64,
+}
+
+impl SquareTo {
+    fn new(section: &SweepSection, normal: Point) -> Self {
+        let reach_mm = (section.outline.iter())
+            .map(|piece| distance(piece.start_mm(), section.middle))
+            .fold(0.0, f64::max);
+        Self {
+            normal,
+            middle: section.middle,
+            reach_mm,
+        }
+    }
+
+    /// Whether a sine this large leaves the section where it was drawn: the end of an arc
+    /// typed to two or three decimals is a hair off the plane drawn for it.
+    fn is_none(&self, sine: f64) -> bool {
+        sine * self.reach_mm <= limits::MIN_LENGTH_MM
+    }
+
+    fn is_along(&self, direction: Point) -> bool {
+        self.is_none(length(cross(direction, self.normal)))
+    }
+}
+
+/// An open path from its end nearest to `section` that is square to it.
+fn start_at_end(chain: &PathChain, section: &SquareTo) -> Option<Vec<SpatialPathSegment>> {
+    [chain.clone(), chain.reversed()]
+        .into_iter()
+        .filter_map(|chain| {
+            let first = chain.pieces.first()?;
+            let [direction, _] = directions_of(first)?;
+            let away = distance(first.start_mm(), section.middle);
+            section.is_along(direction).then_some((away, chain.pieces))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, pieces)| pieces)
+}
+
+/// A closed path from the place nearest to `section` that is square to it.
+fn start_within(chain: &PathChain, section: &SquareTo) -> Option<Vec<SpatialPathSegment>> {
+    let (_, index, start) = chain
+        .pieces
+        .iter()
+        .enumerate()
+        .flat_map(|(index, piece)| {
+            places_square_to(piece, section)
+                .into_iter()
+                .map(move |place| (distance(place, section.middle), index, place))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))?;
+    let mut pieces = chain.pieces.clone();
+    pieces.rotate_left(index);
+    let first = pieces.first()?;
+    let near = |point| distance(start, point) <= DEFAULT_LINEAR_TOLERANCE_MM;
+    if near(first.end_mm()) {
+        pieces.rotate_left(1);
+    } else if !near(first.start_mm()) {
+        let [before, after] = split_at(first, start)?;
+        pieces[0] = after;
+        pieces.push(before);
+    }
+    Some(pieces)
+}
+
+/// The places of a piece the section may start at.
+fn places_square_to(piece: &SpatialPathSegment, section: &SquareTo) -> Vec<Point> {
+    match *piece {
+        SpatialPathSegment::Line { start_mm, .. } => {
+            let Some(([direction, _], along)) = directions_of(piece).zip(length_of(piece)) else {
+                return Vec::new();
+            };
+            if !section.is_along(direction) {
+                return Vec::new();
+            }
+            let at = dot(sub(section.middle, start_mm), direction);
+            let inside = at >= limits::MIN_LENGTH_MM && at <= along - limits::MIN_LENGTH_MM;
+            vec![add(
+                start_mm,
+                scale(direction, if inside { at } else { along * 0.5 }),
+            )]
+        }
+        SpatialPathSegment::CircularArc {
+            start_mm,
+            center_mm,
+            normal: axis,
+            ..
+        } => {
+            let Some(across) = normalize(cross(axis, section.normal))
+                .filter(|_| section.is_none(dot(axis, section.normal).abs()))
+            else {
+                return Vec::new();
+            };
+            let radius = distance(start_mm, center_mm);
+            [radius, -radius]
+                .map(|radius| add(center_mm, scale(across, radius)))
+                .into_iter()
+                .filter(|place| is_on_arc(piece, *place))
+                .collect()
+        }
+        SpatialPathSegment::CubicBezier { .. } => Vec::new(),
+    }
+}
+
+/// Whether a point of the circle of an arc is on the arc.
+fn is_on_arc(arc: &SpatialPathSegment, point: Point) -> bool {
+    let at_end = [arc.start_mm(), arc.end_mm()]
+        .into_iter()
+        .any(|end| distance(end, point) <= DEFAULT_LINEAR_TOLERANCE_MM);
+    at_end || {
+        let whole = length_of(arc).unwrap_or(0.0);
+        // Cut at a point beside it the first part goes on past the end of the arc.
+        split_at(arc, point)
+            .and_then(|[before, _]| length_of(&before))
+            .is_some_and(|before| before < whole)
+    }
+}
+
+/// An arc of half a turn or more in two: a path goes on ahead of where two pieces meet.
+fn short_arcs(piece: SpatialPathSegment) -> Vec<SpatialPathSegment> {
+    if let SpatialPathSegment::CircularArc {
+        start_mm,
+        center_mm,
+        ..
+    } = &piece
+        && let Some(along) = length_of(&piece)
+        && along >= (PI - ACCUMULATED_ROUNDING) * distance(*start_mm, *center_mm)
+        && let Some(halves) = middle_of(&piece).and_then(|middle| split_at(&piece, middle))
+    {
+        return halves.to_vec();
+    }
+    vec![piece]
+}
+
+/// Square to the plane of a flat path that bends; `None` for a straight one and one that
+/// leaves its plane.
+fn bend_normal(path: &[SpatialPathSegment]) -> Option<Point> {
+    let first = path.first()?;
+    let [ahead, _] = directions_of(first)?;
+    let normal = path.iter().find_map(|piece| match piece {
+        SpatialPathSegment::CircularArc { normal, .. } => normalize(*normal),
+        _ => {
+            let across = cross(ahead, directions_of(piece)?[0]);
+            normalize(across).filter(|_| length(across) > APPROXIMATION)
+        }
+    })?;
+    let points = || (path.iter()).flat_map(|piece| [piece.start_mm(), piece.end_mm()]);
+    let reach = (points().flatten()).fold(1.0, |reach: f64, value| reach.max(value.abs()));
+    let start = first.start_mm();
+    let flat = points()
+        .all(|point| dot(sub(point, start), normal).abs() <= reach * ACCUMULATED_ROUNDING)
+        && path.iter().all(|piece| match piece {
+            SpatialPathSegment::CircularArc { normal: axis, .. } => {
+                length(cross(*axis, normal)) <= ACCUMULATED_ROUNDING
+            }
+            _ => true,
+        });
+    // Either side serves; the one most people call up is the one to read.
+    let largest = normal.into_iter().fold(0.0, |most: f64, value| {
+        if value.abs() > most.abs() {
+            value
+        } else {
+            most
+        }
+    });
+    flat.then(|| scale(normal, largest.signum()))
+}
+
+/// The plane a sweep reads its section in: square to the path where it starts.
+struct SectionFrame {
+    origin: Point,
+    u: Point,
+    v: Point,
+}
+
+impl SectionFrame {
+    fn at(first: &SpatialPathSegment, up: Option<Point>) -> Option<Self> {
+        let [along, _] = directions_of(first)?;
+        let (u, v) = if let Some(up) = up {
+            (normalize(cross(along, up))?, up)
+        } else {
+            let level = cross(along, [0.0, 0.0, 1.0]);
+            let level = if length(level) <= ROUNDING {
+                cross(along, [0.0, 1.0, 0.0])
+            } else {
+                level
+            };
+            let u = normalize(level)?;
+            (u, normalize(cross(u, along))?)
+        };
+        Some(Self {
+            origin: first.start_mm(),
+            u,
+            v,
+        })
+    }
+
+    fn local(&self, point: Point) -> [f64; 2] {
+        let from = sub(point, self.origin);
+        [dot(from, self.u), dot(from, self.v)]
+    }
+
+    /// `piece` as it is seen against the direction of the path.
+    fn flattened(&self, piece: &SpatialPathSegment) -> ProfileSegment {
+        match *piece {
+            SpatialPathSegment::Line { start_mm, end_mm } => ProfileSegment::Line {
+                start_mm: self.local(start_mm),
+                end_mm: self.local(end_mm),
+            },
+            SpatialPathSegment::CircularArc {
+                start_mm,
+                end_mm,
+                center_mm,
+                normal,
+                clockwise,
+            } => ProfileSegment::CircularArc {
+                start_mm: self.local(start_mm),
+                end_mm: self.local(end_mm),
+                center_mm: self.local(center_mm),
+                clockwise: clockwise != (dot(normal, cross(self.u, self.v)) < 0.0),
+            },
+            SpatialPathSegment::CubicBezier {
+                start_mm,
+                control_1_mm,
+                control_2_mm,
+                end_mm,
+            } => ProfileSegment::CubicBezier {
+                start_mm: self.local(start_mm),
+                control_1_mm: self.local(control_1_mm),
+                control_2_mm: self.local(control_2_mm),
+                end_mm: self.local(end_mm),
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document::is_valid_spatial_sweep_path;
+    use crate::path_chain::{order_chain, reversed};
+
+    fn line(start_mm: Point, end_mm: Point) -> SpatialPathSegment {
+        SpatialPathSegment::Line { start_mm, end_mm }
+    }
+
+    fn arc(start_mm: Point, end_mm: Point, center_mm: Point) -> SpatialPathSegment {
+        SpatialPathSegment::CircularArc {
+            start_mm,
+            end_mm,
+            center_mm,
+            normal: [0.0, 0.0, 1.0],
+            clockwise: false,
+        }
+    }
+
+    /// 300 along x, then a quarter turn of radius 100 to the left.
+    fn bend() -> PathChain {
+        let pieces = [
+            line([0.0, 0.0, 0.0], [300.0, 0.0, 0.0]),
+            arc([300.0, 0.0, 0.0], [400.0, 100.0, 0.0], [300.0, 100.0, 0.0]),
+        ];
+        order_chain(&pieces, 0.001).unwrap()
+    }
+
+    fn circle() -> PathChain {
+        let [right, left] = [[100.0, 0.0, 0.0], [-100.0, 0.0, 0.0]];
+        let halves = [arc(right, left, [0.0; 3]), arc(left, right, [0.0; 3])];
+        order_chain(&halves, 0.001).unwrap()
+    }
+
+    /// An L with one round corner in the upright plane through `at` and the horizontal
+    /// direction `across`, seen from either side.
+    fn section(at: Point, across: Point, normal: Point) -> SweepSection {
+        let point = |a: f64, z: f64| add(add(at, scale(across, a)), [0.0, 0.0, z]);
+        let round = SpatialPathSegment::CircularArc {
+            start_mm: point(10.0, 5.0),
+            end_mm: point(5.0, 10.0),
+            center_mm: point(5.0, 5.0),
+            normal: cross(across, [0.0, 0.0, 1.0]),
+            clockwise: false,
+        };
+        let outline = vec![
+            line(point(0.0, 0.0), point(10.0, 0.0)),
+            line(point(10.0, 0.0), point(10.0, 5.0)),
+            round,
+            line(point(5.0, 10.0), point(5.0, 20.0)),
+            line(point(5.0, 20.0), point(0.0, 20.0)),
+            line(point(0.0, 20.0), point(0.0, 0.0)),
+        ];
+        SweepSection {
+            outline,
+            normal,
+            middle: point(4.0, 8.0),
+        }
+    }
+
+    /// Where the kernel puts a point of the profile.
+    fn stands_at(placement: &SweepPlacement, [u, v]: [f64; 2]) -> Point {
+        let [along, _] = directions_of(&placement.path[0]).unwrap();
+        let up = placement.up.unwrap_or([0.0, 0.0, 1.0]);
+        let across = normalize(cross(along, up)).unwrap();
+        let start = placement.path[0].start_mm();
+        add(start, add(scale(across, u), scale(up, v)))
+    }
+
+    fn assert_stands(placement: &SweepPlacement, expected: &SweepSection) {
+        for (piece, drawn) in placement.profile.iter().zip(&expected.outline) {
+            let start = stands_at(placement, piece.start_mm());
+            assert!(distance(start, drawn.start_mm()) < 1.0e-9, "{start:?}");
+        }
+        let ProfileSegment::CircularArc {
+            start_mm,
+            end_mm,
+            center_mm,
+            clockwise,
+        } = placement.profile[2]
+        else {
+            panic!("the third piece is round");
+        };
+        // The round corner stays a quarter of a turn, not three.
+        let [from, to] =
+            [start_mm, end_mm].map(|end| [end[0] - center_mm[0], end[1] - center_mm[1]]);
+        assert_eq!(from[0] * to[1] - from[1] * to[0] < 0.0, clockwise);
+        assert!(is_valid_spatial_sweep_path(
+            &placement.path,
+            DEFAULT_LINEAR_TOLERANCE_MM
+        ));
+    }
+
+    const Y: Point = [0.0, 1.0, 0.0];
+
+    #[test]
+    fn a_section_stands_at_the_end_of_the_path_it_is_square_to() {
+        for normal in [[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]] {
+            // Drawn before the path begins: it keeps its place across the path.
+            let placement = place_section(&section([-40.0, 3.0, 2.0], Y, normal), &bend()).unwrap();
+            assert_eq!(placement.path[0].start_mm(), [0.0; 3]);
+            assert_eq!(placement.up, Some([0.0, 0.0, 1.0]));
+            assert_stands(&placement, &section([0.0, 3.0, 2.0], Y, normal));
+        }
+        let across = [1.0, 0.0, 0.0];
+        for normal in [Y, [0.0, -1.0, 0.0]] {
+            let at_far_end = section([405.0, 100.0, 0.0], across, normal);
+            let placement = place_section(&at_far_end, &bend()).unwrap();
+            assert_eq!(placement.path[0].start_mm(), [400.0, 100.0, 0.0]);
+            assert_eq!(placement.path[1].end_mm(), [0.0; 3]);
+            assert_stands(&placement, &at_far_end);
+        }
+    }
+
+    #[test]
+    fn of_two_ends_of_a_line_the_nearer_one_is_taken() {
+        let single = PathChain {
+            pieces: vec![line([0.0; 3], [300.0, 0.0, 0.0])],
+            closed: false,
+        };
+        let near = section([290.0, 0.0, 0.0], Y, [1.0, 0.0, 0.0]);
+        let placement = place_section(&near, &single).unwrap();
+        assert_eq!(placement.path[0].start_mm(), [300.0, 0.0, 0.0]);
+        assert_eq!(placement.up, None);
+        assert_stands(&placement, &section([300.0, 0.0, 0.0], Y, [1.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn a_circle_starts_where_the_section_is_and_has_no_half_turns() {
+        let normal = [0.0, 1.0, 0.0];
+        let radial = [1.0, 0.0, 0.0];
+        for at in [95.0, -105.0] {
+            let drawn = section([at, 0.0, 0.0], radial, normal);
+            let placement = place_section(&drawn, &circle()).unwrap();
+            assert_eq!(placement.path.len(), 4);
+            assert_stands(&placement, &drawn);
+        }
+        // Off the point where the two halves of the circle meet.
+        let turned = [0.6, 0.8, 0.0];
+        let drawn = section(scale(turned, 90.0), turned, [-0.8, 0.6, 0.0]);
+        let placement = place_section(&drawn, &circle()).unwrap();
+        assert!(distance(placement.path[0].start_mm(), [60.0, 80.0, 0.0]) < 1.0e-9);
+        assert_stands(&placement, &drawn);
+    }
+
+    #[test]
+    fn a_closed_path_starts_where_it_comes_nearest_to_the_section() {
+        let square = |x: f64, y: f64| [x, y, 0.0];
+        // A stadium: two sides of 200 joined by half circles of radius 50.
+        let pieces = [
+            line(square(0.0, 0.0), square(200.0, 0.0)),
+            arc(
+                square(200.0, 0.0),
+                square(200.0, 100.0),
+                square(200.0, 50.0),
+            ),
+            line(square(200.0, 100.0), square(0.0, 100.0)),
+            arc(square(0.0, 100.0), square(0.0, 0.0), square(0.0, 50.0)),
+        ];
+        let stadium = order_chain(&pieces, 0.001).unwrap();
+        let normal = [1.0, 0.0, 0.0];
+        let beside = place_section(&section([30.0, -5.0, 0.0], Y, normal), &stadium).unwrap();
+        assert_eq!(beside.path[0].start_mm(), [30.0, 0.0, 0.0]);
+        assert_eq!(beside.path.last().unwrap().end_mm(), [30.0, 0.0, 0.0]);
+        assert_stands(&beside, &section([30.0, -5.0, 0.0], Y, normal));
+        let away = place_section(&section([900.0, 95.0, 0.0], Y, normal), &stadium).unwrap();
+        assert_eq!(away.path[0].start_mm(), [200.0, 100.0, 0.0]);
+        assert_stands(&away, &section([200.0, 95.0, 0.0], Y, normal));
+    }
+
+    #[test]
+    fn corners_and_sections_square_to_no_end_are_refused() {
+        let slanted = section([0.0; 3], Y, [0.8, 0.6, 0.0]);
+        assert_eq!(
+            place_section(&slanted, &bend()),
+            Err(SweepPlacementRefusal::NotSquare)
+        );
+        let bent = [
+            line([0.0; 3], [300.0, 0.0, 0.0]),
+            line([300.0, 50.0, 0.0], [300.0, 0.0, 0.0]),
+        ];
+        let square = section([0.0; 3], Y, [1.0, 0.0, 0.0]);
+        assert_eq!(
+            place_section(&square, &order_chain(&bent, 0.001).unwrap()),
+            Err(SweepPlacementRefusal::Corner {
+                at_mm: [300.0, 0.0, 0.0],
+                degrees: 90.0
+            })
+        );
+        let long = (0_u32..=64)
+            .map(|step| line([f64::from(step), 0.0, 0.0], [f64::from(step + 1), 0.0, 0.0]))
+            .map(|piece| reversed(&piece))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            place_section(&square, &order_chain(&long, 0.001).unwrap()),
+            Err(SweepPlacementRefusal::TooLong { pieces: 65 })
+        );
+    }
+}

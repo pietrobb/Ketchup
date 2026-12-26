@@ -43,6 +43,7 @@ pub mod sheet_metal;
 pub mod sheet_pdf;
 pub mod space;
 pub mod state_view;
+pub mod sweep_placement;
 #[cfg(feature = "testing")]
 pub mod testing;
 pub use ketchup_tolerance as tolerance;

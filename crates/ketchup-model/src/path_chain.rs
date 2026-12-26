@@ -2,8 +2,8 @@
 //! where two of them meet, a path gone the other way and a piece cut in two.
 use crate::document::{SpatialPathSegment, spatial_segment_metrics};
 use crate::edge_chain::{ChainStep, EdgeNet};
-use crate::tolerance::DEFAULT_LINEAR_TOLERANCE_MM;
-use ketchup_geometry::linalg::{Vec3, add, cross, dot, length, normalize, scale, sub};
+use crate::tolerance::{APPROXIMATION, DEFAULT_LINEAR_TOLERANCE_MM, ROUNDING, limits};
+use ketchup_geometry::linalg::{Vec3, add, cross, distance, dot, length, normalize, scale, sub};
 
 /// Pieces in the order they are gone along, each beginning where the one before it ends.
 #[derive(Clone, Debug, PartialEq)]
@@ -36,6 +36,103 @@ impl PathChain {
             closed: self.closed,
         }
     }
+
+    /// The path with each arc touching the lines beside it exactly. A height typed to two or
+    /// three decimals leaves an arc a hair off them, which is a corner to the exact kernel.
+    /// Nothing moves by more than [`limits::MIN_LENGTH_MM`]; an arc farther off stays as it is.
+    #[must_use]
+    pub fn smoothed(mut self) -> Self {
+        let count = self.pieces.len();
+        for index in 0..count {
+            let beside =
+                |inner: bool, step: usize| (self.closed || inner).then_some((index + step) % count);
+            let before = beside(index > 0, count - 1);
+            let after = beside(index + 1 < count, 1);
+            let line = |piece: Option<usize>| {
+                piece.filter(|piece| matches!(self.pieces[*piece], SpatialPathSegment::Line { .. }))
+            };
+            let (before, after) = (line(before), line(after));
+            let way = |piece: Option<usize>| {
+                piece.and_then(|piece| directions_of(&self.pieces[piece]).map(|[way, _]| way))
+            };
+            let Some(arc) = touching(&self.pieces[index], way(before), way(after)) else {
+                continue;
+            };
+            if let Some(SpatialPathSegment::Line { end_mm, .. }) =
+                before.and_then(|before| self.pieces.get_mut(before))
+            {
+                *end_mm = arc.start_mm();
+            }
+            if let Some(SpatialPathSegment::Line { start_mm, .. }) =
+                after.and_then(|after| self.pieces.get_mut(after))
+            {
+                *start_mm = arc.end_mm();
+            }
+            self.pieces[index] = arc;
+        }
+        self
+    }
+}
+
+/// `piece`, an arc, moved a hair to go on in the direction `before` and end in the direction
+/// `after`; `None` for one that does so already and one farther off.
+fn touching(
+    piece: &SpatialPathSegment,
+    before: Option<[f64; 3]>,
+    after: Option<[f64; 3]>,
+) -> Option<SpatialPathSegment> {
+    let SpatialPathSegment::CircularArc {
+        start_mm, end_mm, ..
+    } = *piece
+    else {
+        return None;
+    };
+    let [sets_off, arrives] = directions_of(piece)?;
+    let off = |way: Option<[f64; 3]>, own| way.is_some_and(|way| turn_between(way, own) > ROUNDING);
+    if !off(before, sets_off) && !off(after, arrives) {
+        return None;
+    }
+    let moved = match (before, after) {
+        (Some(before), Some(after)) => {
+            // Both ends slide along their lines by as much, until the chord makes the same
+            // angle with both.
+            let bend = 1.0 - dot(before, after);
+            let shift = dot(sub(end_mm, start_mm), sub(before, after)) * 0.5 / bend;
+            if bend <= APPROXIMATION {
+                return None;
+            }
+            arc_setting_off(
+                add(start_mm, scale(before, shift)),
+                before,
+                add(end_mm, scale(after, shift)),
+            )?
+        }
+        (Some(before), None) => arc_setting_off(start_mm, before, end_mm)?,
+        (None, after) => reversed(&arc_setting_off(end_mm, scale(after?, -1.0), start_mm)?),
+    };
+    let near = |a, b| distance(a, b) <= limits::MIN_LENGTH_MM;
+    (near(moved.start_mm(), start_mm)
+        && near(moved.end_mm(), end_mm)
+        && near(middle_of(&moved)?, middle_of(piece)?))
+    .then_some(moved)
+}
+
+/// The arc from `start` in the direction `ahead` to `end`.
+fn arc_setting_off(start: [f64; 3], ahead: [f64; 3], end: [f64; 3]) -> Option<SpatialPathSegment> {
+    let chord = sub(end, start);
+    let aside = sub(chord, scale(ahead, dot(chord, ahead)));
+    let normal = normalize(cross(ahead, aside))?;
+    let center = add(
+        start,
+        scale(aside, dot(chord, chord) / (2.0 * dot(aside, aside))),
+    );
+    Some(arc_between(start, end, center, normal, false))
+}
+
+/// The angle between two directions, in radians.
+#[must_use]
+pub fn turn_between(from: [f64; 3], to: [f64; 3]) -> f64 {
+    length(cross(from, to)).atan2(dot(from, to))
 }
 
 /// The length of a piece; `None` when it is none, such as an arc about a point its ends are
@@ -348,6 +445,51 @@ mod tests {
         }
         assert_eq!(chain.pieces.iter().filter_map(length_of).count(), 3);
         assert!((chain.length_mm() - (130.0 + 25.0 * PI)).abs() < 0.002);
+    }
+
+    #[test]
+    fn an_arc_a_hair_off_the_lines_beside_it_is_made_to_touch_them() {
+        let worst = |chain: &PathChain| {
+            let ways = chain
+                .pieces
+                .iter()
+                .map(|piece| directions_of(piece).unwrap());
+            let ways = ways.collect::<Vec<_>>();
+            ways.windows(2)
+                .map(|pair| turn_between(pair[0][1], pair[1][0]))
+                .fold(0.0, f64::max)
+        };
+        let drawn = |center: [f64; 2], pieces: usize| {
+            let [foot, _, top] = hook();
+            let bend = arc_between(
+                [100.0, 0.0, 0.0],
+                [150.0, 50.0, 0.0],
+                [center[0], center[1], 0.0],
+                [0.0, 0.0, 1.0],
+                false,
+            );
+            order_chain(&[foot, bend, top][..pieces], TOUCH).unwrap()
+        };
+        let from_top = |chain: PathChain| chain.reversed();
+        for chain in [
+            drawn([100.003, 49.997], 3),
+            drawn([100.003, 49.997], 2),
+            from_top(drawn([100.003, 49.997], 2)),
+        ] {
+            assert!(worst(&chain) > 1.0e-5);
+            let length = chain.length_mm();
+            let smooth = chain.smoothed();
+            assert!(worst(&smooth) < 1.0e-12, "{}", worst(&smooth));
+            assert!((smooth.length_mm() - length).abs() < 0.01);
+            assert!(is_valid_spatial_sweep_path(
+                &smooth.pieces,
+                DEFAULT_LINEAR_TOLERANCE_MM
+            ));
+        }
+        let corner = drawn([103.0, 47.0], 3);
+        assert_eq!(corner.clone().smoothed(), corner);
+        let exact = drawn([100.0, 50.0], 3);
+        assert_eq!(exact.clone().smoothed(), exact);
     }
 
     #[test]
