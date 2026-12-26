@@ -112,10 +112,12 @@ impl KetchupApp {
         };
         let finished = changes
             .iter()
-            .find(|(_, change)| matches!(change, PartChange::Finish { .. }))
+            .find(|(_, change)| {
+                matches!(change, PartChange::Finish { .. } | PartChange::Shell { .. })
+            })
             .map(|(part, _)| part.as_str());
         // A part finished by the edit is built by the exact worker first, so a
-        // radius that does not fit changes nothing.
+        // radius or walls that do not fit change nothing.
         let checked = planned.and_then(|planned| match finished {
             Some(part) => self.check_program_part(planned, part),
             None => Ok(planned),

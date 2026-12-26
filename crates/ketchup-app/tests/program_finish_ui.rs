@@ -89,6 +89,18 @@ fn an_edge_deep_in_a_hollow_is_finished() {
     assert!((removed + filled).abs() < 1.0, "{removed}");
 }
 
+/// The solid of the program is the one shown, also where the walls are as thick as the hollow is
+/// deep; the worker could not name those, and the part was gone after Enter.
+#[test]
+fn a_shallow_hollow_is_made_as_it_was_shown() {
+    let (line, removed) = finished(BOX, AppCommand::Shell, &[v(50.0, 30.0, 20.0)], "8");
+    assert_eq!(
+        line,
+        "shell(\"part\", thickness=8, open=[\"z+\"], name=\"shell 1\")\n"
+    );
+    assert!((removed - 84.0 * 44.0 * 12.0).abs() < 1e-3, "{removed}");
+}
+
 /// A step leaves faces of its own beside the box's.
 #[test]
 fn an_edge_of_a_step_is_finished() {
@@ -100,6 +112,28 @@ fn an_edge_of_a_step_is_finished() {
         "chamfer(\"part\", edges=[[\"step.x-\", \"z+\"]], distance=2)\n"
     );
     assert!((removed - 120.0).abs() < 1e-3, "{removed}");
+}
+
+/// A groove cuts the top and the front in two; each piece has a number in the program.
+#[test]
+fn the_edge_beside_a_groove_is_finished_and_not_the_one_across_it() {
+    let groove = "box(\"cutter\", (10, 60, 5), at=(60, 0, 15), tool=True)";
+    let source = format!("{BOX}subtract(\"part\", {groove}, name=\"groove\")\n");
+    for (at, piece, length) in [(30.0, 1, 60.0), (85.0, 2, 30.0)] {
+        let edge = v(at, 0.0, 20.0);
+        let (line, removed) = finished(&source, AppCommand::Chamfer, &[edge], "2");
+        assert_eq!(
+            line,
+            format!("chamfer(\"part\", edges=[[\"y-\", \"z+#{piece}\"]], distance=2)\n")
+        );
+        assert!((removed - 2.0 * length).abs() < 1e-3, "{removed}");
+    }
+    let top = v(85.0, 30.0, 20.0);
+    let (line, _) = finished(&source, AppCommand::Shell, &[top], "2");
+    assert_eq!(
+        line,
+        "shell(\"part\", thickness=2, open=[\"z+#2\"], name=\"shell 1\")\n"
+    );
 }
 
 /// Push/Pull writes the side by its name in the program, also one inside a hollow.
