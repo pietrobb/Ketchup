@@ -117,7 +117,7 @@ impl KetchupApp {
                 smart_planning: None,
                 last: None,
                 repeats_mm: None,
-                reached_by_outline: false,
+                note: None,
                 pressed: None,
                 preview_check: std::cell::RefCell::new(None),
             },

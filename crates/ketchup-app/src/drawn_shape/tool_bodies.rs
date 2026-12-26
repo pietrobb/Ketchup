@@ -153,7 +153,7 @@ impl<'a> PartFeatures<'a> {
 }
 
 /// The plane z = 0 where `placement` puts it.
-fn axes_of(placement: &Transform) -> PlaneAxes {
+pub(super) fn axes_of(placement: &Transform) -> PlaneAxes {
     PlaneAxes {
         origin_mm: placement.transform_point([0.0; 3]),
         x_axis: placement.transform_vector([1.0, 0.0, 0.0]),

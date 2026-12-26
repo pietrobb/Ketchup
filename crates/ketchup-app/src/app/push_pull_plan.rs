@@ -96,12 +96,11 @@ impl KetchupApp {
         self.with_outline_at_the_edge(said)
     }
 
-    /// `said`, and that all of the face moves although an outline is drawn on it.
+    /// `said`, and of an outline that does not divide what moves although it is drawn there.
     pub(crate) fn with_outline_at_the_edge(&self, said: String) -> String {
-        if self.push_pull.reached_by_outline {
-            format!("{said} {}", self.catalog.text("digest-ring-reaches-edge"))
-        } else {
-            said
+        match self.push_pull.note {
+            Some(note) => format!("{said} · {}", self.catalog.text(note)),
+            None => said,
         }
     }
 

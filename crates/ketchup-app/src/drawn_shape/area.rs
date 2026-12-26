@@ -1,6 +1,8 @@
 //! The area a Push/Pull moves: what a flat face of a part or a drawn outline borders, without
 //! the closed outlines drawn inside it and the holes of the face, which stay as they are.
 use super::flat_loop::{FlatLoop, Relation};
+use super::overlap::FlatArea;
+use super::tool_bodies::axes_of;
 use super::{DrawnShapeRefusal, FlatShape, inverse_of, loop_polygon};
 use crate::app::flat_face::frame_along;
 use crate::app::picked_face::PickedBodyRefusal;
@@ -123,9 +125,20 @@ pub(super) struct PushedArea {
     pub(super) normal: Vec3,
     /// The drawn outlines it uses up.
     pub(super) used: BTreeSet<OccurrenceId>,
+    /// Another one runs to its border or across it and does not divide it.
+    reaches_border: bool,
 }
 
 impl PushedArea {
+    /// The text that tells of an outline that does not divide it.
+    pub(super) fn note(&self) -> Option<&'static str> {
+        let key = match self.border {
+            AreaBorder::Outline => "digest-ring-reaches-outline",
+            AreaBorder::Face { .. } => "digest-ring-reaches-border",
+        };
+        self.reaches_border.then_some(key)
+    }
+
     /// Whether something inside its border stays.
     pub(super) fn is_ring(&self) -> bool {
         !self.kept.is_empty()
@@ -139,6 +152,24 @@ impl PushedArea {
             LoopShape::Drawn(segments) if placement.is_rigid() => Some((segments, placement)),
             _ => None,
         }
+    }
+
+    /// It in the coordinates its outline is drawn in, where `to_drawing` takes them from the
+    /// model; `None` when that is no outline that can be cut, or no drawn one.
+    pub(super) fn flat(&self, to_drawing: &Transform, plane_mm: f64) -> Option<FlatArea> {
+        let LoopShape::Drawn(outer) = &self.outer.shape else {
+            return None;
+        };
+        let axes = axes_of(&Transform::identity());
+        let kept = self.kept.iter().map(|kept| {
+            let pieces = kept.pieces(to_drawing)?;
+            let flat = pieces.iter().map(|piece| axes.flattened(piece));
+            FlatShape::new(&flat.collect::<Vec<_>>(), plane_mm)
+        });
+        Some(FlatArea::new(
+            FlatShape::new(outer, plane_mm)?,
+            kept.collect::<Option<_>>()?,
+        ))
     }
 
     /// Its border and, as holes, what stays, where `to` takes them from the model; `None`
@@ -286,7 +317,7 @@ impl KetchupApp {
                 }
                 Relation::LiesIn | Relation::Apart => continue,
             }
-            if (holes.iter()).any(|(hole, _)| hole.relation(&flat) == Relation::Holds) {
+            if (holes.iter()).any(|(hole, _)| hole.wraps(&flat)) {
                 continue;
             }
             if outline.spline {
@@ -294,9 +325,14 @@ impl KetchupApp {
             }
             found.push((flat, outline));
         }
-        let holds = |outer: &FlatLoop, inner: &FlatLoop| outer.relation(inner) == Relation::Holds;
+        // Of two alike the first is around the other.
         let outermost = (0..found.len())
-            .map(|index| !(found.iter()).any(|(other, _)| holds(other, &found[index].0)))
+            .map(|index| {
+                let inner = &found[index].0;
+                !(found.iter().enumerate()).any(|(other, (outer, _))| {
+                    other != index && outer.wraps(inner) && (other < index || !inner.wraps(outer))
+                })
+            })
             .collect::<Vec<_>>();
         let mut keep = outermost.iter();
         found.retain(|_| keep.next() == Some(&true));
@@ -309,7 +345,7 @@ impl KetchupApp {
             return Ok(inside);
         }
         let holes = (holes.into_iter())
-            .filter(|(hole, _)| !(found.iter()).any(|(outline, _)| holds(outline, hole)))
+            .filter(|(hole, _)| !(found.iter()).any(|(outline, _)| outline.wraps(hole)))
             .map(|(_, hole)| hole);
         inside.kept.extend(holes);
         for (_, outline) in found {
@@ -347,6 +383,7 @@ impl KetchupApp {
             kept: inside.kept,
             normal,
             used,
+            reaches_border: inside.reaches_border,
         }))
     }
 
@@ -402,6 +439,7 @@ impl KetchupApp {
             kept: inside.kept,
             normal,
             used: inside.used,
+            reaches_border: inside.reaches_border,
         })))
     }
 

@@ -2,7 +2,7 @@
 //! those of parts turned against the drawing reach over their neighbours, which were then
 //! cut instead of the part the shape lies on.
 
-use super::{covers, loop_bounds, loop_polygon};
+use super::{covers, loop_bounds, loop_polygon, within_loop};
 use ketchup_geometry::linalg::{cross, dot, sub};
 use ketchup_model::document::{ProfileSegment, Transform};
 use ketchup_model::exact_product::ExactBodyPackage;
@@ -10,7 +10,7 @@ use ketchup_model::tolerance::{APPROXIMATION, ROUNDING};
 
 /// A drawn loop in its own plane, ready to be laid on the faces of parts.
 pub(super) struct FlatShape {
-    pub(super) polygon: Vec<[f64; 2]>,
+    polygon: Vec<[f64; 2]>,
     low: [f64; 2],
     high: [f64; 2],
     /// A tessellated face lies in the drawing's plane within this distance.
@@ -75,13 +75,26 @@ impl FlatShape {
                     shared_area(&self.polygon, &corners.map(|p| [p[0], p[1]]));
             }
         }
-        shared.map(|area| {
-            if covers(&self.polygon, area, self.plane_mm) {
-                area
-            } else {
-                0.0
+        shared.map(|area| self.if_covered(area))
+    }
+
+    fn shared(&self, part: &PushedPart) -> [f64; 2] {
+        match part {
+            PushedPart::Solid(package, to_shape) => self.shared_with(package, *to_shape),
+            PushedPart::Box { side, against, .. } => {
+                let area = self.if_covered(shared_area(&self.polygon, side));
+                if *against { [0.0, area] } else { [area, 0.0] }
             }
-        })
+        }
+    }
+
+    /// `area`, or nothing when shapes that only touch share as much.
+    fn if_covered(&self, area: f64) -> f64 {
+        if covers(&self.polygon, area, self.plane_mm) {
+            area
+        } else {
+            0.0
+        }
     }
 
     /// Whether the box around `corners`, given in the shape's own axes, stays clear of it.
@@ -99,9 +112,61 @@ impl FlatShape {
     }
 }
 
+/// A part as a push meets it, in the coordinates the pushed area is drawn in.
+pub(super) enum PushedPart<'a> {
+    /// Its solid, and where that stands.
+    Solid(&'a ExactBodyPackage, Transform),
+    /// Until it has one the corners of its box, and the side of that in the plane of the area,
+    /// which looks along the push or, as `against`, the other way.
+    Box {
+        corners: [[f64; 3]; 8],
+        side: [[f64; 2]; 4],
+        against: bool,
+    },
+}
+
+/// The area a push moves: what is drawn inside its outer outline stays, and with that the
+/// parts it alone lies on.
+pub(super) struct FlatArea {
+    outer: FlatShape,
+    kept: Vec<FlatShape>,
+}
+
+impl FlatArea {
+    pub(super) fn new(outer: FlatShape, kept: Vec<FlatShape>) -> Self {
+        Self { outer, kept }
+    }
+
+    /// The area it shares with `part`, as [`FlatShape::shared_with`] gives it.
+    pub(super) fn shared_with(&self, part: &PushedPart) -> [f64; 2] {
+        let mut shared = self.outer.shared(part);
+        for kept in &self.kept {
+            let stays = kept.shared(part);
+            shared = [0, 1].map(|side| shared[side] - stays[side]);
+        }
+        shared.map(|area| self.outer.if_covered(area))
+    }
+
+    /// Whether a push by `distance` takes all of `part` with it: an outline around a whole part
+    /// was drawn around it, not on it. What stays inside the area stays of the part, too.
+    pub(super) fn takes_all_of(&self, part: &PushedPart, distance: f64) -> bool {
+        let reach = self.outer.plane_mm;
+        let depth = distance.min(0.0) - reach..=distance.max(0.0) + reach;
+        let taken = |[x, y, along]: [f64; 3]| {
+            depth.contains(&along) && within_loop(&self.outer.polygon, [x, y], reach)
+        };
+        let whole = match part {
+            PushedPart::Solid(package, to_shape) => (package.vertices().iter())
+                .all(|vertex| taken(to_shape.transform_point(vertex.position_mm))),
+            PushedPart::Box { corners, .. } => corners.iter().all(|corner| taken(*corner)),
+        };
+        whole && (self.kept.iter()).all(|kept| kept.shared(part) == [0.0; 2])
+    }
+}
+
 /// The area of `shape` inside the convex `face`, both given by their corners in the same
 /// plane and turning either way. The shape may be concave.
-pub(super) fn shared_area(shape: &[[f64; 2]], face: &[[f64; 2]]) -> f64 {
+fn shared_area(shape: &[[f64; 2]], face: &[[f64; 2]]) -> f64 {
     let turn = signed_area(face).signum();
     let mut kept = shape.to_vec();
     for (index, &from) in face.iter().enumerate() {

@@ -112,6 +112,25 @@ impl FlatLoop {
         }
     }
 
+    /// Whether all of `other` is inside this one or on it.
+    pub(super) fn wraps(&self, other: &Self) -> bool {
+        match self.relation(other) {
+            Relation::Holds => true,
+            Relation::LiesIn | Relation::Apart => false,
+            Relation::Meets => {
+                !self.crosses(other)
+                    && (other.chunks.iter().flat_map(|chunk| chunk.sides.iter())).all(
+                        |[from, to]| {
+                            let middle = [0, 1].map(|axis| from[axis].midpoint(to[axis]));
+                            [*from, middle]
+                                .iter()
+                                .all(|point| within_loop(&self.corners, *point, PICK_MATCH_MM))
+                        },
+                    )
+            }
+        }
+    }
+
     /// Whether the two cross, not only touch.
     pub(super) fn crosses(&self, other: &Self) -> bool {
         self.any_sides(other, cross_over)
@@ -167,6 +186,23 @@ mod tests {
         ] {
             assert_eq!(square.relation(&other), relation, "{:?}", other.corners[0]);
             assert_eq!(square.crosses(&other), crosses, "{:?}", other.corners[0]);
+        }
+    }
+
+    #[test]
+    fn an_outline_wraps_all_that_lies_in_or_on_it() {
+        let square = rectangle([-10.0, -10.0], [10.0, 10.0]);
+        for (other, wrapped) in [
+            (circle(9.0), true),
+            (circle(10.0), true),
+            (circle(12.0), false),
+            (rectangle([-10.0, -10.0], [10.0, 10.0]), true),
+            (rectangle([-10.0, -10.0], [0.0, 0.0]), true),
+            (rectangle([-20.0, -10.0], [0.0, 0.0]), false),
+            (rectangle([10.0, -10.0], [20.0, 10.0]), false),
+            (rectangle([-10.0, -10.0], [20.0, 20.0]), false),
+        ] {
+            assert_eq!(square.wraps(&other), wrapped, "{:?}", other.corners);
         }
     }
 

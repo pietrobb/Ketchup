@@ -91,8 +91,8 @@ pub(crate) struct PushPullState {
     pub(crate) last: Option<LastPushPull>,
     /// How far the last Push/Pull went, which a double click does again to another face.
     pub(crate) repeats_mm: Option<f64>,
-    /// An outline drawn on the face pushed last runs to its edge, so all of the face moved.
-    pub(crate) reached_by_outline: bool,
+    /// The text that tells of an outline which does not divide what was pushed last.
+    pub(crate) note: Option<&'static str>,
     /// When and where the press that began the open gesture was.
     pub(crate) pressed: Option<(f64, Pos2)>,
     /// The last re-planned preview and the command digest it re-planned to,

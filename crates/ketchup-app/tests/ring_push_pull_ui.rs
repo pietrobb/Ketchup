@@ -232,6 +232,75 @@ fn of_outlines_in_each_other_the_two_around_the_pointer_count() {
     }
 }
 
+/// One drawn from the corner of the outer one, so that they share two sides, is inside it all
+/// the same: it stays for the next step.
+#[test]
+fn an_outline_inside_another_that_touches_it_stays_drawn() {
+    let mut shell = ringed_box();
+    let corner = rectangle([-40.0, -20.0], [-10.0, 0.0]);
+    draw(&mut shell, on_top(50.0, 30.0), corner, true);
+    idle(&mut shell);
+    push(&mut shell, v(5.0, 30.0, 20.0), "-5");
+    let made = one_solid(&shell, "around both").0;
+    assert_close(made, BOX_MM3 - 5.0 * RING, 1e-9, "around both");
+    let left = drawn_outlines(&shell);
+    assert_eq!(left.len(), 1);
+    assert_close(left[0].0, 600.0, 1e-9, "the small one stays");
+}
+
+/// An outline the area goes across, as it runs to the border, is said not to divide it.
+#[test]
+fn an_outline_that_does_not_divide_an_area_is_named() {
+    // Inside an outline, at its side; then beside one that does divide the face.
+    for (first, second, at, key, volume) in [
+        (
+            inner(),
+            rectangle([-40.0, -10.0], [0.0, 10.0]),
+            v(80.0, 30.0, 20.0),
+            "digest-ring-reaches-outline",
+            5.0 * 3200.0,
+        ),
+        (
+            rectangle([-10.0, -10.0], [10.0, 10.0]),
+            rectangle([20.0, -10.0], [50.0, 10.0]),
+            v(5.0, 30.0, 20.0),
+            "digest-ring-reaches-border",
+            5.0 * 5600.0,
+        ),
+    ] {
+        let mut shell = boxed();
+        draw(&mut shell, on_top(50.0, 30.0), first, true);
+        draw(&mut shell, on_top(50.0, 30.0), second, true);
+        idle(&mut shell);
+        let note = shell.catalog().text(key);
+        shell.press_key(Key::P);
+        click(&mut shell, at);
+        point_at(&mut shell, v(at.x, at.y, 10.0));
+        let live = shell.app().action_digest().to_owned();
+        shell.press_key(Key::Escape);
+        push(&mut shell, at, "-5");
+        let said = shell.app().action_digest().to_owned();
+        assert_close(one_solid(&shell, key).0, BOX_MM3 - volume, 1e-9, key);
+        assert!(live.contains(&note), "{live}");
+        assert!(said.contains(&note), "{said}");
+    }
+    // One that only leans on the outside of the area is none of its business.
+    let mut shell = ringed_box();
+    draw(
+        &mut shell,
+        on_top(50.0, 30.0),
+        rectangle([40.0, -5.0], [45.0, 5.0]),
+        true,
+    );
+    idle(&mut shell);
+    push(&mut shell, v(50.0, 30.0, 20.0), "-5");
+    let said = shell.app().action_digest().to_owned();
+    assert!(
+        !said.contains(&shell.catalog().text("digest-ring-reaches-outline")),
+        "{said}"
+    );
+}
+
 #[test]
 fn an_outline_that_reaches_the_edge_does_not_divide_the_face() {
     let mut shell = boxed();
@@ -288,6 +357,118 @@ fn between_two_outlines_on_the_ground_walls_rise() {
     let snapshot = shell.app().document_snapshot();
     let parts = snapshot.occurrences().map(|part| part.id());
     assert_eq!(parts.collect::<Vec<_>>(), [outer]);
+}
+
+/// A box 20 high on the ground, an outline 20 mm outside of it and one 10 mm outside.
+const PLINTH: f64 = 140.0 * 100.0 - 120.0 * 80.0;
+
+/// What stands inside the inner outline is not what the area is pushed into, however much of it
+/// the outer outline is around: the area becomes a part, here a frame lower and one higher than
+/// the box.
+#[test]
+fn around_a_part_inside_the_inner_outline_a_frame_rises() {
+    for (made_by, distance, height) in [
+        ("hand", "10", 10.0),
+        ("hand", "50", 50.0),
+        ("program", "10", 10.0),
+        ("program", "50", 50.0),
+    ] {
+        let what = format!("{made_by} {distance}");
+        let mut shell = if made_by == "hand" {
+            boxed()
+        } else {
+            program_box()
+        };
+        let ground = Transform::identity();
+        let [outer, inner] = [20.0, 10.0].map(|by| rectangle([-by, -by], [100.0 + by, 60.0 + by]));
+        draw(&mut shell, ground, outer, true);
+        draw(&mut shell, ground, inner, true);
+        shell.click_menu_command("menu-view", AppCommand::ZoomFit);
+        idle(&mut shell);
+        push(&mut shell, v(50.0, -15.0, 0.0), distance);
+        let said = shell.app().action_digest().to_owned();
+        let mut made = solids(&shell).unwrap();
+        made.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let volumes = made.iter().map(|(volume, _)| *volume).collect::<Vec<_>>();
+        let mut expected = [BOX_MM3, PLINTH * height];
+        expected.sort_by(f64::total_cmp);
+        assert_eq!(volumes.len(), 2, "{what}: {volumes:?} {said}");
+        for (volume, expected) in volumes.iter().zip(expected) {
+            assert_close(*volume, expected, 1e-6, &format!("{what}: {said}"));
+        }
+        assert!(drawn_outlines(&shell).is_empty(), "{what}");
+        assert!(
+            made_by == "hand" || program_owns_the_document(&shell),
+            "{what}"
+        );
+    }
+}
+
+/// An outline round a whole part of a program, pulled through all of it, was drawn round it and
+/// not on it: the part stays. Pulled less than its height the area is cut out of it.
+#[test]
+fn an_outline_round_a_whole_program_part_does_not_mill_it_away() {
+    for (distance, expected) in [
+        ("50", vec![140.0 * 100.0 * 50.0, BOX_MM3]),
+        ("5", vec![90_000.0]),
+    ] {
+        let mut shell = program_box();
+        let around = rectangle([-20.0, -20.0], [120.0, 80.0]);
+        draw(&mut shell, Transform::identity(), around, true);
+        shell.click_menu_command("menu-view", AppCommand::ZoomFit);
+        idle(&mut shell);
+        push(&mut shell, v(50.0, -15.0, 0.0), distance);
+        let said = shell.app().action_digest().to_owned();
+        let made = solids(&shell)
+            .unwrap()
+            .iter()
+            .map(|made| made.0)
+            .collect::<Vec<_>>();
+        assert_eq!(made.len(), expected.len(), "{distance}: {made:?} {said}");
+        for volume in expected {
+            let found = made.iter().any(|made| (made - volume).abs() < 1e-3);
+            assert!(found, "{distance}: {made:?} {said}");
+        }
+    }
+}
+
+/// A door panel flush in its frame: the area between the outlines lies on the frame alone.
+#[test]
+fn of_two_flush_parts_the_one_under_the_area_is_milled() {
+    let mut shell = empty();
+    let frame = vec![
+        rectangle([0.0, 0.0], [20.0, 100.0]),
+        rectangle([80.0, 0.0], [100.0, 100.0]),
+    ];
+    let panel = rectangle([20.0, 20.0], [80.0, 80.0]);
+    let [left, right] = <[_; 2]>::try_from(frame).unwrap();
+    for part in [left, right, panel] {
+        solid(&mut shell, Transform::identity(), part);
+    }
+    // Around the panel and 5 mm more on all sides.
+    let top = moved(0.0, 0.0, 20.0);
+    draw(&mut shell, top, rectangle([15.0, 15.0], [85.0, 85.0]), true);
+    draw(&mut shell, top, rectangle([20.0, 20.0], [80.0, 80.0]), true);
+    shell.click_menu_command("menu-view", AppCommand::ZoomFit);
+    idle(&mut shell);
+    push(&mut shell, v(17.0, 50.0, 20.0), "-5");
+    let said = shell.app().action_digest().to_owned();
+    let volumes = solids(&shell)
+        .unwrap()
+        .iter()
+        .map(|made| made.0)
+        .collect::<Vec<_>>();
+    assert!(
+        volumes
+            .iter()
+            .any(|volume| (volume - 72_000.0).abs() < 1e-3),
+        "{volumes:?} {said}"
+    );
+    let milled = 40_000.0 - 5.0 * 5.0 * 70.0;
+    assert!(
+        volumes.iter().any(|volume| (volume - milled).abs() < 1e-3),
+        "{volumes:?} {said}"
+    );
 }
 
 /// Below the ground, too, and with a round opening.
@@ -478,6 +659,46 @@ fn in_a_program_the_area_is_a_line_that_keeps_the_inside() {
 
 fn program_source(shell: &Shell) -> &str {
     (shell.app().headless_program_source()).expect("a program owns the document")
+}
+
+/// The size of a program part is what its arithmetic gives, not a whole micrometre: the area to
+/// the border of its face goes all the way there, and so does an outline drawn to its edges.
+#[test]
+fn on_a_program_part_no_skin_stays_along_the_border() {
+    let program = "box(\"part\", (100 / 3, 60, 20))\n";
+    let width = 100.0 / 3.0;
+    let is_clean = |shell: &Shell| {
+        (placed_solids(&shell.app().document_snapshot()).unwrap()[0]
+            .points
+            .iter())
+        .all(|[x, y, z]| {
+            let inside = *x > 1.0 && *x < width - 1.0 && *y > 1.0 && *y < 59.0;
+            inside || (z - 20.0).abs() > 1.0
+        })
+    };
+    let mut shell = program_document(program, 1);
+    draw(&mut shell, on_top(15.0, 30.0), circle(5.0), true);
+    idle(&mut shell);
+    push(&mut shell, v(5.0, 5.0, 20.0), "-5");
+    let what = shell.app().action_digest().to_owned();
+    assert!(program_owns_the_document(&shell), "{what}");
+    let volume = width * 1200.0 - 5.0 * (width * 60.0 - 25.0 * PI);
+    assert_close(one_solid(&shell, "around a circle").0, volume, 1e-5, &what);
+    assert!(is_clean(&shell), "{}", program_source(&shell));
+
+    let mut shell = program_document(program, 1);
+    let top = rectangle([10.0, 0.0], [width, 60.0]);
+    draw(&mut shell, on_top(0.0, 0.0), top, true);
+    idle(&mut shell);
+    push(&mut shell, v(20.0, 30.0, 20.0), "-5");
+    let what = shell.app().action_digest().to_owned();
+    let volume = width * 1200.0 - 5.0 * (width - 10.0) * 60.0;
+    assert_close(one_solid(&shell, "to the edge").0, volume, 1e-5, &what);
+    let steps = &placed_solids(&shell.app().document_snapshot()).unwrap()[0].points;
+    let skin = steps
+        .iter()
+        .any(|[x, _, z]| *x > 11.0 && (z - 20.0).abs() < 1.0);
+    assert!(!skin, "{}", program_source(&shell));
 }
 
 /// Between two outlines on the ground of a program the part belongs to it and to the opened

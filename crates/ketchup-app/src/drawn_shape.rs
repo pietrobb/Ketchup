@@ -27,7 +27,7 @@ use ketchup_model::tolerance::{APPROXIMATION, PICK_MATCH_MM, ROUNDING};
 use ketchup_program::source_edit::{
     append_lines, number_literal, point_literal, quote, written, written_point,
 };
-use overlap::{FlatShape, shared_area};
+use overlap::{FlatShape, PushedPart};
 pub(crate) use ring_mark::HoveredRing;
 use tool_bodies::PartEdit;
 
@@ -72,6 +72,8 @@ pub(super) struct DrawnShapeEdit {
     pub left_uncut: Vec<String>,
     /// Whether outlines inside the area stay, which the edit uses up as well.
     ring: bool,
+    /// The text that tells of an outline that does not divide the area.
+    note: Option<&'static str>,
 }
 
 impl DrawnShapeEdit {
@@ -84,14 +86,15 @@ impl DrawnShapeEdit {
                 ("part", self.part.clone()),
             ]),
         );
-        if self.left_uncut.is_empty() {
-            return said;
-        }
-        let uncut = catalog.format(
-            "digest-drawn-shape-left-uncut",
-            &BTreeMap::from([("parts", self.left_uncut.join(", "))]),
-        );
-        format!("{said} · {uncut}")
+        let uncut = (!self.left_uncut.is_empty()).then(|| {
+            catalog.format(
+                "digest-drawn-shape-left-uncut",
+                &BTreeMap::from([("parts", self.left_uncut.join(", "))]),
+            )
+        });
+        let note = self.note.map(|note| catalog.text(note));
+        let said = [Some(said), uncut, note];
+        said.into_iter().flatten().collect::<Vec<_>>().join(" · ")
     }
 }
 
@@ -170,7 +173,7 @@ impl DrawnShapePreview {
 /// The outline as a program writes it: a point list for a polygon, named segments when it
 /// holds arcs or cubics; `None` when it holds a spline, which a program profile cannot express.
 fn program_profile(segments: &[ProfileSegment]) -> Option<String> {
-    let pair = |[u, v]: [f64; 2]| format!("[{}, {}]", number(u), number(v));
+    let pair = |[u, v]: [f64; 2]| format!("[{}, {}]", coordinate(u), coordinate(v));
     if (segments.iter()).all(|segment| matches!(segment, ProfileSegment::Line { .. })) {
         let points = segments.iter().map(|segment| pair(segment.start_mm()));
         return Some(format!("[{}]", points.collect::<Vec<_>>().join(", ")));
@@ -186,8 +189,8 @@ fn program_profile(segments: &[ProfileSegment]) -> Option<String> {
                 ..
             } => format!(
                 "[{name}, {ends}, {{\"center\": ({}, {}), \"clockwise\": {}}}]",
-                number(*u),
-                number(*v),
+                coordinate(*u),
+                coordinate(*v),
                 if *clockwise { "True" } else { "False" }
             ),
             ProfileSegment::CubicBezier {
@@ -211,10 +214,10 @@ fn program_profile(segments: &[ProfileSegment]) -> Option<String> {
 /// What a Push/Pull asked for on a shape or a face comes to.
 enum DrawnShapePlan {
     Edit(Box<DrawnShapeEdit>),
-    /// Nothing is drawn that divides what moves. `reached_by_outline` tells of an outline on
-    /// the face that does not divide it because it runs to the edge.
+    /// Nothing is drawn that divides what moves. The text of `note` tells of an outline that
+    /// does not because it runs to the edge.
     NoShape {
-        reached_by_outline: bool,
+        note: Option<&'static str>,
     },
 }
 
@@ -308,6 +311,40 @@ impl ProgramSide {
     }
 }
 
+impl ProgramSide {
+    /// `part`, whose side it is, by its box, where `to_shape` takes that from the model.
+    fn box_of(
+        &self,
+        part: &ketchup_program::model::Part,
+        to_shape: &Transform,
+    ) -> PushedPart<'static> {
+        let axes = [0, 1, 2].map(|axis| ketchup_program::frame::axis(&part.rotation, axis));
+        let bounds = part.local_bounds();
+        let bounds = [bounds.0, bounds.1];
+        let corners = std::array::from_fn(|index| {
+            let mut corner = Vec3::from(part.at_mm);
+            for (axis, along) in axes.iter().enumerate() {
+                corner += Vec3::from(*along) * bounds[index >> axis & 1][axis];
+            }
+            to_shape.transform_point(corner.into())
+        });
+        let [width, height] = self.size;
+        let side = [[0.0, 0.0], [width, 0.0], self.size, [0.0, height]].map(|[u, v]| {
+            let axes = &self.axes;
+            let corner = Vec3::from(axes.origin_mm)
+                + Vec3::from(axes.x_axis) * u
+                + Vec3::from(axes.y_axis) * v;
+            let [x, y, _] = to_shape.transform_point(corner.into());
+            [x, y]
+        });
+        PushedPart::Box {
+            corners,
+            side,
+            against: self.outwards < 0.0,
+        }
+    }
+}
+
 /// The border of `area` and what stays inside it, as a program writes them in the plane of
 /// `axes`.
 fn program_outlines(area: &PushedArea, axes: &PlaneAxes) -> Option<(String, Vec<String>)> {
@@ -330,6 +367,14 @@ fn free_name(prefix: &str, taken: impl Fn(&str) -> bool) -> String {
         }
         index += 1;
     }
+}
+
+/// A coordinate with the six decimals that are easier to read, or with every digit where those
+/// would leave a skin between an outline and the edge of the face it runs along.
+fn coordinate(value: f64) -> String {
+    let tidy = written(value);
+    let is_close = (tidy - value).abs() <= DEFAULT_LINEAR_TOLERANCE_MM;
+    number_literal(if is_close { tidy } else { value })
 }
 
 /// `value` rounded to a micrometre, without trailing zeros.
@@ -460,7 +505,7 @@ fn loop_polygon(segments: &[ProfileSegment]) -> Option<Vec<[f64; 2]>> {
     (polygon.len() >= 3).then_some(polygon)
 }
 
-/// The one of `faces` with most of the shape on it, the first of equal ones, and the others.
+/// The one of `faces` with most of the area on it, the first of equal ones, and the others.
 fn most_covered<T>(mut faces: Vec<T>, area: impl Fn(&T) -> f64) -> Option<(T, Vec<T>)> {
     let most = (0..faces.len()).reduce(|most, next| {
         if area(&faces[next]) > area(&faces[most]) {
@@ -748,6 +793,7 @@ fn free_shape_program_edit(
         amount_mm,
         left_uncut: Vec::new(),
         ring: area.is_ring(),
+        note: area.note(),
     })
 }
 
@@ -883,9 +929,7 @@ impl KetchupApp {
         selection: &SelectionId,
         distance_mm: f64,
     ) -> Result<DrawnShapePlan, DrawnShapeRefusal> {
-        const NO_SHAPE: DrawnShapePlan = DrawnShapePlan::NoShape {
-            reached_by_outline: false,
-        };
+        const NO_SHAPE: DrawnShapePlan = DrawnShapePlan::NoShape { note: None };
         if distance_mm.abs() < 0.01 {
             return Ok(NO_SHAPE);
         }
@@ -909,7 +953,8 @@ impl KetchupApp {
                     (self.push_face_area(&snapshot, &area, distance_mm)).map(DrawnShapePlan::edit)
                 }
                 divided => Ok(DrawnShapePlan::NoShape {
-                    reached_by_outline: matches!(divided, DividedFace::ReachedByOutline),
+                    note: matches!(divided, DividedFace::ReachedByOutline)
+                        .then_some("digest-ring-reaches-edge"),
                 }),
             };
         };
@@ -936,7 +981,8 @@ impl KetchupApp {
             return Ok(NO_SHAPE);
         };
         if let Some((program, evaluated)) = &program {
-            let program_part = self.program_side_under(evaluated, &snapshot, placed, distance_mm);
+            let program_part =
+                self.program_side_under(evaluated, &snapshot, (&area, world), distance_mm);
             if let Some((side, left_uncut)) = program_part? {
                 let program = (*program).clone();
                 return self
@@ -944,7 +990,7 @@ impl KetchupApp {
                     .map(DrawnShapePlan::edit);
             }
         }
-        if let Some(host) = self.part_under(&snapshot, drawn, &segments, distance_mm)? {
+        if let Some(host) = self.part_under(&snapshot, drawn, &area, distance_mm)? {
             return (self.push_into_part(&snapshot, &area, host, distance_mm))
                 .map(DrawnShapePlan::edit);
         }
@@ -966,7 +1012,7 @@ impl KetchupApp {
         }
         if !area.is_ring() {
             // Without anything inside it the outline is pulled as any profile is.
-            return Ok(NO_SHAPE);
+            return Ok(DrawnShapePlan::NoShape { note: area.note() });
         }
         let grown = self.grown_outline(&snapshot, &area, drawn, distance_mm)?;
         if !self.builds_a_body(&grown) {
@@ -981,6 +1027,7 @@ impl KetchupApp {
             amount_mm: distance_mm.abs(),
             left_uncut: Vec::new(),
             ring: true,
+            note: area.note(),
         }))
     }
 
@@ -1022,26 +1069,25 @@ impl KetchupApp {
         )
     }
 
-    /// The side of a program part the shape drawn as `segments` at `transform` is pushed into
-    /// or stands out of, and the parts the push leaves uncut; `None` when it lies on no
-    /// program part.
+    /// The side of a program part `area`, drawn at `transform`, is pushed into or stands out of,
+    /// and the parts the push leaves uncut; `None` when it lies on no program part.
     fn program_side_under(
         &self,
         evaluated: &ketchup_program::Evaluated,
         snapshot: &Snapshot,
-        (segments, transform): (&[ProfileSegment], Transform),
+        (area, transform): (&PushedArea, Transform),
         distance_mm: f64,
     ) -> Result<Option<(ProgramSide, Vec<String>)>, DrawnShapeRefusal> {
-        let Some(shape) = FlatShape::new(segments, snapshot.tolerance().linear_mm()) else {
+        let Some(to_drawing) = inverse_of(transform) else {
+            return Ok(None);
+        };
+        let Some(area) = area.flat(&to_drawing, snapshot.tolerance().linear_mm()) else {
             return Ok(None);
         };
         let origin = Vec3::from(transform.transform_point([0.0; 3]));
-        let Some((normal, _)) = placed_direction(transform, [0.0, 0.0, 1.0]) else {
+        let Some((normal, scale)) = placed_direction(transform, [0.0, 0.0, 1.0]) else {
             return Ok(None);
         };
-        let polygon = (shape.polygon.iter())
-            .map(|[x, y]| transform.transform_point([*x, *y, 0.0]))
-            .collect::<Vec<_>>();
         let reach = self.push_pull_reach(snapshot);
         let scene = program_scene(snapshot);
         let rendered = self.exact.topology_results.render_by_definition(snapshot);
@@ -1059,28 +1105,17 @@ impl KetchupApp {
                 continue;
             }
             // The part's own faces, once it is evaluated; its box stands in until then.
-            let own_faces = placed.and_then(|item| {
+            let solid = placed.and_then(|item| {
                 let package = rendered.get(&item.definition_id)?;
-                let to_shape = inverse_of(transform)?.compose(item.transform);
-                Some(shape.shared_with(package, to_shape))
+                Some((*package, to_drawing.compose(item.transform)))
             });
             for side in sides {
-                let area_mm2 = match own_faces {
-                    Some(shared) => shared[usize::from(side.outwards < 0.0)],
-                    None => {
-                        let [width, height] = side.size;
-                        let face = [[0.0, 0.0], [width, 0.0], side.size, [0.0, height]];
-                        let drawn = polygon.iter().map(|point| side.axes.local(*point));
-                        let drawn = drawn.collect::<Vec<_>>();
-                        let area = shared_area(&drawn, &face);
-                        if covers(&drawn, area, ON_FACE_MM) {
-                            area
-                        } else {
-                            0.0
-                        }
-                    }
+                let pushed = match solid {
+                    Some((package, to_shape)) => PushedPart::Solid(package, to_shape),
+                    None => side.box_of(part, &to_drawing),
                 };
-                if area_mm2 <= 0.0 {
+                let area_mm2 = area.shared_with(&pushed)[usize::from(side.outwards < 0.0)];
+                if area_mm2 <= 0.0 || area.takes_all_of(&pushed, distance_mm / scale) {
                     continue;
                 }
                 if placed.is_none_or(|item| reach.holds(&item.instance_path)) {
@@ -1180,6 +1215,7 @@ impl KetchupApp {
             amount_mm,
             left_uncut,
             ring: area.is_ring(),
+            note: area.note(),
         })
     }
 
@@ -1212,29 +1248,31 @@ impl KetchupApp {
             amount_mm: distance_mm.abs(),
             left_uncut: host.left_uncut,
             ring: area.is_ring(),
+            note: area.note(),
         })
     }
 
-    /// The part whose flat face the shape `drawn` lies on and is pushed into, or `None` when
-    /// it is on no evaluated part.
+    /// The part whose flat face `area`, bordered by the shape `drawn`, lies on and is pushed
+    /// into, or `None` when it is on no evaluated part.
     fn part_under(
         &self,
         snapshot: &Snapshot,
         drawn: &Occurrence,
-        segments: &[ProfileSegment],
+        area: &PushedArea,
         distance_mm: f64,
     ) -> Result<Option<Host>, DrawnShapeRefusal> {
-        let plane_mm = snapshot.tolerance().linear_mm();
         let placed = snapshot
             .world_transform_for_occurrence(drawn.id())
-            .and_then(|world| Some((world, inverse_of(world)?)));
-        let Some((shape, (drawn_world, to_drawing))) =
-            FlatShape::new(segments, plane_mm).zip(placed)
-        else {
+            .and_then(|world| {
+                let to_drawing = inverse_of(world)?;
+                let area = area.flat(&to_drawing, snapshot.tolerance().linear_mm())?;
+                Some((area, world, to_drawing))
+            });
+        let Some((area, drawn_world, to_drawing)) = placed else {
             return Ok(None);
         };
-        // Hosts with a face in the drawing plane that the shape is pushed into, with the
-        // area it covers there.
+        // Hosts with a face in the drawing plane that the area is pushed into, with how much
+        // of it lies there.
         let mut hosts = Vec::new();
         // That face looks against the push: along the drawing's normal or against it.
         let facing = -distance_mm.signum();
@@ -1275,21 +1313,9 @@ impl KetchupApp {
                 pending |= self.exact.task.is_some();
                 continue;
             };
-            let to_shape = to_drawing.compose(host.transform);
-            let area_mm2 = shape.shared_with(package, to_shape)[usize::from(facing < 0.0)];
-            if area_mm2 <= 0.0 {
-                continue;
-            }
-            // A shape around the whole part pushed through all of it would
-            // mill the part away: it was drawn around the part, not on it.
-            let depth = [drawn_distance.min(0.0), drawn_distance.max(0.0)];
-            let milled_away = package.vertices().iter().all(|vertex| {
-                let [x, y, along] = to_shape.transform_point(vertex.position_mm);
-                along >= depth[0] - plane_mm
-                    && along <= depth[1] + plane_mm
-                    && within_loop(&shape.polygon, [x, y], plane_mm)
-            });
-            if !milled_away {
+            let pushed = PushedPart::Solid(package, to_drawing.compose(host.transform));
+            let area_mm2 = area.shared_with(&pushed)[usize::from(facing < 0.0)];
+            if area_mm2 > 0.0 && !area.takes_all_of(&pushed, drawn_distance) {
                 hosts.push((host, area_mm2, package.producer_feature_id()));
             }
         }
@@ -1406,11 +1432,11 @@ impl KetchupApp {
         selection: &SelectionId,
         distance_mm: f64,
     ) -> Option<bool> {
-        self.push_pull.reached_by_outline = false;
+        self.push_pull.note = None;
         let edit = match self.plan_drawn_shape(selection, distance_mm) {
             Ok(DrawnShapePlan::Edit(edit)) => *edit,
-            Ok(DrawnShapePlan::NoShape { reached_by_outline }) => {
-                self.push_pull.reached_by_outline = reached_by_outline;
+            Ok(DrawnShapePlan::NoShape { note }) => {
+                self.push_pull.note = note;
                 return None;
             }
             Err(DrawnShapeRefusal::ProgramPlanning) => {
