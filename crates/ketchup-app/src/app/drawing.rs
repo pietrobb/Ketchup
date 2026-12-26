@@ -2049,9 +2049,8 @@ impl KetchupApp {
         let typing_value = context.memory(|memory| {
             memory.has_focus(value_field) || memory.had_focus_last_frame(value_field)
         }) && !self.value_box.input.trim().is_empty();
-        // Under Select with no edit in progress the value is for no operation,
-        // and the field keeps its own text Undo and Redo. The shortcut matches
-        // Ctrl+Shift+Z too, which is Redo.
+        // Under Select with no edit in progress the value is for no operation, and the field
+        // keeps its own text Undo and Redo. The shortcut matches Ctrl+Shift+Z too, which is Redo.
         let undo_typed_value = typing_value
             && (self.active_tool != ActiveTool::Select || self.ephemeral_edit_active())
             && context.input_mut(|input| {
@@ -2062,19 +2061,9 @@ impl KetchupApp {
                     ))
             });
         let value_dropped = undo_typed_value || typed_value.dropped;
+        self.edit_finish_value(context, typing);
         let command = if value_dropped {
             Some(AppCommand::Deselect)
-        } else if !typing
-            && self.finish_kind().is_some()
-            && context
-                .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Backspace))
-        {
-            // The box shows the value of the next edge or face: Backspace edits it there, as
-            // it does once the value is being typed, and does not delete the part.
-            self.value_box.input.pop();
-            self.value_box.focus = true;
-            self.preview_typed_value();
-            None
         } else {
             context.input_mut(|input| keymap::pressed(input, typing))
         };

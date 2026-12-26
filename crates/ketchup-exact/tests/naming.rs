@@ -384,7 +384,7 @@ fn every_wall_of_a_shallow_hollow_is_named() {
         let hollow =
             (backend.named_shell_output(&body.output, body.face_names(), &["end"], 9.0, "h"))
                 .unwrap();
-        face(&hollow, name).bounds_mm.clone()
+        face(&hollow, name).bounds_mm
     };
     assert!(near(inner("h.step").max.y, 31.0));
     assert!(near(inner("h.notch").max.x, 31.0));

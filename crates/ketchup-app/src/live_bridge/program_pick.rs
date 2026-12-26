@@ -92,18 +92,23 @@ impl<'a> PickedFaces<'a> {
 /// operation names one of them (`name_faces` in ketchup-exact): by their centroids on a
 /// micrometre grid.
 fn number_pieces(names: &mut [Option<String>], package: &ExactBodyPackage) {
-    let mut pieces = BTreeMap::<String, Vec<([i64; 3], usize)>>::new();
+    let mut pieces = BTreeMap::<String, Vec<([f64; 3], usize)>>::new();
     for face in package.face_evidence() {
         let ordinal = mesh_index(face.face_ordinal);
         if let Some(name) = names.get(ordinal).cloned().flatten() {
             let place = face
                 .centroid_mm
-                .map(|value| (value * 1_000.0).round() as i64);
+                .map(|value| (value * 1_000.0).round() + 0.0);
             pieces.entry(name).or_default().push((place, ordinal));
         }
     }
     for (name, mut faces) in pieces.into_iter().filter(|(_, faces)| faces.len() > 1) {
-        faces.sort_unstable();
+        faces.sort_by(|(left, _), (right, _)| {
+            (left.iter().zip(right))
+                .map(|(left, right)| left.total_cmp(right))
+                .find(|order| order.is_ne())
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         for (number, (_, ordinal)) in (1..).zip(faces) {
             names[ordinal] = Some(format!("{name}#{number}"));
         }

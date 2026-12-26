@@ -29,6 +29,20 @@ impl KetchupApp {
         self.finish_kind().map(picks_of) == Some(TopologicalElementKind::Edge)
     }
 
+    /// Backspace in Shell, Fillet or Chamfer edits the value the box shows for the next edge or
+    /// face, as it does once a value is being typed, and does not delete the part.
+    pub(crate) fn edit_finish_value(&mut self, context: &egui::Context, typing: bool) {
+        let edits = !typing
+            && self.finish_kind().is_some()
+            && context
+                .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Backspace));
+        if edits {
+            self.value_box.input.pop();
+            self.value_box.focus = true;
+            self.preview_typed_value();
+        }
+    }
+
     /// Whether edges or faces are picked in one of the three tools.
     pub(crate) fn finish_picks_open(&self) -> bool {
         self.finish_kind().is_some() && !self.selection.topological.is_empty()
