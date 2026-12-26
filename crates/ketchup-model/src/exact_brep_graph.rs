@@ -9,6 +9,7 @@ use crate::exact_product::{
     ExactCircleProfile, ExactPlanarOffsetRegion, accepts_planar_circle_offset_geometry,
     accepts_planar_offset_geometry, exact_planar_offset_profile_from_segments,
 };
+use crate::mitred_path::SweepPathRefusal;
 use crate::sheet_metal::{BendShape, SheetMetalShape};
 use crate::tolerance::{APPROXIMATION, MAX_COORDINATE_MM, ROUNDING, TolerancePolicy};
 use crate::topology::{TopologicalElementKind, TopologicalElementRef, TopologicalReferenceError};
@@ -1618,7 +1619,7 @@ pub enum ExactBRepGraphError {
     DependencyGraph(Box<CanonicalError>),
     InvalidParameter,
     /// A section cannot be swept along the path, and why.
-    UnsweptPath(String),
+    UnsweptPath(SweepPathRefusal),
     InvalidTopologySelector,
     InvalidTopologyReference(TopologicalReferenceError),
     UnresolvedExtent,
@@ -1704,6 +1705,7 @@ impl std::error::Error for ExactBRepGraphError {
             Self::InvalidTopologyReference(error) => Some(error),
             Self::DependencyGraph(error) => Some(error.as_ref()),
             Self::UnsolvedProfile(_, error) => Some(error),
+            Self::UnsweptPath(refusal) => Some(refusal),
             _ => None,
         }
     }

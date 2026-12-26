@@ -1,6 +1,7 @@
 //! The paths `sweep()` and `helix()` take and return.
 use super::{bezier_controls, items, numbers};
 use crate::model::{ProgramPathArc, ProgramPathSegment, ProgramProfileSegment};
+use crate::path::is_same_point;
 use ketchup_geometry::helix::Helix;
 use ketchup_geometry::linalg::normalize_within;
 use ketchup_model::tolerance::CONTACT_FIT_MM;
@@ -10,11 +11,6 @@ use starlark::values::float::UnpackFloat;
 use starlark::values::{Heap, UnpackValue, Value};
 
 const FORMS: &str = "path must be a list of 3D points, or of segments [start, end] / [start, end, {\"through\": p}] / [start, end, {\"center\": c, \"normal\": n}] / [start, end, {\"controls\": [c1, c2]}]";
-
-/// Whether two points typed for the same one differ only in the last digits.
-fn is_same_point(a: [f64; 3], b: [f64; 3]) -> bool {
-    (0..3).all(|axis| (a[axis] - b[axis]).abs() <= CONTACT_FIT_MM)
-}
 
 /// A sweep path: 3D points (a polyline whose corners `bend` rounds), or
 /// segments `[start, end]` and `[start, end, curve]` with the curve an arc

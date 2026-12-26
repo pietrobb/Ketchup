@@ -1,5 +1,5 @@
 use super::*;
-use crate::mitred_path::{SweepPath, SweepPathRefusal};
+use crate::mitred_path::SweepPath;
 use ketchup_tolerance::MAX_COORDINATE_MM;
 
 pub(super) fn rotate_planar_geometry(
@@ -470,11 +470,11 @@ pub(super) fn swept_path(
     up: Option<[f64; 3]>,
     tolerance_mm: f64,
 ) -> Result<SweepPath, ExactBRepGraphError> {
-    let unswept = |refusal: SweepPathRefusal| ExactBRepGraphError::UnsweptPath(refusal.to_string());
     if path.source_feature_id == 0 {
         return Err(ExactBRepGraphError::InvalidParameter);
     }
-    SweepPath::swept(&model_segments(path), up, tolerance_mm).map_err(unswept)
+    SweepPath::swept(&model_segments(path), up, tolerance_mm)
+        .map_err(ExactBRepGraphError::UnsweptPath)
 }
 
 pub(super) fn valid_boundary_path(path: &ExactBRepSpatialPath, tolerance_mm: f64) -> bool {

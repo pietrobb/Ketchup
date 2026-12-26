@@ -132,7 +132,7 @@ crates/ketchup-program/src/cut_list.rs expect_used 1
 crates/ketchup-program/src/loads.rs expect_used 3
 crates/ketchup-program/src/member_check.rs expect_used 1
 crates/ketchup-program/src/model.rs expect_used 1
-crates/ketchup-program/src/path.rs expect_used 6
+crates/ketchup-program/src/path.rs expect_used 5
 crates/ketchup-program/src/source_edit.rs expect_used 2
 crates/ketchup-program/src/table.rs expect_used 9
 crates/ketchup-scheduler/src/child_process.rs print_stderr 1

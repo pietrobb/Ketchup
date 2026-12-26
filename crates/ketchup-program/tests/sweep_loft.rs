@@ -338,6 +338,62 @@ fn a_corner_that_cannot_be_mitred_says_what_to_change() {
     );
 }
 
+/// The message names the segment as it was typed, though an arc of half a turn is two for the
+/// kernel.
+#[test]
+fn a_path_that_is_none_says_where_and_why() {
+    let hook = "[(0, 0, 0), (100, 0, 0)], \
+                [(100, 0, 0), (100, 60, 0), {\"center\": (100, 30, 0), \"normal\": (0, 0, 1)}]";
+    let cornered = error(&moulding(
+        0.0,
+        &format!("{hook}, [(100, 60, 0), (100, 200, 0)]"),
+        "",
+    ));
+    assert!(
+        cornered.contains("at [100.0, 60.0, 0.0]") && cornered.contains("90.0"),
+        "{cornered}"
+    );
+    let tight = error(&moulding(-40.0, hook, ""));
+    assert!(tight.contains("segment 2 of the path bends"), "{tight}");
+    // The curve sets off along the line and comes back past its end on its way or at its end.
+    let curve = |second: &str, end: &str| {
+        let path = format!(
+            "[(0, 0, 0), (100, 0, 0)], \
+             [(100, 0, 0), {end}, {{\"controls\": [(110, 0, 0), {second}]}}]"
+        );
+        error(&moulding(0.0, &path, ""))
+    };
+    let turned = curve("(200, 300, 0)", "(50, 300, 0)");
+    assert!(
+        turned.contains("curve of path segment 2 turns back"),
+        "{turned}"
+    );
+    let back = curve("(90, 300, 0)", "(120, 400, 0)");
+    assert!(
+        back.contains("doubles back at [100.0, 0.0, 0.0] after segment 1")
+            && back.contains("shorter segments"),
+        "{back}"
+    );
+}
+
+/// Without `up` a square wire turns on its way round, so the corners of one turn run into the
+/// next.
+#[test]
+fn a_square_spring_that_runs_into_itself_is_told_to_stand_upright() {
+    let spring = |more: &str| {
+        format!(
+            "sweep(\"spring\", profile = [(-2.5, -2.5), (2.5, -2.5), (2.5, 2.5), (-2.5, 2.5)], \
+             path = helix(radius = 20, pitch = 5, turns = 3){more})\n"
+        )
+    };
+    let refused = error(&spring(""));
+    assert!(
+        refused.contains("runs into itself") && refused.contains("up=<its axis>"),
+        "{refused}"
+    );
+    part(&spring(", up = (0, 0, 1)"), "spring");
+}
+
 const SPRING: &str = "sweep(\"spring\", profile = [(-1, -1), (1, -1), (1, 1), (-1, 1)], \
                       path = helix(radius = 20, pitch = 10, turns = 1))\n";
 

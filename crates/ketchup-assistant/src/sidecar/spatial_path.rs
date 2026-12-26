@@ -4,6 +4,7 @@ use super::AssistantSpatialPathSegment;
 use crate::request_invalid::{AssistantRequestInvalid, AssistantRequestProblem};
 use ketchup_model::document::SpatialPathSegment;
 use ketchup_model::mitred_path::{MitreRefusal, SweepPath, SweepPathRefusal};
+use ketchup_model::path_chain::without_half_turns;
 use ketchup_tolerance::limits;
 
 pub fn validated_spatial_path_segments(
@@ -15,19 +16,32 @@ pub fn validated_spatial_path_segments(
             "spatial path segment count",
         ));
     }
-    let segments = segments
-        .iter()
-        .map(AssistantSpatialPathSegment::canonical)
-        .collect::<Vec<_>>();
-    SweepPath::new(&segments, None, tolerance_mm).map_err(path_refusal)?;
+    let (segments, given) =
+        without_half_turns(segments.iter().map(AssistantSpatialPathSegment::canonical));
+    SweepPath::new(&segments, None, tolerance_mm)
+        .map_err(|refusal| path_refusal(refusal, &given))?;
     Ok(segments)
 }
 
-fn path_refusal(refusal: SweepPathRefusal) -> AssistantRequestInvalid {
+/// `given` tells which of the segments asked for each piece of the path is of.
+fn path_refusal(refusal: SweepPathRefusal, given: &[usize]) -> AssistantRequestInvalid {
     let (rule, piece) = match refusal {
-        SweepPathRefusal::NoPath => (
-            "its segments must have a length, follow each other without a gap and never double back",
+        SweepPathRefusal::Count { .. } => (
+            "it has too many segments; an arc of half a turn or more counts as two",
             None,
+        ),
+        SweepPathRefusal::NoLength { piece } => (
+            "a segment needs a length, the ends of an arc must lie on one circle about its centre, and a curve must not turn back on its way",
+            Some(piece),
+        ),
+        SweepPathRefusal::Gap { piece } => (
+            "a segment must begin where the one before it ends",
+            Some(piece),
+        ),
+        SweepPathRefusal::Length { .. } => ("it is too short or too long", None),
+        SweepPathRefusal::DoublesBack { piece } => (
+            "it must not double back where two segments meet; give a curve that comes back past that point in shorter pieces",
+            Some(piece),
         ),
         SweepPathRefusal::Unmitred { piece, .. } => ("a sharp corner needs up", Some(piece)),
         SweepPathRefusal::Mitre(refusal) => {
@@ -46,7 +60,7 @@ fn path_refusal(refusal: SweepPathRefusal) -> AssistantRequestInvalid {
     };
     let refused =
         AssistantRequestInvalid::new("spatial path", AssistantRequestProblem::Violates(rule));
-    match piece {
+    match piece.and_then(|piece| given.get(piece)) {
         Some(piece) => refused.item(format!("end of segments[{piece}]")),
         None => refused,
     }

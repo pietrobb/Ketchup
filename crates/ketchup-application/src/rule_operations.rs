@@ -131,7 +131,7 @@ pub(crate) fn profile_segment(segment: &ProgramProfileSegment) -> ProfileSegment
 /// The canonical sweep path of a program path.
 pub(crate) fn spatial_path(path: &[ProgramPathSegment]) -> FeatureKind {
     FeatureKind::SpatialPath {
-        segments: path.iter().map(ProgramPathSegment::spatial).collect(),
+        segments: ketchup_program::path::document_path(path).0,
     }
 }
 

@@ -1139,8 +1139,8 @@ fn a_path_may_turn_sharply_where_a_sweep_can_be_mitred_and_a_refusal_names_the_r
         ),
         (
             vec![line([101.0, 0.0, 0.0], [200.0, 0.0, 0.0])],
-            "path",
-            "without a gap",
+            "segments[0]",
+            "begin where the one before it ends",
         ),
     ] {
         let said = refusal([vec![ahead()], after].concat()).unwrap();

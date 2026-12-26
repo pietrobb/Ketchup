@@ -3,11 +3,16 @@
 //! path comes back into an earlier one. A kernel calls such a solid valid, although it counts
 //! the space inside twice.
 use crate::linalg::{
-    CubicBezier, add, cross, distance, dot, length, normalize, scale, signed_outline_distance, sub,
+    CubicBezier, add, cross, distance, dot, length, level_axes, nearest_share_of_segment,
+    normalize, point_segment_distance2, rotate, scale, signed_outline_distance, sub,
 };
 use crate::mitre::{MitrePiece, Reach, goes_on};
-use ketchup_tolerance::{APPROXIMATION, DEFAULT_LINEAR_TOLERANCE_MM, ROUNDING};
+use ketchup_tolerance::{
+    APPROXIMATION, DEFAULT_LINEAR_TOLERANCE_MM, ROUNDING, SWEPT_CONTACT_SHARE,
+};
+use std::cell::Cell;
 use std::fmt;
+use std::ops::ControlFlow;
 
 type Point = [f64; 3];
 
@@ -38,15 +43,11 @@ impl SectionPiece {
         }
     }
 
-    /// Its start and points on it on the way to its end, `spacing` apart along a line.
-    fn points(&self, spacing: f64) -> Vec<[f64; 2]> {
+    /// Its start and points on it on the way to its end, so many that the lines between them
+    /// stay within `off` of it.
+    fn points(&self, off: f64) -> Vec<[f64; 2]> {
         match self {
-            Self::Line([start, end]) => {
-                let long = (end[0] - start[0]).hypot(end[1] - start[1]);
-                shares(steps(long, spacing))
-                    .map(|t| [0, 1].map(|axis| start[axis] + (end[axis] - start[axis]) * t))
-                    .collect()
-            }
+            Self::Line([start, _]) => vec![*start],
             Self::Arc {
                 start,
                 end,
@@ -58,15 +59,25 @@ impl SectionPiece {
                 let from = angle(start);
                 let turn = (angle(end) - from) * if *clockwise { -1.0 } else { 1.0 };
                 let turn = turn.rem_euclid(std::f64::consts::TAU);
+                let step = 2.0 * (1.0 - off / radius).clamp(0.0, 1.0).acos();
+                let count = steps(turn, step, CURVE_DOUBLINGS);
                 let turn = if *clockwise { -turn } else { turn };
-                shares(CURVE_POINTS)
+                shares(count)
                     .map(|t| {
                         let (sine, cosine) = (from + turn * t).sin_cos();
                         [center[0] + radius * cosine, center[1] + radius * sine]
                     })
                     .collect()
             }
-            Self::Curve(curve) => shares(CURVE_POINTS).map(|t| curve.eval(t)).collect(),
+            Self::Curve(curve) => {
+                let [a, b, c, d] = curve.points;
+                let bend = [[a, b, c], [b, c, d]]
+                    .map(|[a, b, c]| (a[0] - 2.0 * b[0] + c[0]).hypot(a[1] - 2.0 * b[1] + c[1]));
+                let step = (4.0 * off / (3.0 * bend[0].max(bend[1]))).sqrt();
+                shares(steps(1.0, step, CURVE_DOUBLINGS))
+                    .map(|t| curve.eval(t))
+                    .collect()
+            }
         }
     }
 }
@@ -127,14 +138,22 @@ impl std::error::Error for SelfOverlap {}
 /// How many points a line of a section as long as the section has.
 const POINTS_PER_SIZE: f64 = 24.0;
 
-/// Points an arc or a curve of a section is taken as.
-const CURVE_POINTS: u32 = 32;
-
 /// How many times the section is looked at while the path goes on by its size.
 const STATIONS_PER_SIZE: f64 = 4.0;
 
-/// The most stations on one piece of a path.
-const MOST_STATIONS: u32 = 1000;
+/// A line of a path is looked at in at most two to this many places, of which only those
+/// near another piece are visited.
+const LINE_DOUBLINGS: u32 = 20;
+
+/// The same for an arc or a curve, of a path or of a section.
+const CURVE_DOUBLINGS: u32 = 12;
+
+/// Places a curve is followed through to its end.
+const CURVE_POINTS: u32 = 32;
+
+/// How many points and sides of sections are compared at most, about a second of work. A
+/// solid that takes more is let through unseen.
+const MOST_EFFORT: usize = 400_000_000;
 
 /// Steps that find where a section stands that a point is level with.
 const LEVEL_STEPS: usize = 8;
@@ -150,7 +169,7 @@ pub fn self_overlap(
     section: &[SectionPiece],
 ) -> Option<SelfOverlap> {
     let carried = carried_along(pieces, up)?;
-    if comes_back_turned(&carried, up) {
+    if comes_back_rotate(&carried, up) {
         return None;
     }
     if let Some(bend) = tight_bend(&carried, up, section) {
@@ -164,16 +183,29 @@ pub fn self_overlap(
     let far = ([[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0]])
         .map(|toward| section_reach(section, toward).most());
     let size = (far[0] + far[2]).max(far[1] + far[3]);
+    let margin = size * SWEPT_CONTACT_SHARE;
+    let outline = without_flat_corners(
+        (section.iter())
+            .flat_map(|piece| piece.points(margin * 0.1))
+            .collect(),
+        margin * 0.1,
+    );
+    let points = (outline.iter().zip(outline.iter().cycle().skip(1)))
+        .flat_map(|(start, end)| {
+            let long = (end[0] - start[0]).hypot(end[1] - start[1]);
+            shares(steps(long, size / POINTS_PER_SIZE, CURVE_DOUBLINGS))
+                .map(|t| [0, 1].map(|axis| start[axis] + (end[axis] - start[axis]) * t))
+        })
+        .collect();
     let solid = Swept {
         up,
-        outline: (section.iter())
-            .flat_map(|piece| piece.points(f64::INFINITY))
-            .collect(),
-        points: (section.iter())
-            .flat_map(|piece| piece.points(size / POINTS_PER_SIZE))
-            .collect(),
+        outline,
+        points,
+        far,
         size,
+        margin,
         reach: far[0].max(far[2]).hypot(far[1].max(far[3])),
+        effort: Cell::new(0),
     };
     if smooth {
         solid.overlap(&carried)
@@ -206,7 +238,7 @@ fn carried_along(pieces: &[MitrePiece], up: Option<Point>) -> Option<Vec<Carried
 
 /// Whether a closed path without `up` brings the section back turned: the kernel spreads the
 /// difference over the path, and where the section stands then is not known here.
-fn comes_back_turned(path: &[Carried<'_>], up: Option<Point>) -> bool {
+fn comes_back_rotate(path: &[Carried<'_>], up: Option<Point>) -> bool {
     let (None, Some((first, last))) = (up, path.first().zip(path.last())) else {
         return false;
     };
@@ -216,8 +248,9 @@ fn comes_back_turned(path: &[Carried<'_>], up: Option<Point>) -> bool {
             .is_none_or(|end| distance(end.axes[0], first.axes[0]) > APPROXIMATION)
 }
 
-/// The first arc that is tighter than the section. One the section is slanted on is not
-/// measured this way.
+/// The first arc whose middle is inside the section. A section that lies wholly beyond the
+/// middle goes round it like one before it. One the section is slanted on is not measured
+/// this way.
 fn tight_bend(
     path: &[Carried<'_>],
     up: Option<Point>,
@@ -230,21 +263,24 @@ fn tight_bend(
         let inward = sub(*center, *start);
         let radius_mm = length(inward);
         let toward = scale(inward, radius_mm.recip());
-        let reach_mm = section_reach(section, bend.axes.map(|side| dot(toward, side))).most();
+        let reach = section_reach(section, bend.axes.map(|side| dot(toward, side)));
+        let (least_mm, reach_mm) = (reach.least(), reach.most());
         let square = up.is_none_or(|up| length(cross(axis, up)) <= ROUNDING);
-        (square && reach_mm > radius_mm + DEFAULT_LINEAR_TOLERANCE_MM).then_some(
-            SelfOverlap::TightBend {
-                piece: bend.piece,
-                radius_mm,
-                reach_mm,
-            },
-        )
+        let is_tight = least_mm < radius_mm - DEFAULT_LINEAR_TOLERANCE_MM
+            && reach_mm > radius_mm + DEFAULT_LINEAR_TOLERANCE_MM;
+        (square && is_tight).then_some(SelfOverlap::TightBend {
+            piece: bend.piece,
+            radius_mm,
+            reach_mm,
+        })
     })
 }
 
 /// Where a section stands on its path.
 #[derive(Clone, Copy)]
 struct Frame {
+    /// The share of its piece it is at.
+    share: f64,
     at: Point,
     axes: [Point; 2],
     /// Square to the section.
@@ -265,159 +301,299 @@ impl Frame {
     }
 }
 
+/// A piece of a path with the places on it a section is looked at.
+struct Track<'a> {
+    carried: &'a Carried<'a>,
+    /// Those of an arc or a curve; the two ends of a line, whose others follow from them.
+    frames: Vec<Frame>,
+    /// How many steps go from place to place.
+    count: u32,
+    /// The longest of these steps.
+    step_mm: f64,
+    /// The farthest a point of the section moves in one of [`Self::frames`].
+    moves_mm: f64,
+    bounds: [Point; 2],
+}
+
+impl Track<'_> {
+    fn station(&self, step: usize, up: Option<Point>) -> Option<Frame> {
+        if !self.carried.part.straight {
+            return self.frames.get(step).copied();
+        }
+        let step = u32::try_from(step)
+            .ok()
+            .filter(|step| *step <= self.count)?;
+        let share = f64::from(step) / f64::from(self.count);
+        frame_at(self.carried.part, share, self.carried.axes, up)
+    }
+
+    /// How far a box is from that of the piece.
+    fn away(&self, [low, high]: [Point; 2]) -> f64 {
+        length(std::array::from_fn(|axis| {
+            (self.bounds[0][axis] - high[axis])
+                .max(low[axis] - self.bounds[1][axis])
+                .max(0.0)
+        }))
+    }
+}
+
 struct Swept {
     up: Option<Point>,
     /// The corners of the section, curves in steps.
     outline: Vec<[f64; 2]>,
     /// The same with points along its lines.
     points: Vec<[f64; 2]>,
+    /// How far it goes along its axes and against them.
+    far: [f64; 4],
     /// The larger side of the section.
     size: f64,
+    /// A point no deeper than this in the solid only touches it.
+    margin: f64,
     /// How far the section goes from the path.
     reach: f64,
+    effort: Cell<usize>,
 }
 
 impl Swept {
     fn overlap(&self, path: &[Carried<'_>]) -> Option<SelfOverlap> {
-        let stations = (path.iter())
-            .map(|piece| self.stations(piece))
+        let tracks = (path.iter())
+            .map(|piece| self.track(piece))
             .collect::<Option<Vec<_>>>()?;
-        let ends = [*stations.first()?.first()?, *stations.last()?.last()?];
-        let boxes = (stations.iter())
-            .map(|stations| {
-                (stations.iter()).fold(
-                    [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]],
-                    |[low, high], station| {
-                        [
-                            std::array::from_fn(|axis| low[axis].min(station.at[axis])),
-                            std::array::from_fn(|axis| high[axis].max(station.at[axis])),
-                        ]
-                    },
-                )
+        let ends = [
+            *tracks.first()?.frames.first()?,
+            *tracks.last()?.frames.last()?,
+        ];
+        let pairs = (tracks.iter()).flat_map(|one| tracks.iter().map(move |other| (one, other)));
+        pairs
+            .filter(|(one, other)| {
+                // A line and an arc that is not too tight never meet themselves.
+                let is_one = one.carried.piece == other.carried.piece;
+                !(is_one && (one.carried.part.straight || one.carried.part.axis.is_some()))
+                    && other.away(one.bounds) <= 2.0 * self.reach
             })
-            .collect::<Vec<_>>();
-        for (one, others) in path.iter().zip(&stations) {
-            for station in others {
-                for ((other, along), [low, high]) in path.iter().zip(&stations).zip(&boxes) {
-                    // A line and an arc that is not too tight never meet themselves.
-                    let is_apart =
-                        one.piece == other.piece && (one.part.straight || one.part.axis.is_some());
-                    let is_far = (0..3).any(|axis| {
-                        station.at[axis] < low[axis] - 2.0 * self.reach
-                            || station.at[axis] > high[axis] + 2.0 * self.reach
-                    });
-                    if is_apart || is_far {
-                        continue;
-                    }
-                    if let Some(at_mm) = self.inside_of(station, other, along, ends) {
-                        return Some(SelfOverlap::Legs {
-                            pieces: [one.piece.min(other.piece), one.piece.max(other.piece)],
-                            at_mm,
-                        });
-                    }
-                }
-            }
-        }
-        None
+            .find_map(|(one, other)| {
+                let at_mm = self.meeting(one, other, ends)?;
+                let pieces = [one.carried.piece, other.carried.piece];
+                Some(SelfOverlap::Legs {
+                    pieces: [pieces[0].min(pieces[1]), pieces[0].max(pieces[1])],
+                    at_mm,
+                })
+            })
     }
 
     /// The section at enough places of a piece to see everywhere it goes.
-    fn stations(&self, piece: &Carried<'_>) -> Option<Vec<Frame>> {
-        let [ahead, arriving] = piece.part.directions;
-        let turn = match piece.part.axis {
-            Some(_) => piece.part.length_mm / distance(piece.part.spans[0], piece.part.spans[1]),
+    fn track<'a>(&self, carried: &'a Carried<'a>) -> Option<Track<'a>> {
+        let part = carried.part;
+        let [ahead, arriving] = part.directions;
+        let turn = match part.axis {
+            Some(_) => part.length_mm / distance(part.spans[0], part.spans[1]),
             None => length(cross(ahead, arriving)).atan2(dot(ahead, arriving)),
         };
-        let outside = piece.part.length_mm + turn * self.reach;
-        let mut axes = piece.axes;
-        let count = steps(outside, self.size / STATIONS_PER_SIZE);
-        shares(count)
+        let outside = part.length_mm + turn * self.reach;
+        let spacing = self.size / STATIONS_PER_SIZE;
+        let (count, places) = if part.straight {
+            (steps(outside, spacing, LINE_DOUBLINGS), 1)
+        } else {
+            let count = steps(outside, spacing, CURVE_DOUBLINGS);
+            (count, count)
+        };
+        let mut axes = carried.axes;
+        let frames = shares(places)
             .chain([1.0])
             .map(|t| {
-                let frame = if self.up.is_none() && piece.part.axis.is_none() {
+                let frame = if self.up.is_none() && !part.straight && part.axis.is_none() {
                     // A free curve carries the section on from place to place.
-                    carried_on(piece.part, t, axes)?
+                    carried_on(part, t, axes)?
                 } else {
-                    frame_at(piece.part, t, piece.axes, self.up)?
+                    frame_at(part, t, carried.axes, self.up)?
                 };
                 axes = frame.axes;
                 Some(frame)
             })
-            .collect()
-    }
-
-    /// A point of the section at `station` that is well inside what `piece` makes.
-    fn inside_of(
-        &self,
-        station: &Frame,
-        piece: &Carried<'_>,
-        along: &[Frame],
-        ends: [Frame; 2],
-    ) -> Option<Point> {
-        let margin = self.size * APPROXIMATION.sqrt();
-        let outside = |frame: &Frame, point: Point| {
-            signed_outline_distance(&self.outline, frame.local(point)).unwrap_or(f64::INFINITY)
-        };
-        // What only touches an end of the solid is not in it.
-        let touches_end = |point: Point| {
-            (ends.iter()).any(|end| {
-                end.before(point).abs() <= margin && distance(end.at, point) <= self.reach
+            .collect::<Option<Vec<_>>>()?;
+        let most = |far: fn(&Frame, &Frame, f64) -> f64| {
+            (frames.windows(2)).fold(0.0, |most: f64, ends| {
+                most.max(far(&ends[0], &ends[1], self.reach))
             })
         };
-        // A line is all one step.
-        let whole = [*along.first()?, *along.last()?];
-        let steps = if piece.part.straight {
-            &whole[..]
-        } else {
-            along
-        };
-        let count = f64::from(u32::try_from(steps.len() - 1).unwrap_or(u32::MAX));
-        for (step, pair) in steps.windows(2).enumerate() {
-            if distance(pair[0].at, station.at)
-                > 2.0 * self.reach + distance(pair[0].at, pair[1].at)
-            {
-                continue;
-            }
-            for corner in &self.points {
-                let point = station.point(*corner);
-                let (mut behind, mut ahead) = (pair[0].before(point), pair[1].before(point));
-                if behind < 0.0 || ahead > 0.0 {
-                    continue;
-                }
-                // No point of the section moves farther than this from one place to the next.
-                let moves = self.size / STATIONS_PER_SIZE;
-                if !piece.part.straight && outside(&pair[0], point) > moves {
-                    continue;
-                }
-                let first = f64::from(u32::try_from(step).unwrap_or(u32::MAX));
-                let (mut from, mut to) = (first / count, (first + 1.0) / count);
-                let mut frame = pair[0];
-                if !piece.part.straight {
-                    for _ in 0..LEVEL_STEPS {
-                        if frame.before(point).abs() <= margin * APPROXIMATION.sqrt() {
-                            break;
-                        }
-                        let middle = from + (to - from) * behind / (behind - ahead);
-                        frame = if self.up.is_none() {
-                            carried_on(piece.part, middle, pair[0].axes)?
-                        } else {
-                            frame_at(piece.part, middle, piece.axes, self.up)?
-                        };
-                        let off = frame.before(point);
-                        if off > 0.0 {
-                            (from, behind) = (middle, off);
-                        } else {
-                            (to, ahead) = (middle, off);
-                        }
-                    }
-                }
-                if outside(&frame, point) < -margin && !touches_end(point) {
-                    return Some(point);
-                }
+        let step_mm = most(|from, to, _| distance(from.at, to.at));
+        Some(Track {
+            carried,
+            count,
+            step_mm: if part.straight {
+                part.length_mm / f64::from(count)
+            } else {
+                step_mm
+            },
+            moves_mm: most(|from, to, reach| {
+                let turned = [0, 1].map(|side| distance(from.axes[side], to.axes[side]));
+                distance(from.at, to.at) + reach * (turned[0] + turned[1])
+            }),
+            bounds: [f64::min, f64::max].map(|further| {
+                (frames.iter())
+                    .map(|frame| frame.at)
+                    .reduce(|a, b| std::array::from_fn(|axis| further(a[axis], b[axis])))
+                    .unwrap_or([0.0; 3])
+            }),
+            frames,
+        })
+    }
+
+    /// A point of the section on its way along `one` that is well inside what `other` makes.
+    fn meeting(&self, one: &Track<'_>, other: &Track<'_>, ends: [Frame; 2]) -> Option<Point> {
+        let is_one = one.carried.piece == other.carried.piece;
+        let mut place = 0;
+        while let Some(station) = one.station(place, self.up)
+            && self.effort.get() < MOST_EFFORT
+        {
+            let own = is_one.then_some(place);
+            match self.inside_of(&station, other, own, ends) {
+                ControlFlow::Break(point) => return Some(point),
+                // Nothing of the other piece is that near.
+                ControlFlow::Continue(clear_mm) => place += strides(clear_mm, one.step_mm),
             }
         }
         None
     }
+
+    /// A point of the section at `station` that is well inside what `other` makes, or how far
+    /// the station can move before there may be one. `own` is the number of the station if it
+    /// is one of the other piece.
+    fn inside_of(
+        &self,
+        station: &Frame,
+        other: &Track<'_>,
+        own: Option<usize>,
+        ends: [Frame; 2],
+    ) -> ControlFlow<Point, f64> {
+        let mut clear_mm = other.away([station.at; 2]) - 2.0 * self.reach;
+        if clear_mm > 0.0 {
+            return ControlFlow::Continue(clear_mm);
+        }
+        clear_mm = f64::INFINITY;
+        let mut step = 0;
+        while let Some([from, to]) = other.frames.get(step..step + 2) {
+            let nearest = lerp(
+                from.at,
+                to.at,
+                nearest_share_of_segment(station.at, from.at, to.at),
+            );
+            // The curve may be as far from the line between two places as it is long.
+            let bulge_mm = if other.carried.part.straight {
+                0.0
+            } else {
+                other.step_mm
+            };
+            let away_mm = distance(nearest, station.at) - 2.0 * self.reach - bulge_mm;
+            if away_mm > 0.0 {
+                // Half of the way for the other piece, half for the station.
+                clear_mm = clear_mm.min(away_mm * 0.5);
+                step += strides(away_mm * 0.5, other.step_mm);
+                continue;
+            }
+            clear_mm = 0.0;
+            let is_there = own.is_some_and(|own| own == step || own == step + 1);
+            if !is_there && let Some(point) = self.inside_step(station, other, [from, to], ends) {
+                return ControlFlow::Break(point);
+            }
+            step += 1;
+        }
+        ControlFlow::Continue(clear_mm)
+    }
+
+    /// The same for one step of the other piece.
+    fn inside_step(
+        &self,
+        station: &Frame,
+        other: &Track<'_>,
+        [from, to]: [&Frame; 2],
+        ends: [Frame; 2],
+    ) -> Option<Point> {
+        // The section is wholly on one side of both ends of the step.
+        let [low, high] = [-1.0, 1.0].map(|side| {
+            [from, to].map(|frame| {
+                let [u, v] = station.axes.map(|axis| dot(axis, frame.ahead));
+                side * frame.before(station.at) + self.reach * u.hypot(v)
+            })
+        });
+        if low.iter().all(|below| *below < 0.0) || high.iter().all(|above| *above < 0.0) {
+            return None;
+        }
+        self.effort.set(self.effort.get() + self.points.len());
+        let is_straight = other.carried.part.straight;
+        (self.points.iter())
+            .map(|corner| station.point(*corner))
+            .filter(|point| {
+                let sides = [from, to].map(|frame| frame.before(*point));
+                sides[0] * sides[1] <= 0.0
+                    && (is_straight || self.is_within(from.local(*point), other.moves_mm))
+            })
+            .find(|point| {
+                // What only touches an end of the solid is not in it.
+                let touches_end = (ends.iter()).any(|end| {
+                    end.before(*point).abs() <= self.margin
+                        && distance(end.at, *point) <= self.reach
+                });
+                !touches_end
+                    && (self.level_with(*point, other.carried, [from, to]))
+                        .is_some_and(|frame| self.holds(frame.local(*point)))
+            })
+    }
+
+    /// Where on a step the section stands that `point` is level with.
+    fn level_with(&self, point: Point, piece: &Carried<'_>, ends: [&Frame; 2]) -> Option<Frame> {
+        let [mut from, mut to] = ends.map(|end| (end.share, end.before(point)));
+        let mut frame = *ends[0];
+        for _ in 0..LEVEL_STEPS {
+            let off = frame.before(point);
+            if off.abs() <= self.margin * APPROXIMATION.sqrt() {
+                break;
+            }
+            if off * from.1 > 0.0 {
+                from = (frame.share, off);
+            } else {
+                to = (frame.share, off);
+            }
+            let middle = from.0 + (to.0 - from.0) * from.1 / (from.1 - to.1);
+            frame = if self.up.is_none() {
+                carried_on(piece.part, middle, ends[0].axes)?
+            } else {
+                frame_at(piece.part, middle, piece.axes, self.up)?
+            };
+        }
+        Some(frame)
+    }
+
+    /// Whether a point is in the box round the section, or no more than `off` from it.
+    fn is_within(&self, [u, v]: [f64; 2], off: f64) -> bool {
+        let [right, above, left, below] = self.far.map(|far| far + off);
+        u <= right && v <= above && -u <= left && -v <= below
+    }
+
+    /// Whether a point is well inside the section.
+    fn holds(&self, point: [f64; 2]) -> bool {
+        self.is_within(point, -self.margin) && {
+            self.effort.set(self.effort.get() + self.outline.len());
+            signed_outline_distance(&self.outline, point).is_some_and(|out| out < -self.margin)
+        }
+    }
+}
+
+/// `outline` without the corners that lie within `off` of the line past them.
+fn without_flat_corners(outline: Vec<[f64; 2]>, off: f64) -> Vec<[f64; 2]> {
+    let mut kept = Vec::new();
+    let mut passed = Vec::new();
+    for (corner, next) in outline.iter().zip(outline.iter().cycle().skip(1)) {
+        passed.push(*corner);
+        let from = *kept.last().unwrap_or(corner);
+        let is_flat = !kept.is_empty()
+            && (passed.iter()).all(|passed| point_segment_distance2(*passed, from, *next) <= off);
+        if !is_flat {
+            kept.push(*corner);
+            passed.clear();
+        }
+    }
+    kept
 }
 
 /// The section at the share `t` of a piece it begins with `axes` on.
@@ -434,14 +610,16 @@ fn frame_at(piece: &MitrePiece, t: f64, axes: [Point; 2], up: Option<Point>) -> 
         let angle = (piece.length_mm * t / length(out))
             .copysign(dot(cross(axis, out), piece.directions[0]));
         return Some(Frame {
-            at: add(*center, turned(out, axis, angle)),
-            axes: axes.map(|side| turned(side, axis, angle)),
-            ahead: turned(piece.directions[0], axis, angle),
+            share: t,
+            at: add(*center, rotate(out, axis, angle)),
+            axes: axes.map(|side| rotate(side, axis, angle)),
+            ahead: rotate(piece.directions[0], axis, angle),
         });
     };
     let (at, ahead) = place_on(piece, t)?;
     let level = normalize(cross(ahead, up))?;
     Some(Frame {
+        share: t,
         at,
         axes: [level, up],
         ahead: cross(up, level),
@@ -456,27 +634,29 @@ fn carried_on(piece: &MitrePiece, t: f64, axes: [Point; 2]) -> Option<Frame> {
     let axes = match normalize(across) {
         Some(axis) => {
             let angle = length(across).atan2(dot(before, ahead));
-            axes.map(|side| turned(side, axis, angle))
+            axes.map(|side| rotate(side, axis, angle))
         }
         None => axes,
     };
-    Some(Frame { at, axes, ahead })
+    Some(Frame {
+        share: t,
+        at,
+        axes,
+        ahead,
+    })
 }
 
 /// The point and the direction at the share `t` of a piece.
 fn place_on(piece: &MitrePiece, t: f64) -> Option<(Point, Point)> {
     match (&piece.spans[..], piece.axis) {
-        ([start, end], None) => Some((
-            add(*start, scale(sub(*end, *start), t)),
-            piece.directions[0],
-        )),
+        ([start, end], None) => Some((lerp(*start, *end, t), piece.directions[0])),
         ([start, center, _], Some(axis)) => {
             let out = sub(*start, *center);
             let angle = (piece.length_mm * t / length(out))
                 .copysign(dot(cross(axis, out), piece.directions[0]));
             Some((
-                add(*center, turned(out, axis, angle)),
-                turned(piece.directions[0], axis, angle),
+                add(*center, rotate(out, axis, angle)),
+                rotate(piece.directions[0], axis, angle),
             ))
         }
         ([start, first, second, end], None) => {
@@ -487,31 +667,30 @@ fn place_on(piece: &MitrePiece, t: f64) -> Option<(Point, Point)> {
     }
 }
 
-/// The axes of a section where a path sets off in `along` and nothing says what is up.
-fn level_axes(along: Point) -> Option<[Point; 2]> {
-    let level = [[0.0, 0.0, 1.0], [0.0, 1.0, 0.0]]
-        .map(|reference| cross(along, reference))
-        .into_iter()
-        .find(|level| length(*level) > ROUNDING)?;
-    let level = normalize(level)?;
-    Some([level, normalize(cross(level, along))?])
+fn lerp(start: Point, end: Point, t: f64) -> Point {
+    add(start, scale(sub(end, start), t))
 }
 
-/// `vector` turned by `angle` about the unit direction `axis`.
-fn turned(vector: Point, axis: Point, angle: f64) -> Point {
-    let (sine, cosine) = angle.sin_cos();
-    let kept = scale(axis, dot(axis, vector) * (1.0 - cosine));
-    add(
-        add(scale(vector, cosine), scale(cross(axis, vector), sine)),
-        kept,
-    )
+/// How many steps no longer than `spacing` go `along`, at most two to the power `doublings`.
+fn steps(along: f64, spacing: f64, doublings: u32) -> u32 {
+    (0..doublings).rev().fold(0, |count, bit| {
+        let more = count + (1 << bit);
+        if f64::from(more) * spacing < along {
+            more
+        } else {
+            count
+        }
+    }) + 1
 }
 
-/// How many steps no longer than `spacing` go `along`.
-fn steps(along: f64, spacing: f64) -> u32 {
-    (1..MOST_STATIONS)
-        .find(|count| f64::from(*count) * spacing >= along)
-        .unwrap_or(MOST_STATIONS)
+/// How many steps of a length go into `along`, one at least; no more than half of them may be
+/// left out.
+fn strides(along: f64, step: f64) -> usize {
+    let (mut count, mut long) = (1, step);
+    while count < 1 << CURVE_DOUBLINGS && 2.0 * long <= along {
+        (count, long) = (2 * count, 2.0 * long);
+    }
+    count
 }
 
 /// The shares of a whole at which `count` equal steps begin.
@@ -520,52 +699,5 @@ fn shares(count: u32) -> impl Iterator<Item = f64> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::helix::Helix;
-
-    /// Turns of radius 20 about z, `pitch_mm` apart.
-    fn coil(pitch_mm: f64) -> Vec<MitrePiece> {
-        let coil = Helix {
-            origin_mm: [0.0; 3],
-            axis: [0.0, 0.0, 1.0],
-            radius_mm: 20.0,
-            pitch_mm,
-            turns: 3.0,
-            start_angle_degrees: 0.0,
-            left_handed: false,
-        };
-        (coil.cubic_beziers().unwrap().into_iter())
-            .map(|curve| MitrePiece {
-                straight: false,
-                length_mm: 10.0 * std::f64::consts::PI,
-                directions: [0.0, 1.0].map(|t| normalize(curve.derivative(t)).unwrap()),
-                spans: curve.points.to_vec(),
-                axis: None,
-            })
-            .collect()
-    }
-
-    fn circle(radius: f64) -> [SectionPiece; 2] {
-        [[radius, -radius], [-radius, radius]].map(|[start, end]| SectionPiece::Arc {
-            start: [start, 0.0],
-            end: [end, 0.0],
-            center: [0.0, 0.0],
-            clockwise: false,
-        })
-    }
-
-    #[test]
-    fn a_coil_may_be_wound_close_but_not_through_itself() {
-        for up in [Some([0.0, 0.0, 1.0]), None] {
-            assert_eq!(self_overlap(&coil(5.0), up, &circle(2.5)), None);
-            let Some(SelfOverlap::Legs { pieces, at_mm }) =
-                self_overlap(&coil(4.9), up, &circle(2.5))
-            else {
-                panic!("the turns lie in each other");
-            };
-            assert_eq!(pieces, [0, 4]);
-            assert!((at_mm[0].hypot(at_mm[1]) - 20.0).abs() < 1.0, "{at_mm:?}");
-        }
-    }
-}
+#[path = "self_overlap_tests.rs"]
+mod tests;

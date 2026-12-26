@@ -2,8 +2,11 @@
 //! where two of them meet, a path gone the other way and a piece cut in two.
 use crate::document::{ProfileSegment, SpatialPathSegment, Transform, spatial_segment_metrics};
 use crate::edge_chain::{ChainStep, EdgeNet};
-use crate::tolerance::{APPROXIMATION, DEFAULT_LINEAR_TOLERANCE_MM, ROUNDING, limits};
+use crate::tolerance::{
+    ACCUMULATED_ROUNDING, APPROXIMATION, DEFAULT_LINEAR_TOLERANCE_MM, ROUNDING, limits,
+};
 use ketchup_geometry::linalg::{Vec3, add, cross, distance, dot, length, normalize, scale, sub};
+use std::f64::consts::PI;
 
 /// Pieces in the order they are gone along, each beginning where the one before it ends.
 #[derive(Clone, Debug, PartialEq)]
@@ -279,6 +282,33 @@ pub fn split_at(piece: &SpatialPathSegment, point: [f64; 3]) -> Option<[SpatialP
         }
         SpatialPathSegment::CubicBezier { .. } => None,
     }
+}
+
+/// `pieces` with each arc of half a turn or more in two, as a path goes on ahead of where two
+/// of its pieces meet, and beside them the number of the piece each one is of.
+#[must_use]
+pub fn without_half_turns(
+    pieces: impl IntoIterator<Item = SpatialPathSegment>,
+) -> (Vec<SpatialPathSegment>, Vec<usize>) {
+    let halves = |piece: &SpatialPathSegment| {
+        let SpatialPathSegment::CircularArc {
+            start_mm,
+            center_mm,
+            ..
+        } = *piece
+        else {
+            return None;
+        };
+        let half_turn = (PI - ACCUMULATED_ROUNDING) * distance(start_mm, center_mm);
+        length_of(piece).filter(|along| *along >= half_turn)?;
+        split_at(piece, middle_of(piece)?)
+    };
+    (pieces.into_iter().enumerate())
+        .flat_map(|(index, piece)| {
+            let parts = halves(&piece).map_or_else(|| vec![piece], |halves| halves.to_vec());
+            parts.into_iter().map(move |part| (part, index))
+        })
+        .unzip()
 }
 
 /// The middle of a piece.

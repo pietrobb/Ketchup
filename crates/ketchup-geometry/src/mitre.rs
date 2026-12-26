@@ -59,6 +59,12 @@ impl Reach {
         }
     }
 
+    /// The smallest coordinate in the direction asked for.
+    #[must_use]
+    pub const fn least(self) -> f64 {
+        self.ends[0]
+    }
+
     /// The largest coordinate in the direction asked for.
     #[must_use]
     pub const fn most(self) -> f64 {

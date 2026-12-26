@@ -17,13 +17,17 @@
 
 use crate::model::{ProgramPathArc, ProgramPathSegment, ProgramProfileSegment};
 use ketchup_geometry::linalg::{
-    CubicBezier, add, circumcenter, cross, dot, length, normalize_within, scale, sub,
+    CubicBezier, add, circumcenter, cross, dot, length, level_axes, normalize_within, rotate,
+    scale, sub,
 };
 use ketchup_model::document::SpatialPathSegment;
 use ketchup_model::mitred_path::{
     MitreRefusal, SectionPiece, SelfOverlap, SweepPath, SweepPathRefusal, reach_across,
 };
-use ketchup_model::tolerance::{APPROXIMATION, DEFAULT_LINEAR_TOLERANCE_MM, ROUNDING};
+use ketchup_model::path_chain::without_half_turns;
+use ketchup_model::tolerance::{
+    APPROXIMATION, CONTACT_FIT_MM, DEFAULT_LINEAR_TOLERANCE_MM, MAX_COORDINATE_MM, ROUNDING,
+};
 use ketchup_tolerance::limits;
 use std::f64::consts::TAU;
 
@@ -40,13 +44,16 @@ fn unit(a: Vec3) -> Option<Vec3> {
     normalize_within(a, f64::EPSILON)
 }
 
-/// `vector` turned by `angle` radians about the unit `axis` (right hand).
-fn rotate(vector: Vec3, axis: Vec3, angle: f64) -> Vec3 {
-    let (sin, cos) = angle.sin_cos();
-    add(
-        add(scale(vector, cos), scale(cross(axis, vector), sin)),
-        scale(axis, dot(axis, vector) * (1.0 - cos)),
-    )
+/// Whether two points typed for the same one differ only in the last digits.
+pub(crate) fn is_same_point(a: Vec3, b: Vec3) -> bool {
+    (0..3).all(|axis| (a[axis] - b[axis]).abs() <= CONTACT_FIT_MM)
+}
+
+/// A path as documents hold it, where an arc of half a turn or more is two, and the number of
+/// the segment each piece is of.
+#[must_use]
+pub fn document_path(path: &[ProgramPathSegment]) -> (Vec<SpatialPathSegment>, Vec<usize>) {
+    without_half_turns(path.iter().map(ProgramPathSegment::spatial))
 }
 
 impl ProgramPathSegment {
@@ -72,9 +79,7 @@ impl ProgramPathSegment {
         }
     }
 
-    /// The piece as documents hold it.
-    #[must_use]
-    pub fn spatial(&self) -> SpatialPathSegment {
+    fn spatial(&self) -> SpatialPathSegment {
         let (start_mm, end_mm) = (self.start_mm, self.end_mm);
         match (self.arc, self.bezier) {
             (None, None) => SpatialPathSegment::Line { start_mm, end_mm },
@@ -184,6 +189,10 @@ pub enum PathError {
     NoLength {
         segment: usize,
     },
+    /// The curve of the 1-based `segment` does not run forward from its start to its end.
+    TurnsBack {
+        segment: usize,
+    },
     /// Segment `segment` (1-based) does not end where the next one starts.
     Disconnected {
         segment: usize,
@@ -205,8 +214,21 @@ pub enum PathError {
         up: Option<Vec3>,
         at: Vec3,
     },
-    /// The solid would lie in itself.
-    RunsIntoItself(SelfOverlap),
+    /// The path goes back past the point `at` where the 1-based `segment` ends.
+    DoublesBack {
+        segment: usize,
+        at: Vec3,
+    },
+    /// The path is shorter or longer than a document holds.
+    Length {
+        length_mm: f64,
+    },
+    /// The solid would lie in itself. `turns` tells that nothing keeps the profile upright on
+    /// a path that leaves its plane, so that it turns on its way.
+    RunsIntoItself {
+        overlap: SelfOverlap,
+        turns: bool,
+    },
     /// A fixed sweep `up` runs along the 1-based `segment` at `at`.
     UpAlongPath {
         segment: usize,
@@ -243,10 +265,14 @@ impl std::fmt::Display for PathError {
             ),
             Self::SegmentCount { count } => write!(
                 f,
-                "a path has 1 to {} segments, got {count}",
+                "a path has 1 to {} segments, got {count}; an arc of half a turn or more counts as two",
                 limits::PATH_SEGMENTS
             ),
             Self::NoLength { segment } => write!(f, "path segment {segment} has no length"),
+            Self::TurnsBack { segment } => write!(
+                f,
+                "the curve of path segment {segment} turns back on its way: put its control points ahead of its start and before its end, or split it into shorter curves"
+            ),
             Self::Disconnected {
                 segment,
                 end,
@@ -301,10 +327,25 @@ impl std::fmt::Display for PathError {
                     piece + 1
                 ),
             },
-            Self::RunsIntoItself(overlap) => write!(
+            Self::DoublesBack { segment, at } => write!(
                 f,
-                "{overlap}: make the profile narrower, or give the path larger bends and more room between its parts"
+                "the path doubles back at {at:?} after segment {segment}: give an arc or a curve that comes back past that point in shorter segments, or turn less there"
             ),
+            Self::Length { length_mm } => write!(
+                f,
+                "the path is {length_mm} mm long; it can be from {} to {MAX_COORDINATE_MM} mm long",
+                limits::MIN_LENGTH_MM
+            ),
+            Self::RunsIntoItself { overlap, turns } => {
+                write!(
+                    f,
+                    "{overlap}: make the profile narrower, or give the path larger bends and more room between its parts"
+                )?;
+                if *turns {
+                    f.write_str("; without up= a profile turns on its way round a helix, up=<its axis> keeps it upright")?;
+                }
+                Ok(())
+            }
             Self::UpAlongPath { segment, up, at } => write!(
                 f,
                 "path segment {segment} runs along up {up:?} at {at:?}; up must stay off the path direction"
@@ -426,6 +467,12 @@ pub fn polyline(
 ) -> Result<Vec<ProgramPathSegment>, PolylineError> {
     let mut points = points.to_vec();
     points.dedup_by(|next, previous| length(sub(*next, *previous)) <= KERNEL_EPSILON);
+    // A ring typed a hair open is one, like a ring of segments.
+    if let [first, _, _, .., last] = &mut points[..]
+        && is_same_point(*first, *last)
+    {
+        *last = *first;
+    }
     if points.len() < 2 {
         return Err(PolylineError::TooFewPoints);
     }
@@ -444,10 +491,7 @@ pub fn polyline(
         }
     }
     let last = points.len() - 1;
-    let closed = last > 1 && length(sub(points[last], points[0])) <= KERNEL_EPSILON;
-    if closed {
-        points[last] = points[0];
-    }
+    let closed = last > 1 && points[last] == points[0];
     let closing_corner = closed && turns([points[last - 1], points[0], points[1]]);
     let corners = last - 1 + usize::from(closing_corner);
     let Some(bend_mm) = bend else {
@@ -583,34 +627,66 @@ fn validate_corners(
     profile: &[ProgramProfileSegment],
     up: Option<Vec3>,
 ) -> Result<(), PathError> {
-    let segments = (path.iter())
-        .map(ProgramPathSegment::spatial)
-        .collect::<Vec<_>>();
-    let mitre = |refusal| {
-        let at = match refusal {
-            MitreRefusal::Short { piece, .. } => path[piece].start_mm,
+    let (segments, given) = document_path(path);
+    // The refusals name the segments as they were given.
+    let mitre = |mut refusal| {
+        let at = match &mut refusal {
+            MitreRefusal::Short { piece, .. } => {
+                *piece = given[*piece];
+                path[*piece].start_mm
+            }
             MitreRefusal::Curve { piece, .. }
             | MitreRefusal::Turn { piece, .. }
-            | MitreRefusal::NotFlat { piece, .. } => path[piece].end_mm,
+            | MitreRefusal::NotFlat { piece, .. } => {
+                *piece = given[*piece];
+                path[*piece].end_mm
+            }
         };
         PathError::Mitre { refusal, up, at }
+    };
+    let overlapping = |mut overlap| {
+        match &mut overlap {
+            SelfOverlap::TightBend { piece, .. } => *piece = given[*piece],
+            SelfOverlap::Legs { pieces, .. } => *pieces = pieces.map(|piece| given[piece]),
+        }
+        let is_curved = path.iter().any(|segment| segment.bezier.is_some());
+        PathError::RunsIntoItself {
+            overlap,
+            turns: up.is_none() && is_curved && matches!(overlap, SelfOverlap::Legs { .. }),
+        }
     };
     match SweepPath::swept(&segments, up, DEFAULT_LINEAR_TOLERANCE_MM) {
         Ok(swept) => {
             let section = section_pieces(profile);
             (swept.check_section(reach_across(&section))).map_err(mitre)?;
-            (swept.self_overlap(up, &section))
-                .map_or(Ok(()), |overlap| Err(PathError::RunsIntoItself(overlap)))
+            (swept.self_overlap(up, &section)).map_or(Ok(()), |overlap| Err(overlapping(overlap)))
         }
         Err(SweepPathRefusal::Unmitred { piece, degrees, up }) => Err(PathError::Corner {
-            segment: piece + 1,
+            segment: given[piece] + 1,
             degrees,
-            at: path[piece].end_mm,
+            at: segments[piece].end_mm(),
             up,
         }),
         Err(SweepPathRefusal::Mitre(refusal)) => Err(mitre(refusal)),
-        // The document says what else a path must not do.
-        Err(SweepPathRefusal::NoPath) => Ok(()),
+        Err(SweepPathRefusal::Count { pieces }) => Err(PathError::SegmentCount { count: pieces }),
+        Err(SweepPathRefusal::NoLength { piece }) => {
+            let segment = given[piece] + 1;
+            Err(if path[given[piece]].bezier.is_some() {
+                PathError::TurnsBack { segment }
+            } else {
+                PathError::NoLength { segment }
+            })
+        }
+        Err(SweepPathRefusal::Gap { piece }) => Err(PathError::Disconnected {
+            segment: given[piece] + 1,
+            end: segments[piece].end_mm(),
+            next_start: segments[piece + 1].start_mm(),
+        }),
+        Err(SweepPathRefusal::Length { length_mm }) => Err(PathError::Length { length_mm }),
+        Err(SweepPathRefusal::DoublesBack { piece }) => Err(PathError::DoublesBack {
+            segment: given[piece] + 1,
+            at: segments[piece].end_mm(),
+        }),
     }
 }
 
@@ -674,13 +750,7 @@ pub fn start_frame(path: &[ProgramPathSegment], up: Option<Vec3>) -> (Vec3, Vec3
         let (u, v) = up_frame(tangent, up);
         return (path[0].start_mm, u, v);
     }
-    let reference = if length(cross(tangent, [0.0, 0.0, 1.0])) <= ROUNDING {
-        [0.0, 1.0, 0.0]
-    } else {
-        [0.0, 0.0, 1.0]
-    };
-    let u = unit(cross(tangent, reference)).expect("reference is not parallel");
-    let v = unit(cross(u, tangent)).expect("u is square to the tangent");
+    let [u, v] = level_axes(tangent).expect("a unit tangent");
     (path[0].start_mm, u, v)
 }
 

@@ -22,9 +22,27 @@ pub struct SweepPath {
 /// Why pieces are no path to sweep along.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SweepPathRefusal {
-    /// A piece without length or direction, a gap, a path that doubles back, or one too long
-    /// or of too many pieces.
-    NoPath,
+    /// None, or more than [`limits::PATH_SEGMENTS`].
+    Count {
+        pieces: usize,
+    },
+    /// The piece has no length or direction, is an arc whose ends are on no circle, or a curve
+    /// that turns back on its way.
+    NoLength {
+        piece: usize,
+    },
+    /// The piece after `piece` does not begin where it ends.
+    Gap {
+        piece: usize,
+    },
+    /// The path is shorter or longer than one can be.
+    Length {
+        length_mm: f64,
+    },
+    /// `piece` or the one after it reaches back past the point where the two meet.
+    DoublesBack {
+        piece: usize,
+    },
     /// The path turns sharply after `piece`, counted from 0, and no direction is given to
     /// keep the section upright to; `up` is one that would do.
     Unmitred {
@@ -35,11 +53,37 @@ pub enum SweepPathRefusal {
     Mitre(MitreRefusal),
 }
 
+// The lengths and angles come from finite points only.
+impl Eq for SweepPathRefusal {}
+
 impl fmt::Display for SweepPathRefusal {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NoPath => formatter.write_str(
-                "the segments of a sweep path have a length, follow each other without a gap and never double back",
+            Self::Count { pieces } => write!(
+                formatter,
+                "a sweep path has 1 to {} segments, not {pieces}; an arc of half a turn or more counts as two",
+                limits::PATH_SEGMENTS
+            ),
+            Self::NoLength { piece } => write!(
+                formatter,
+                "segment {} of the path has no length or direction, the ends of its arc are on no circle about its centre, or its curve turns back on its way",
+                piece + 1
+            ),
+            Self::Gap { piece } => write!(
+                formatter,
+                "segment {} of the path does not begin where segment {} ends",
+                piece + 2,
+                piece + 1
+            ),
+            Self::Length { length_mm } => write!(
+                formatter,
+                "the path is {length_mm} mm long; it can be from {} to {MAX_COORDINATE_MM} mm long",
+                limits::MIN_LENGTH_MM
+            ),
+            Self::DoublesBack { piece } => write!(
+                formatter,
+                "the path doubles back where segment {} ends; give an arc or a curve that comes back past that point in shorter pieces",
+                piece + 1
             ),
             Self::Unmitred { piece, degrees, .. } => write!(
                 formatter,
@@ -68,16 +112,22 @@ impl SweepPath {
             segments.first().zip(segments.last()),
             segments.len() <= limits::PATH_SEGMENTS,
         ) else {
-            return Err(SweepPathRefusal::NoPath);
+            return Err(SweepPathRefusal::Count {
+                pieces: segments.len(),
+            });
         };
-        let pieces = (segments.iter())
-            .map(|segment| mitre_piece(segment, tolerance_mm))
-            .collect::<Option<Vec<_>>>()
-            .ok_or(SweepPathRefusal::NoPath)?;
-        let along = pieces.iter().map(|piece| piece.length_mm).sum::<f64>();
-        let connected = (segments.windows(2)).all(|pair| pair[0].end_mm() == pair[1].start_mm());
-        if !connected || !(limits::MIN_LENGTH_MM..=MAX_COORDINATE_MM).contains(&along) {
-            return Err(SweepPathRefusal::NoPath);
+        let pieces = (segments.iter().enumerate())
+            .map(|(piece, segment)| {
+                mitre_piece(segment, tolerance_mm).ok_or(SweepPathRefusal::NoLength { piece })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let gap = (segments.windows(2)).position(|pair| pair[0].end_mm() != pair[1].start_mm());
+        if let Some(piece) = gap {
+            return Err(SweepPathRefusal::Gap { piece });
+        }
+        let length_mm = pieces.iter().map(|piece| piece.length_mm).sum::<f64>();
+        if !(limits::MIN_LENGTH_MM..=MAX_COORDINATE_MM).contains(&length_mm) {
+            return Err(SweepPathRefusal::Length { length_mm });
         }
         let closed = first.start_mm() == last.end_mm();
         let corners = corners(&pieces, closed, up).map_err(SweepPathRefusal::Mitre)?;
@@ -85,15 +135,16 @@ impl SweepPath {
         // overlap in all three and stay apart. The exact worker measures the distance between
         // the pieces before any sweep.
         let mut joints = (0..pieces.len()).zip((1..pieces.len()).chain(closed.then_some(0)));
-        let doubles_back = joints.any(|(from, to)| {
+        let doubles_back = joints.find(|(from, to)| {
+            let (from, to) = (*from, *to);
             goes_on(pieces[from].directions[1], pieces[to].directions[0])
                 && !(is_separated(
                     [&segments[from], &segments[to]],
                     [&pieces[from], &pieces[to]],
                 ))
         });
-        if doubles_back {
-            return Err(SweepPathRefusal::NoPath);
+        if let Some((piece, _)) = doubles_back {
+            return Err(SweepPathRefusal::DoublesBack { piece });
         }
         Ok(Self {
             pieces,

@@ -1,5 +1,5 @@
 use super::*;
-use crate::mitred_path::Reach;
+use crate::mitred_path::{SectionPiece, reach_across};
 use ketchup_geometry::linalg::{CubicBezier, Vec3, dot, normalize_within, sub};
 use ketchup_tolerance::MAX_COORDINATE_MM;
 use ketchup_tolerance::limits;
@@ -1030,8 +1030,8 @@ pub(super) fn spatial_sweep_bounds(
     }
     let swept = swept_path(path, up, tolerance_mm)?;
     swept
-        .check_section(section_reach(&profile.geometry))
-        .map_err(|refusal| ExactBRepGraphError::UnsweptPath(refusal.to_string()))?;
+        .check_section(reach_across(&section_pieces(&profile.geometry)))
+        .map_err(|refusal| ExactBRepGraphError::UnsweptPath(SweepPathRefusal::Mitre(refusal)))?;
     let [[min_u, min_v], [max_u, max_v]] = planar_geometry_bounds(&profile.geometry)?;
     let section_radius = min_u
         .abs()
@@ -1165,62 +1165,60 @@ pub(crate) fn spatial_sweep_bounds_are_valid(
     .is_ok()
 }
 
-/// How far the outline of a section reaches to the right of its path.
-fn section_reach(geometry: &ExactBRepPlanarGeometry) -> Reach {
-    let mut reach = Reach::default();
+/// The lines and curves of the outline of a section; a spline counts with the points that
+/// control it.
+fn section_pieces(geometry: &ExactBRepPlanarGeometry) -> Vec<SectionPiece> {
     match geometry {
         ExactBRepPlanarGeometry::Boundary { segments, .. } => {
-            for segment in segments {
-                match segment {
-                    ExactBRepPlanarSegment::Line {
-                        start_bits,
-                        end_bits,
-                    } => {
-                        reach.include(start_bits.map(f64::from_bits));
-                        reach.include(end_bits.map(f64::from_bits));
-                    }
-                    ExactBRepPlanarSegment::CircularArc {
-                        start_bits,
-                        end_bits,
-                        center_bits,
-                        clockwise,
-                    } => {
-                        let [start, end, center] = [start_bits, end_bits, center_bits]
-                            .map(|bits| bits.map(f64::from_bits));
-                        reach.include_arc(start, end, center, *clockwise);
-                    }
-                    ExactBRepPlanarSegment::CubicBezier {
-                        start_bits,
-                        control_1_bits,
-                        control_2_bits,
-                        end_bits,
-                    } => reach.include_curve(&CubicBezier::new(
-                        [start_bits, control_1_bits, control_2_bits, end_bits]
-                            .map(|bits| bits.map(f64::from_bits)),
-                    )),
-                }
-            }
+            let piece = |segment: &ExactBRepPlanarSegment| match *segment {
+                ExactBRepPlanarSegment::Line {
+                    start_bits,
+                    end_bits,
+                } => SectionPiece::Line([start_bits, end_bits].map(|end| end.map(f64::from_bits))),
+                ExactBRepPlanarSegment::CircularArc {
+                    start_bits,
+                    end_bits,
+                    center_bits,
+                    clockwise,
+                } => SectionPiece::Arc {
+                    start: start_bits.map(f64::from_bits),
+                    end: end_bits.map(f64::from_bits),
+                    center: center_bits.map(f64::from_bits),
+                    clockwise,
+                },
+                ExactBRepPlanarSegment::CubicBezier {
+                    start_bits,
+                    control_1_bits,
+                    control_2_bits,
+                    end_bits,
+                } => SectionPiece::Curve(CubicBezier::new(
+                    [start_bits, control_1_bits, control_2_bits, end_bits]
+                        .map(|point| point.map(f64::from_bits)),
+                )),
+            };
+            segments.iter().map(piece).collect()
         }
         ExactBRepPlanarGeometry::Circle {
             center_bits,
             radius_bits,
         } => {
-            let [across, height] = center_bits.map(f64::from_bits);
+            let center = center_bits.map(f64::from_bits);
             let radius = f64::from_bits(*radius_bits);
-            for side in [-radius, radius] {
-                reach.include([across + side, height]);
-            }
+            let ends = [-radius, radius].map(|side| [center[0] + side, center[1]]);
+            [ends, [ends[1], ends[0]]]
+                .map(|[start, end]| SectionPiece::Arc {
+                    start,
+                    end,
+                    center,
+                    clockwise: false,
+                })
+                .to_vec()
         }
-        ExactBRepPlanarGeometry::Spline { control_point_bits } => {
-            for point in control_point_bits {
-                reach.include(point.map(f64::from_bits));
-            }
-        }
-        ExactBRepPlanarGeometry::Region { outer, .. } => {
-            return section_reach(&loop_geometry(outer));
-        }
+        ExactBRepPlanarGeometry::Spline { control_point_bits } => (control_point_bits.windows(2))
+            .map(|ends| SectionPiece::Line([ends[0], ends[1]].map(|end| end.map(f64::from_bits))))
+            .collect(),
+        ExactBRepPlanarGeometry::Region { outer, .. } => section_pieces(&loop_geometry(outer)),
     }
-    reach
 }
 
 /// Whether `point` lies inside `geometry` (even-odd rule over its loops).
