@@ -500,7 +500,9 @@ the file is read knows only where its origin goes: such a part is no
 `not_verified`. Its touches, joints and collisions are not checked either: the
 report has an `import_unread` warning naming the part and the file, no relation
 of it, and the exact check builds the other parts and lists it in
-`not_evaluated` (the CLI and headless check never read STEP files). The window's
+`not_evaluated` (the CLI and headless check never read STEP files). A stated motion,
+insertion or tool approach it could stand in the way of, and every `expect_*`
+condition on it, is unverified and names it. The window's
 check reads them from the program's folder as an apply does: MCP `program check`
 with `source_path` gives it that folder, and the check keeps no folder for later
 applies.
@@ -739,9 +741,9 @@ outside it.
 | `collision_unverified` | warning | the boxes of two parts overlap, a part is not its box, and the exact solids were not measured; two boxes of one orientation that share more than their holes, pockets and subtracted tools can remove are a `collision` instead; past the first 2 000 such pairs one issue says more were left unlisted, and the search for collisions goes on past them |
 | `relations_truncated` | warning | more than 20 000 pairs of parts overlap; `relations` lists the first 20 000 and leaves the rest out |
 | `purchased_assembly_contact` | warning | the solids of two different parts of one STEP assembly file overlap where that file places them (both `part=` of the same file, placed from the same frame): the maker assembled them so, and it is no collision |
-| `expectation_unverified` | warning | a condition needs the distance or contact area of two solids of which one is not its box, they were not measured, and the boxes do not settle it (solids are no nearer than their boxes, but may be further apart); neither met nor failed: apply or validate in the window measures it, no part needs to move. Also a `reach` condition (`expect_flush`, `expect_symmetric`, `expect_inside`) on a part whose end a curved tool or another cut shaped so that the program cannot tell how far it still reaches: no check measures that, state `expect_gap` or `expect_contact` instead |
+| `expectation_unverified` | warning | a condition needs the distance or contact area of two solids of which one is not its box, they were not measured, and the boxes do not settle it (solids are no nearer than their boxes, but may be further apart); neither met nor failed: apply or validate in the window measures it, no part needs to move. Also a `reach` condition (`expect_flush`, `expect_symmetric`, `expect_inside`) on a part whose end a curved tool or another cut shaped so that the program cannot tell how far it still reaches: no check measures that, state `expect_gap` or `expect_contact` instead. Also every condition on a bought part whose STEP file is not read yet (`import_unread`): check or apply the program from its file |
 | `motion_blocked` | error | a motion stated by `expect_motion()` hits another part or comes nearer to it than its clearance; the message gives both parts, `(hidden)` after one that is not shown, the position, the measured and the required value |
-| `motion_unverified` | warning | the exact solids did not settle a stated motion, with the reason; never a pass |
+| `motion_unverified` | warning | the exact solids did not settle a stated motion, with the reason; never a pass. A bought part whose STEP file is not read yet leaves every motion open that does not list it in `ignore=`, as nobody knows whether it is in the way |
 | `motion_condition_invalid` | error | `expect_motion()` names no motion of the program, or a travel outside the limits of the motion |
 | `near_gap` | warning | two parts lie closer than 1 mm without touching, usually a slip of a sum; the message gives the gap, `where_mm` its place. A gap that is meant is stated with `expect_gap()`, which then checks it, or by a `joint()` of the two. A part standing between two opposite walls of the other with at most about 2 mm of play in all (a pin in its bore, a panel in its groove) is a fit and not asked, whichever operation made the walls; a part near one wall only (in the corner of an angle, at one side of a large cut-out) is; past the first 100 pairs one issue says more were left out |
 | `near_gap_unverified` | warning | the boxes of two parts lie that close or meet, but a part is not its box and the exact solids gave no distance; while the exact check is open, boxes that meet are left to its state and `collision_unverified` |

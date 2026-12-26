@@ -2603,6 +2603,8 @@ def slot_profile(name, designation, length, section = None, section_source = Non
 # floating parts, joints and the relation map (relations lose "approx").
 # Until they are measured such a condition is also an `expectation_unverified`
 # warning, unless the boxes settle it: validate, do not move parts for it.
+# So is every condition on an imported()/purchased() part whose STEP file was
+# not read (import_unread): check the program from its file or apply it.
 #   expect_contact(part, target, face=None, tolerance=0.1)  touching, not
 #     apart or overlapping; with face, face to face against that target face
 #   expect_gap(part, target, mm, tolerance=0.1)  clearance of mm between them;
@@ -2629,7 +2631,8 @@ def slot_profile(name, designation, length, section = None, section_source = Non
 #     instances are checked too. State it once: every apply, check and validate
 #     tests it on the exact solids and exact_collisions.motions gives the result.
 #     motion_blocked (error) names both parts, the position, the measured and the
-#     required mm; motion_unverified (warning) is never a pass. Other motions
+#     required mm; motion_unverified (warning) is never a pass: a bought part whose
+#     STEP file was not read leaves it so, unless ignore= lists it. Other motions
 #     stay at their modeled position.
 #     E.g. expect_motion("swing", clearance=2, ignore=[hinge_top, hinge_bottom])
 # The other helpers are built on one generic builtin:

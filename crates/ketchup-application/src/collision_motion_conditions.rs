@@ -1,6 +1,8 @@
 //! Settles the motion conditions a program states (`expect_motion()`) on the
 //! exact solids, as part of every exact check of the program.
-use super::motion_program::{MotionRules, MotionScene, bodies, verify_motion_in_scene};
+use super::motion_program::{
+    IMPORT_UNREAD, MotionRules, MotionScene, bodies, verify_motion_in_scene,
+};
 use super::*;
 use crate::program_isolation::CheckDeadline;
 use ketchup_program::motion::{CoveredMotion, MOTION_BLOCKED, MOTION_UNVERIFIED};
@@ -155,6 +157,9 @@ fn blocked(covered: &CoveredMotion<'_>, result: &Value) -> Vec<Issue> {
         .collect()
 }
 
+/// Most unread parts a message names; the issue lists them all.
+const NAMED_UNREAD_PARTS: usize = 5;
+
 fn unverified(covered: &CoveredMotion<'_>, result: &Value) -> Issue {
     let first = |value: &Value| {
         value["not_evaluated"][0]["reason"]
@@ -165,6 +170,27 @@ fn unverified(covered: &CoveredMotion<'_>, result: &Value) -> Issue {
         .as_array()
         .and_then(|pairs| pairs.iter().find(|pair| pair["complete"] != true));
     let mut parts = None;
+    let unread: Vec<String> = (result["not_evaluated"].as_array().into_iter().flatten())
+        .filter(|reason| reason["reason"] == IMPORT_UNREAD)
+        .filter_map(|reason| Some(reason["part"].as_str()?.to_owned()))
+        .collect();
+    if !unread.is_empty() {
+        let more = match unread.len().saturating_sub(NAMED_UNREAD_PARTS) {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
+        let reason = format!(
+            "not read from a STEP file yet, so of unknown shape: {}{more}",
+            unread[..unread.len().min(NAMED_UNREAD_PARTS)].join(", ")
+        );
+        let hint = format!(
+            "{} List a part that touches the moving ones by design in ignore=.",
+            ketchup_program::expect::READ_THE_FILE
+        );
+        let mut issue = covered.unverified(&reason, hint);
+        issue.parts = unread;
+        return issue;
+    }
     let reason = first(result)
         .or_else(|| {
             let pair = open?;

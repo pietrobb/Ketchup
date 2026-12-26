@@ -233,3 +233,39 @@ fn a_hidden_part_still_stands_in_the_way_of_the_tool() {
     assert_eq!(obstacle["name"], "lip", "{blocked}");
     assert_eq!(obstacle["hidden"], true, "{blocked}");
 }
+
+/// Review run 1775: a bought part whose STEP file was not read is in no scene;
+/// the approach near it is open, and names it, unless something is hit.
+#[test]
+fn a_tool_near_a_part_whose_file_was_not_read_is_not_cleared() {
+    let _turn = crate::integration_support::file_turn();
+    let hinge = "imported('hinge','hinge.step',at=(1,-2,14),tags=['concept'])\n";
+    let versions = "box('other',(1,1,1),at=(100,0,0),tags=['construction'])\nalternatives(['concept','construction'])\n";
+    let tagged = SOURCE.replace("tool=True)", "tool=True,tags=['construction'])");
+    let lip = "box('lip',(2,4,2),at=(1,-2,14))\n";
+    for (source, state, open) in [
+        (SOURCE.to_owned(), "incomplete", true),
+        (format!("{SOURCE}{lip}"), "failed", true),
+        (format!("{tagged}{versions}"), "passed", false),
+    ] {
+        let mut session = DocumentSession::default();
+        apply(&mut session, &source);
+        let whole = format!("{source}{hinge}");
+        let evaluated = ketchup_program::evaluate("access.star", &whole, &BTreeMap::new()).unwrap();
+        let report = verify_rule_program_tool_access(
+            &session.snapshot(),
+            &evaluated.model,
+            None,
+            Duration::from_secs(30),
+            Arc::new(AtomicBool::new(false)),
+        );
+        assert_eq!(report["state"], state, "{report}");
+        assert_eq!(report["complete"], !open, "{report}");
+        let reasons = if open {
+            serde_json::json!([{"reason": "import_unread", "part": "hinge", "file": "hinge.step"}])
+        } else {
+            serde_json::json!([])
+        };
+        assert_eq!(report["checks"][0]["not_evaluated"], reasons, "{report}");
+    }
+}

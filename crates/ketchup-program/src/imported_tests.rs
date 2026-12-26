@@ -429,3 +429,67 @@ fn a_bought_part_weighs_its_own_volume_not_its_box() {
         "{beam:#?}"
     );
 }
+
+/// Review run 1775: conditions on a bought part were measured on the point it
+/// is until its file is read, so they could look met, or failed.
+#[test]
+fn a_condition_on_a_part_not_read_yet_is_neither_met_nor_failed() {
+    // Each of these holds on the point as on the body, but the last, which fails.
+    for condition in [
+        "expect_inside('hinge', 'case')",
+        "expect_flush('hinge', 'case', 'x-')",
+        "expect_symmetric('hinge', 'twin', 'case', axis = 'y')",
+        "expect('apart', terms = [(1, ('distance', 'hinge', 'far'))], op = '>=', value = 50)",
+        "expect('near', terms = [(1, ('distance', 'hinge', 'far'))], op = '<=', value = 50)",
+    ] {
+        let source = format!(
+            "box('case', (200, 200, 200))\n\
+             box('far', (10, 10, 10), at = (-200, 0, 0))\n\
+             imported('hinge', 'hinge.step', at = (0, 50, 100))\n\
+             imported('twin', 'hinge.step', at = (0, 150, 100))\n{condition}\n"
+        );
+        let mut model = crate::evaluate("hinge.star", &source, &BTreeMap::new())
+            .unwrap_or_else(|error| panic!("{condition}: {error}"))
+            .model;
+        let stated = |model: &ProgramModel| -> Vec<crate::Issue> {
+            (crate::validate(model).into_iter())
+                .filter(|issue| issue.kind.starts_with("expectation_"))
+                .collect()
+        };
+        let open = stated(&model);
+        assert_eq!(
+            open.len(),
+            model.expectations.len(),
+            "{condition}: {open:#?}"
+        );
+        for issue in &open {
+            assert_eq!(
+                issue.kind, "expectation_unverified",
+                "{condition}: {open:#?}"
+            );
+            assert!(
+                issue
+                    .message
+                    .contains("\"hinge.step\", which was not read yet")
+            );
+            assert!(issue.hint.contains("Check the program from its file"));
+        }
+        for part in model.imported_parts_mut() {
+            let read = ImportedBody {
+                file_name: "hinge.step".to_owned(),
+                part_index: None,
+                evidence: evidence([[0.0, -5.0, -5.0], [10.0, 5.0, 5.0]]),
+                placement: None,
+                repairs: Vec::new(),
+            };
+            ProgramImport::record(part, read);
+        }
+        let read: Vec<_> = stated(&model).iter().map(|issue| issue.kind).collect();
+        let expected: &[_] = if condition.contains("'near'") {
+            &["expectation_failed"]
+        } else {
+            &[]
+        };
+        assert_eq!(read, expected, "{condition}");
+    }
+}

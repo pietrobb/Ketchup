@@ -31,6 +31,40 @@ pub(super) struct MotionScene {
     pub(super) unavailable: Vec<Value>,
     /// Hidden geometry the program did not make, left out: `ignore=` cannot name it.
     pub(super) hidden_outside_program: BTreeSet<String>,
+    /// Bought parts the scene lacks, as their STEP file was not read: nobody
+    /// knows whether they stand in the way (review run 1775).
+    unread: BTreeSet<String>,
+}
+
+/// Why a motion or an approach is open: the file of a part near it was not read.
+pub(super) const IMPORT_UNREAD: &str = "import_unread";
+
+impl MotionScene {
+    /// The unread parts that leave a motion of `moving` open: each one that
+    /// takes part in it and is not another version of all that moves.
+    pub(super) fn unread_parts(
+        &self,
+        model: &ProgramModel,
+        moving: &[&Part],
+        absent: &BTreeSet<String>,
+        alternatives: &mut AlternativePairs,
+    ) -> Vec<Value> {
+        let moves = |part: &Part| moving.iter().any(|mover| mover.name == part.name);
+        let parts = model.parts_by_name();
+        (self.unread.iter())
+            .filter(|name| !absent.contains(*name))
+            .filter_map(|name| {
+                let part = parts.get(name.as_str()).copied()?;
+                let mut open = moves(part) || moving.is_empty();
+                for mover in moving.iter().filter(|_| !moves(part)) {
+                    open |= !alternatives.skip(model, Some(mover), Some(part));
+                }
+                open.then(
+                    || json!({"reason": IMPORT_UNREAD, "part": name, "file": part.unread_import()}),
+                )
+            })
+            .collect()
+    }
 }
 
 /// What a motion is held to and which parts do not take part.
@@ -136,13 +170,22 @@ pub(super) fn bodies(
         bodies,
         unavailable,
         hidden_outside_program,
+        unread,
     } = &mut found;
+    unread.extend(
+        (model.parts.iter())
+            .filter(|part| part.unread_import().is_some())
+            .map(|part| part.name.clone()),
+    );
     for occurrence in scene {
         if cancelled.load(Ordering::Acquire) {
             unavailable.push(json!({"reason": "motion_cancelled"}));
             break;
         }
         let name = crate::rule_program_part_name(snapshot, &occurrence.instance_path);
+        if let Some(name) = &name {
+            unread.remove(name);
+        }
         if !occurrence.visible
             && !(name.as_deref()).is_some_and(|name| program_parts.contains_key(name))
         {
@@ -285,12 +328,16 @@ pub(super) fn verify_motion_in_scene(
         .iter()
         .filter(|body| !named(body, rules.absent))
         .partition(|body| named(body, &moving));
-    if movers.is_empty() {
-        unavailable.push(json!({"reason": "no_moving_solids"}));
-    }
     let parts = model.parts_by_name();
     let part = |body: &MotionBody| parts.get(body.name.as_deref()?).copied();
     let mut alternatives = AlternativePairs::default();
+    let moving_parts: Vec<&Part> = (moving.difference(rules.absent))
+        .filter_map(|name| parts.get(name.as_str()).copied())
+        .collect();
+    unavailable.extend(scene.unread_parts(model, &moving_parts, rules.absent, &mut alternatives));
+    if movers.is_empty() {
+        unavailable.push(json!({"reason": "no_moving_solids"}));
+    }
     let mut pairs = Vec::new();
     let mut failed = false;
     let mut measured = 0;

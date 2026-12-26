@@ -57,6 +57,10 @@ impl Server {
                 .map(|part| part.name.clone())
                 .collect();
             (read_only.joints).retain(|joint| joint.parts.iter().all(|name| kept.contains(name)));
+            let known = |name: &String| {
+                kept.contains(name) || read_only.groups.iter().any(|group| group.name == *name)
+            };
+            (read_only.motions).retain(|motion| motion.endpoints.iter().all(known));
             &read_only
         };
         // The scratch document of a large model takes seconds to build, so it
@@ -131,5 +135,107 @@ mod tests {
                 .any(|issue| issue["kind"] == "import_unread" && issue["parts"] == json!(["hinge"])),
             "{checked}"
         );
+    }
+
+    /// Review run 1775: a door passed its whole swing although nobody had read
+    /// the file of a bought part standing in it, and nothing said so.
+    #[test]
+    fn a_motion_near_a_part_whose_file_was_not_read_is_not_verified_and_names_it() {
+        const SIDE: &str = "side=box('side',(18,500,700),grounded=True)\n\
+                            hinge=box('hinge',(10,2,40),at=(4,-2,300))\n";
+        const DOOR: &str = "door=box('door',(600,18,700),at=(0,-20,0))\n";
+        const BOUGHT_DOOR: &str = "door=imported('door','door.step',at=(0,-20,0))\n";
+        const HANDLE: &str = "handle=imported('handle','handle.step',at=(500,-80,300))\n\
+                              leaf=group('leaf',[door,handle])\n";
+        const STOP: &str = "stop=imported('stop','stop.step',at=(300,-420,0))\n";
+        const POST: &str = "box('post',(50,50,700),at=(300,-420,0),grounded=True)\n";
+        let swing = |leaf: &str, ignore: &str| {
+            format!(
+                "joint(side,{leaf},kind='motion',name='swing',\
+                 motion=rotate_motion((0,0,1),-110,0,pivot=(0,-20,0)))\n\
+                 expect_motion('swing',clearance=2,ignore=[{ignore}])\n"
+            )
+        };
+        let versions = |stop: &str| {
+            format!(
+                "{}{}alternatives(['concept','made'])\n",
+                DOOR.replace("0))", "0),tags=['made'])"),
+                STOP.replace("0))", &format!("0),tags=['{stop}'])")),
+            )
+        };
+        let door = swing("door", "hinge");
+        for (case, source, state, unread) in [
+            (
+                "stop",
+                format!("{DOOR}{STOP}{door}"),
+                "incomplete",
+                &["stop"][..],
+            ),
+            (
+                "ignored",
+                format!("{DOOR}{STOP}{}", swing("door", "hinge,stop")),
+                "passed",
+                &[],
+            ),
+            (
+                "door",
+                format!("{BOUGHT_DOOR}{door}"),
+                "incomplete",
+                &["door"],
+            ),
+            (
+                "handle",
+                format!("{DOOR}{HANDLE}{}", swing("leaf", "hinge")),
+                "incomplete",
+                &["handle"],
+            ),
+            // What is proven to be in the way stays an error.
+            (
+                "post",
+                format!("{DOOR}{STOP}{POST}{door}"),
+                "failed",
+                &["stop"],
+            ),
+            (
+                "other version",
+                format!("{}{door}", versions("concept")),
+                "passed",
+                &[],
+            ),
+            (
+                "same version",
+                format!("{}{door}", versions("made")),
+                "incomplete",
+                &["stop"],
+            ),
+        ] {
+            let mut server = Server::new(SessionSettings::default());
+            let source = format!("{SIDE}{source}");
+            let checked = request(&mut server, "program_check", json!({"source": source}));
+            let checked = &checked["result"];
+            let motion = &checked["exact"]["motions"][0];
+            assert_eq!(motion["state"], state, "{case}: {checked}");
+            assert_eq!(motion["complete"], unread.is_empty(), "{case}: {checked}");
+            let named: Vec<_> = (motion["not_evaluated"].as_array().unwrap().iter())
+                .filter(|reason| reason["reason"] == "import_unread")
+                .map(|reason| {
+                    let part = reason["part"].as_str().unwrap();
+                    assert_eq!(reason["file"], format!("{part}.step"), "{case}");
+                    part
+                })
+                .collect();
+            assert_eq!(named, unread, "{case}: {checked}");
+            let issues: Vec<_> = (checked["issues"].as_array().unwrap().iter())
+                .filter(|issue| issue["kind"].as_str().unwrap().starts_with("motion_"))
+                .map(|issue| (issue["kind"].as_str().unwrap(), &issue["parts"]))
+                .collect();
+            let (post, open) = (json!(["door", "post"]), json!(unread));
+            let expected = match state {
+                "passed" => vec![],
+                "failed" => vec![("motion_blocked", &post)],
+                _ => vec![("motion_unverified", &open)],
+            };
+            assert_eq!(issues, expected, "{case}: {checked}");
+        }
     }
 }

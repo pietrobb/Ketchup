@@ -170,3 +170,34 @@ fn unsupported_final_contact_does_not_hide_unproven_last_interval() {
     assert!(pair["issues"].as_array().unwrap().is_empty());
     assert!(!pair["unresolved_intervals"].as_array().unwrap().is_empty());
 }
+
+/// Review run 1775: an insertion past a bought part whose STEP file was not
+/// read is not proven free; the part does not count before it is inserted.
+#[test]
+fn an_insertion_past_a_part_whose_file_was_not_read_stays_open() {
+    let _turn = crate::integration_support::file_turn();
+    let mut session = DocumentSession::default();
+    apply(&mut session, &format!("{GEOMETRY}{INSERT}{STOP}"));
+    let hinge = "h=imported('hinge','hinge.step',at=(0,0,0))\n";
+    let later = "joint(a,h,kind='motion',name='hinge',motion=slide((0,1,0),0,20))\nassembly_step('hinge',start=20,end=0)\n";
+    for (added, checked) in [(hinge.to_owned(), 1), (format!("{hinge}{later}"), 3)] {
+        let source = format!("{GEOMETRY}{INSERT}{STOP}{added}");
+        let evaluated =
+            ketchup_program::evaluate("assembly.star", &source, &BTreeMap::new()).unwrap();
+        let report = verify_rule_program_assembly(
+            &session.snapshot(),
+            &evaluated.model,
+            None,
+            Duration::from_secs(30),
+            Arc::new(AtomicBool::new(false)),
+        );
+        assert_eq!(report["state"], "incomplete", "{report}");
+        assert_eq!(report["steps_checked"], checked, "{report}");
+        let last = &report["steps"][checked - 1];
+        assert_eq!(
+            last["not_evaluated"][0],
+            serde_json::json!({"reason": "import_unread", "part": "hinge", "file": "hinge.step"}),
+            "{report}"
+        );
+    }
+}

@@ -1250,9 +1250,7 @@ fn unread_imports(model: &ProgramModel, issues: &mut Vec<Issue>) {
                 part.name
             ),
             where_mm: None,
-            hint: "Check the program from its file, or apply it, so Kečup reads the STEP file \
-                   next to it."
-                .to_owned(),
+            hint: crate::expect::READ_THE_FILE.to_owned(),
         });
     }
 }

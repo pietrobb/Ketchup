@@ -77,6 +77,8 @@ fn check_access(
     let mut alternatives = motion_program::AlternativePairs::default();
     let mut pairs = Vec::new();
     let mut reasons = scene.unavailable.clone();
+    let tools: Vec<_> = tool_part.into_iter().collect();
+    reasons.extend(scene.unread_parts(model, &tools, &BTreeSet::new(), &mut alternatives));
     for obstacle in &scene.bodies {
         let part = (obstacle.name.as_deref()).and_then(|name| parts.get(name).copied());
         if alternatives.skip(model, tool_part, part) {

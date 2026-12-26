@@ -23,6 +23,10 @@ pub const EXPECTATION_UNVERIFIED: &str = "expectation_unverified";
 pub const MEASURE_THE_SOLIDS: &str = "Do not move the parts for this: the Kečup window (program \
      apply or validate) measures the exact solids; a box-only check cannot.";
 
+/// The advice for what is open because a bought part's STEP file was not read.
+pub const READ_THE_FILE: &str = "Check the program from its file, or apply it, so Kečup reads the \
+     STEP file next to it.";
+
 /// A world direction, fixed or following a face of a part wherever the part
 /// ends up.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -132,6 +136,12 @@ impl Known {
         }
     }
 
+    /// Nothing is known of it.
+    const ANY: Self = Self {
+        low: f64::NEG_INFINITY,
+        high: f64::INFINITY,
+    };
+
     fn plus(self, coefficient: f64, term: Self) -> Self {
         if coefficient == 0.0 {
             return self;
@@ -189,14 +199,34 @@ fn shared_mm3(exact: &ExactShapes, a: &Part, b: &Part) -> Option<(f64, bool)> {
     }
 }
 
+/// The part of `measure` whose STEP file was not read yet: it is a point until
+/// then, which measures nothing of the part.
+fn unread<'m>(model: &'m ProgramModel, measure: &Measure) -> Option<&'m Part> {
+    let names = match measure {
+        Measure::Reach { part, .. } => [part, part],
+        Measure::Distance { a, b } | Measure::ContactArea { a, b, .. } => [a, b],
+    };
+    (names.into_iter())
+        .filter_map(|name| find(model, name))
+        .find(|part| part.unread_import().is_some())
+}
+
 fn measure(model: &ProgramModel, exact: &ExactShapes, measure: &Measure) -> Option<Known> {
+    let open = unread(model, measure).is_some();
     Some(match measure {
         Measure::Reach { part, direction: d } => {
-            let (low, high) = finished_reach(find(model, part)?, direction(model, d)?);
+            let (part, direction) = (find(model, part)?, direction(model, d)?);
+            if open {
+                return Some(Known::ANY);
+            }
+            let (low, high) = finished_reach(part, direction);
             Known { low, high }
         }
         Measure::Distance { a, b } => {
             let (a, b) = (find(model, a)?, find(model, b)?);
+            if open {
+                return Some(Known::ANY);
+            }
             let (box_a, box_b) = (a.obb(), b.obb());
             let separation = box_a.separation(&box_b);
             let boxes = if separation > CONTACT_FIT_MM {
@@ -221,6 +251,9 @@ fn measure(model: &ProgramModel, exact: &ExactShapes, measure: &Measure) -> Opti
         }
         Measure::ContactArea { a, b, face } => {
             let (a, b) = (find(model, a)?, find(model, b)?);
+            if open {
+                return Some(Known::ANY);
+            }
             let patch = contact(a, b);
             let on_face = face
                 .as_ref()
@@ -290,6 +323,21 @@ fn found(
 }
 
 fn unverified(model: &ProgramModel, exact: &ExactShapes, expectation: &Expectation) -> Issue {
+    let point = (expectation.terms.iter()).find_map(|(_, term)| unread(model, term));
+    if let Some((part, file)) = point.and_then(|part| Some((part, part.unread_import()?))) {
+        return Issue {
+            source_lines: Vec::new(),
+            severity: Severity::Warning,
+            kind: EXPECTATION_UNVERIFIED,
+            parts: expectation.parts.clone(),
+            message: format!(
+                "{}: {} is read from {file:?}, which was not read yet, so nothing of it is measured",
+                expectation.name, part.name
+            ),
+            where_mm: None,
+            hint: READ_THE_FILE.to_owned(),
+        };
+    }
     let open = pairs(model, expectation).find(|(a, b)| {
         shaped(a, b)
             && exact
