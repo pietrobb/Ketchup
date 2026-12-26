@@ -152,6 +152,15 @@ impl<'a> PartFeatures<'a> {
     }
 }
 
+/// The plane z = 0 where `placement` puts it.
+fn axes_of(placement: &Transform) -> PlaneAxes {
+    PlaneAxes {
+        origin_mm: placement.transform_point([0.0; 3]),
+        x_axis: placement.transform_vector([1.0, 0.0, 0.0]),
+        y_axis: placement.transform_vector([0.0, 1.0, 0.0]),
+    }
+}
+
 impl KetchupApp {
     /// The features that move `area` of `host` by `distance_mm` along its normal: a tool cut
     /// from the feature `target` or joined to it.
@@ -177,10 +186,17 @@ impl KetchupApp {
         if length(cross(along, Vec3::from(outlines.normal))) > APPROXIMATION {
             return Err(stretched());
         }
-        let (axes, plane) = plane_of_outline(&outlines).ok_or_else(not_buildable)?;
-        let flat = |pieces: &[SpatialPathSegment]| {
-            (pieces.iter()).map(|piece| axes.flattened(piece)).collect()
+        let drawing = area.drawing(&to_host);
+        let (axes, plane) = match &drawing {
+            Some((_, plane)) => (axes_of(plane), *plane),
+            None => plane_of_outline(&outlines).ok_or_else(not_buildable)?,
         };
+        let flat = |pieces: &[SpatialPathSegment]| {
+            (pieces.iter())
+                .map(|piece| axes.flattened(piece))
+                .collect::<Vec<_>>()
+        };
+        let outer = drawing.map_or_else(|| flat(&outlines.outer), |(drawn, _)| drawn.to_vec());
         let depth = distance_mm * scale;
         let (mut low, mut high) = (depth.min(0.0), depth.max(0.0));
         // Walls around a face that is the floor of a pocket may lean over it: its own border
@@ -194,7 +210,7 @@ impl KetchupApp {
         }
         let definition = (snapshot.definition(host.definition_id)).ok_or_else(not_buildable)?;
         let mut part = PartFeatures::new(&self.catalog, snapshot, definition);
-        let mut tool = part.prism(flat(&outlines.outer), plane, [low, high])?;
+        let mut tool = part.prism(outer, plane, [low, high])?;
         tool.feature = part.without(
             outlines.holes.iter().map(|hole| flat(hole)).collect(),
             plane,
@@ -245,11 +261,7 @@ impl KetchupApp {
             (area.outlines(&to_drawing)).ok_or_else(|| DrawnShapeRefusal::PartStretched {
                 part: drawn.name().to_owned(),
             })?;
-        let axes = PlaneAxes {
-            origin_mm: [0.0; 3],
-            x_axis: [1.0, 0.0, 0.0],
-            y_axis: [0.0, 1.0, 0.0],
-        };
+        let axes = axes_of(&Transform::identity());
         let kept = outlines.holes.iter().map(|hole| {
             (hole.iter())
                 .map(|piece| axes.flattened(piece))

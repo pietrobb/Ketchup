@@ -131,6 +131,16 @@ impl PushedArea {
         !self.kept.is_empty()
     }
 
+    /// Its border as it is drawn and where `to` puts that drawing, so that a circle keeps the
+    /// exact centre it was given; `None` round a face and where the drawing is scaled.
+    pub(super) fn drawing(&self, to: &Transform) -> Option<(&[ProfileSegment], Transform)> {
+        let placement = to.compose(self.outer.world);
+        match &self.outer.shape {
+            LoopShape::Drawn(segments) if placement.is_rigid() => Some((segments, placement)),
+            _ => None,
+        }
+    }
+
     /// Its border and, as holes, what stays, where `to` takes them from the model; `None`
     /// when an arc is stretched to none.
     pub(super) fn outlines(&self, to: &Transform) -> Option<FaceOutline> {
