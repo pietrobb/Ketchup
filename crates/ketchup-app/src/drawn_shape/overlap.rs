@@ -17,18 +17,22 @@ pub(super) struct FlatShape {
     plane_mm: f64,
     /// At most this much lies between its arcs and curves and their chords in the polygon.
     chords_mm2: f64,
+    /// And they go at most this far past those.
+    past_chords_mm: f64,
 }
 
 impl FlatShape {
     /// `None` when the loop is no outline that can be cut.
     pub(super) fn new(segments: &[ProfileSegment], plane_mm: f64) -> Option<Self> {
         let (low, high) = loop_bounds(segments);
+        let beside = || segments.iter().map(beside_chords);
         Some(Self {
             polygon: loop_polygon(segments)?,
             low,
             high,
             plane_mm,
-            chords_mm2: segments.iter().map(beside_chords).sum(),
+            chords_mm2: beside().map(|(area, _)| area).sum(),
+            past_chords_mm: beside().map(|(_, height)| height).fold(0.0, f64::max),
         })
     }
 
@@ -168,8 +172,9 @@ impl FlatArea {
     /// Whether a push by `distance` takes all of `part` with it: an outline around a whole part
     /// was drawn around it, not on it. What stays inside the area stays of the part, too.
     pub(super) fn takes_all_of(&self, part: &PushedPart, distance: f64) -> bool {
-        let reach = self.outer.plane_mm;
-        let depth = distance.min(0.0) - reach..=distance.max(0.0) + reach;
+        let along = self.outer.plane_mm;
+        let depth = distance.min(0.0) - along..=distance.max(0.0) + along;
+        let reach = along + self.outer.past_chords_mm;
         let taken = |[x, y, along]: [f64; 3]| {
             depth.contains(&along) && within_loop(&self.outer.polygon, [x, y], reach)
         };
@@ -186,10 +191,11 @@ impl FlatArea {
 /// a round face leaves 2 % of it out.
 const LEFT_BESIDE: f64 = 0.03;
 
-/// The most that lies between a piece of an outline and its chords.
-fn beside_chords(segment: &ProfileSegment) -> f64 {
+/// The most area that lies between a piece of an outline and its chords, and how far it goes
+/// past them.
+fn beside_chords(segment: &ProfileSegment) -> (f64, f64) {
     match segment {
-        ProfileSegment::Line { .. } | ProfileSegment::Spline { .. } => 0.0,
+        ProfileSegment::Line { .. } | ProfileSegment::Spline { .. } => (0.0, 0.0),
         ProfileSegment::CircularArc {
             start_mm,
             end_mm,
@@ -198,7 +204,10 @@ fn beside_chords(segment: &ProfileSegment) -> f64 {
         } => {
             let arc = Arc2::new(*start_mm, *end_mm, *center_mm, *clockwise);
             let step = arc.sweep.abs() / f64::from(arc.chords());
-            arc.radius.powi(2) / 2.0 * (step - step.sin()) * f64::from(arc.chords())
+            (
+                arc.radius.powi(2) / 2.0 * (step - step.sin()) * f64::from(arc.chords()),
+                arc.radius * (1.0 - (step / 2.0).cos()),
+            )
         }
         ProfileSegment::CubicBezier {
             start_mm,
@@ -218,7 +227,8 @@ fn beside_chords(segment: &ProfileSegment) -> f64 {
                 .map(|pair| 6.0 * reach(sub2(pair[1], pair[0])))
                 .fold(0.0, f64::max);
             let length = legs.into_iter().map(reach).sum::<f64>();
-            length * bend / 8.0 / f64::from(CURVE_CHORDS).powi(2)
+            let height = bend / 8.0 / f64::from(CURVE_CHORDS).powi(2);
+            (length * height, height)
         }
     }
 }

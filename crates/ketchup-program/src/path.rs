@@ -561,8 +561,8 @@ pub fn polyline(
         let line_end = sub(to, scale(a, after));
         if length(sub(line_end, cursor)) > KERNEL_EPSILON {
             segments.push(ProgramPathSegment::line(cursor, line_end));
+            cursor = line_end;
         }
-        cursor = line_end;
         if index + 1 < points.len() {
             let b = direction(to, points[index + 1]);
             let arc_end = add(to, scale(b, after));

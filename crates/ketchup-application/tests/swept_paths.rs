@@ -51,6 +51,33 @@ fn a_path_goes_round_half_a_turn_and_more_in_one_arc() {
     );
 }
 
+/// Two roundings that use up the side between them leave no gap and no line there.
+#[test]
+fn a_bend_may_be_half_as_wide_as_a_turn_back() {
+    let mut worker = worker();
+    for bend in [5.0, 12.5, 30.0, 50.0] {
+        let wide = 2.0 * bend;
+        let out = 300.0 - bend;
+        let hairpin = format!("(0, 0, 0), (300, 0, 0), (300, {wide}, 0), (0, {wide}, 0)");
+        // Narrow enough for the tightest bend.
+        let strip = |path: &str| {
+            format!(
+                "sweep(\"strip\", profile = [(-4, 0), (4, 0), (4, 5), (-4, 5)], \
+                 path = [{path}], bend = {bend})\n"
+            )
+        };
+        assert_volume(
+            volume(&mut worker, &strip(&hairpin), "strip"),
+            40.0 * (2.0 * out + bend * PI),
+        );
+        let ring = format!("{hairpin}, (0, 0, 0)");
+        assert_volume(
+            volume(&mut worker, &strip(&ring), "strip"),
+            40.0 * 2.0 * (300.0 - wide + bend * PI),
+        );
+    }
+}
+
 #[test]
 fn a_ring_of_points_typed_a_hair_open_is_closed_like_one_of_segments() {
     let mut worker = worker();

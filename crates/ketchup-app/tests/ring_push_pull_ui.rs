@@ -951,6 +951,27 @@ fn an_outline_over_a_whole_part_does_not_go_through_it() {
     }
 }
 
+/// A round one, whose rim lies past the chords its outline is measured with, is no exception.
+#[test]
+fn an_outline_over_a_whole_round_part_does_not_go_through_it() {
+    for radius in [20.0, 80.0] {
+        let mut shell = empty();
+        solid(&mut shell, Transform::identity(), circle(radius));
+        draw(&mut shell, on_top(0.0, 0.0), circle(radius), true);
+        shell.click_menu_command("menu-view", AppCommand::ZoomFit);
+        idle(&mut shell);
+        let snapshot = shell.app().document_snapshot();
+        let part = snapshot.occurrences().next().unwrap().name().to_owned();
+        let before = shell.app().canonical_digest();
+        push(&mut shell, v(0.0, 0.0, 20.0), "-20");
+        let parts = std::collections::BTreeMap::from([("parts", part)]);
+        let refused = (shell.catalog()).format("error-drawn-shape-whole-part", &parts);
+        let said = shell.app().action_digest();
+        assert!(said.contains(&refused), "{radius}: {said}");
+        assert_eq!(shell.app().canonical_digest(), before, "{radius}");
+    }
+}
+
 /// Of three strips side by side the outline covers the middle one whole: that stays, and the
 /// status line says so.
 #[test]
