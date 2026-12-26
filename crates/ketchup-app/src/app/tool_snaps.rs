@@ -36,30 +36,23 @@ pub(crate) fn is_flat_shape(snapshot: &Snapshot, definition_id: DefinitionId) ->
 /// Whether the model holds a body, on its own or inside a component. A component has no
 /// features itself.
 pub(crate) fn holds_a_solid(snapshot: &Snapshot) -> bool {
-    let is_solid = |definition: DefinitionId| !is_flat_shape(snapshot, definition);
     let mut used: BTreeSet<_> = (snapshot.occurrences())
         .map(|part| part.definition_id())
         .collect();
-    if used.iter().any(|definition| is_solid(*definition)) {
-        return true;
-    }
-    let mut parts = BTreeMap::<_, Vec<_>>::new();
-    for part in snapshot.local_occurrences() {
-        let inside = parts.entry(part.key().definition_id).or_default();
-        inside.push(part.definition_id());
-    }
-    let mut open: Vec<_> = used.iter().copied().collect();
-    while let Some(component) = open.pop() {
-        for definition in parts.remove(&component).unwrap_or_default() {
-            if is_solid(definition) {
-                return true;
-            }
-            if used.insert(definition) {
-                open.push(definition);
-            }
+    loop {
+        if (used.iter()).any(|definition| !is_flat_shape(snapshot, *definition)) {
+            return true;
+        }
+        let inside: Vec<_> = (snapshot.local_occurrences())
+            .filter(|part| used.contains(&part.key().definition_id))
+            .map(|part| part.definition_id())
+            .collect();
+        let before = used.len();
+        used.extend(inside);
+        if used.len() == before {
+            return false;
         }
     }
-    false
 }
 
 impl KetchupApp {

@@ -155,14 +155,16 @@ fn picked<'a>(
     // bridge request waits for it; Fillet/Chamfer asks only once it is ready.
     let model = app.program_evaluations.get_blocking(program).ok()?;
     let package = (app.exact.topology_results).get_render(snapshot, occurrence.definition_id)?;
-    let ordinal = (package.topological_references().iter())
-        .filter(|candidate| candidate.kind == reference.kind)
-        .position(|candidate| candidate == reference)?;
+    let alike = (package.topological_references().iter())
+        .filter(|candidate| candidate.kind == reference.kind);
+    let (ordinal, _) = (0_u32..)
+        .zip(alike)
+        .find(|(_, found)| *found == reference)?;
     Some(Picked {
         model,
         name,
         package,
-        ordinal: u32::try_from(ordinal).ok()?,
+        ordinal,
     })
 }
 

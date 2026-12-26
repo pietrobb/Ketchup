@@ -284,7 +284,6 @@ crates/ketchup-program/src/eval/annotations.rs or_default 1
 crates/ketchup-program/src/eval/conditions.rs or_default 8
 crates/ketchup-program/src/eval/joints.rs or_default 1
 crates/ketchup-program/src/expect.rs dropped_error 1
-crates/ketchup-program/src/face_at.rs or_default 1
 crates/ketchup-program/src/member_check.rs or_default 2
 crates/ketchup-program/src/member_check.rs str_result 1
 crates/ketchup-program/src/model.rs or_default 1
