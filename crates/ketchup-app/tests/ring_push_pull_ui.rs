@@ -512,6 +512,50 @@ fn walls_drawn_in_a_program_belong_to_it() {
     assert!(source.contains("tool = True"), "{source}");
 }
 
+/// In a program, too, the middle of a groove may not fall out.
+#[test]
+fn a_groove_through_a_program_part_is_refused() {
+    let mut shell = program_box();
+    for radius in [25.0, 10.0] {
+        shell.press_key(Key::C);
+        click(&mut shell, v(50.0, 30.0, 20.0));
+        click(&mut shell, v(50.0 + radius, 30.0, 20.0));
+    }
+    idle(&mut shell);
+    assert_eq!(drawn_outlines(&shell).len(), 2);
+    let (before, source) = (
+        shell.app().canonical_digest(),
+        program_source(&shell).to_owned(),
+    );
+    push(&mut shell, v(50.0, 47.0, 20.0), "-20");
+    assert_refused(&shell, "error-ring-comes-loose", &[]);
+    assert_eq!(shell.app().canonical_digest(), before);
+    assert_eq!(program_source(&shell), source);
+    // A groove that leaves a floor is made.
+    shell.press_key(Key::Escape);
+    push(&mut shell, v(50.0, 47.0, 20.0), "-5");
+    let what = shell.app().action_digest().to_owned();
+    let volume = BOX_MM3 - 5.0 * PI * (625.0 - 100.0);
+    assert_close(one_solid(&shell, "a groove").0, volume, 1e-3, &what);
+}
+
+/// A hole of the face is kept by the line of the program as well: it stays open in the rim.
+#[test]
+fn a_hole_in_the_area_of_a_program_part_stays_open() {
+    let program = "p = box(\"part\", (100, 60, 20))\n\
+                   pocket_shape(p, \"z+\", [[5, 5], [15, 5], [15, 15], [5, 15]], 21)\n";
+    let mut shell = program_document(program, 1);
+    shell.press_key(Key::R);
+    click(&mut shell, v(30.0, 20.0, 20.0));
+    click(&mut shell, v(70.0, 40.0, 20.0));
+    idle(&mut shell);
+    push(&mut shell, v(90.0, 50.0, 20.0), "5");
+    let what = shell.app().action_digest().to_owned();
+    assert!(program_owns_the_document(&shell), "{what}");
+    let volume = 5900.0 * 20.0 + 5.0 * (5900.0 - 800.0);
+    assert_close(one_solid(&shell, "a rim").0, volume, 1e-5, &what);
+}
+
 /// The floor of a pocket is no side a program names.
 #[test]
 fn a_face_a_program_cannot_name_is_refused() {

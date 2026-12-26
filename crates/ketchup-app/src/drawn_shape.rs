@@ -1481,7 +1481,14 @@ impl KetchupApp {
         }
         let made = candidate.changed_package()?;
         let current = self.document.current();
-        let before = (self.exact.topology_results).get_render(&current, made.definition_id())?;
+        // A program gives the part it changes another definition.
+        let definition_id = match &preview.edit.change {
+            DrawnShapeChange::Definition(edit) => edit.definition_id,
+            DrawnShapeChange::Program { .. } => {
+                (program_scene(&current).get(&preview.edit.part)?).definition_id
+            }
+        };
+        let before = (self.exact.topology_results).get_render(&current, definition_id)?;
         (made.solid_count() > before.solid_count())
             .then(|| self.catalog.refusal("error-ring-comes-loose"))
     }
