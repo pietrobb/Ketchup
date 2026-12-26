@@ -1840,6 +1840,12 @@ fn viewport_snap_hysteresis_acquires_retains_and_releases_an_endpoint() {
     // The snap points are gathered anew in the background when an exact body
     // arrives, so none may arrive between two movements.
     hold_exact_bodies_back(&mut shell);
+    // The end of the evaluation the window began with gathers them anew too.
+    let ended = shell.wait_until(|shell| {
+        shell.settle();
+        !shell.app().exact_evaluation_running()
+    });
+    assert!(ended, "the first evaluation ends");
     let endpoint = shell
         .app()
         .viewport_position(Vec3::new(0.0, 0.0, 20.0))
