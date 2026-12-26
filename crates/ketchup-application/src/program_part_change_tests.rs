@@ -1181,6 +1181,28 @@ fn a_pulled_distance_and_a_finish_amount_are_written_without_noise() {
     }
 }
 
+/// Shell of a program part is a line of its own; a part named with characters the inner
+/// walls cannot take, or hollowed before, gets one too.
+#[test]
+fn a_shell_is_a_line_of_its_own_whatever_the_part_is_named() {
+    let source = "box(\"a (1).b\", (40, 20, 10))\n";
+    let shell = |open: &[&str], thickness| PartChange::Shell {
+        open: open.iter().map(|face| (*face).to_owned()).collect(),
+        thickness,
+    };
+    let hollow = change(source, "a (1).b", shell(&["z+", "x+"], 1.5));
+    let line = "shell(\"a (1).b\", thickness=1.5, open=[\"z+\", \"x+\"], name=\"shell 1\")\n";
+    assert_eq!(hollow.source, format!("{source}{line}"));
+    let again = change(&hollow.source, "a (1).b", shell(&["z-"], 0.5));
+    assert!(
+        again.source.contains("name=\"shell 2\""),
+        "{}",
+        again.source
+    );
+    let message = refusal(source, "a (1).b", shell(&["z+"], 6.0));
+    assert!(message.contains("under half"), "{message}");
+}
+
 const WINDOW: &str = "wall = box(\"wall\", (4000, 200, 2600))\n\
                       window(\"win\", (0, 200, 0), (1, 0, 0), (0, 0, 1), 200, 2200, 900, 1200, 1250, cut=wall)\n";
 

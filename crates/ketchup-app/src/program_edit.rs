@@ -1,6 +1,7 @@
 //! Publishes a whole Starlark program into the open window as one Undo step,
 //! through the same reconciliation path as the headless session.
 use super::*;
+use crate::live_bridge::program_pick;
 use crate::program_evaluation::Lookup;
 use ketchup_application::{PartChange, RuleProgramApplyError, RuleProgramChange, SessionError};
 use ketchup_model::document::RuleProgramSource;
@@ -286,20 +287,16 @@ impl KetchupApp {
         Ok(())
     }
 
-    /// A fillet or chamfer on edges picked on a program-owned part is written
-    /// into the program as `fillet(part, edges=[[a, b], ...], radius=r)` (or
-    /// `chamfer(..., distance=d)`) and published like any program edit, so the
-    /// program keeps owning the part. `None` when no program owns the part.
+    /// A fillet or chamfer of edges, or a shell open at faces, picked on a program-owned
+    /// part is written into the program as `fillet(part, edges=[[a, b], ...], radius=r)`,
+    /// `chamfer(..., distance=d)` or `shell(part, thickness=t, open=[a, ...])` and
+    /// published like any program edit, so the program keeps owning the part. `None` when
+    /// no program owns the part.
     pub(crate) fn program_general_finish(
         &mut self,
         source: &GeneralFinishSourcePlan,
         amount_mm: f64,
     ) -> Option<Result<(), Rejection>> {
-        let (kind, call) = match source.kind {
-            GeneralFinishKind::Fillet => (ProgramEdgeFinishKind::Fillet, "fillet"),
-            GeneralFinishKind::Chamfer => (ProgramEdgeFinishKind::Chamfer, "chamfer"),
-            GeneralFinishKind::Shell => return None,
-        };
         let program = self.document.current_rule_program()?.clone();
         let primary = source.source_primary.as_ref()?;
         let snapshot = self.document.current();
@@ -323,7 +320,7 @@ impl KetchupApp {
                 let refusal = Rejection::new("program.evaluation", RejectionPhase::Validation)
                     .target(occurrence.name().to_owned())
                     .reason(format!(
-                        "the program does not evaluate, so its edges cannot be named: {error}"
+                        "the program does not evaluate, so what is picked cannot be named: {error}"
                     ));
                 return Some(Err(self.program_refusal(refusal)));
             }
@@ -331,34 +328,47 @@ impl KetchupApp {
         if !evaluated.part_sources.contains_key(occurrence.name()) {
             return None;
         }
-        let mut edges = Vec::new();
-        for selection in &source.topological_selections {
-            let names = selection
+        let path = &primary.instance_path;
+        let picked = (source.topological_selections.iter()).map(|pick| {
+            (pick
                 .resolve_current(&snapshot, &self.exact.topology_results)
-                .ok()
-                .and_then(|resolved| {
-                    live_bridge::program_pick::edge_names(
-                        self,
-                        &snapshot,
-                        &primary.instance_path,
-                        &resolved.reference,
-                    )
-                });
-            let Some((_, [first, second])) = names else {
-                let refusal = Rejection::new("program.edge_unnamed", RejectionPhase::Validation)
-                    .target(occurrence.name().to_owned())
-                    .reason(format!(
-                        "the picked edge of {:?} has no program name; round it with {call}() in the program",
-                        occurrence.name()
-                    ));
-                return Some(Err(self.program_refusal(refusal)));
+                .ok())
+            .map(|resolved| resolved.reference)
+        });
+        let edges = |kind| {
+            (picked.clone())
+                .map(|edge| program_pick::edge_names(self, &snapshot, path, &edge?))
+                .collect::<Option<Vec<_>>>()
+                .map(|edges| PartChange::Finish {
+                    kind,
+                    edges,
+                    amount: amount_mm,
+                })
+        };
+        let change = match source.kind {
+            GeneralFinishKind::Fillet => edges(ProgramEdgeFinishKind::Fillet),
+            GeneralFinishKind::Chamfer => edges(ProgramEdgeFinishKind::Chamfer),
+            GeneralFinishKind::Shell => (picked.clone())
+                .map(|face| program_pick::face_name(self, &snapshot, path, &face?))
+                .collect::<Option<Vec<_>>>()
+                .map(|open| PartChange::Shell {
+                    open,
+                    thickness: amount_mm,
+                }),
+        };
+        let Some(change) = change else {
+            let (code, pick, call) = match source.kind {
+                GeneralFinishKind::Fillet => ("program.edge_unnamed", "edge", "fillet()"),
+                GeneralFinishKind::Chamfer => ("program.edge_unnamed", "edge", "chamfer()"),
+                GeneralFinishKind::Shell => ("program.face_unnamed", "face", "shell()"),
             };
-            edges.push([first, second]);
-        }
-        let change = PartChange::Finish {
-            kind,
-            edges,
-            amount: amount_mm,
+            let name = occurrence.name();
+            let refusal = Rejection::new(code, RejectionPhase::Validation)
+                .target(name.to_owned())
+                .reason(format!(
+                    "a picked {pick} of {name:?} has no program name, so {call} cannot take it"
+                ));
+            return Some(Err(self.program_refusal(refusal)));
         };
         self.publish_part_changes(&program, &[(occurrence.name().to_owned(), change)])
     }

@@ -1,7 +1,7 @@
 //! Writes what the editor does to program parts into the program that makes
 //! them: the call that creates a part is removed or changed in place, a value
-//! one `param()` drives is overridden, and a move, turn, Push/Pull, fillet or
-//! chamfer is a line of its own. A part made in a loop or by the program's
+//! one `param()` drives is overridden, and a move, turn, Push/Pull, fillet,
+//! chamfer or shell is a line of its own. A part made in a loop or by the program's
 //! own function is refused with the line to change instead, as is a part
 //! another line still uses.
 use crate::RuleProgramApplyError;
@@ -38,6 +38,11 @@ pub enum PartChange {
         kind: ProgramEdgeFinishKind,
         edges: Vec<[String; 2]>,
         amount: f64,
+    },
+    /// The part hollowed to walls `thickness` millimetres thick, open at the named faces.
+    Shell {
+        open: Vec<String>,
+        thickness: f64,
     },
     /// A value of one of the part's features, as the parameter editor sets it.
     Parameter {
@@ -176,6 +181,7 @@ pub fn rewrite_rule_program_parts_from(
                 edges,
                 amount,
             } => edit.finish(*kind, edges, *amount).map_err(on_users)?,
+            PartChange::Shell { open, thickness } => edit.shell(open, *thickness),
             PartChange::Parameter {
                 feature,
                 path,
@@ -1331,14 +1337,20 @@ impl Edit<'_> {
     /// as a deleted line can leave that name taken (review 2026-10-24 WB-22).
     fn push_pull_name(&self) -> String {
         let part = self.evaluated.model.part(self.name);
+        let count = part.map_or(0, |part| part.face_offsets().count());
+        self.free_name("GUI Push/Pull", count + 1)
+    }
+
+    /// `stem` with the first number from `first` on that names nothing of the part.
+    fn free_name(&self, stem: &str, first: usize) -> String {
+        let part = self.evaluated.model.part(self.name);
         let taken = part.map_or_else(BTreeSet::new, |part| {
             (part.features.iter().map(|made| made.name.as_str()))
-                .chain(part.face_offsets().map(|offset| offset.name.as_str()))
+                .chain(part.operations.iter().map(ProgramOperation::name))
                 .collect()
         });
-        let count = part.map_or(0, |part| part.face_offsets().count());
-        (count + 1..)
-            .map(|n| format!("GUI Push/Pull {n}"))
+        (first..)
+            .map(|n| format!("{stem} {n}"))
             .find(|name| !taken.contains(name.as_str()))
             .expect("some number is free")
     }
@@ -1363,9 +1375,26 @@ impl Edit<'_> {
             edges.join(", "),
             number_literal(written(amount))
         );
+        Ok(self.with_operation(&line))
+    }
+
+    /// Named, as the part's own name may hold characters its inner walls cannot take.
+    fn shell(&self, open: &[String], thickness: f64) -> (RuleProgramSource, Expected) {
+        let faces = open.iter().map(|face| quote(face)).collect::<Vec<_>>();
+        self.with_operation(&format!(
+            "shell({}, thickness={}, open=[{}], name={})\n",
+            quote(self.name),
+            number_literal(written(thickness)),
+            faces.join(", "),
+            quote(&self.free_name("shell", 1))
+        ))
+    }
+
+    /// The program with `line`, which adds one operation to the part.
+    fn with_operation(&self, line: &str) -> (RuleProgramSource, Expected) {
         let operations = Reading::Operations.of(&self.evaluated.model, self.name);
         let expected = self.reads(Reading::Operations, operations.unwrap_or_default() + 1.0);
-        Ok((self.appended(&line), expected))
+        (self.appended(line), expected)
     }
 
     /// The one `param()` that drives the value is overridden; an
