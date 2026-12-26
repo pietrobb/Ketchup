@@ -1060,7 +1060,8 @@ def boss(part, face, profile, height, name = "boss"):
 #     or leans on the members and the ground a joint() ties it to, else on such carriers
 #     (gypsum screwed to OSB over an opening); touching without a joint holds nothing,
 #     and the part keeps its weight. Parts tagged `fixed` (cladding screwed to the
-#     studs, insulation held between them) hang from or lean on members as if joined.
+#     studs, insulation held between them) hang from or lean on members as if joined,
+#     and what they touch below takes none of their load.
 #   dowels(a, b, dowel="8x35", count=, margin=50, spacing=250, clearance=1.5, rest=6, offset=0)
 #     drills matching holes into two touching parts and records the joint.
 #     offset is signed mm along the selected row (positive towards increasing contact u/v).

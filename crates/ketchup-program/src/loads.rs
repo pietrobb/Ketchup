@@ -239,8 +239,15 @@ pub struct LoadReport {
     pub estimated_reactions: Vec<EstimatedReaction>,
     /// What each loaded part that is no member passes its load on to (a crate
     /// to the deck under it, the deck to its beams).
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub passed_on: BTreeMap<String, BTreeSet<String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub passed_on: Vec<PassedOn>,
+}
+
+/// The parts `on` which the loaded `part` passes its load.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct PassedOn {
+    pub part: String,
+    pub on: BTreeSet<String>,
 }
 
 /// A reaction of the member `part` on `on` that is a share assumed among
@@ -2273,6 +2280,9 @@ struct Bearings<'a> {
     touches: Vec<BTreeSet<usize>>,
     /// Where each part stands on what carries nothing.
     stands_on: Vec<Vec<Support>>,
+    /// Declared `fixed` and touching members or the ground beside or above it:
+    /// held there, whatever lies below it.
+    held: Vec<bool>,
     frames: Vec<Frame>,
     supports: Vec<Vec<Support>>,
     /// Both orders of the parts a fastening joint ties together.
@@ -2476,6 +2486,9 @@ fn bearings<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'a>) -> Bearin
             }
         }
     }
+    let held = (0..parts.len())
+        .map(|item| fixed_by_tag[item] && !leans[item].is_empty())
+        .collect();
     let frames: Vec<Frame> = parts.iter().map(Frame::of).collect();
     let supports: Vec<Vec<Support>> = rests
         .into_iter()
@@ -2507,6 +2520,7 @@ fn bearings<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'a>) -> Bearin
         stands_on: (stands_on.into_iter())
             .map(|contacts| grouped(contacts, None))
             .collect(),
+        held,
         frames,
         supports,
         joined_pairs,
@@ -2629,6 +2643,7 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
             continue;
         }
         shared.add(item, parts, &bearings, &patches[item], &unsized_loads);
+        let mut passed_on = BTreeSet::new();
         // What each support takes, in pieces with where they act on the supporter
         // (None: along the whole bearing).
         let mut lifted = Vec::new();
@@ -2797,15 +2812,19 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
                 });
             }
             if passes && !member[item] {
-                (report.passed_on.entry(parts[item].name.clone()))
-                    .or_default()
-                    .insert(parts[target].name.clone());
+                passed_on.insert(parts[target].name.clone());
             }
             missing[target].extend(carried.iter().cloned());
             pending[target] -= 1;
             if pending[target] == 0 {
                 queue.push(target);
             }
+        }
+        if !passed_on.is_empty() {
+            report.passed_on.push(PassedOn {
+                part: parts[item].name.clone(),
+                on: passed_on,
+            });
         }
     }
     open_loads.extend(lost.iter().map(|(_, reason)| reason.clone()));

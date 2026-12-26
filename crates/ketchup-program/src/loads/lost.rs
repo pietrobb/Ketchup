@@ -121,7 +121,9 @@ impl Shared {
     /// member below that one passed), or none under where the load stands
     /// (review run 1771: a deck over two members told the crate to one). A
     /// member is left out: load_path() checks that it rests on what is declared
-    /// to carry it, and a window frame it touches below is not meant to.
+    /// to carry it, and a window frame it touches below is not meant to. So is a
+    /// part held by its `fixed` tag: insulation between members takes nothing to
+    /// the ceiling it touches below.
     pub(super) fn add(
         &mut self,
         item: usize,
@@ -131,7 +133,7 @@ impl Shared {
         unsized_loads: &[String],
     ) {
         let stands_on = &bearings.stands_on[item];
-        if bearings.member[item] || stands_on.is_empty() {
+        if bearings.member[item] || bearings.held[item] || stands_on.is_empty() {
             return;
         }
         let loaded = |patch: &&Patch| patch.loads_n.values().any(|value| *value > 0.0);

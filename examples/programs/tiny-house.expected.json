@@ -122,6 +122,9 @@
     }
   },
   "loads": {
+    "estimated_reactions": {
+      "count": 258
+    },
     "joints": {
       "hanger:konštrukcia/strecha južná/výmena dolná+konštrukcia/strecha južná/krokva 5": {
         "loads_n": {
@@ -414,6 +417,12 @@
     },
     "members": {
       "count": 230
+    },
+    "open_loads": {
+      "count": 158
+    },
+    "passed_on": {
+      "count": 499
     }
   },
   "log": [

@@ -507,7 +507,7 @@ type StaticStates = BTreeMap<StaticKey, Map<String, Value>>;
 fn ways_down(report: &Report, renames: &Renames, states: &StaticStates) -> BTreeSet<[String; 2]> {
     let name = |part: &str| now(renames, part).to_owned();
     (report.loads.passed_on.iter())
-        .flat_map(|(part, on)| on.iter().map(move |on| [name(part), name(on)]))
+        .flat_map(|passed| (passed.on.iter()).map(|on| [name(&passed.part), name(on)]))
         .chain(
             (states.keys())
                 .filter(|key| key.0 == "carries")

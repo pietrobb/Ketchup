@@ -1199,6 +1199,46 @@ box(\"light\", (400, 200, 40), at=(2000, 950, 1320), material=\"C24\", tags=[\"g
     );
 }
 
+/// Insulation declared `fixed` beside a joist is held there, also where its edge
+/// rests on a carrier: the ceiling board it touches below takes none of it to the
+/// other beam. Loose, it may as well lie on that board.
+#[test]
+fn insulation_fixed_beside_a_beam_does_not_stand_on_the_board_below_it() {
+    let fixed =
+        BEAM.replace(
+            "only=[\"f\"]",
+            "only=[\"f\"], carriers=[\"c\"], fixed=[\"i\", \"i2\"]",
+        )
+        .replace(
+            "self_weight([\"f\"])",
+            "self_weight([\"f\", \"i\", \"i2\"])",
+        ) + "box(\"a2\", (100, 100, 1000), at=(0, 1000, 0), grounded=True, material=\"C24\")
+box(\"b2\", (100, 100, 1000), at=(2900, 1000, 0), grounded=True, material=\"C24\")
+box(\"beam2\", (3000, 100, 200), at=(0, 1000, 1000), material=\"C24\", tags=[\"f\"])
+box(\"cleat\", (2800, 50, 12), at=(100, 100, 1000), material=\"C24\", tags=[\"c\"])
+box(\"board\", (2800, 800, 12), at=(100, 200, 1000), material=\"C24\", tags=[\"i\"])
+box(\"insulation\", (2800, 400, 100), at=(100, 100, 1012), material=\"C24\", tags=[\"i2\"])
+";
+    let loose = fixed.replace("fixed=[\"i\", \"i2\"]", "fixed=[\"i\"]");
+    let told = |source: &str| {
+        let members = report(source).loads.members;
+        ["beam", "beam2"].map(|beam| {
+            let load = members.iter().find(|m| m.part == beam).unwrap();
+            load.missing.clone()
+        })
+    };
+    assert_eq!(told(&fixed), [vec![], vec![]] as [Vec<String>; 2]);
+    let [beam, beam2] = told(&loose);
+    assert_eq!(beam, [""; 0]);
+    let [reason] = &beam2[..] else {
+        panic!("{beam2:?}")
+    };
+    assert!(
+        reason.starts_with("insulation also stands on board, "),
+        "{reason}"
+    );
+}
+
 #[test]
 fn a_report_that_left_something_out_does_not_list_everything() {
     let whole = report(SHELF);
