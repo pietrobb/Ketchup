@@ -15,6 +15,7 @@ mod beam;
 mod brace;
 mod lost;
 mod shared;
+mod uncalculated;
 
 use crate::contact::{ContactFaces, doubted_hold, doubted_rest};
 use crate::exact::ExactShapes;
@@ -24,12 +25,14 @@ use crate::near_pairs::near_pairs;
 use crate::validate::{Issue, Severity};
 use anchorage::{Anchorage, Footing, across_beyond, beyond_side, reaches_beyond, weaker};
 use beam::{LastBearing, support_shares};
-pub use brace::{Brace, BraceAnchorage};
+pub use brace::{Brace, BraceAnchorage, IgnoredBracing};
 use ketchup_geometry::linalg::{self, cross, dot, length, sub};
 use ketchup_model::tolerance::CONTACT_FIT_MM;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
+pub(crate) use uncalculated::NO_LOAD_PATH;
+pub use uncalculated::{LOADS_UNVERIFIED, Uncalculated};
 
 pub(crate) const MAINTENANCE_LOAD: &str = "roof";
 pub const LOAD_KINDS: [&str; 4] = ["permanent", "imposed", MAINTENANCE_LOAD, "snow"];
@@ -242,6 +245,9 @@ pub struct LoadReport {
     /// to the deck under it, the deck to its beams).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub passed_on: Vec<PassedOn>,
+    /// Declared loads and strength classes with no member to check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uncalculated: Option<Uncalculated>,
 }
 
 /// The parts `on` which the loaded `part` passes its load.
@@ -298,16 +304,6 @@ pub struct Diaphragm {
     pub anchored_to: Vec<String>,
 }
 
-/// A declared brace or diaphragm that holds nothing, why, and what to do about
-/// that reason (review 2026-11-09 PG-310: one hint for every reason).
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-pub struct IgnoredBracing {
-    pub parts: Vec<String>,
-    pub reason: String,
-    #[serde(default)]
-    pub hint: String,
-}
-
 /// A joint of `parts` whose `kind` the catalogue does not know (review
 /// 2026-11-08 PG-241), and reads like `like`, a kind that fastens nothing
 /// (review 2026-11-06 P3): it is taken to fasten them, and every check
@@ -339,7 +335,7 @@ pub const DECLARED_BRACING_IGNORED: &str = "declared_bracing_ignored";
 impl LoadReport {
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.members.is_empty()
+        self.members.is_empty() && self.uncalculated.is_none()
     }
 
     /// A warning for every unassigned part, naming it and what it touches,
@@ -388,6 +384,7 @@ impl LoadReport {
                 }
             })
             .chain(stray)
+            .chain(self.uncalculated.iter().map(Uncalculated::issue))
             .chain(self.ignored_bracing.iter().map(|ignored| Issue {
                 severity: Severity::Warning,
                 kind: DECLARED_BRACING_IGNORED,
@@ -2574,7 +2571,10 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
     // 2026-11-02 PG-105), never left out as if there were none.
     let unloaded = model.weight_scope.is_empty() && model.area_loads.is_empty();
     if model.load_paths.is_empty() || (unloaded && model.strength_classes.is_empty()) {
-        return LoadReport::default();
+        return LoadReport {
+            uncalculated: Uncalculated::of(model),
+            ..LoadReport::default()
+        };
     }
     let parts = &model.parts;
     let bearings = bearings(model, faces);
@@ -2909,6 +2909,7 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
         ));
     }
     report.open_loads = open_loads;
+    report.uncalculated = Uncalculated::of(model);
     report.stray_fasteners = stray;
     report.edge_on = own.edge_on;
     report.unassigned.extend(own.unread);

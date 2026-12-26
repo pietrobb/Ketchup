@@ -180,14 +180,15 @@ pub struct Truncated {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Statics {
-    /// The program declares no load path members or bearing joints.
+    /// The program declares no load path members or bearing joints, and no
+    /// loads or strength classes that ask for them.
     None,
     /// Every member and bearing joint passes and every load reaches a member.
     Verified,
     /// Some member or joint fails.
     Failed,
-    /// None fails, but some member or joint is not verified or some load
-    /// reaches no member.
+    /// None fails, but some member or joint is not verified, some load
+    /// reaches no member, or there is no member to check what is declared with.
     NotVerified,
 }
 
@@ -210,7 +211,7 @@ impl Report {
                 _ => verdict = Statics::NotVerified,
             }
         }
-        if !self.loads.unassigned.is_empty() {
+        if !self.loads.unassigned.is_empty() || self.loads.uncalculated.is_some() {
             verdict = Statics::NotVerified;
         }
         verdict
@@ -321,6 +322,8 @@ impl Report {
                     [
                         CHECKS_UNVERIFIED,
                         loads::LOAD_UNASSIGNED,
+                        loads::LOADS_UNVERIFIED,
+                        loads::DECLARED_BRACING_IGNORED,
                         loads::FASTENER_OFF_CONTACT,
                         loads::AREA_LOAD_EDGE_ON,
                         loads::ANCHORAGE_SMALL,

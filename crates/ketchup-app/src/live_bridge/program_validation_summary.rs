@@ -3,9 +3,11 @@ use ketchup_program::{Issue, ProgramModel, Report, Severity};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Member check counts and bearing joints by status; null for a program without them.
+/// Member check counts and bearing joints by status; null for a program without
+/// them and without declared loads.
 pub(super) fn statics_summary(report: &Report) -> Value {
-    if report.design.is_empty() && report.joints.is_empty() {
+    let uncalculated = &report.loads.uncalculated;
+    if report.design.is_empty() && report.joints.is_empty() && uncalculated.is_none() {
         return Value::Null;
     }
     let joints_not_verified = report
@@ -18,6 +20,7 @@ pub(super) fn statics_summary(report: &Report) -> Value {
         "bearing_joints": report.joints.len(),
         "bearing_joints_not_verified": joints_not_verified,
         "unassigned_loads": &report.loads.unassigned,
+        "uncalculated": uncalculated,
         "loads_considered": "gravity_only",
         "not_checked": ketchup_program::member_check::NOT_CHECKED,
     })
@@ -217,10 +220,13 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
     };
     let tools_open = !tools.is_null() && (tools["state"] != "checked" || !tools["walls"].is_null());
     let mut load_state = None;
-    // As in Report::statics(): a bearing joint asks for the check without members.
+    let uncalculated = &report.loads.uncalculated;
+    // As in Report::statics(): a bearing joint or a declared load asks for the
+    // check without members.
     let load_capacity = if report.design.is_empty()
         && report.joints.is_empty()
         && report.loads.unassigned.is_empty()
+        && uncalculated.is_none()
     {
         not_assessed.insert(0, "load_capacity");
         Value::Null
@@ -241,7 +247,11 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
         let unassigned = report.loads.unassigned.len();
         let state = if members.fail > 0 || joints_failed > 0 {
             "failed"
-        } else if members.not_verified > 0 || joints_open > 0 || unassigned > 0 {
+        } else if members.not_verified > 0
+            || joints_open > 0
+            || unassigned > 0
+            || uncalculated.is_some()
+        {
             "incomplete"
         } else {
             "passed"
@@ -257,7 +267,8 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
             "bearing_joints_not_verified": joints_open,
             "joints_open": open.iter().take(8).collect::<Vec<_>>(),
             "bearing_joints_failed": joints_failed,
-            "unassigned_loads": unassigned
+            "unassigned_loads": unassigned,
+            "uncalculated": uncalculated
         })
     };
     // A requested load, tool or thermal check is part of the verdict: an
@@ -872,6 +883,81 @@ box('deck', (4000, 600, 20), at = (0, -270, 2100), material = 'OSB', tags = ['de
         let summary = summary(&report, &evaluated.model, Some(&exact));
         assert_eq!(summary["load_capacity"]["state"], "failed");
         assert_eq!(summary["state"], "failed");
+    }
+
+    /// Review run 1788: the same beam without its `load_path()` line passed, and
+    /// nothing said that the declared load was used nowhere.
+    #[test]
+    fn a_declared_load_without_a_member_is_no_pass_and_says_what_is_missing() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let live =
+            "area_load('live', kind = 'imposed', kn_m2 = 2.0, on = ['deck'], source = 'test')\n";
+        let own = "self_weight(['frame'])\n";
+        let classes = "timber_design({'C24': 'C24'})\n";
+        let summarized = |declared: &str| {
+            let source = format!(
+                "{declared}box('post a', (100, 60, 2000), material = 'C24', grounded = True)
+box('post b', (100, 60, 2000), at = (3900, 0, 0), material = 'C24', grounded = True)
+box('beam', (4000, 60, 100), at = (0, 0, 2000), material = 'C24', tags = ['frame'])
+box('deck', (4000, 600, 20), at = (0, -270, 2100), material = 'OSB', tags = ['deck'])"
+            );
+            let (evaluated, mut report) =
+                ketchup_program::run("weak.star", &source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.issues);
+            let said = summary(&report, &evaluated.model, Some(&exact));
+            // A list cut short does not hide it, nor does the exact check.
+            let short = summary(&report.first(0, 0), &evaluated.model, Some(&exact));
+            assert_eq!(short["load_capacity"], said["load_capacity"]);
+            let issues = report.issues.clone();
+            report.apply_refined(ketchup_program::refine(
+                &evaluated.model,
+                &ketchup_program::ExactShapes::default(),
+            ));
+            assert_eq!(report.issues, issues);
+            let kinds = issues.iter().map(|issue| issue.kind).collect::<Vec<_>>();
+            (said, report.exit_code(), kinds)
+        };
+        let no_path = "the program has no load_path()";
+        for (declared, named, missing) in [
+            (
+                format!("{live}{classes}"),
+                json!(["area_load(\"live\")", "timber_design()"]),
+                no_path,
+            ),
+            (own.to_owned(), json!(["self_weight()"]), no_path),
+            (classes.to_owned(), json!(["timber_design()"]), no_path),
+            (
+                format!("load_path(only = ['fraem'])\n{own}"),
+                json!(["self_weight()"]),
+                "no part is a member of its load_path()",
+            ),
+        ] {
+            let (open, code, kinds) = summarized(&declared);
+            assert_eq!(open["state"], "incomplete", "{declared}{open:#}");
+            assert_eq!(code, 3, "{declared}");
+            let loads = &open["load_capacity"];
+            assert_eq!(loads["state"], "incomplete", "{declared}{open:#}");
+            assert_eq!(
+                loads["uncalculated"],
+                json!({"declared": named, "missing": missing})
+            );
+            assert!(
+                kinds.contains(&ketchup_program::loads::LOADS_UNVERIFIED),
+                "{declared}{kinds:?}"
+            );
+        }
+
+        // Nothing declared, nothing asked for.
+        let (control, code, kinds) = summarized("");
+        assert_eq!(code, 0);
+        assert_eq!(kinds, Vec::<&str>::new());
+        assert_eq!(control["state"], "passed", "{control:#}");
+        assert_eq!(control["load_capacity"], Value::Null);
+        // With a member the check is made.
+        let path = "load_path(only = ['frame'], carriers = ['deck'])\n";
+        let (failed, code, _) = summarized(&format!("{path}{live}{classes}"));
+        assert_eq!((&failed["state"], code), (&json!("failed"), 1));
+        assert_eq!(failed["load_capacity"]["uncalculated"], Value::Null);
     }
 
     #[test]

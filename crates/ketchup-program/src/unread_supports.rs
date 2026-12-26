@@ -22,7 +22,7 @@ pub(crate) struct UnreadSupports {
 impl UnreadSupports {
     pub(crate) fn of(model: &ProgramModel) -> Self {
         let no_loads = if model.load_paths.is_empty() {
-            Some("the program has no load_path()")
+            Some(crate::loads::NO_LOAD_PATH)
         } else if model.weight_scope.is_empty()
             && model.area_loads.is_empty()
             && model.strength_classes.is_empty()

@@ -753,6 +753,7 @@ outside it.
 | `motion_condition_invalid` | error | `expect_motion()` names no motion of the program, or a travel outside the limits of the motion |
 | `near_gap` | warning | two parts lie closer than 1 mm without touching, usually a slip of a sum; the message gives the gap, `where_mm` its place. A gap that is meant is stated with `expect_gap()`, which then checks it, or by a `joint()` of the two whose `max_gap` is at most 1 mm; a wider `max_gap` (a door across its reveal, `hinge()`) only bounds the gap from above and does not say that so small a one is meant. A part standing between two opposite walls of the other with at most about 2 mm of play in all (a pin in its bore, a panel in its groove) is a fit and not asked, whichever operation made the walls; a part near one wall only (in the corner of an angle, at one side of a large cut-out) is; past the first 100 pairs one issue says more were left out |
 | `near_gap_unverified` | warning | the boxes of two parts lie that close or meet, but a part is not its box and the exact solids gave no distance; while the exact check is open, boxes that meet are left to its state and `collision_unverified` |
+| `loads_unverified` | warning | `area_load()`, `self_weight()` or `timber_design()` is declared, but the program has no `load_path()` or no part is a member of it, so no member is checked with them; never a pass (exit code 3) |
 | `import_unread` | warning | a bought part's STEP file is not read yet, so the part is a point: what it touches, where it collides and what it weighs are not checked; check or apply the program from its file |
 | `checks_unverified` | warning | the checks did not finish within the program worker's time, memory or size limit; the edit is still applied, and no collision, relation, joint or load was checked |
 | `report_truncated` | error or warning | the whole report did not fit one reply of the program worker, so it lists only its first issues (errors first) and relations; an error when an error was left out |
@@ -789,7 +790,9 @@ misses; an open one leaves the summary `incomplete`. So does a bought part whose
 file is not read yet, or a member that only may not be carried. A `bearing=True`
 joint asks for the load check also without `load_path()`: its load is then not
 computed, the summary is `incomplete`, and `validation.load_capacity` names in
-`joints_open` the joints left `not_verified` with what each misses.
+`joints_open` the joints left `not_verified` with what each misses. So do
+`area_load()`, `self_weight()` and `timber_design()` without a `load_path()` member:
+`uncalculated` there names the calls and what is missing.
 Standalone `ketchup-program` has no OCCT and reports that limit.
 
 Checks report; they never stop the program from being evaluated or built.

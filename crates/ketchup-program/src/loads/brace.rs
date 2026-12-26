@@ -50,3 +50,13 @@ pub struct BraceAnchorage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub force_n: Option<f64>,
 }
+
+/// A declared brace or diaphragm that holds nothing, why, and what to do about
+/// that reason (review 2026-11-09 PG-310: one hint for every reason).
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct IgnoredBracing {
+    pub parts: Vec<String>,
+    pub reason: String,
+    #[serde(default)]
+    pub hint: String,
+}
