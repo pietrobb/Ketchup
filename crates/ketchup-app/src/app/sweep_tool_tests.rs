@@ -80,3 +80,18 @@ fn both_scenes_show_the_part_previewed_until_the_path_is_dropped() {
     assert!(app.step_back_in_sweep());
     assert!((tops(&mut app) - 20.0).abs() < 1e-3);
 }
+
+#[test]
+fn in_an_opened_component_sweep_says_to_leave_it() {
+    let (mut app, _) = upright_post();
+    assert!(app.command_enabled(AppCommand::Sweep));
+    app.selection.edit_context = vec![EditContext::Definition {
+        definition_id: DefinitionId(1),
+        instance_path: InstancePath::root(OccurrenceId(1)),
+    }];
+    assert!(!app.command_enabled(AppCommand::Sweep));
+    assert_eq!(
+        app.command_unavailable_reason(AppCommand::Sweep),
+        app.catalog.text("command-unavailable-open-component")
+    );
+}

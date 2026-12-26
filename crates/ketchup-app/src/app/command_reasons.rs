@@ -57,7 +57,8 @@ impl KetchupApp {
             | AppCommand::CircularPattern
             | AppCommand::Hide
             | AppCommand::HideOthers
-            | AppCommand::Unhide => true,
+            | AppCommand::Unhide
+            | AppCommand::Sweep => true,
             _ => false,
         };
         stops && !self.component_is_closed()

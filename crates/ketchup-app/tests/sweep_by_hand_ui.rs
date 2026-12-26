@@ -640,6 +640,37 @@ fn an_arc_stretched_by_its_group_is_refused() {
     assert_picks(&shell, Some(0));
 }
 
+/// A closed component lends its edges and borders to the path. Opened it has no outline of
+/// its own that could be used up.
+#[test]
+fn a_closed_component_is_a_path_and_an_opened_one_has_nothing_to_sweep() {
+    let mut shell = empty();
+    let moved = Transform::from_translation(20.0, 10.0, 0.0).unwrap();
+    solid(&mut shell, moved, rounded());
+    let beside = Transform::from_translation(20.0, 100.0, 0.0).unwrap();
+    solid(&mut shell, beside, rounded());
+    shell.click_menu_command("menu-edit", AppCommand::SelectAll);
+    shell.click_menu_command("menu-model", AppCommand::MakeComponent);
+    shell.press_key(Key::Space);
+    shell.press_key(Key::Escape);
+    let outside = rectangle([-6.0, -4.0], [-2.0, 0.0]);
+    draw(&mut shell, across_x([70.0, 10.0, 20.0]), outside, true);
+    sweep(&mut shell);
+    click(&mut shell, v(70.0, 5.0, 19.0));
+    let top = v(70.0, 40.0, 20.0);
+    click(&mut shell, top);
+    let volume = 16.0 * (240.0 + 28.0 * PI);
+    shows(&mut shell, volume);
+    // Each part of the component is a solid of its own, so the document has one more.
+    makes(&mut shell, volume);
+    shell.key(Key::Z, ctrl());
+    shell.press_key(Key::Space);
+    let position = shell.app().viewport_position(top).unwrap();
+    shell.double_click_at(position);
+    assert_eq!(shell.app().edit_context_depth(), 1);
+    assert!(!shell.app().command_is_enabled(AppCommand::Sweep));
+}
+
 /// A program that owns the document gets a line for the part, which makes the same solid. The
 /// round outline stands on a path turned by 30°, whose numbers no six decimals hold.
 #[test]
