@@ -67,7 +67,12 @@ impl<'a> PickedFaces<'a> {
                 sample.normal = normal.map(|value| value / area);
             }
         }
-        let names = part.face_names(&samples);
+        let mut names = part.face_names(&samples);
+        // The pieces are numbered after each operation: with a second one the numbers here
+        // could be those of other pieces.
+        if part.operations.len() == 1 && samples.iter().all(|face| face.label.is_none()) {
+            number_pieces(&mut names, package);
+        }
         Self { samples, names }
     }
 
@@ -75,12 +80,33 @@ impl<'a> PickedFaces<'a> {
         self.names.get(mesh_index(ordinal))?.as_deref()
     }
 
-    /// The name that stands for this face alone: the pieces a groove cut a face into are
-    /// numbered by the kernel once a later operation names one of them.
+    /// The name that stands for this face alone.
     fn own_name(&self, ordinal: u32) -> Option<&str> {
         let name = self.named(ordinal)?;
         let faces = self.names.iter().flatten().filter(|other| *other == name);
         (faces.count() == 1).then_some(name)
+    }
+}
+
+/// Numbers the pieces an operation left of one face as the exact kernel does once a later
+/// operation names one of them (`name_faces` in ketchup-exact): by their centroids on a
+/// micrometre grid.
+fn number_pieces(names: &mut [Option<String>], package: &ExactBodyPackage) {
+    let mut pieces = BTreeMap::<String, Vec<([i64; 3], usize)>>::new();
+    for face in package.face_evidence() {
+        let ordinal = mesh_index(face.face_ordinal);
+        if let Some(name) = names.get(ordinal).cloned().flatten() {
+            let place = face
+                .centroid_mm
+                .map(|value| (value * 1_000.0).round() as i64);
+            pieces.entry(name).or_default().push((place, ordinal));
+        }
+    }
+    for (name, mut faces) in pieces.into_iter().filter(|(_, faces)| faces.len() > 1) {
+        faces.sort_unstable();
+        for (number, (_, ordinal)) in (1..).zip(faces) {
+            names[ordinal] = Some(format!("{name}#{number}"));
+        }
     }
 }
 
