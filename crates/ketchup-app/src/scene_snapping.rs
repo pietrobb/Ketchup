@@ -557,6 +557,19 @@ fn boundary_paths(
     paths
 }
 
+/// Whether a point of a mesh is as far from the centre of `edge` as it is round; any point may
+/// be on an edge of another kind.
+fn may_be_on(
+    edge: &ketchup_model::exact_product::ExactBRepGraphEdgeEvidence,
+    [x, y, z]: [f64; 3],
+) -> bool {
+    let (Some(radius), Some([cx, cy, cz])) = (edge.circle_radius_mm, edge.axis_origin_mm) else {
+        return true;
+    };
+    let away = Vec3::new(x, y, z).distance(Vec3::new(cx, cy, cz));
+    (away - radius).abs() <= DEFAULT_LINEAR_TOLERANCE_MM
+}
+
 impl SceneSnapGeometry {
     fn index(&mut self, group_size: usize) {
         self.point_groups.clear();
@@ -704,16 +717,18 @@ impl SceneSnapGeometry {
                 .first()
                 .and_then(|face| evidence_by_face.get(face))
                 .map_or(&[][..], Vec::as_slice);
+            let ends = edge.map(|vertex| positions[vertex as usize]);
             let mut matches = candidates.iter().filter_map(|index| {
                 let e = &evidence[*index];
+                let within = |end: &[f64; 3]| {
+                    (0..3).all(|axis| {
+                        end[axis] >= e.bounds_mm[0][axis] - APPROXIMATION
+                            && end[axis] <= e.bounds_mm[1][axis] + APPROXIMATION
+                    })
+                };
+                // A hole lies within the bounds of the round edge about it.
                 (faces.is_subset(&evidence_faces[*index])
-                    && edge.iter().all(|i| {
-                        (0..3).all(|axis| {
-                            positions[*i as usize][axis] >= e.bounds_mm[0][axis] - APPROXIMATION
-                                && positions[*i as usize][axis]
-                                    <= e.bounds_mm[1][axis] + APPROXIMATION
-                        })
-                    }))
+                    && ends.iter().all(|end| within(end) && may_be_on(e, *end)))
                 .then_some(e.edge_ordinal)
             });
             let ordinal = matches.next().filter(|_| matches.next().is_none());

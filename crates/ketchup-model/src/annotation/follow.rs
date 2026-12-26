@@ -423,6 +423,15 @@ pub(super) fn found_on(
             }
         }
     }
+    // The middle of the body on an edge that has another middle since a corner was rounded.
+    let sided = !anchor.sides.contains(&Side::Free);
+    if anchor.place == Place::Midpoint && sided {
+        let whole = levels.first().into_iter().flatten();
+        let mut still = whole.filter_map(|candidate| candidate.found(Place::Edge, tolerance));
+        if let (Some(hit), None) = (still.next(), still.next()) {
+            return (hit, None);
+        }
+    }
     let gone = Some(Trouble::Lost(LostWhy::PointGone));
     // Where a corner rounded off would be, not where it was when the part had another size.
     let nearest = levels.first().and_then(|level| level.first());

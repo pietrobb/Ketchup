@@ -387,6 +387,31 @@ fn the_middle_of_an_edge_is_followed_before_the_body_is_evaluated() {
     assert_eq!(lost(&now(&document), "step").2, LostWhy::PointGone);
 }
 
+/// Measured from end to end between the middles of the end edges, a board is still as long
+/// once one of its corners is cut off, which moves the middle of that edge.
+#[test]
+fn a_length_from_middle_to_middle_outlives_a_corner_cut_off() {
+    let part = InstancePath::root(FIRST);
+    let mut document = boards();
+    draw(
+        &mut document,
+        "length",
+        [
+            (Some(&part), [0.0, 50.0, 18.0]),
+            (Some(&part), [300.0, 50.0, 18.0]),
+        ],
+    );
+    let cut = [[10., 0.], [340., 0.], [340., 120.], [0., 120.], [0., 10.]];
+    apply(&mut document, vec![outline(&cut)]);
+    let annotations = now(&document);
+    let (from, to, text) = drawn(&annotations, "length");
+    assert_eq!(annotations.state("length"), Some(&DimensionState::Attached));
+    assert_eq!(
+        (from, to, text.as_str()),
+        ([0.0, 60.0, 18.0], [340.0, 60.0, 18.0], "340")
+    );
+}
+
 /// What is under a point in the middle of a face shows only once the body is evaluated.
 #[test]
 fn a_point_no_edge_tells_of_waits_for_the_body() {

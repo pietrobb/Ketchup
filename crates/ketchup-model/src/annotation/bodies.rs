@@ -544,19 +544,30 @@ impl Body<'_> {
         Some(add(centre, scale(normalize(rim.arm_mm)?, *radius)))
     }
 
-    /// Every triangle with its number and corners.
-    fn placed_triangles(&self) -> impl Iterator<Item = (usize, [[f64; 3]; 3])> {
+    /// The triangles near `local_mm`, each with its number and corners: a body may have
+    /// hundreds of thousands, and most are left out by their bounds.
+    fn triangles_near(
+        &self,
+        local_mm: [f64; 3],
+        tolerance: f64,
+    ) -> impl Iterator<Item = (usize, [[f64; 3]; 3])> {
         let vertices: Vec<_> = self.corners().collect();
         let triangles = self.triangles().enumerate();
         triangles.filter_map(move |(index, corners)| {
             let at = |corner: u32| vertices.get(objects::index(corner)).copied();
             let [a, b, c] = corners.map(at);
-            Some((index, [a?, b?, c?]))
+            let [a, b, c] = [a?, b?, c?];
+            let near = (0..3).all(|axis| {
+                let low = a[axis].min(b[axis]).min(c[axis]) - tolerance;
+                let high = a[axis].max(b[axis]).max(c[axis]) + tolerance;
+                (low..=high).contains(&local_mm[axis])
+            });
+            near.then_some((index, [a, b, c]))
         })
     }
 
     fn is_on_a_face(&self, local_mm: [f64; 3], tolerance: f64) -> bool {
-        self.placed_triangles()
+        self.triangles_near(local_mm, tolerance)
             .any(|(_, corners)| point_triangle_distance(local_mm, corners) <= tolerance)
     }
 
@@ -569,7 +580,7 @@ impl Body<'_> {
             return drawn.edges.iter().any(|ends| on(*ends));
         }
         let mut beside = self
-            .placed_triangles()
+            .triangles_near(local_mm, tolerance)
             .filter(|(_, [a, b, c])| [[*a, *b], [*b, *c], [*c, *a]].into_iter().any(on))
             .map(|(index, [a, b, c])| {
                 let normal = normalize(cross(sub(b, a), sub(c, a)));

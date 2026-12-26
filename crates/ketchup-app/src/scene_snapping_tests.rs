@@ -196,7 +196,8 @@ fn curve_tessellation_never_becomes_endpoint_or_midpoint_and_center_survives_ext
 }
 
 /// The Circle tool and a program draw a circle as two arcs, and the exact solid has them as
-/// two edges: a snap on one is on the arc too, not on the line the mesh makes of it.
+/// two edges: a snap on one is on the arc too, not on the line the mesh makes of it. So is
+/// one on a hole in it, which lies within the bounds of those edges.
 #[test]
 fn an_arc_of_an_exact_solid_is_snapped_to_as_an_arc() {
     let mut app = KetchupApp::new();
@@ -204,7 +205,8 @@ fn an_arc_of_an_exact_solid_is_snapped_to_as_an_arc() {
         variants: Default::default(),
         file_name: "disc.star".into(),
         source: "extrude('disc', profile=[('a', (25, 0), (-25, 0), {'center': (0, 0)}), \
-                 ('b', (-25, 0), (25, 0), {'center': (0, 0)})], distance=15)"
+                 ('b', (-25, 0), (25, 0), {'center': (0, 0)})], distance=15)\n\
+                 hole('disc', 'end', world=(0, 0, 15), diameter=18, depth=15)"
             .into(),
         overrides: BTreeMap::new(),
     };
@@ -213,14 +215,22 @@ fn an_arc_of_an_exact_solid_is_snapped_to_as_an_arc() {
     let rect = viewport();
     app.active_tool = ActiveTool::Rectangle;
     let frame = WorkplaneFrame::principal(PrincipalPlane::Xy).offset(15.0);
-    for angle in [0.31_f64, 1.27, 2.9, 4.03, 5.5] {
-        let at = Vec3::new(25.0 * angle.cos(), 25.0 * angle.sin(), 15.0);
+    for (angle, radius) in [0.31_f64, 1.27, 2.9, 4.03, 5.5]
+        .into_iter()
+        .flat_map(|angle| [(angle, 25.0), (angle, 9.0)])
+    {
+        let at = Vec3::new(radius * angle.cos(), radius * angle.sin(), 15.0);
         let snap = app
             .scene_snap_at_screen(app.project(at, rect), rect, 8.0, Some(frame))
             .unwrap();
         assert_eq!(snap.kind, SnapKind::Edge);
         let away = snap.position_mm.x.hypot(snap.position_mm.y);
-        assert!((away - 25.0).abs() < 1e-9, "{angle}: {away}");
+        assert!((away - radius).abs() < 1e-9, "{angle}: {away}");
+        // And is that edge, not a piece of the mesh of its own.
+        assert!(matches!(
+            snap.reference.element,
+            ElementId::TopologicalEdge { .. }
+        ));
     }
 }
 
