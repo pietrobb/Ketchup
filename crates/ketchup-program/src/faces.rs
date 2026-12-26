@@ -765,7 +765,7 @@ impl Part {
 
     /// Leaves of each face what the part shares with `tool`: the rest went with
     /// the material under it (review run 1760: a post shortened by intersect()
-    /// still carried a beam on the end it no longer had).
+    /// still carried a member on the end it no longer had).
     fn keep_faces(&self, faces: &mut [FaceFrame], tool: &Part) {
         for face in faces.iter_mut().filter(|f| f.kind == FaceKind::Planar) {
             let inner = beside(&self.world_face(face), false);

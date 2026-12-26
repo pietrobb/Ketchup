@@ -116,7 +116,10 @@ fn widest_section(part: &Part, face: &FaceFrame) -> Rings {
                 let tool = &boolean.tool;
                 let section = match boolean.kind {
                     ProgramBooleanKind::Subtract => {
-                        solid_section(tool, &tool.operations, &at).unwrap_or_default()
+                        let Some(section) = solid_section(tool, &tool.operations, &at) else {
+                            continue;
+                        };
+                        section
                     }
                     _ => widest_section(tool, &at),
                 };

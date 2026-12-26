@@ -13,6 +13,7 @@
 mod anchorage;
 mod beam;
 mod brace;
+mod lost;
 
 use crate::contact::{ContactFaces, doubted_hold, doubted_rest};
 use crate::exact::ExactShapes;
@@ -1053,48 +1054,6 @@ fn tipping(list: &[Support], uplift: &[Option<f64>], parts: &[Part]) -> String {
             names.join(", ")
         )
     }
-}
-
-/// Why `part`'s load goes nowhere: it rests on nothing, and what it `touches`
-/// from the side or below holds nothing without a joint.
-fn unsupported(part: &Part, touches: &BTreeSet<usize>, parts: &[Part]) -> String {
-    let mut reason = format!("{} rests on nothing that carries it", part.name);
-    if !touches.is_empty() {
-        let names: Vec<&str> = touches
-            .iter()
-            .map(|other| parts[*other].name.as_str())
-            .collect();
-        reason.push_str(&format!(
-            "; it only touches {} from the side or below, which holds nothing without a joint",
-            names.join(", ")
-        ));
-    }
-    reason
-}
-
-/// The members whose world bounds lie within [`crate::relations::GAP_LIMIT_MM`] of
-/// part `item`'s, with the gap between the bounds: a part resting on nothing there
-/// most likely was meant to rest on or hang from them.
-fn nearly_met(item: usize, parts: &[Part], member: &[bool]) -> Vec<(usize, f64)> {
-    let (low, high) = parts[item].world_bounds();
-    parts
-        .iter()
-        .enumerate()
-        .filter(|(other, _)| *other != item && member[*other])
-        .filter_map(|(other, part)| {
-            let (other_low, other_high) = part.world_bounds();
-            let gap = (0..3)
-                .map(|axis| {
-                    (low[axis] - other_high[axis])
-                        .max(other_low[axis] - high[axis])
-                        .max(0.0)
-                        .powi(2)
-                })
-                .sum::<f64>()
-                .sqrt();
-            (gap <= crate::relations::GAP_LIMIT_MM).then_some((other, gap))
-        })
-        .collect()
 }
 
 /// Keep the length and patch limits exact: distinct lever arms can round to the same tenth.
@@ -2555,25 +2514,26 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
         return LoadReport::default();
     }
     let parts = &model.parts;
+    let bearings = bearings(model, faces);
     let Bearings {
         member,
         sink,
         touches,
-        stands_on,
         frames,
         supports,
         joined_pairs,
         doubted,
-    } = bearings(model, faces);
+        ..
+    } = &bearings;
     let joined = |a: &str, b: &str| joined_pairs.contains(&(a, b));
 
-    let own = own_loads(model, &frames);
+    let own = own_loads(model, frames);
     let (mut patches, mut missing) = (own.patches, own.missing);
     // Why the size of a load is not known, wherever it goes.
     let unknown: BTreeSet<String> = missing.iter().flatten().cloned().collect();
     // Loads that reach no member, by the part they only touch or may rest on.
     let mut lost: Vec<(usize, String)> = Vec::new();
-    for (reasons, doubts) in missing.iter_mut().zip(&doubted) {
+    for (reasons, doubts) in missing.iter_mut().zip(doubted) {
         for (on, reason) in doubts {
             reasons.insert(reason.clone());
             lost.extend(on.map(|on| (on, reason.clone())));
@@ -2586,7 +2546,7 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
         small: small_anchorages,
         ignored: ignored_bracing,
         chains,
-    } = braces(model, &supports, &member, &frames, &joined_pairs, faces);
+    } = braces(model, supports, member, frames, joined_pairs, faces);
     // The parts each member's bracing stands on, its braces, their anchors and
     // the diaphragms of the sheets among them (review 2026-11-09 PG-302).
     let standing: BTreeMap<String, BTreeSet<String>> = braced
@@ -2610,7 +2570,7 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
 
     // Pass the loads down, each part after everything it carries.
     let mut pending = vec![0usize; parts.len()];
-    for list in &supports {
+    for list in supports {
         for support in list {
             pending[support.supporter] += 1;
         }
@@ -2633,7 +2593,7 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
             let unsized_loads: Vec<String> =
                 missing[item].intersection(&unknown).cloned().collect();
             if !sink[item] && (newtons > 0.0 || !unsized_loads.is_empty()) {
-                let reason = unsupported(&parts[item], &touches[item], parts);
+                let reason = lost::unsupported(&parts[item], &touches[item], parts);
                 if !member[item] {
                     report
                         .unassigned
@@ -2648,53 +2608,13 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
                 }
                 open_loads.insert(reason.clone());
                 missing[item].insert(reason);
-                // What it is lost to does not know a load without a size either
-                // (review run 1769: the beam below passed).
-                let mut lose = |to: usize, reason: String| {
-                    lost.extend(unsized_loads.iter().map(|why| (to, why.clone())));
-                    if newtons > 0.0 {
-                        lost.push((to, reason));
-                    }
-                };
-                // What it touches does not carry it, and does not know it (PG-40).
-                for &carrier in &touches[item] {
-                    lose(
-                        carrier,
-                        format!(
-                            "{} touches it without a joint; its {:.2} kN is not counted",
-                            parts[item].name,
-                            newtons / 1000.0
-                        ),
-                    );
-                }
-                // Nor does what it stands on, which may rest on a member (review
-                // run 1768: the beam under a deck that is no carrier passed).
-                for &under in &stands_on[item] {
-                    lose(
-                        under,
-                        format!(
-                            "{} stands on {}, which is neither a load_path() member nor a carrier; its {:.2} kN is not counted",
-                            parts[item].name,
-                            parts[under].name,
-                            newtons / 1000.0
-                        ),
-                    );
-                }
-                // Nor does a member it nearly meets: hung 0.5 mm under a beam, it
-                // touched nothing and the beam passed (review 2026-10-31 P3, PG-40).
-                if touches[item].is_empty() {
-                    for (carrier, gap) in nearly_met(item, parts, &member) {
-                        lose(
-                            carrier,
-                            format!(
-                                "{} lies {} mm from it, touching nothing that carries it; its {:.2} kN is not counted",
-                                parts[item].name,
-                                round(gap),
-                                newtons / 1000.0
-                            ),
-                        );
-                    }
-                }
+                lost.extend(lost::told_below(
+                    item,
+                    parts,
+                    &bearings,
+                    newtons,
+                    &unsized_loads,
+                ));
             }
             continue;
         }
@@ -2747,7 +2667,7 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
                 .map(|share| vec![(share, None)])
                 .collect()
         } else {
-            sheet_shares(&parts[item], &patches[item], list, &frames)
+            sheet_shares(&parts[item], &patches[item], list, frames)
         };
         let carried = missing[item].clone();
         // Only this group's shares are estimated, not the other span reactions.
@@ -2877,36 +2797,9 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
             }
         }
     }
-    // A touched part may have passed its loads down before the part touching
-    // it came up, so the lost load goes down its supports here, to every part
-    // and bearing joint below.
-    for (carrier, reason) in lost {
-        open_loads.insert(reason.clone());
-        let mut below = vec![carrier];
-        let mut seen = BTreeSet::new();
-        while let Some(item) = below.pop() {
-            if !seen.insert(item) {
-                continue;
-            }
-            missing[item].insert(reason.clone());
-            for support in &supports[item] {
-                if let Some(load) = support
-                    .joint
-                    .as_ref()
-                    .and_then(|joint| report.joints.get_mut(joint))
-                    && !load.missing.contains(&reason)
-                {
-                    load.missing.push(reason.clone());
-                }
-                below.push(support.supporter);
-            }
-            below.extend(doubted[item].iter().filter_map(|(on, _)| *on));
-            if supports[item].is_empty() && !sink[item] {
-                below.extend(&stands_on[item]);
-            }
-        }
-    }
-    report.doubtful_supports = (parts.iter().zip(&doubted))
+    open_loads.extend(lost.iter().map(|(_, reason)| reason.clone()));
+    lost::pass_down(lost, &bearings, &mut missing, &mut report.joints);
+    report.doubtful_supports = (parts.iter().zip(doubted))
         .flat_map(|(part, doubts)| {
             doubts.iter().map(|(on, reason)| DoubtfulSupport {
                 part: part.name.clone(),
