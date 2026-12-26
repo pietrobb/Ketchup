@@ -7,7 +7,7 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 
 **Groups and components**
 
-- A click, Shift+click and the selection window take a whole group or component; A double-click opens one level, Esc leaves it. Groups can lie in groups. An Outliner row still picks one part of a closed group.
+- A click, Shift+click and the selection window take a whole group or component; a double-click opens one level, Esc leaves it. Groups can lie in groups. An Outliner row still picks one part of a closed group.
 - **Move**, **Rotate**, **Delete**, **Cut**, **Duplicate**, **Paste**, **Group**, **Ungroup**, **Align**, **Distribute**, colours, layers and hiding work on whole groups, on several objects at once and inside an opened group. In an opened component its parts can be moved, turned, scaled, coloured and deleted, and Ketchup says how many copies change.
 - Copying takes whole groups and components: **Move** and **Rotate** with Ctrl and the distance or angle, then `x3` or `/3`, **Duplicate**, Ctrl+C, Ctrl+X and Ctrl+V, **Mirror** and the three patterns. Copies are new groups, end up selected and take one Undo step.
 - Ctrl+C, Ctrl+X and Ctrl+V take any part within a document again, also drilled, round, imported and program-made ones. **Paste** gives what was copied also after the original was changed or deleted.
