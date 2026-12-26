@@ -15,7 +15,8 @@ mod beam;
 mod brace;
 
 use crate::contact::{ContactFaces, doubted_rest};
-use crate::load_path::{doubted_floor, joint_points, on_floor};
+use crate::exact::ExactShapes;
+use crate::load_path::{doubted_floor, doubted_joint, joint_points, joint_reaches, on_floor};
 use crate::model::{Joint, JointFastening, Part, ProgramModel, ProgramPartBody};
 use crate::near_pairs::near_pairs;
 use crate::validate::{Issue, Severity};
@@ -2417,6 +2418,16 @@ fn bearings<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'a>) -> Bearin
         };
         if unsure[b] && !member[b] && !sink[a] {
             doubted[a].insert(doubted_floor(&parts[b].name));
+        }
+        match joint_reaches(joint, &ExactShapes::default(), faces, &parts[a], &parts[b]) {
+            Some(true) => {}
+            Some(false) => continue,
+            None => {
+                if !sink[a] {
+                    doubted[a].insert(doubted_joint(&joint.name, &parts[a].name, &parts[b].name));
+                }
+                continue;
+            }
         }
         let points = joint_points(joint, faces, &parts[a], &parts[b]);
         // Where the parts really touch, never the joint's own points (review

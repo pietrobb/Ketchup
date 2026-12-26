@@ -303,8 +303,14 @@ box(\"beam\", (3000, 100, 200), at=(0, 0, 1000), material=\"C24\", tags=[\"f\"])
     // Review run 1761: so did a post on the floor whose foot was cut away.
     let standing = BEAM.replacen(", grounded=True", "", 1);
     let foot = "cut(a, profile=[(-1, -1), (101, -1), (101, 101), (-1, 101)], depth=100, name=\"c\")\nmirror(a, axis=\"z\")\n";
+    // Review run 1762: and a post under a bearing joint 100 mm away.
+    let hung = BEAM.replace(
+        "(3000, 100, 200), at=(0, 0, 1000)",
+        "(2800, 100, 200), at=(100, 0, 800)",
+    ) + "joint(\"beam\", \"a\", kind=\"hanger\", bearing=True)\njoint(\"beam\", \"b\", kind=\"hanger\", bearing=True)\n";
     let mut wire = Wire::new();
     for (beam, cut) in [
+        (&*hung, "trim(a, (0, 0, 700), (0, 0, 1))\n"),
         (BEAM, "trim(a, (0, 0, 900), (0, 0, 1))\n"),
         (
             BEAM,
@@ -344,7 +350,7 @@ box(\"beam\", (3000, 100, 200), at=(0, 0, 1000), material=\"C24\", tags=[\"f\"])
                 .unwrap_or_else(|| panic!("{cut}: no {about} of {parts} in {paged:#}"))
         };
         // The floor is no part: only the statics tell of a lost foot.
-        if beam == BEAM {
+        if beam != standing {
             let relation = row("relation", json!(["a", "beam"]));
             assert_eq!(relation["after"]["kind"], "gap", "{cut}: {relation:#}");
             assert_eq!(relation["after"]["gap_mm"], 100.0, "{cut}: {relation:#}");

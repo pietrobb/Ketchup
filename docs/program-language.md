@@ -322,7 +322,9 @@ joint's `fasteners` that lie where the two parts touch, in any of their contacts
 and no deeper from it than the thinner part is thick (others are reported as
 `fastener_off_contact` and hold nothing), or at the middle of each place they
 touch when the joint names none; a `bearing=True` joint holds nothing sideways
-where its parts do not touch.
+where its parts do not touch, and carries nothing where their finished solids are
+further apart than its `max_gap` (`not_verified` where a cut or shape there is not
+followed).
 Sheathing or a deck fastened only to the beams braces nothing, so a usual floor
 of joists under a screwed deck is `not_verified` for lateral torsional buckling
 until a diaphragm can be declared. It is a computed check, not an authorized structural design.

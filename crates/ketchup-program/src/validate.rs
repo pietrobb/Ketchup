@@ -913,7 +913,7 @@ pub(crate) fn boxes_settle(a: &Part, b: &Part) -> bool {
 
 /// Whether the faces of `part` bound its finished solid: they follow its body
 /// and its holes.
-fn only_drilled(part: &Part) -> bool {
+pub(crate) fn only_drilled(part: &Part) -> bool {
     (part.operations.iter()).all(|operation| matches!(operation, ProgramOperation::Hole(_)))
 }
 
@@ -1025,7 +1025,7 @@ fn joints<'a>(
 /// axes: then they meet at most along an edge or at a corner, and no face of one
 /// can lie on a face of the other, whatever their solids inside the boxes are.
 /// Parts turned differently are not decided here.
-fn meet_without_face(a: &Part, b: &Part) -> bool {
+pub(crate) fn meet_without_face(a: &Part, b: &Part) -> bool {
     let Some((b_min, b_max)) = in_frame_of(a, b) else {
         return false;
     };
@@ -1477,7 +1477,7 @@ pub(crate) fn validate_with_faces<'a>(
     joints(model, exact, &mut issues, faces);
     crate::connectivity::issues(model, exact, &mut issues);
     support(model, exact, &mut issues, faces);
-    crate::load_path::issues(model, &mut issues, faces);
+    crate::load_path::issues(model, exact, &mut issues, faces);
     crate::expect::check(model, exact, &mut issues);
     issues.sort_by_key(|issue| issue.severity);
     issues

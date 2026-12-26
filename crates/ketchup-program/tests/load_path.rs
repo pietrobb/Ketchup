@@ -407,3 +407,140 @@ subtract(a, t)\n"
     // The tool ends under the beam: nothing is left there, whatever its shape.
     assert_eq!(borne(&tapered(900)), (None, Some(Severity::Error), false));
 }
+
+/// How a beam hung between two posts by bearing joints hangs on post `a`,
+/// placed as `a` says and shaped by `ends`, with `joint` added to its joint
+/// there: whether it bears on it, whether the beam is reported as not carried,
+/// whether its check says that the joint reaching `a` is not verified, and the
+/// status of the rated joint.
+fn hung_on(a: &str, ends: &str, joint: &str) -> (bool, Option<Severity>, bool, String) {
+    let source = format!(
+        "load_path(only = [\"f\"])
+self_weight([\"f\"])
+timber_design({{\"C24\": \"C24\"}})
+a = {a}
+box(\"b\", (100, 100, 1000), at = (2900, 0, 0), grounded = True, material = \"C24\")
+beam = box(\"beam\", (2800, 100, 200), at = (100, 0, 800), material = \"C24\", tags = [\"f\"])
+{ends}
+rating = connector_rating(load_n = 5000, basis = \"allowable\", source = \"test\")
+joint(beam, \"a\", kind = \"hanger\", bearing = True, rating = rating, name = \"at a\"{joint})
+joint(beam, \"b\", kind = \"hanger\", bearing = True, rating = rating, name = \"at b\")\n"
+    );
+    let report = run("cut_hanger.star", &source, &BTreeMap::new())
+        .unwrap_or_else(|error| panic!("{a} {ends}: {error}"))
+        .1;
+    let beam = (report.loads.members.iter())
+        .find(|member| member.part == "beam")
+        .unwrap();
+    let issue = (report.issues.iter())
+        .find(|issue| issue.kind == "member_not_carried" && issue.parts == ["beam"]);
+    let check = (report.joints.iter())
+        .find(|check| check.joint == "at a")
+        .unwrap();
+    (
+        beam.reactions.iter().any(|reaction| reaction.part == "a"),
+        issue.map(|issue| issue.severity),
+        (beam.missing.iter()).any(|reason| {
+            reason.starts_with("whether joint at a reaches from beam to a is not verified")
+        }),
+        check.status.to_string(),
+    )
+}
+
+const HANGER_POST: &str = "box(\"a\", (100, 100, 1000), grounded = True, material = \"C24\")";
+const ROUND_POST: &str = "extrude(\"a\", profile = [[\"r1\", [100, 50], [0, 50], {\"through\": (50, 100)}], [\"r2\", [0, 50], [100, 50], {\"through\": (50, 0)}]], distance = 1000, grounded = True, material = \"C24\")";
+
+/// Review run 1762: a beam went on hanging by its bearing joint from a post cut
+/// off 100 mm under it, and the rated joint passed.
+#[test]
+fn a_bearing_joint_does_not_carry_across_what_was_cut_away() {
+    let lost = (
+        false,
+        Some(Severity::Error),
+        false,
+        "not_verified".to_owned(),
+    );
+    let trimmed = "trim(a, (0, 0, 700), (0, 0, 1))\n";
+    let short = "box(\"a\", (100, 100, 700), grounded = True, material = \"C24\")";
+    for (a, ends, joint) in [
+        (HANGER_POST, trimmed, ""),
+        (HANGER_POST, trimmed, ", fasteners = [(100, 50, 900)]"),
+        (
+            HANGER_POST,
+            "trim(a, (0, 0, 780), (0, 0, 1))\n",
+            ", max_gap = 19",
+        ),
+        (short, "", ""),
+        (short, "", ", fasteners = [(100, 50, 900)]"),
+        (ROUND_POST, trimmed, ""),
+        (
+            HANGER_POST,
+            "intersect(a, box(\"t\", (100, 100, 700), tool = True))\n",
+            "",
+        ),
+        (
+            HANGER_POST,
+            "cut(a, profile = [(-1, -1), (101, -1), (101, 101), (-1, 101)], depth = 300, name = \"c\")\n",
+            "",
+        ),
+        // Only the side the beam ends at is gone, or the end of the beam.
+        (
+            HANGER_POST,
+            "subtract(a, box(\"t\", (50, 100, 300), at = (50, 0, 700), tool = True))\n",
+            "",
+        ),
+        (HANGER_POST, "trim(beam, (150, 0, 0), (-1, 0, 0))\n", ""),
+    ] {
+        assert_eq!(hung_on(a, ends, joint), lost, "{a} {ends} {joint}");
+    }
+}
+
+#[test]
+fn a_bearing_joint_carries_where_its_parts_are_within_its_gap() {
+    let holds = (true, None, false, "pass".to_owned());
+    for (a, ends, joint) in [
+        (HANGER_POST, "", ""),
+        (HANGER_POST, "", ", fasteners = [(100, 50, 900)]"),
+        // What is cut off elsewhere, or only in part.
+        (HANGER_POST, "trim(a, (0, 0, 900), (0, 0, 1))\n", ""),
+        (
+            HANGER_POST,
+            "subtract(a, box(\"t\", (50, 100, 300), at = (0, 0, 700), tool = True))\n",
+            "",
+        ),
+        (ROUND_POST, "", ""),
+        (ROUND_POST, "trim(a, (0, 0, 900), (0, 0, 1))\n", ""),
+        // The hanger reaches across the gap it is allowed.
+        (
+            "box(\"a\", (97, 100, 1000), grounded = True, material = \"C24\")",
+            "",
+            ", max_gap = 3",
+        ),
+        (
+            HANGER_POST,
+            "trim(a, (97, 0, 0), (1, 0, 0))\n",
+            ", max_gap = 3",
+        ),
+        (
+            HANGER_POST,
+            "trim(a, (0, 0, 780), (0, 0, 1))\n",
+            ", max_gap = 20",
+        ),
+    ] {
+        assert_eq!(hung_on(a, ends, joint), holds, "{a} {ends} {joint}");
+    }
+}
+
+/// Where the shape is not followed, the joint is neither counted nor lost.
+#[test]
+fn a_bearing_joint_at_a_shape_that_is_not_followed_is_not_verified() {
+    let taken = "t = loft(\"t\", sections = [([(0, 0), (100, 0), (100, 100), (0, 100)], 0), ([(20, 20), (80, 20), (80, 80), (20, 80)], 400)], tool = True, at = (0, 0, 700))
+subtract(a, t)\n";
+    let doubted = (
+        false,
+        Some(Severity::Warning),
+        true,
+        "not_verified".to_owned(),
+    );
+    assert_eq!(hung_on(HANGER_POST, taken, ""), doubted);
+}

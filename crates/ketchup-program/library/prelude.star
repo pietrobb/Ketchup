@@ -997,7 +997,9 @@ def boss(part, face, profile, height, name = "boss"):
 #     joint_unverified means that was not measured, never a pass.
 #     bearing=True: the joint carries a's weight into b (a hanger, a joist hanger,
 #     a dovetail): the load path counts it as a support at the fasteners (or the
-#     contact). Without it a joint only holds a part in place and carries nothing.
+#     contact). It carries nothing where the finished parts are further apart than
+#     max_gap, and is not_verified where that is not known. Without bearing a joint
+#     only holds a part in place and carries nothing.
 #     rating=connector_rating(load_n=, basis=, source=, note="", tension_n=None,
 #     density_kg_m3=None, service_classes=None, hardware=None): the load the whole
 #     connection may carry as its maker publishes it; basis "allowable" (permissible

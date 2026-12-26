@@ -132,14 +132,15 @@ fn widest_section(part: &Part, face: &FaceFrame) -> Rings {
     rings
 }
 
+fn has_area(rings: &Rings) -> bool {
+    rings
+        .iter()
+        .any(|ring| polygon::area(&vec![ring.clone()]) > ketchup_model::tolerance::ROUNDING)
+}
+
 /// Whether the finished `part` has material in the plane of `face` (in world),
 /// which its box before booleans, cuts and pockets reaches; `None`: not known.
 pub(super) fn is_left(part: &Part, face: &FaceFrame) -> Option<bool> {
-    let any = |rings: &Rings| {
-        rings
-            .iter()
-            .any(|ring| polygon::area(&vec![ring.clone()]) > ketchup_model::tolerance::ROUNDING)
-    };
     // What nothing takes anything off there reaches as far as its box. A shell
     // leaves walls wherever there was material.
     let (at, steps) = shaping(part, &part.operations, face);
@@ -159,15 +160,63 @@ pub(super) fn is_left(part: &Part, face: &FaceFrame) -> Option<bool> {
             }
             _ => machined_section(part, index, operation, &at),
         };
-        any(&tool) && any(&polygon::boolean(&reached, &tool, false))
+        has_area(&tool) && has_area(&polygon::boolean(&reached, &tool, false))
     });
     if !taken {
         return Some(true);
     }
     match solid_section(part, &part.operations, face) {
-        Some(rings) => Some(any(&rings)),
-        None => (!any(&widest_section(part, face))).then_some(false),
+        Some(rings) => Some(has_area(&rings)),
+        None => (!has_area(&widest_section(part, face))).then_some(false),
     }
+}
+
+/// Whether the finished `part` has material within `reach` of the box of
+/// `other`; `None`: not known.
+pub(super) fn is_left_near(part: &Part, other: &Part, reach: f64) -> Option<bool> {
+    let (min, max) = other.local_bounds();
+    let mut within = part.clone();
+    within
+        .operations
+        .push(ProgramOperation::Boolean(Box::new(ProgramBoolean {
+            name: String::new(),
+            kind: ProgramBooleanKind::Intersect,
+            tool: Part {
+                at_mm: other.to_world(min.map(|value| value - reach)),
+                body: ProgramPartBody::cuboid(std::array::from_fn(|axis| {
+                    max[axis] - min[axis] + 2.0 * reach
+                })),
+                operations: Vec::new(),
+                ..other.clone()
+            },
+        })));
+    // A tool flush with the part leaves a face with nothing under it.
+    let mut known = ends_in_flat_faces(part);
+    for face in within.face_frames() {
+        if face.kind != FaceKind::Planar || !has_area(&face.planar_rings()) {
+            continue;
+        }
+        let under = beside(&within.world_face(&face), false);
+        match solid_section(&within, &within.operations, &under) {
+            Some(rings) if has_area(&rings) => return Some(true),
+            Some(_) => {}
+            None => known = false,
+        }
+    }
+    known.then_some(false)
+}
+
+/// Whether whatever booleans leave of `part` has a flat face known to
+/// [`Part::face_frames`]: an extrusion ends in its caps or where a tool with
+/// flat sides cut it.
+fn ends_in_flat_faces(part: &Part) -> bool {
+    fn flat_sided(tool: &Part) -> bool {
+        let straight = matches!(&tool.body, ProgramPartBody::Extrusion { segments, .. }
+            if segments.iter().all(ProgramProfileSegment::is_line));
+        straight && tool.booleans().all(|boolean| flat_sided(&boolean.tool))
+    }
+    matches!(part.body, ProgramPartBody::Extrusion { .. })
+        && part.booleans().all(|boolean| flat_sided(&boolean.tool))
 }
 
 /// [`body_section`], or that of the body's box where it is not followed.
