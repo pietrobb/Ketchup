@@ -11,7 +11,9 @@ use crate::solids_by_hand::{
     Bounds, assert_close, at, boxed, click, empty, hint_card_shows, idle, placed_solids, point_at,
     program_box, program_owns_the_document, solids, typed, v,
 };
-use crate::sweep_by_hand_ui::{arc, assert_refused, circle, draw, line, placed, rounded, solid};
+use crate::sweep_by_hand_ui::{
+    arc, assert_refused, circle, draw, line, placed, rectangle, rounded, solid,
+};
 use crate::turned_group_ui::{mirror_x, turn};
 use eframe::egui::Key;
 use ketchup_app::AppCommand;
@@ -243,6 +245,66 @@ fn an_outline_on_the_face_comes_first_and_a_selected_face_is_taken_at_once() {
     offset(&mut shell);
     typed(&mut shell, "-10");
     assert_close(outline(&shell).0, 3200.0, 1e-9, shell.app().action_digest());
+}
+
+/// Of outlines in each other the one right around the pointer is offset; a circle is none for a
+/// pointer in the corner of the square around it, and Tab takes the next one out.
+#[test]
+fn of_outlines_in_each_other_the_one_around_the_pointer_is_offset() {
+    let (round, rectangular, whole) = (100.0 * PI, 70.0 * 30.0, 90.0 * 50.0);
+    for (at, tabs, area) in [
+        (v(50.0, 30.0, 20.0), 0, round),
+        (v(50.0, 30.0, 20.0), 1, rectangular),
+        (v(63.0, 43.0, 20.0), 0, rectangular),
+        (v(5.0, 5.0, 20.0), 0, whole),
+    ] {
+        for circle_first in [true, false] {
+            let mut shell = boxed();
+            let mut outlines = [circle(15.0), rectangle([-40.0, -20.0], [40.0, 20.0])];
+            if !circle_first {
+                outlines.reverse();
+            }
+            for outline in outlines {
+                draw(&mut shell, moved(50.0, 30.0, 20.0), outline, true);
+            }
+            idle(&mut shell);
+            offset(&mut shell);
+            point_at(&mut shell, at);
+            for _ in 0..tabs {
+                shell.press_key(Key::Tab);
+                idle(&mut shell);
+            }
+            click(&mut shell, at);
+            typed(&mut shell, "-5");
+            let areas = outline_areas(&shell);
+            let said = shell.app().action_digest();
+            assert_eq!(areas.len(), 3, "{areas:?} {said}");
+            let made = areas.iter().any(|made| (made - area).abs() < 1e-3);
+            assert!(
+                made,
+                "{at:?} {tabs} {circle_first}: {areas:?} instead of {area} {said}"
+            );
+        }
+    }
+}
+
+/// An outline drawn in an opened component would stand outside of it, so the tool says to
+/// leave the component, also when that was opened with the tool on.
+#[test]
+fn in_an_opened_component_nothing_is_offset() {
+    let mut shell = boxed();
+    click(&mut shell, v(50.0, 30.0, 20.0));
+    shell.click_menu_command("menu-model", AppCommand::MakeComponent);
+    idle(&mut shell);
+    shell.press_key(Key::Escape);
+    offset(&mut shell);
+    shell.double_click_row("Box-1    100 × 60 × 20 mm");
+    assert_eq!(shell.app().edit_context_depth(), 1);
+    let why = shell.catalog().text("command-unavailable-open-component");
+    click(&mut shell, v(50.0, 20.0, 20.0));
+    assert_eq!(shell.app().action_digest(), why);
+    typed(&mut shell, "-10");
+    assert!(drawn_outlines(&shell).is_empty());
 }
 
 /// Turned, mirrored and in a component the outline is on the face, and it goes into the

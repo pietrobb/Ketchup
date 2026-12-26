@@ -4,11 +4,18 @@
 use crate::*;
 
 impl KetchupApp {
-    /// Puts the drawn outline around the pointer before the solids on or over it for Push/Pull,
-    /// of outlines in each other the innermost one, and says whether it did. An outline whose
-    /// corners only enclose the pointer lets it through.
-    pub(crate) fn prioritize_push_pull_profile_pick(&self, pick: &mut Option<PickResult>) -> bool {
-        if self.active_tool != ActiveTool::PushPull {
+    /// Orders the drawn outlines under the pointer for the tools that take one, so that of
+    /// outlines in each other the innermost comes first, and says whether one was put before
+    /// the solids on or over it, as Push/Pull does. An outline whose corners only enclose the
+    /// pointer lets it through.
+    pub(crate) fn prioritize_outline_pick(&self, pick: &mut Option<PickResult>) -> bool {
+        let before_solids = self.active_tool == ActiveTool::PushPull;
+        if !before_solids
+            && !matches!(
+                self.active_tool,
+                ActiveTool::Sweep | ActiveTool::PlanarOffset
+            )
+        {
             return false;
         }
         let Some(mut under) = pick.take() else {
@@ -31,37 +38,32 @@ impl KetchupApp {
             (matches!(hit.reference.element, ElementId::Face { .. }))
                 .then(|| profiles.get(&hit.reference.instance_path))
                 .flatten()
+                .map(|size| length(*size))
         };
         (under.overlapping).retain(|hit| {
             size_mm(hit).is_none()
                 || drawn_shape::outline_holds(&snapshot, &hit.reference, hit.position_mm)
         });
-        let Some(front) = under.overlapping.first().cloned() else {
+        let level = |first: &ExactHit, next: &ExactHit| {
+            (next.ray_distance_mm - first.ray_distance_mm).abs() <= DEFAULT_LINEAR_TOLERANCE_MM
+        };
+        for hits in under.overlapping.chunk_by_mut(level) {
+            let size_mm = |hit: &ExactHit| size_mm(hit).unwrap_or(f64::INFINITY);
+            hits.sort_by(|a, b| size_mm(a).total_cmp(&size_mm(b)));
+        }
+        let innermost = (under.overlapping.iter()).position(|hit| size_mm(hit).is_some());
+        if let Some(innermost) = innermost.filter(|_| before_solids) {
+            under.overlapping[..=innermost].rotate_right(1);
+        }
+        let Some(front) = under.overlapping.first() else {
             return false;
         };
-        let mut outlines = (under.overlapping.iter().enumerate())
-            .filter_map(|(index, hit)| Some((index, hit.ray_distance_mm, length(*size_mm(hit)?))));
-        let innermost = outlines.next().map(|(first, front_mm, first_mm)| {
-            let level = |(_, at_mm, _): &(_, f64, _)| {
-                (at_mm - front_mm).abs() <= DEFAULT_LINEAR_TOLERANCE_MM
-            };
-            let smaller = |best: (usize, f64), (index, _, size_mm)| {
-                if size_mm < best.1 {
-                    (index, size_mm)
-                } else {
-                    best
-                }
-            };
-            outlines.filter(level).fold((first, first_mm), smaller).0
-        });
-        let taken = match innermost {
-            Some(index) => {
-                under.overlapping[..=index].rotate_right(1);
-                under.overlapping[0].clone()
-            }
-            // What was in front is an outline the pointer is not in.
-            None if !under.overlapping.contains(&under.primary) => front,
-            None => under.primary.clone(),
+        // What was in front may be an outline the pointer is not in.
+        let keeps_primary = size_mm(front).is_none() && under.overlapping.contains(&under.primary);
+        let taken = if keeps_primary {
+            under.primary.clone()
+        } else {
+            front.clone()
         };
         if under.snap.kind == SnapKind::Face && under.snap.reference != taken.reference {
             under.snap.reference = taken.reference.clone();
@@ -69,7 +71,7 @@ impl KetchupApp {
         }
         under.primary = taken;
         *pick = Some(under);
-        innermost.is_some()
+        before_solids && innermost.is_some()
     }
 
     /// Follows the overlap choice to `pick`, the faces now under the pointer.

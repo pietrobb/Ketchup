@@ -139,11 +139,13 @@ impl KetchupApp {
         })
     }
 
-    /// Whether there is an outline or a face to offset.
+    /// Whether there is an outline or a face to offset. What is drawn in an opened component
+    /// would stand outside of it, where nothing in it can be pushed or pulled with it.
     pub(crate) fn holds_an_offset_source(&self, snapshot: &Snapshot) -> bool {
-        holds_a_solid(snapshot)
-            || self.holds_a_sweep_section()
-            || self.planar_offset_source().is_some()
+        self.component_is_closed()
+            && (holds_a_solid(snapshot)
+                || self.holds_a_sweep_section()
+                || self.planar_offset_source().is_some())
     }
 
     /// Whether a click takes what is offset.
@@ -229,6 +231,11 @@ impl KetchupApp {
     fn press_offset_source(&mut self, pressed: Option<(f64, Pos2)>, pointer: Pos2, rect: Rect) {
         self.drop_offset_pick();
         self.end_transform_correction();
+        // Opened from the list of parts while the tool was on.
+        if !self.component_is_closed() {
+            self.digest = self.command_unavailable_reason(AppCommand::PlanarOffset);
+            return;
+        }
         let source = self.closed_border_at(pointer, rect).or_else(|| {
             let line = self.open_edge_at_screen(pointer, rect)?;
             Some(PathSource::Lines(line.instance_path))

@@ -82,16 +82,17 @@ fn both_scenes_show_the_part_previewed_until_the_path_is_dropped() {
 }
 
 #[test]
-fn in_an_opened_component_sweep_says_to_leave_it() {
+fn in_an_opened_component_sweep_and_offset_say_to_leave_it() {
     let (mut app, _) = upright_post();
-    assert!(app.command_enabled(AppCommand::Sweep));
+    let tools = [AppCommand::Sweep, AppCommand::PlanarOffset];
+    assert!(tools.iter().all(|tool| app.command_enabled(*tool)));
     app.selection.edit_context = vec![EditContext::Definition {
         definition_id: DefinitionId(1),
         instance_path: InstancePath::root(OccurrenceId(1)),
     }];
-    assert!(!app.command_enabled(AppCommand::Sweep));
-    assert_eq!(
-        app.command_unavailable_reason(AppCommand::Sweep),
-        app.catalog.text("command-unavailable-open-component")
-    );
+    let why = app.catalog.text("command-unavailable-open-component");
+    for tool in tools {
+        assert!(!app.command_enabled(tool));
+        assert_eq!(app.command_unavailable_reason(tool), why);
+    }
 }

@@ -58,6 +58,7 @@ impl KetchupApp {
             | AppCommand::Hide
             | AppCommand::HideOthers
             | AppCommand::Unhide
+            | AppCommand::PlanarOffset
             | AppCommand::Sweep => true,
             _ => false,
         };
