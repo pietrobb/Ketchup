@@ -257,6 +257,7 @@ impl KetchupApp {
             }
             self.cancel_rectangle_sketch();
             self.active_tool = tool;
+            self.status_key = "status-ready";
             self.raise_face_pick_to_object();
             if tool == ActiveTool::PushPull {
                 // A profile just drawn is pushed next, even when the pointer still
@@ -353,7 +354,10 @@ impl KetchupApp {
                 self.selection.clear();
                 self.status_key = "status-solid-tool-target";
             }
-            self.say_active_tool();
+            // A tool that cannot take what is selected has said why.
+            if self.status_key != "digest-exact-refused" {
+                self.say_active_tool();
+            }
             return;
         }
         let camera_before = matches!(

@@ -118,7 +118,20 @@ impl SweepRefusal {
             }
             Self::Placement(SweepPlacementRefusal::Corner { degrees, .. }) => catalog.refusal_with(
                 "error-sweep-corner",
-                &BTreeMap::from([("angle", format_height(*degrees))]),
+                &BTreeMap::from([
+                    ("angle", format_height(*degrees)),
+                    ("most", format_height(limits::MITRE_TURN_DEGREES)),
+                ]),
+            ),
+            Self::Placement(SweepPlacementRefusal::ShortSide {
+                length_mm,
+                needed_mm,
+            }) => catalog.refusal_with(
+                "error-sweep-side-short",
+                &BTreeMap::from([
+                    ("length", format_height(*length_mm)),
+                    ("needed", format_height(*needed_mm)),
+                ]),
             ),
             Self::Placement(SweepPlacementRefusal::TooLong { pieces }) => catalog.refusal_with(
                 "error-sweep-path-too-long",

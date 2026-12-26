@@ -7,8 +7,8 @@ use crate::finish_live_ui::{shows, volumes};
 use crate::harness;
 use crate::program_delete_ui::Program;
 use crate::solids_by_hand::{
-    assert_close, click, empty, hint_card_shows, idle, point_at, program_owns_the_document, solids,
-    v, worker,
+    assert_close, boxed_with, click, empty, hint_card_shows, idle, point_at,
+    program_owns_the_document, solids, v, worker,
 };
 use eframe::egui::Key;
 use harness::{Shell, ctrl};
@@ -379,6 +379,43 @@ fn an_outline_goes_around_a_flat_face_and_along_edges_picked_one_by_one() {
     makes(&mut shell, 16.0 * (80.0 + 7.0 * PI));
 }
 
+/// The moulding round a rectangular face: 4 x 4, its middle `away` outside of the edge.
+fn mitred_volume(away: f64) -> f64 {
+    16.0 * (320.0 + 8.0 * away)
+}
+
+#[test]
+fn an_outline_goes_around_a_rectangular_face_and_is_mitred_at_its_corners() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("moulding.ketchup");
+    let mut shell = boxed_with(harness::contract::save_open_dialogs(&file));
+    shell.click_menu_command("menu-file", AppCommand::New);
+    idle(&mut shell);
+    let outline = rectangle([0.0, 0.0], [100.0, 60.0]);
+    solid(&mut shell, Transform::identity(), outline);
+    let outside = rectangle([-6.0, -4.0], [-2.0, 0.0]);
+    draw(&mut shell, across_x([50.0, 0.0, 20.0]), outside, true);
+    sweep(&mut shell);
+    let section = v(50.0, -5.0, 19.0);
+    // Two edges that meet at a corner: the open path has one mitre.
+    click(&mut shell, section);
+    click(&mut shell, v(30.0, 0.0, 20.0));
+    click(&mut shell, v(100.0, 30.0, 20.0));
+    assert_picks(&shell, Some(2));
+    shows(&mut shell, 16.0 * (160.0 + 8.0));
+    // The face takes their place.
+    click(&mut shell, v(50.0, 30.0, 20.0));
+    assert_picks(&shell, Some(1));
+    makes(&mut shell, mitred_volume(4.0));
+
+    harness::contract::assert_survives_save_open(&mut shell, "a mitred moulding");
+    idle(&mut shell);
+    let expected = mitred_volume(4.0);
+    let after = volumes(&shell);
+    let reopened = (after.iter()).any(|made| (made - expected).abs() < expected * 1e-5);
+    assert!(reopened, "{after:?} without {expected}");
+}
+
 #[test]
 fn an_outline_goes_around_the_end_of_a_cylinder() {
     let mut shell = empty();
@@ -407,7 +444,7 @@ fn what_does_not_fit_is_refused_with_its_reason() {
         rectangle([-5.0, -10.0], [5.0, 10.0]),
         true,
     );
-    // Square to the outline, then a sharp corner.
+    // Square to the outline, then an arc that does not go on smoothly.
     draw(
         &mut shell,
         flat,
@@ -417,7 +454,12 @@ fn what_does_not_fit_is_refused_with_its_reason() {
     draw(
         &mut shell,
         flat,
-        vec![line([100.0, 0.0], [100.0, 100.0])],
+        vec![ProfileSegment::CircularArc {
+            start_mm: [100.0, 0.0],
+            end_mm: [140.0, 40.0],
+            center_mm: [140.0, 0.0],
+            clockwise: true,
+        }],
         false,
     );
     // Nowhere square to it, and one that reaches no other.
@@ -430,7 +472,7 @@ fn what_does_not_fit_is_refused_with_its_reason() {
     draw(
         &mut shell,
         flat,
-        rectangle([150.0, 0.0], [250.0, 60.0]),
+        rectangle([150.0, 0.0], [250.0, 9.0]),
         true,
     );
     sweep(&mut shell);
@@ -447,10 +489,13 @@ fn what_does_not_fit_is_refused_with_its_reason() {
     click(&mut shell, section);
     assert_refused(&shell, "error-sweep-same-shape", &[]);
     click(&mut shell, v(50.0, 0.0, 0.0));
-    assert_refused(&shell, "error-sweep-corner", &[("angle", "90")]);
+    let corner = [("angle", "90"), ("most", "150")];
+    assert_refused(&shell, "error-sweep-corner", &corner);
     assert_picks(&shell, Some(0));
-    click(&mut shell, v(200.0, 30.0, 0.0));
-    assert_refused(&shell, "error-sweep-corner", &[("angle", "90")]);
+    // Half of the outline, 5 mm, lies inside the border and each corner takes that much.
+    click(&mut shell, v(200.0, 4.5, 0.0));
+    let short = [("length", "9"), ("needed", "10.01")];
+    assert_refused(&shell, "error-sweep-side-short", &short);
     // Another line may still lead to the outline, so this one is kept, but makes nothing.
     click(&mut shell, v(50.0, 175.0, 0.0));
     assert_refused(&shell, "error-sweep-not-square", &[]);
@@ -464,40 +509,130 @@ fn what_does_not_fit_is_refused_with_its_reason() {
     assert_eq!(after, before);
 }
 
-/// The worker refuses a bend narrower than the outline; the picks wait for another path.
+/// A curve, a branch, too many pieces, the side of a cylinder and an outline of an older file.
 #[test]
-fn a_bend_too_tight_makes_nothing_and_says_why() {
+fn a_path_of_the_wrong_kind_is_refused_with_its_reason() {
     let mut shell = empty();
-    draw(
-        &mut shell,
-        across_x([0.0; 3]),
-        rectangle([-10.0, -10.0], [10.0, 10.0]),
-        true,
-    );
     let flat = Transform::identity();
-    let bend = arc([50.0, 0.0], [53.0, 3.0], [50.0, 3.0]);
-    let bent = vec![
+    let section = rectangle([-5.0, -5.0], [5.0, 5.0]);
+    draw(&mut shell, across_x([0.0; 3]), section, true);
+    solid(
+        &mut shell,
+        placed([60.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        rectangle([0.0, 0.0], [60.0, 40.0]),
+    );
+    solid(
+        &mut shell,
+        placed([180.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        circle(30.0),
+    );
+    let curve = ProfileSegment::CubicBezier {
+        start_mm: [0.0, 80.0],
+        control_1_mm: [40.0, 80.0],
+        control_2_mm: [60.0, 120.0],
+        end_mm: [100.0, 120.0],
+    };
+    draw(&mut shell, flat, vec![curve], false);
+    let steps = (0_u32..65).map(|step| f64::from(step) * 3.0);
+    let long = steps.map(|x| line([x, 160.0], [x + 3.0, 160.0])).collect();
+    draw(&mut shell, flat, long, false);
+    let spline = ProfileSegment::Spline {
+        points_mm: vec![
+            [0.0, 0.0],
+            [40.0, 10.0],
+            [30.0, 40.0],
+            [5.0, 30.0],
+            [0.0, 0.0],
+        ],
+    };
+    let beside = placed([-80.0, 60.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+    let old = draw(&mut shell, beside, vec![spline], true);
+    let before = shell.app().canonical_digest();
+
+    // It has no surface to click; the Outliner selects it.
+    assert!(shell.app_mut().headless_select_occurrence(old));
+    sweep(&mut shell);
+    assert_refused(&shell, "error-drawn-shape-spline", &[]);
+    click(&mut shell, v(0.0, 2.0, 2.0));
+    assert_picks(&shell, Some(0));
+    click(&mut shell, v(50.0, 100.0, 0.0));
+    assert_refused(&shell, "error-sweep-path-curve", &[]);
+    click(&mut shell, v(90.0, 160.0, 0.0));
+    let count = [("count", "65"), ("most", "64")];
+    assert_refused(&shell, "error-sweep-path-too-long", &count);
+    let across = 30.0 * (PI / 4.0).cos();
+    click(&mut shell, v(180.0 + across, -across, 10.0));
+    assert_refused(&shell, "error-sweep-path-face", &[]);
+    assert_picks(&shell, Some(0));
+    // Three edges of one corner.
+    click(&mut shell, v(90.0, 0.0, 20.0));
+    click(&mut shell, v(120.0, 20.0, 20.0));
+    assert_picks(&shell, Some(2));
+    click(&mut shell, v(120.0, 0.0, 10.0));
+    assert_refused(&shell, "error-sweep-path-branches", &[]);
+    assert_picks(&shell, Some(2));
+    assert_eq!(shell.app().canonical_digest(), before);
+}
+
+/// The worker refuses a bend narrower than the outline and a path that crosses itself; the
+/// picks wait for another path.
+#[test]
+fn a_solid_that_would_run_into_itself_is_not_made_and_says_why() {
+    let bend = vec![
         line([0.0, 0.0], [50.0, 0.0]),
-        bend,
+        arc([50.0, 0.0], [53.0, 3.0], [50.0, 3.0]),
         line([53.0, 3.0], [53.0, 80.0]),
     ];
-    draw(&mut shell, flat, bent, false);
+    let crossing = vec![
+        line([0.0, 0.0], [160.0, 0.0]),
+        line([160.0, 0.0], [160.0, -80.0]),
+        line([160.0, -80.0], [80.0, -80.0]),
+        line([80.0, -80.0], [80.0, 80.0]),
+    ];
+    for (path, at) in [(bend, v(53.0, 40.0, 0.0)), (crossing, v(120.0, -80.0, 0.0))] {
+        let mut shell = empty();
+        let section = rectangle([-10.0, -10.0], [10.0, 10.0]);
+        draw(&mut shell, across_x([0.0; 3]), section, true);
+        draw(&mut shell, Transform::identity(), path, false);
+        sweep(&mut shell);
+        let before = (
+            shell.app().canonical_digest(),
+            shell.app().undo_step_count(),
+        );
+        click(&mut shell, v(0.0, 3.0, 6.0));
+        click(&mut shell, at);
+        shell.press_key(Key::Enter);
+        idle(&mut shell);
+        assert_refused(&shell, "error-exact-sweep", &[]);
+        assert_picks(&shell, Some(1));
+        let after = (
+            shell.app().canonical_digest(),
+            shell.app().undo_step_count(),
+        );
+        assert_eq!(after, before);
+    }
+}
+
+#[test]
+fn an_outline_of_a_closed_component_is_no_section() {
+    let mut shell = empty();
+    let upright = |x: f64| across_x([x, 0.0, 0.0]);
+    for x in [0.0, 40.0] {
+        let outline = rectangle([-10.0, -10.0], [10.0, 10.0]);
+        draw(&mut shell, upright(x), outline, true);
+    }
+    shell.click_menu_command("menu-edit", AppCommand::SelectAll);
+    shell.click_menu_command("menu-model", AppCommand::MakeComponent);
+    shell.press_key(Key::Space);
+    shell.press_key(Key::Escape);
+    let outline = rectangle([-10.0, -10.0], [10.0, 10.0]);
+    draw(&mut shell, upright(80.0), outline, true);
     sweep(&mut shell);
-    let before = (
-        shell.app().canonical_digest(),
-        shell.app().undo_step_count(),
-    );
     click(&mut shell, v(0.0, 3.0, 6.0));
-    click(&mut shell, v(53.0, 40.0, 0.0));
-    shell.press_key(Key::Enter);
-    idle(&mut shell);
-    assert_refused(&shell, "error-exact-sweep", &[]);
-    assert_picks(&shell, Some(1));
-    let after = (
-        shell.app().canonical_digest(),
-        shell.app().undo_step_count(),
-    );
-    assert_eq!(after, before);
+    assert_refused(&shell, "error-sweep-section-in-component", &[]);
+    assert_picks(&shell, None);
+    click(&mut shell, v(80.0, 3.0, 6.0));
+    assert_picks(&shell, Some(0));
 }
 
 #[test]
@@ -723,6 +858,24 @@ fn in_a_program_the_part_is_a_line_of_it() {
         assert_eq!(volumes(&program.shell).len(), 2);
         assert_eq!(program.source().as_deref(), Some(SOURCE));
     }
+}
+
+#[test]
+fn in_a_program_the_moulding_round_a_face_is_mitred_too() {
+    const SOURCE: &str = "box(\"part\", (100, 60, 20))\n";
+    let mut program = Program::new(SOURCE);
+    let shell = &mut program.shell;
+    shell.app_mut().connect_exact_worker(worker()).unwrap();
+    shell.click_menu_command("menu-view", AppCommand::ViewIso);
+    let outside = rectangle([-6.0, -4.0], [-2.0, 0.0]);
+    draw(shell, across_x([50.0, 0.0, 20.0]), outside, true);
+    sweep(shell);
+    click(shell, v(50.0, -5.0, 19.0));
+    click(shell, v(50.0, 30.0, 20.0));
+    makes(shell, mitred_volume(4.0));
+    assert!(program_owns_the_document(shell));
+    let written = program.source().unwrap();
+    assert!(written.contains("up = (0, 0, 1)"), "{written}");
 }
 
 #[test]

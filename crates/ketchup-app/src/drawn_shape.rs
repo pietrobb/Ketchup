@@ -18,10 +18,9 @@ use crate::program_evaluation::Lookup;
 use crate::program_transform::PlannedProgramEdit;
 use area::{AreaBorder, DividedFace, PushedArea};
 use ketchup_geometry::linalg::{dot, point_segment_distance2};
-use ketchup_model::document::{
-    Occurrence, RuleProgramSource, TipReplacementProposalError, is_valid_spatial_sweep_path,
-};
+use ketchup_model::document::{Occurrence, RuleProgramSource, TipReplacementProposalError};
 use ketchup_model::exact_product::ExactBodyPackage;
+use ketchup_model::mitred_path::SweepPath;
 use ketchup_model::path_chain::PlaneAxes;
 use ketchup_model::sweep_placement::SweepPlacement;
 use ketchup_model::tolerance::{APPROXIMATION, PICK_MATCH_MM, ROUNDING};
@@ -643,8 +642,12 @@ pub(crate) fn sweep_line(
             .collect::<Option<Vec<_>>>()
     };
     let tolerance_mm = snapshot.tolerance().linear_mm();
+    // Rounding may not turn a smooth join into a corner.
+    let corners = |path: &[SpatialPathSegment]| {
+        SweepPath::new(path, placement.up, tolerance_mm).map(|path| path.corners().len())
+    };
     let path = from_start(true)
-        .filter(|path| is_valid_spatial_sweep_path(path, tolerance_mm))
+        .filter(|path| corners(path).is_ok_and(|count| corners(&placement.path) == Ok(count)))
         .or_else(|| from_start(false))?;
     let pieces = path.iter().map(|piece| {
         let [start, end] = [piece.start_mm(), piece.end_mm()].map(point_literal);

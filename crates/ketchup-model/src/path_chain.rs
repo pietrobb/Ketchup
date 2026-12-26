@@ -131,7 +131,7 @@ fn arc_setting_off(start: [f64; 3], ahead: [f64; 3], end: [f64; 3]) -> Option<Sp
 
 /// The angle between two directions, in radians.
 #[must_use]
-pub fn turn_between(from: [f64; 3], to: [f64; 3]) -> f64 {
+pub(crate) fn turn_between(from: [f64; 3], to: [f64; 3]) -> f64 {
     length(cross(from, to)).atan2(dot(from, to))
 }
 

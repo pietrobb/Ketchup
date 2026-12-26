@@ -127,7 +127,8 @@ impl KetchupApp {
         }
     }
 
-    /// Starts the tool just chosen with the outline selected, or asks for one.
+    /// Starts the tool just chosen with the outline selected or says why it is none for it;
+    /// without one it asks for one.
     pub(crate) fn begin_sweep_tool(&mut self) {
         self.ask_for_the_next_sweep_pick();
         let snapshot = self.document.current();
@@ -136,9 +137,6 @@ impl KetchupApp {
         });
         if let Some(face) = selected {
             self.take_sweep_section(face.instance_path);
-            if self.gesture.sweep.is_none() {
-                self.ask_for_the_next_sweep_pick();
-            }
         }
     }
 
