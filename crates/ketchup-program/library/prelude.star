@@ -737,6 +737,9 @@ def round_thread(radius, name = "thread"):
 #     its walls are "<name>.<segment>", its floor "<name>.start" or ".end"
 #   boss(part, face, profile, height, name=)  -> part: the same profile
 #     standing out of the face, joined in as one solid
+#     Both take keep=[profile, ...], closed profiles in the same (u, v) that
+#     stay as they are: pocket_shape(door, "z+", border, 6, keep=[panel])
+#     mills a groove round a raised panel, boss(..., keep=[...]) adds a rim
 #   groove(part, face, along, width, depth, offset, margin=)
 #   rabbet(part, face, edge, width, depth)
 #   hole_row(part, face, start, step, count, diameter, depth, direction=)
@@ -961,21 +964,32 @@ def _shape_tool(part, face, profile, start, length, name):
     place(tool, origin = vec_add(origin, vec_scale(normal, base)), z = vec_scale(normal, along), x = axes[u_axis])
     return tool
 
-def pocket_shape(part, face, profile, depth, name = "pocket"):
+def _ring_tool(part, face, profile, start, length, name, keep):
+    """The `_shape_tool` of `profile` without the prisms over the profiles `keep`, each a
+    millimetre longer at both ends so that no skin of the tool is left over them."""
+    tool = _shape_tool(part, face, profile, start, length, name)
+    for index, inner in enumerate(keep):
+        kept = "%s keep %d" % (name, index + 1)
+        subtract(tool, _shape_tool(part, face, inner, start - 1, length + 2, kept), name = kept)
+    return tool
+
+def pocket_shape(part, face, profile, depth, name = "pocket", keep = []):
     """Removes a closed `profile` (points or named segments in face
     coordinates (u, v) of `face`) `depth` mm deep into `part`; it may run off
-    the face edges. Works on any part, rotated or not, and after any other
-    operation. Returns `part`."""
+    the face edges. The closed profiles `keep` inside it stay at full height.
+    Works on any part, rotated or not, and after any other operation. Returns
+    `part`."""
     if depth <= 0:
         fail("pocket_shape(%s): depth must be positive, got %s" % (part_info(part).name, depth))
-    return subtract(part, _shape_tool(part, face, profile, -depth, depth + 1, name), name = name)
+    return subtract(part, _ring_tool(part, face, profile, -depth, depth + 1, name, keep), name = name)
 
-def boss(part, face, profile, height, name = "boss"):
+def boss(part, face, profile, height, name = "boss", keep = []):
     """Adds a closed `profile` (face coordinates of `face`) standing `height` mm
-    out of `face`, joined into `part` as one solid. Returns `part`."""
+    out of `face`, joined into `part` as one solid. Over the closed profiles
+    `keep` inside it nothing is added. Returns `part`."""
     if height <= 0:
         fail("boss(%s): height must be positive, got %s" % (part_info(part).name, height))
-    return union(part, _shape_tool(part, face, profile, 0, height, name), name = name)
+    return union(part, _ring_tool(part, face, profile, 0, height, name, keep), name = name)
 
 #@topic joinery: Joints, dowels and hardware
 #
