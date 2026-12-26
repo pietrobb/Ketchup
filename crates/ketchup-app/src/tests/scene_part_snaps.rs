@@ -409,6 +409,47 @@ fn a_hover_frame_snaps_to_a_part_once_its_list_comes_without_a_pointer_move() {
     );
 }
 
+/// A corner the pointer holds past the reach that acquires it is still held
+/// once the snaps are built again: the frame that went without them let it go.
+#[test]
+fn a_held_corner_outlasts_a_frame_without_snaps() {
+    let mut app = KetchupApp::new();
+    install(&mut app, &[(INITIAL_BOX_DEFINITION, FeatureId(2))]);
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(Vec2::new(1600.0, 1000.0))
+        .build_state(|context, app: &mut KetchupApp| app.ui(context), app);
+    harness.step();
+    harness.state().hover.snap_parts.settled();
+    let corner = harness
+        .state()
+        .viewport_position(Vec3::new(0.0, 0.0, 20.0))
+        .expect("the corner is on screen");
+    let hover = |harness: &mut egui_kittest::Harness<'_, KetchupApp>, right: f32| {
+        let pointer = corner + Vec2::new(right, 0.0);
+        let events = &mut harness.input_mut().events;
+        events.push(egui::Event::PointerMoved(pointer));
+        harness.step();
+        harness.state().hovered_snap_kind()
+    };
+    assert_eq!(hover(&mut harness, 7.0), Some(SnapKind::Endpoint));
+    *harness.state().hover.projection_cache.borrow_mut() = None;
+    let blocked = harness.state().hover.snap_parts.block_asks();
+    let without = hover(&mut harness, 10.0);
+    let awaited = harness.state().hover_awaits_snaps();
+    blocked.wait();
+    assert_ne!(without, Some(SnapKind::Endpoint));
+    assert!(awaited, "the frame had its snaps");
+    harness.state().hover.snap_parts.settled();
+    harness.step();
+    assert_eq!(
+        harness.state().hovered_snap_kind(),
+        Some(SnapKind::Endpoint)
+    );
+    // Let go past the reach that holds it, it is not acquired from there.
+    assert_ne!(hover(&mut harness, 14.0), Some(SnapKind::Endpoint));
+    assert_ne!(hover(&mut harness, 10.0), Some(SnapKind::Endpoint));
+}
+
 /// A hover frame whose part list has come but whose part another thread
 /// still builds snaps to no part and asks for another frame; once the build
 /// ends, that frame snaps to the part with the pointer where it was.

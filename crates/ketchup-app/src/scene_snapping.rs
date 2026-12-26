@@ -1047,6 +1047,9 @@ impl KetchupApp {
             .as_ref()
             .is_some_and(|cache| cache.snap_geometry.parts_to_show());
         self.hover.awaits_snaps.set(awaits);
+        if !awaits {
+            self.hover.held_snap.replace(self.hover.snap.clone());
+        }
         if awaits {
             // egui takes a frame off the delay; 10 ms alone would be now.
             let frame = std::time::Duration::from_secs_f32(ctx.input(|input| input.predicted_dt));
@@ -1424,7 +1427,13 @@ impl KetchupApp {
         let cache = cache.as_ref()?;
         let layers = self.scene_snap_layers(cache, &snapshot)?;
         let projector = self.screen_projector(rect);
-        let retained = self.hover.snap.as_ref().filter(|s| {
+        let held = self.hover.held_snap.borrow();
+        let last = if self.hover.awaits_snaps.get() {
+            held.as_ref()
+        } else {
+            self.hover.snap.as_ref()
+        };
+        let retained = last.filter(|s| {
             self.active_tool != ActiveTool::Rectangle
                 && !matches!(s.kind, SnapKind::Edge | SnapKind::Face)
         });

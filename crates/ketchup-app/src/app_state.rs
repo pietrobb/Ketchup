@@ -191,6 +191,9 @@ pub(crate) struct HoverState {
     /// The last viewport frame asked for another to snap to parts that had
     /// not come.
     pub(crate) awaits_snaps: std::cell::Cell<bool>,
+    /// The snap of the last viewport frame that went without none: a point
+    /// the pointer holds is not let go while its snaps are built again.
+    pub(crate) held_snap: RefCell<Option<SnapResult>>,
     /// Exact parts missing from `snap_parts` with at least this many
     /// triangles together build their snaps off the UI thread.
     pub(crate) background_snap_triangles: usize,
