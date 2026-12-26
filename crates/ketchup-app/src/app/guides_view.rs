@@ -184,7 +184,7 @@ impl KetchupApp {
             let stroke = if picked == Some(guide) {
                 Stroke::new(1.5_f32, palette.accent)
             } else {
-                Stroke::new(1.0_f32, palette.dim)
+                Stroke::new(1.0_f32, palette.text)
             };
             if let Some(seen) = self.see_guide(&projector, rect, &guide) {
                 seen.paint(painter, stroke, stretch);
