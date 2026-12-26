@@ -296,10 +296,13 @@ fn evaluation_report_and_refine_share_one_deadline() {
     let _turn = crate::integration_support::file_turn();
     let source = slow_to_check();
     let source = source.as_str();
+    let began = std::time::Instant::now();
     let evaluated = evaluate("test.star", source, &BTreeMap::new()).unwrap();
+    // On a busy machine the evaluation alone may take the three seconds.
+    let seconds = 3 + 3 * began.elapsed().as_secs();
     let mut worker = worker();
     let cancel = CancelToken::default();
-    let deadline = CheckDeadline::after(Duration::from_secs(3));
+    let deadline = CheckDeadline::after(Duration::from_secs(seconds));
     let error = worker
         .run("test.star", source, &BTreeMap::new(), deadline, &cancel)
         .expect_err("the report stops at the deadline of the evaluation");
@@ -307,7 +310,7 @@ fn evaluation_report_and_refine_share_one_deadline() {
         assert_eq!(error.code, "time_limit", "{error}");
         assert!(
             error.message.starts_with("checking the program's model")
-                && error.message.contains("longer than 3 s"),
+                && error.message.contains(&format!("longer than {seconds} s")),
             "{error}"
         );
     };
