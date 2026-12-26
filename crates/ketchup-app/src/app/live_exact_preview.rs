@@ -246,10 +246,15 @@ impl KetchupApp {
             }
         }
         let live = &self.exact.live;
-        if live.running.is_some() {
-            context.request_repaint_after(POLL_INTERVAL);
-        } else if let Some(due) = live.due {
-            context.request_repaint_after(due.saturating_duration_since(Instant::now()));
+        let wait = if live.running.is_some() {
+            Some(POLL_INTERVAL)
+        } else {
+            (live.due).map(|due| due.saturating_duration_since(Instant::now()))
+        };
+        if let Some(wait) = wait {
+            // egui takes a frame off the delay; the interval alone would be now.
+            let frame = Duration::from_secs_f32(context.input(|input| input.predicted_dt));
+            context.request_repaint_after(frame + wait);
         }
     }
 

@@ -81,8 +81,14 @@ fn the_window_goes_on_while_a_confirmed_edit_is_calculated_and_esc_stops_it() {
         assert_eq!(shell.app().undo_step_count(), undo, "{what}");
         assert!(!shell.paints_text(&calculating), "{what}: no longer");
 
-        // The tool is still open: the same value is applied now.
+        // The tool is still open and goes on calculating what it shows; once that worker has
+        // ended, the same value is applied.
         answer_again(&mut shell);
+        let ended = shell.wait_until(|shell| {
+            shell.settle();
+            !shell.app().live_preview_runs()
+        });
+        assert!(ended, "{what}");
         typed(&mut shell, value);
         let what = format!("{what}: {}", shell.app().action_digest());
         assert_eq!(shell.app().undo_step_count(), undo + 1, "{what}");
@@ -187,6 +193,24 @@ fn esc_goes_back_to_the_preview_of_the_value_it_did_not_confirm() {
     });
     assert!(shown, "{}", shell.app().action_digest());
     assert_eq!(shell.app().canonical_digest(), before);
+}
+
+/// The window asks for a frame now and then while the solid of a typed value is calculated; it
+/// drew one after the other, and on a slow machine the test below never came to a rest.
+#[test]
+fn the_window_rests_while_a_typed_value_is_calculated() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut shell = fillet(false);
+    hang(&mut shell, directory.path());
+    shell.type_text("8");
+    let runs = shell.wait_until(|shell| {
+        shell.step();
+        shell.app().live_preview_runs()
+    });
+    assert!(runs, "{}", shell.app().action_digest());
+    // Draws until the window asks for no further frame at once.
+    shell.settle();
+    assert!(shell.app().live_preview_runs());
 }
 
 #[test]
