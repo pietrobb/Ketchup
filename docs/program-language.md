@@ -786,7 +786,10 @@ and the ranges of it that were checked.
 In a program with `thermal_check()`, `validation.thermal` says `passed`, `failed`
 or `incomplete` and names the build-ups left `not_verified` with what each
 misses; an open one leaves the summary `incomplete`. So does a bought part whose
-file is not read yet, or a member that only may not be carried.
+file is not read yet, or a member that only may not be carried. A `bearing=True`
+joint asks for the load check also without `load_path()`: its load is then not
+computed, the summary is `incomplete`, and `validation.load_capacity` names in
+`joints_open` the joints left `not_verified` with what each misses.
 Standalone `ketchup-program` has no OCCT and reports that limit.
 
 Checks report; they never stop the program from being evaluated or built.

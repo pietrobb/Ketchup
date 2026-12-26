@@ -217,16 +217,22 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
     };
     let tools_open = !tools.is_null() && (tools["state"] != "checked" || !tools["walls"].is_null());
     let mut load_state = None;
-    let load_capacity = if report.design.is_empty() {
+    // As in Report::statics(): a bearing joint asks for the check without members.
+    let load_capacity = if report.design.is_empty()
+        && report.joints.is_empty()
+        && report.loads.unassigned.is_empty()
+    {
         not_assessed.insert(0, "load_capacity");
         Value::Null
     } else {
         let members = report.design.summary();
-        let joints_open = report
+        let open = report
             .joints
             .iter()
             .filter(|joint| joint.status == "not_verified")
-            .count();
+            .map(|joint| json!({"joint": joint.joint, "parts": joint.parts, "missing": joint.missing}))
+            .collect::<Vec<_>>();
+        let joints_open = open.len();
         let joints_failed = report
             .joints
             .iter()
@@ -249,6 +255,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
             "not_checked": ketchup_program::member_check::NOT_CHECKED,
             "members": members.members, "fail": members.fail, "not_verified": members.not_verified,
             "bearing_joints_not_verified": joints_open,
+            "joints_open": open.iter().take(8).collect::<Vec<_>>(),
             "bearing_joints_failed": joints_failed,
             "unassigned_loads": unassigned
         })
@@ -948,5 +955,54 @@ joint(joist, header, kind = 'hanger', bearing = True,
         );
         assert_eq!(state(500), (json!("failed"), json!(1)));
         assert_eq!(state(50_000), (json!("passed"), json!(0)));
+    }
+
+    /// Review run 1787: without `load_path()` the load on a bearing joint is not
+    /// computed, and the summary passed without a word of the joint.
+    #[test]
+    fn a_bearing_joint_without_a_load_is_no_pass_and_says_what_is_missing() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let summarized = |joint: &str| {
+            let source = format!(
+                "header = box('header', (120, 2000, 240), grounded = True)
+joist = box('joist', (3000, 60, 200), at = (120, 500, 40))
+joint(joist, header, {joint})"
+            );
+            let (evaluated, report) =
+                ketchup_program::run("hanger.star", &source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.issues);
+            let said = summary(&report, &evaluated.model, Some(&exact));
+            // A list cut short does not hide it.
+            let short = summary(&report.first(0, 0), &evaluated.model, Some(&exact));
+            assert_eq!(short["load_capacity"], said["load_capacity"]);
+            (said, report.exit_code())
+        };
+        let unasked = |said: &Value| {
+            let left = said["not_assessed"].as_array().unwrap();
+            left.contains(&json!("load_capacity"))
+        };
+        let (open, code) = summarized(
+            "kind = 'hanger', bearing = True, rating = connector_rating(load_n = 5000, basis = 'design', source = 'ETA-00/0000')",
+        );
+        assert_eq!(code, 3);
+        assert_eq!(open["state"], "incomplete", "{open:#}");
+        assert!(!unasked(&open), "{open:#}");
+        let loads = &open["load_capacity"];
+        assert_eq!(loads["state"], "incomplete", "{open:#}");
+        assert_eq!(loads["members"], 0);
+        assert_eq!(loads["bearing_joints_not_verified"], 1);
+        let joint = &loads["joints_open"][0];
+        assert_eq!(joint["parts"], json!(["joist", "header"]), "{open:#}");
+        assert_eq!(
+            joint["missing"],
+            json!([ketchup_program::joint_check::NO_LOAD])
+        );
+
+        // A joint that bears nothing asks for no load check.
+        let (control, code) = summarized("kind = 'screw'");
+        assert_eq!(code, 0);
+        assert_eq!(control["state"], "passed", "{control:#}");
+        assert_eq!(control["load_capacity"], Value::Null);
+        assert!(unasked(&control), "{control:#}");
     }
 }
