@@ -1050,7 +1050,8 @@ def boss(part, face, profile, height, name = "boss"):
 #     over the fasteners of bearing joints). Touching from the side carries nothing;
 #     a beam on one end only is not carried. Besides members only parts on the floor
 #     and parts tagged `carriers` (a floor deck) carry. Error: member_not_carried.
-#     An end cut away carries nothing. One shaped by a boolean with a body whose section is
+#     An end cut away carries nothing, and a part whose foot was cut away does not stand
+#     on the floor. One shaped by a boolean with a body whose section is
 #     not followed (swept, lofted) is no proven support: a warning, and the check of the
 #     member says not_verified.
 #     For the loads, a part neither member nor carrier that rests on nothing hangs from

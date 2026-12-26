@@ -85,8 +85,105 @@ pub(super) fn solid_section(
     operations: &[ProgramOperation],
     face: &FaceFrame,
 ) -> Option<Rings> {
-    // Back through the mirrors: the plane as it was at each operation. Its
-    // face coordinates stay.
+    let (at, steps) = shaping(part, operations, face);
+    let mut rings = body_section(part, operations, &at)?;
+    for (index, operation, at) in steps {
+        let (tool, kind) = match operation {
+            ProgramOperation::Boolean(boolean) => {
+                let tool = &boolean.tool;
+                (solid_section(tool, &tool.operations, &at)?, boolean.kind)
+            }
+            ProgramOperation::Shell(_) if rings.is_empty() => continue,
+            ProgramOperation::Shell(_) => return None,
+            _ => (
+                machined_section(part, index, operation, &at),
+                ProgramBooleanKind::Subtract,
+            ),
+        };
+        shape(&mut rings, &tool, kind);
+    }
+    Some(rings)
+}
+
+/// At least [`solid_section`]: what is not followed counts as its whole box
+/// where it adds or keeps material, and as nothing where it takes some off.
+fn widest_section(part: &Part, face: &FaceFrame) -> Rings {
+    let (at, steps) = shaping(part, &part.operations, face);
+    let mut rings = widest_body(part, &at);
+    for (index, operation, at) in steps {
+        let (tool, kind) = match operation {
+            ProgramOperation::Boolean(boolean) => {
+                let tool = &boolean.tool;
+                let section = match boolean.kind {
+                    ProgramBooleanKind::Subtract => {
+                        solid_section(tool, &tool.operations, &at).unwrap_or_default()
+                    }
+                    _ => widest_section(tool, &at),
+                };
+                (section, boolean.kind)
+            }
+            _ => (
+                machined_section(part, index, operation, &at),
+                ProgramBooleanKind::Subtract,
+            ),
+        };
+        shape(&mut rings, &tool, kind);
+    }
+    rings
+}
+
+/// Whether the finished `part` has material in the plane of `face` (in world),
+/// which its box before booleans, cuts and pockets reaches; `None`: not known.
+pub(super) fn is_left(part: &Part, face: &FaceFrame) -> Option<bool> {
+    let any = |rings: &Rings| {
+        rings
+            .iter()
+            .any(|ring| polygon::area(&vec![ring.clone()]) > ketchup_model::tolerance::ROUNDING)
+    };
+    // What nothing takes anything off there reaches as far as its box. A shell
+    // leaves walls wherever there was material.
+    let (at, steps) = shaping(part, &part.operations, face);
+    let mut reached = widest_body(part, &at);
+    let taken = steps.into_iter().any(|(index, operation, at)| {
+        let tool = match operation {
+            ProgramOperation::Boolean(boolean) => {
+                let tool = widest_section(&boolean.tool, &at);
+                match boolean.kind {
+                    ProgramBooleanKind::Union => {
+                        shape(&mut reached, &tool, boolean.kind);
+                        return false;
+                    }
+                    ProgramBooleanKind::Intersect => return true,
+                    ProgramBooleanKind::Subtract => tool,
+                }
+            }
+            _ => machined_section(part, index, operation, &at),
+        };
+        any(&tool) && any(&polygon::boolean(&reached, &tool, false))
+    });
+    if !taken {
+        return Some(true);
+    }
+    match solid_section(part, &part.operations, face) {
+        Some(rings) => Some(any(&rings)),
+        None => (!any(&widest_section(part, face))).then_some(false),
+    }
+}
+
+/// [`body_section`], or that of the body's box where it is not followed.
+fn widest_body(part: &Part, at: &FaceFrame) -> Rings {
+    body_section(part, &part.operations, at)
+        .unwrap_or_else(|| extrusion_section(&part.body_box(), at))
+}
+
+/// The operations that take material off or add some, each with its index and
+/// the plane of `face` as it was then, and the plane as it was at the body:
+/// mirrors carry it back. Its face coordinates stay.
+fn shaping<'a>(
+    part: &Part,
+    operations: &'a [ProgramOperation],
+    face: &FaceFrame,
+) -> (FaceFrame, Vec<(usize, &'a ProgramOperation, FaceFrame)>) {
     let mut at = face.clone();
     let mut steps = Vec::new();
     for (index, operation) in operations.iter().enumerate().rev() {
@@ -101,35 +198,34 @@ pub(super) fn solid_section(
             | ProgramOperation::FaceOffset(_) => {}
         }
     }
-    let mut rings = body_section(part, operations, &at)?;
-    for (index, operation, at) in steps.into_iter().rev() {
-        let (tool, kind) = match operation {
-            ProgramOperation::Boolean(boolean) => {
-                let tool = &boolean.tool;
-                (solid_section(tool, &tool.operations, &at)?, boolean.kind)
-            }
-            ProgramOperation::Cut(cut) => (
-                extrusion_section(&part.cut_tool(index, cut), &at),
-                ProgramBooleanKind::Subtract,
-            ),
-            ProgramOperation::Pocket(pocket) => (
-                extrusion_section(&part.pocket_tool(pocket).tool, &at),
-                ProgramBooleanKind::Subtract,
-            ),
-            _ if rings.is_empty() => continue,
-            _ => return None,
-        };
-        match kind {
-            ProgramBooleanKind::Subtract if tool.is_empty() || rings.is_empty() => {}
-            ProgramBooleanKind::Subtract => rings = polygon::boolean(&rings, &tool, true),
-            ProgramBooleanKind::Intersect => rings = polygon::boolean(&rings, &tool, false),
-            ProgramBooleanKind::Union => {
-                let added = polygon::boolean(&tool, &rings, true);
-                rings.extend(added);
-            }
+    steps.reverse();
+    (at, steps)
+}
+
+/// Section of what a cut or a pocket takes off `part`; empty for a shell.
+fn machined_section(
+    part: &Part,
+    index: usize,
+    operation: &ProgramOperation,
+    at: &FaceFrame,
+) -> Rings {
+    match operation {
+        ProgramOperation::Cut(cut) => extrusion_section(&part.cut_tool(index, cut), at),
+        ProgramOperation::Pocket(pocket) => extrusion_section(&part.pocket_tool(pocket).tool, at),
+        _ => Vec::new(),
+    }
+}
+
+fn shape(rings: &mut Rings, tool: &Rings, kind: ProgramBooleanKind) {
+    match kind {
+        ProgramBooleanKind::Subtract if tool.is_empty() || rings.is_empty() => {}
+        ProgramBooleanKind::Subtract => *rings = polygon::boolean(rings, tool, true),
+        ProgramBooleanKind::Intersect => *rings = polygon::boolean(rings, tool, false),
+        ProgramBooleanKind::Union => {
+            let added = polygon::boolean(tool, rings, true);
+            rings.extend(added);
         }
     }
-    Some(rings)
 }
 
 /// [`solid_section`] of the body alone, with the faces `operations` push.

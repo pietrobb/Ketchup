@@ -300,13 +300,28 @@ a = box(\"a\", (100, 100, 1000), grounded=True, material=\"C24\")
 box(\"b\", (100, 100, 1000), at=(2900, 0, 0), grounded=True, material=\"C24\")
 box(\"beam\", (3000, 100, 200), at=(0, 0, 1000), material=\"C24\", tags=[\"f\"])
 ";
+    // Review run 1761: so did a post on the floor whose foot was cut away.
+    let standing = BEAM.replacen(", grounded=True", "", 1);
+    let foot = "cut(a, profile=[(-1, -1), (101, -1), (101, 101), (-1, 101)], depth=100, name=\"c\")\nmirror(a, axis=\"z\")\n";
     let mut wire = Wire::new();
-    for cut in [
-        "trim(a, (0, 0, 900), (0, 0, 1))\n",
-        "intersect(a, box(\"t\", (100, 100, 900), tool=True))\n",
-        "cut(a, profile=[(-1, -1), (101, -1), (101, 101), (-1, 101)], depth=100, name=\"c\")\n",
+    for (beam, cut) in [
+        (BEAM, "trim(a, (0, 0, 900), (0, 0, 1))\n"),
+        (
+            BEAM,
+            "intersect(a, box(\"t\", (100, 100, 900), tool=True))\n",
+        ),
+        (
+            BEAM,
+            "cut(a, profile=[(-1, -1), (101, -1), (101, 101), (-1, 101)], depth=100, name=\"c\")\n",
+        ),
+        (&standing, "trim(a, (0, 0, 100), (0, 0, -1))\n"),
+        (
+            &standing,
+            "intersect(a, box(\"t\", (100, 100, 900), at=(0, 0, 100), tool=True))\n",
+        ),
+        (&standing, foot),
     ] {
-        for (source, new) in [(BEAM.to_owned(), true), (format!("{BEAM}{cut}"), false)] {
+        for (source, new) in [(beam.to_owned(), true), (format!("{beam}{cut}"), false)] {
             let applied = wire
                 .call_within(apply(&source, new), Duration::from_secs(60))
                 .result
@@ -328,9 +343,12 @@ box(\"beam\", (3000, 100, 200), at=(0, 0, 1000), material=\"C24\", tags=[\"f\"])
                 .find(|row| row["about"] == about && row["parts"] == parts)
                 .unwrap_or_else(|| panic!("{cut}: no {about} of {parts} in {paged:#}"))
         };
-        let relation = row("relation", json!(["a", "beam"]));
-        assert_eq!(relation["after"]["kind"], "gap", "{cut}: {relation:#}");
-        assert_eq!(relation["after"]["gap_mm"], 100.0, "{cut}: {relation:#}");
+        // The floor is no part: only the statics tell of a lost foot.
+        if beam == BEAM {
+            let relation = row("relation", json!(["a", "beam"]));
+            assert_eq!(relation["after"]["kind"], "gap", "{cut}: {relation:#}");
+            assert_eq!(relation["after"]["gap_mm"], 100.0, "{cut}: {relation:#}");
+        }
         let carries = row("carries", json!(["beam", "a"]));
         assert_eq!(carries["change"], "removed", "{cut}: {carries:#}");
         let issue = row("member_not_carried", json!(["beam"]));

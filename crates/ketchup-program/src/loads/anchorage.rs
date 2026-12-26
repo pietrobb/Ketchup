@@ -14,7 +14,7 @@ mod stiffness;
 
 use super::{BraceAnchorage, Frame, Support, depth, middle};
 use crate::frame::{Obb, intersection_vertices};
-use crate::load_path::on_floor;
+use crate::load_path::{doubted_floor, on_floor};
 use crate::model::{Part, ProgramModel, convex_hull};
 use crate::near_pairs::near_pairs;
 use joint::{Hold, Pivot, Strut, hold, strut_line};
@@ -64,6 +64,8 @@ pub(super) struct Footing<'a> {
     /// compressive strength f_c,0,k, N/mm².
     moduli: Vec<(f64, f64, f64)>,
     floor: f64,
+    /// Whether each part stands on the floor ([`on_floor`]).
+    stands: Vec<Option<bool>>,
     touching: Vec<Vec<usize>>,
     /// The fasteners the fastening joint()s between each pair of parts, lesser
     /// index first, name.
@@ -316,6 +318,7 @@ impl<'a> Footing<'a> {
                 .extend(&joint.fasteners_mm);
         }
         let names = model.grounded_parts();
+        let floor = model.floor_z_mm.unwrap_or(0.0);
         Self {
             parts,
             frames,
@@ -336,7 +339,8 @@ impl<'a> Footing<'a> {
                         })
                 })
                 .collect(),
-            floor: model.floor_z_mm.unwrap_or(0.0),
+            floor,
+            stands: parts.iter().map(|part| on_floor(part, floor)).collect(),
             touching,
             joined,
             known: RefCell::default(),
@@ -756,7 +760,7 @@ impl<'a> Footing<'a> {
 
     /// Whether `item` ends a path: grounded, standing on the floor.
     fn ends(&self, item: usize) -> bool {
-        self.grounded[item] && on_floor(&self.parts[item], self.floor)
+        self.grounded[item] && self.stands[item] == Some(true)
     }
 
     /// [`Self::reached`] by the force `probe`: the path giving least, found
@@ -1043,7 +1047,7 @@ impl<'a> Footing<'a> {
     /// the floor nor on any part under it (R1113-PG-602).
     pub(super) fn on_nothing(&self, anchor: usize) -> bool {
         let (low, _) = self.parts[anchor].world_bounds();
-        !on_floor(&self.parts[anchor], self.floor)
+        self.stands[anchor] != Some(true)
             && !self.touching[anchor]
                 .iter()
                 .any(|next| self.parts[*next].world_bounds().1[2] <= low[2] + CONTACT_FIT_MM)
@@ -1052,10 +1056,12 @@ impl<'a> Footing<'a> {
     /// Why the anchors `resting` hold nothing of `target`, standing on the
     /// ground through nothing besides it and `besides`.
     pub(super) fn why_resting(&self, resting: &[usize], target: &str, besides: &str) -> String {
+        // Not known to stand on the floor, nor seen to stand on a part.
+        let unsure = |anchor: usize| self.stands[anchor].is_none() && self.on_nothing(anchor);
         let names = |floating: bool| {
             let mut list: Vec<&str> = resting
                 .iter()
-                .filter(|anchor| self.on_nothing(**anchor) == floating)
+                .filter(|anchor| !unsure(**anchor) && self.on_nothing(**anchor) == floating)
                 .map(|anchor| self.parts[*anchor].name.as_str())
                 .collect();
             list.dedup();
@@ -1068,6 +1074,10 @@ impl<'a> Footing<'a> {
                 "{floating}: grounded but stands on nothing modelled, neither on the floor nor on a part under it"
             ));
         }
+        why.extend(
+            (resting.iter().filter(|anchor| unsure(**anchor)))
+                .map(|anchor| doubted_floor(&self.parts[*anchor].name)),
+        );
         if !held.is_empty() {
             why.push(format!(
                 "{held}: grounded, but reaches the floor only through {target}, another load_path() member{besides}, a part spanning between its supports or parts shallower across {target} than it is deep"

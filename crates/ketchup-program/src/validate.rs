@@ -8,6 +8,7 @@ use crate::exact::{ExactShapes, box_is_solid};
 use crate::expect::MEASURE_THE_SOLIDS;
 use crate::faces::FaceKind;
 use crate::frame::{self, Obb};
+use crate::load_path::{doubted_floor, on_floor};
 use crate::model::{
     Part, ProgramBooleanKind, ProgramModel, ProgramOperation, ProgramPartBody,
     ProgramProfileSegment,
@@ -1120,12 +1121,19 @@ fn support<'a>(
     let count = model.parts.len();
     let floor = model.floor_z_mm.unwrap_or(0.0);
     let grounded = model.grounded_parts();
-    let supported: Vec<bool> = model
+    // None: whether it stands on the floor is not known.
+    let supported: Vec<Option<bool>> = model
         .parts
         .iter()
-        .map(|part| grounded.contains(&part.name) || crate::load_path::on_floor(part, floor))
+        .map(|part| {
+            if grounded.contains(&part.name) {
+                Some(true)
+            } else {
+                on_floor(part, floor)
+            }
+        })
         .collect();
-    if model.floor_z_mm.is_none() && !supported.iter().any(|value| *value) {
+    if model.floor_z_mm.is_none() && supported.iter().all(|stands| *stands == Some(false)) {
         return;
     }
     // Which parts touch or are joined, through each other, as groups; a part
@@ -1181,8 +1189,12 @@ fn support<'a>(
         ControlFlow::Continue(())
     });
     let standing: std::collections::BTreeSet<usize> = (0..count)
-        .filter(|item| supported[*item])
+        .filter(|item| supported[*item] == Some(true))
         .map(|item| root(&groups, item))
+        .collect();
+    let unsure: std::collections::BTreeMap<usize, usize> = (0..count)
+        .filter(|item| supported[*item].is_none())
+        .map(|item| (root(&groups, item), item))
         .collect();
     // A bought part whose file is not read yet is a point: what it touches is
     // not known, which the statics and collisions say, not that it floats
@@ -1199,10 +1211,17 @@ fn support<'a>(
                 severity: Severity::Warning,
                 kind: "floating_part",
                 parts: vec![part.name.clone()],
-                message: format!(
-                    "{} touches nothing anchored or resting on the floor (z = {floor})",
-                    part.name
-                ),
+                message: match unsure.get(&root(&groups, index)) {
+                    Some(stands) => format!(
+                        "{} may touch nothing anchored or resting on the floor (z = {floor}): {}",
+                        part.name,
+                        doubted_floor(&model.parts[*stands].name)
+                    ),
+                    None => format!(
+                        "{} touches nothing anchored or resting on the floor (z = {floor})",
+                        part.name
+                    ),
+                },
                 where_mm: {
                     let (min, max) = part.world_bounds();
                     Some((min.map(round), max.map(round)))

@@ -10,7 +10,7 @@ use crate::model::{Joint, Part, ProgramModel, ProgramPartBody};
 use crate::near_pairs::near_pairs;
 use crate::validate::{Issue, Severity};
 use ketchup_geometry::linalg::cross2;
-use ketchup_model::tolerance::CONTACT_FIT_MM;
+use ketchup_model::tolerance::{CONTACT_FIT_MM, DEFAULT_LINEAR_TOLERANCE_MM};
 use ketchup_tolerance::ROUNDING;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -177,15 +177,30 @@ fn corners((min, max): ([f64; 3], [f64; 3])) -> Vec<[f64; 3]> {
         .collect()
 }
 
-/// Whether `part` stands on the floor. Booleans (a trim at the floor) can end
-/// a part exactly at the floor although its uncut box reaches below.
-pub(crate) fn on_floor(part: &Part, floor: f64) -> bool {
+/// Whether `part` stands on the floor; `None`: what is left of it there is not
+/// known. Booleans (a trim at the floor) can end a part exactly at the floor
+/// although its uncut box reaches below, or take its foot away (review run
+/// 1761: a post cut off 100 mm above the floor still stood on it).
+pub(crate) fn on_floor(part: &Part, floor: f64) -> Option<bool> {
     let (min, max) = part.world_bounds();
-    if part.booleans().next().is_none() {
+    let reaches = if part.booleans().next().is_none() {
         (min[2] - floor).abs() <= CONTACT_FIT_MM
     } else {
         min[2] <= floor + CONTACT_FIT_MM && max[2] > floor + CONTACT_FIT_MM
+    };
+    if !reaches {
+        return Some(false);
     }
+    // Just above what still counts as touching the floor, within a thin part.
+    let above = floor + CONTACT_FIT_MM + 10.0 * DEFAULT_LINEAR_TOLERANCE_MM;
+    part.is_left_at(above.min((min[2].max(floor) + max[2]) / 2.0))
+}
+
+/// Why a part of which [`on_floor`] is not known is not counted as standing.
+pub(crate) fn doubted_floor(part: &str) -> String {
+    format!(
+        "whether {part} stands on the floor is not verified: it was cut there, and its section or that of the tool is not followed"
+    )
 }
 
 fn round(value: f64) -> f64 {
@@ -254,10 +269,17 @@ pub(crate) fn issues<'a>(
     }
 
     let centres: Vec<_> = parts.iter().map(centre_of_mass).collect();
-    let mut carried: Vec<bool> = parts
+    let stands: Vec<Option<bool>> = parts
         .iter()
-        .map(|part| grounded.contains(&part.name) || on_floor(part, floor))
+        .map(|part| {
+            if grounded.contains(&part.name) {
+                Some(true)
+            } else {
+                on_floor(part, floor)
+            }
+        })
         .collect();
+    let mut carried: Vec<bool> = stands.iter().map(|stands| *stands == Some(true)).collect();
     // Windows, doors and finishes touching a member do not hold it up.
     let may_carry: Vec<bool> = parts
         .iter()
@@ -271,7 +293,12 @@ pub(crate) fn issues<'a>(
         })
         .collect();
     for list in &mut bearings {
-        list.retain(|bearing| may_carry[bearing.supporter]);
+        list.retain_mut(|bearing| {
+            // It carries only if it stands on the floor.
+            let unsure = !may_carry[bearing.supporter] && stands[bearing.supporter].is_none();
+            bearing.doubtful |= unsure;
+            may_carry[bearing.supporter] || unsure
+        });
     }
     for (item, set) in beside.iter_mut().enumerate() {
         if !may_carry[item] {
@@ -306,9 +333,14 @@ pub(crate) fn issues<'a>(
         }
     };
     pass_down(&mut carried, false);
-    // Those that would be carried if every doubtful bearing held.
-    let mut perhaps = carried.clone();
-    if bearings.iter().flatten().any(|bearing| bearing.doubtful) {
+    // Those that would be carried if every doubtful bearing held and every
+    // part that may stand on the floor did.
+    let mut perhaps: Vec<bool> = carried
+        .iter()
+        .zip(&stands)
+        .map(|(carried, stands)| *carried || stands.is_none())
+        .collect();
+    if perhaps != carried || bearings.iter().flatten().any(|bearing| bearing.doubtful) {
         pass_down(&mut perhaps, true);
     }
 
@@ -380,9 +412,17 @@ pub(crate) fn issues<'a>(
                 .filter(|bearing| bearing.doubtful)
                 .map(|bearing| bearing.supporter)
                 .collect();
+            if stands[item].is_none() {
+                message.push_str("; ");
+                message.push_str(&doubted_floor(&part.name));
+            }
             for supporter in doubted {
                 message.push_str("; ");
-                message.push_str(&doubted_rest(&part.name, &parts[supporter].name));
+                message.push_str(&if stands[supporter].is_none() {
+                    doubted_floor(&parts[supporter].name)
+                } else {
+                    doubted_rest(&part.name, &parts[supporter].name)
+                });
             }
             let (min, max) = bounds[item];
             issues.push(Issue {

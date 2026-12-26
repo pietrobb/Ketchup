@@ -16,7 +16,7 @@ use crate::model::{
     ProgramMirror, ProgramOperation, ProgramPartBody, ProgramProfileSegment, profile_bounds,
 };
 pub(crate) use boundary::profile_outline;
-use boundary::{beside, extrusion_section, solid_section};
+use boundary::{beside, extrusion_section, is_left, solid_section};
 use ketchup_geometry::linalg::{cross, dot, length};
 use ketchup_model::tolerance::{APPROXIMATION, CONTACT_FIT_MM};
 use serde::Serialize;
@@ -733,6 +733,16 @@ impl Part {
                 ));
             }
         }
+    }
+
+    /// Whether booleans, cuts and pockets leave material at world height
+    /// `z_mm`, which the part's box before them reaches; `None`: they or the
+    /// body are not followed there.
+    pub(crate) fn is_left_at(&self, z_mm: f64) -> Option<bool> {
+        is_left(
+            self,
+            &FaceFrame::planar("", [0.0, 0.0, z_mm], unit(2), unit(0), unit(1)),
+        )
     }
 
     /// The box of the body, as a part.

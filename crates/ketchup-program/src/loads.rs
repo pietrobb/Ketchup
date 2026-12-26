@@ -15,7 +15,7 @@ mod beam;
 mod brace;
 
 use crate::contact::{ContactFaces, doubted_rest};
-use crate::load_path::{joint_points, on_floor};
+use crate::load_path::{doubted_floor, joint_points, on_floor};
 use crate::model::{Joint, JointFastening, Part, ProgramModel, ProgramPartBody};
 use crate::near_pairs::near_pairs;
 use crate::validate::{Issue, Severity};
@@ -2284,10 +2284,22 @@ fn bearings<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'a>) -> Bearin
         .iter()
         .map(|part| model.load_paths.iter().any(|path| path.member(part)))
         .collect();
-    let sink: Vec<bool> = parts
-        .iter()
-        .map(|part| grounded.contains(&part.name) || on_floor(part, floor))
-        .collect();
+    let mut doubted: Vec<BTreeSet<String>> = parts.iter().map(|_| BTreeSet::new()).collect();
+    let mut sink = vec![false; parts.len()];
+    // Parts that may stand on the floor: not known, so not counted as a sink.
+    let mut unsure = vec![false; parts.len()];
+    for (item, part) in parts.iter().enumerate() {
+        let stands = if grounded.contains(&part.name) {
+            Some(true)
+        } else {
+            on_floor(part, floor)
+        };
+        sink[item] = stands == Some(true);
+        unsure[item] = stands.is_none();
+        if unsure[item] {
+            doubted[item].insert(doubted_floor(&part.name));
+        }
+    }
     let may_carry: Vec<bool> = parts
         .iter()
         .enumerate()
@@ -2344,7 +2356,6 @@ fn bearings<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'a>) -> Bearin
             touches[item].insert(carrier);
         }
     };
-    let mut doubted: Vec<BTreeSet<String>> = parts.iter().map(|_| BTreeSet::new()).collect();
     let bounds: Vec<_> = parts.iter().map(Part::world_bounds).collect();
     near_pairs(
         &bounds,
@@ -2378,6 +2389,9 @@ fn bearings<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'a>) -> Bearin
                         }
                         continue;
                     };
+                    if unsure[lower] && !member[lower] && !sink[upper] {
+                        doubted[upper].insert(doubted_floor(&parts[lower].name));
+                    }
                     if contact.doubtful {
                         if may_carry[lower] && !sink[upper] {
                             doubted[upper]
@@ -2401,6 +2415,9 @@ fn bearings<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'a>) -> Bearin
         let (Some(a), Some(b)) = (index(&joint.parts[0]), index(&joint.parts[1])) else {
             continue;
         };
+        if unsure[b] && !member[b] && !sink[a] {
+            doubted[a].insert(doubted_floor(&parts[b].name));
+        }
         let points = joint_points(joint, faces, &parts[a], &parts[b]);
         // Where the parts really touch, never the joint's own points (review
         // 2026-11-06 PG-180): a bearing joint across a gap holds nothing sideways.

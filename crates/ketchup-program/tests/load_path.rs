@@ -223,6 +223,164 @@ intersect(a, t)\n",
     }
 }
 
+/// How a beam on two 1 m posts lies on post `a`, placed as `a` says and shaped
+/// by `ends`, which nothing declares grounded: whether it bears on it, whether
+/// the beam is reported as not carried and `a` as floating, and whether the
+/// beam's check says that `a` standing on the floor is not verified.
+fn stood_on(a: &str, ends: &str) -> (bool, Option<Severity>, bool, bool) {
+    let source = format!(
+        "load_path(only = [\"f\"])
+self_weight([\"f\"])
+timber_design({{\"C24\": \"C24\"}})
+a = {a}
+box(\"b\", (100, 100, 1000), at = (2900, 0, 0), grounded = True, material = \"C24\")
+box(\"beam\", (3000, 100, 200), at = (0, 0, 1000), material = \"C24\", tags = [\"f\"])
+box(\"far\", (100, 100, 100), at = (0, 5000, 0))
+{ends}"
+    );
+    let report = run("cut_foot.star", &source, &BTreeMap::new())
+        .unwrap_or_else(|error| panic!("{a} {ends}: {error}"))
+        .1;
+    let beam = (report.loads.members.iter())
+        .find(|member| member.part == "beam")
+        .unwrap();
+    let issue = |kind: &str, part: &str| {
+        (report.issues.iter()).find(|issue| issue.kind == kind && issue.parts == [part])
+    };
+    (
+        beam.reactions.iter().any(|reaction| reaction.part == "a"),
+        issue("member_not_carried", "beam").map(|issue| issue.severity),
+        issue("floating_part", "a").is_some(),
+        (beam.missing.iter())
+            .any(|reason| reason.starts_with("whether a stands on the floor is not verified")),
+    )
+}
+
+const POST: &str = "box(\"a\", (100, 100, 1000), material = \"C24\")";
+
+/// Review run 1761: a post on the floor whose foot was cut away still stood
+/// there and carried the beam, as the box it was cut from does.
+#[test]
+fn a_foot_that_was_cut_away_does_not_stand_on_the_floor() {
+    let lost = (false, Some(Severity::Error), false, false);
+    // Written without the foot, it hangs from the beam's other post.
+    assert_eq!(
+        stood_on(
+            "box(\"a\", (100, 100, 900), at = (0, 0, 100), material = \"C24\")",
+            ""
+        ),
+        lost
+    );
+    for ends in [
+        "trim(a, (0, 0, 100), (0, 0, -1))\n",
+        "intersect(a, box(\"t\", (100, 100, 900), at = (0, 0, 100), tool = True))\n",
+        "subtract(a, box(\"t\", (300, 300, 200), at = (-100, -100, -100), tool = True))\n",
+        "cut(a, profile = [(-1, -1), (101, -1), (101, 101), (-1, 101)], depth = 100, name = \"c\")\nmirror(a, axis = \"z\")\n",
+        "t = loft(\"t\", sections = [([(0, 0), (100, 0), (100, 100), (0, 100)], 0), ([(20, 20), (80, 20), (80, 80), (20, 80)], 1200)], tool = True, at = (0, 0, 100))\nintersect(a, t)\n",
+    ] {
+        let found = stood_on(POST, ends);
+        assert_eq!((found.0, found.3), (false, false), "{ends}: {found:?}");
+        assert!(found.1.is_some(), "{ends}: {found:?}");
+    }
+    for ends in [
+        "trim(a, (0, 0, 100), (0, 0, -1))\n",
+        "intersect(a, box(\"t\", (100, 100, 900), at = (0, 0, 100), tool = True))\n",
+    ] {
+        assert_eq!(stood_on(POST, ends), lost, "{ends}");
+    }
+}
+
+#[test]
+fn what_is_left_of_a_foot_stands_on_the_floor() {
+    let stands = (true, None, false, false);
+    assert_eq!(stood_on(POST, ""), stands);
+    let long = "box(\"a\", (100, 100, 1200), at = (0, 0, -200), material = \"C24\")";
+    let tapered = "loft(\"a\", sections = [([(20, 20), (80, 20), (80, 80), (20, 80)], -200), ([(0, 0), (100, 0), (100, 100), (0, 100)], 1000)], material = \"C24\")";
+    let level = "trim(a, (0, 0, 0), (0, 0, -1))\n";
+    for (a, ends) in [
+        // Trimmed exactly at the floor, also where the body is not followed.
+        (long, level),
+        (tapered, level),
+        // Half of the foot, a slot across it and what was cut higher up.
+        (
+            POST,
+            "intersect(a, box(\"t\", (50, 100, 1000), tool = True))\n",
+        ),
+        (
+            POST,
+            "subtract(a, box(\"t\", (40, 300, 100), at = (30, -100, 0), tool = True))\n",
+        ),
+        (
+            POST,
+            "subtract(a, box(\"t\", (300, 300, 100), at = (-100, 50, 400), tool = True))\n",
+        ),
+        // A foot joined on again where the first was cut off.
+        (
+            POST,
+            "trim(a, (0, 0, 100), (0, 0, -1))\nunion(a, box(\"t\", (60, 60, 200), at = (20, 20, 0), tool = True))\n",
+        ),
+    ] {
+        let found = stood_on(a, ends);
+        // A loft has no flat faces the beam is seen to lie on.
+        let expected = if a == tapered {
+            (found.0, found.1, false, false)
+        } else {
+            stands
+        };
+        assert_eq!(found, expected, "{a} {ends}");
+    }
+}
+
+/// The foot was cut with a tool whose section is not followed: the post is
+/// neither counted as standing nor reported as gone.
+#[test]
+fn a_foot_shaped_by_a_tool_that_is_not_followed_is_not_verified() {
+    let taken = |x: i32| {
+        format!(
+            "t = loft(\"t\", sections = [([(0, 0), (100, 0), (100, 100), (0, 100)], 0), ([(20, 20), (80, 20), (80, 80), (20, 80)], 200)], tool = True, at = ({x}, 0, -100))
+subtract(a, t)\n"
+        )
+    };
+    assert_eq!(
+        stood_on(POST, &taken(0)),
+        (false, Some(Severity::Warning), false, true)
+    );
+    // It misses the post, though not the plane of its foot.
+    assert_eq!(stood_on(POST, &taken(200)), (true, None, false, false));
+}
+
+/// What the floating_part warning says of a lone block beside one that stands.
+#[test]
+fn a_block_whose_foot_was_cut_away_floats() {
+    let floats = |ends: &str| {
+        let source = format!(
+            "a = box(\"a\", (100, 100, 1000))\nbox(\"far\", (100, 100, 100), at = (0, 5000, 0))\n{ends}"
+        );
+        let model = run("float.star", &source, &BTreeMap::new())
+            .unwrap_or_else(|error| panic!("{ends}: {error}"))
+            .0
+            .model;
+        (validate(&model).into_iter())
+            .find(|issue| issue.kind == "floating_part")
+            .map(|issue| issue.message)
+    };
+    assert_eq!(floats(""), None);
+    assert_eq!(floats("trim(a, (0, 0, 0), (0, 0, -1))\n"), None);
+    assert_eq!(
+        floats("trim(a, (0, 0, 100), (0, 0, -1))\n").as_deref(),
+        Some("a touches nothing anchored or resting on the floor (z = 0)")
+    );
+    let unknown = floats(
+        "t = loft(\"t\", sections = [([(0, 0), (100, 0), (100, 100), (0, 100)], 0), ([(20, 20), (80, 20), (80, 80), (20, 80)], 200)], tool = True, at = (0, 0, -100))
+subtract(a, t)\n",
+    )
+    .unwrap();
+    assert!(
+        unknown.starts_with("a may touch nothing anchored or resting on the floor (z = 0): whether a stands on the floor is not verified"),
+        "{unknown}"
+    );
+}
+
 /// A tool whose section is not followed: whether the end is still there is not
 /// known, so the support is neither counted nor reported as gone.
 #[test]
