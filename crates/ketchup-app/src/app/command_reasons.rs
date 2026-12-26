@@ -125,9 +125,32 @@ impl KetchupApp {
             | AppCommand::SolidTrim
             | AppCommand::SolidUnion
             | AppCommand::SolidIntersect
+            | AppCommand::SolidSplit
+                if self.holds_two_finished_solids() =>
+            {
+                "command-unavailable-finished-solids"
+            }
+            AppCommand::SolidSubtract
+            | AppCommand::SolidTrim
+            | AppCommand::SolidUnion
+            | AppCommand::SolidIntersect
             | AppCommand::SolidSplit => "command-unavailable-two-solids",
             _ => self.unavailable_drawing_key(id),
         }
+    }
+
+    /// Whether two parts have their solid, so that what stops a solid tool is how they are made:
+    /// the edges and faces a fillet or a shell names are not found in the joined part.
+    fn holds_two_finished_solids(&self) -> bool {
+        let snapshot = self.document.current();
+        (self.active_boxes().iter())
+            .filter(|part| part.instance_path.is_root())
+            .filter(|part| {
+                let render = &self.exact.results;
+                (render.get_render(&snapshot, part.definition_id)).is_some()
+            })
+            .count()
+            >= 2
     }
 
     /// [`Self::unavailable_key`] of the commands that work in a drawing, else that they take

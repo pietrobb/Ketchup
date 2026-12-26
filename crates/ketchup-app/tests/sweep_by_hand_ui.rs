@@ -8,15 +8,15 @@ use crate::harness;
 use crate::program_delete_ui::Program;
 use crate::solids_by_hand::{
     assert_close, boxed_with, click, empty, hint_card_shows, idle, point_at,
-    program_owns_the_document, solids, v, worker,
+    program_owns_the_document, solids, typed, v, worker,
 };
 use eframe::egui::Key;
 use harness::{Shell, ctrl};
-use ketchup_app::AppCommand;
+use ketchup_app::{AppCommand, dialogs::ScriptedFileDialogs};
 use ketchup_geometry::linalg::cross;
 use ketchup_model::document::{
     CanonicalCommand, CommandBatch, DefinitionId, Dimension, FeatureId, FeatureKind, GroupId,
-    OccurrenceId, ProfileSegment, Transform,
+    OccurrenceId, ProfileSegment, SpatialPathSegment, Transform,
 };
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
@@ -653,6 +653,56 @@ fn a_solid_that_would_run_into_itself_is_not_made_and_says_why() {
             assert_eq!(after, before);
         }
     }
+}
+
+/// Older documents hold sweeps through themselves, which were shown. No solid is built of one
+/// now, and the window names the part instead of leaving a gap; it says so once.
+#[test]
+fn a_part_no_solid_can_be_built_of_is_named() {
+    let mut shell = boxed_with(ScriptedFileDialogs::new());
+    let line = |start_mm, end_mm| SpatialPathSegment::Line { start_mm, end_mm };
+    let bend = SpatialPathSegment::CircularArc {
+        start_mm: [50.0, 0.0, 0.0],
+        end_mm: [53.0, 3.0, 0.0],
+        center_mm: [50.0, 3.0, 0.0],
+        normal: [0.0, 0.0, 1.0],
+        clockwise: false,
+    };
+    let segments = vec![
+        line([0.0; 3], [50.0, 0.0, 0.0]),
+        bend,
+        line([53.0, 3.0, 0.0], [53.0, 80.0, 0.0]),
+    ];
+    let aside = placed([200.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+    add(&mut shell, None, aside, |first| {
+        vec![
+            FeatureKind::Profile {
+                segments: rectangle([-10.0, -10.0], [10.0, 10.0]),
+                closed: true,
+            },
+            FeatureKind::SpatialPath { segments },
+            FeatureKind::Sweep {
+                profile: FeatureId(first),
+                path: FeatureId(first + 1),
+                up: None,
+            },
+        ]
+    });
+    idle(&mut shell);
+    let parts = BTreeMap::from([("parts", "Drawn 2".to_owned())]);
+    let named = (shell.catalog()).format("digest-parts-without-solid", &parts);
+    assert_eq!(shell.app().action_digest(), named);
+    // It goes on being asked for, but is not said again.
+    shell.press_key(Key::P);
+    click(&mut shell, v(50.0, 30.0, 20.0));
+    typed(&mut shell, "5");
+    assert!(shell.wait_until(|shell| {
+        shell.settle();
+        shell.app().exact_evaluation_running()
+    }));
+    idle(&mut shell);
+    let said = shell.app().action_digest();
+    assert!(said.contains("5 mm") && !said.contains("Drawn 2"), "{said}");
 }
 
 /// An edge that makes the path longer than a document can hold is not taken: what is shown and

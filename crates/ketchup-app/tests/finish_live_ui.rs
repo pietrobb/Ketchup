@@ -10,8 +10,9 @@ use crate::solids_by_hand::{
     assert_close, at, boxed, click, empty, hint_card_shows, idle, point_at, program_box,
     program_document, program_owns_the_document, solids, typed, v,
 };
+use crate::sweep_by_hand_ui::{placed, rectangle, solid};
 use eframe::egui::{Color32, Key, Modifiers, Shape};
-use harness::Shell;
+use harness::{Shell, ctrl};
 use ketchup_app::AppCommand;
 use ketchup_interaction::Vec3;
 use std::collections::BTreeMap;
@@ -464,4 +465,24 @@ fn the_picks_outlive_a_change_of_another_part() {
     idle(&mut shell);
     assert_eq!(shell.app().undo_step_count(), undo + 1);
     assert_volumes(&shell, &[12_000.0, BOX_MM3 - rounded_mm3(1.0)]);
+}
+
+/// Two solids are there, so that a rounded one cannot be joined is what the window has to say.
+#[test]
+fn a_finished_solid_is_named_as_what_stops_a_solid_tool() {
+    let mut shell = boxed();
+    let aside = placed([200.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+    solid(&mut shell, aside, rectangle([0.0; 2], [40.0; 2]));
+    idle(&mut shell);
+    assert!(shell.app().command_is_enabled(AppCommand::SolidUnion));
+    shell = tool(shell, AppCommand::Fillet);
+    click(&mut shell, FRONT);
+    shell.press_key(Key::Enter);
+    idle(&mut shell);
+    shell.press_key(Key::Escape);
+    assert!(!shell.app().command_is_enabled(AppCommand::SolidUnion));
+    let why = shell.catalog().text("command-unavailable-finished-solids");
+    shell.key(Key::K, ctrl());
+    shell.type_text("union");
+    assert!(shell.has_visible_label(&why));
 }

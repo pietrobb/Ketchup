@@ -78,6 +78,14 @@ impl EvaluationReport {
         })
     }
 
+    /// The definitions no solid could be built of.
+    pub fn failed_definitions(&self) -> BTreeSet<DefinitionId> {
+        (self.producers.iter())
+            .filter(|entry| matches!(entry.render, EvidenceStatus::Failed { .. }))
+            .map(|entry| entry.key.definition_id)
+            .collect()
+    }
+
     pub(super) fn finish(&mut self) {
         // An incremental plan that selects no producers (e.g. a color or grounding
         // edit) changed no geometry: the baseline stays valid and nothing is missing.

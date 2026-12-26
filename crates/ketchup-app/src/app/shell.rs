@@ -303,6 +303,7 @@ impl KetchupApp {
                 source: None,
                 retry_at: None,
                 status_counts: std::cell::Cell::new(None),
+                failed: BTreeSet::new(),
                 topology_by_definition: std::cell::RefCell::new(None),
                 followed: std::cell::RefCell::new(None),
                 clicked_box_face: None,

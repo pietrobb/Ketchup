@@ -445,6 +445,7 @@ impl KetchupApp {
                 self.rebuild_render_plan(snapshot);
                 self.start_scene_part_snaps();
                 self.carry_box_face_selection_to_exact();
+                self.say_what_has_no_solid(snapshot, report.failed_definitions());
                 self.exact.source = (!report.needs_retry()).then(|| source.clone());
                 self.exact.retry_at = report
                     .needs_retry()
@@ -454,6 +455,22 @@ impl KetchupApp {
                 ketchup_rejection::log!("exact evaluation rejected: {error}");
                 self.exact.retry_at = Some(Instant::now() + Duration::from_secs(1));
             }
+        }
+    }
+
+    /// Names the parts of the definitions `failed`, which are not in the view, once.
+    fn say_what_has_no_solid(&mut self, snapshot: &Snapshot, failed: BTreeSet<DefinitionId>) {
+        let parts = (snapshot.scene_query().into_iter())
+            .filter(|part| part.visible && failed.contains(&part.definition_id))
+            .filter(|part| !self.exact.failed.contains(&part.definition_id))
+            .map(|part| part.occurrence_name)
+            .collect::<Vec<_>>();
+        self.exact.failed = failed;
+        if !parts.is_empty() {
+            self.digest = self.catalog.format(
+                "digest-parts-without-solid",
+                &BTreeMap::from([("parts", parts.join(", "))]),
+            );
         }
     }
 
