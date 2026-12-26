@@ -66,6 +66,10 @@ loads of the other supports are those without it. So too where what hangs from o
 part that rests may not: its loads are those without it. And so where a load is not known (an
 `area_load()` without a value, a material without a weight, a part whose load reaches no
 member): the numbers leave it out, it was not taken away. `removed` is a support known to be gone.
+`estimated` in `before` or `after` of a `carries` row says why `loads_n` there is only an assumed
+share: supports side by side under one end of a member, or what stands under them. That the
+support carries is known, how much it takes is not verified. Such a row with equal numbers is
+`not_comparable`: the edit changed one of its parts, and the share may have moved.
 The answer shows the first 8 rows of each list, clashes and lost contacts first; `counts` has the totals, `truncated` says rows
 are left out, and `section=changes` pages them all. `state` is `compared`, `pending` while
 the checks run, or `unknown` with the reason (a new document, a report cut short): unknown

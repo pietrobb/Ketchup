@@ -568,6 +568,123 @@ fn a_support_in_a_loop_is_not_told_as_lost() {
     }
 }
 
+/// Review run 1766: the reaction two posts side by side share by an estimate
+/// read as a known load of each.
+#[test]
+fn a_reaction_split_by_an_estimate_is_told_as_one() {
+    let posts = |a_at: u32, a2_at: u32, height: u32| {
+        BEAM.replace("(3000, 100, 200)", &format!("(3000, 100, {height})"))
+            .replace(
+                "box(\"a\", (100, 100, 1000), grounded=True",
+                &format!(
+                    "box(\"a2\", (100, 20, 1000), at=(0, {a2_at}, 0), grounded=True, material=\"C24\")
+box(\"a\", (100, 80, 1000), at=(0, {a_at}, 0), grounded=True"
+                ),
+            )
+    };
+    let split = posts(0, 80, 200);
+    let bearing = |changes: &ReportChanges, on: &str| {
+        (changes.statics.iter())
+            .find(|change| change.about == "carries" && change.parts == ["beam", on])
+            .cloned()
+    };
+    let marked = |side: &Option<serde_json::Value>| {
+        side.as_ref().unwrap()["estimated"][0]
+            .as_str()
+            .is_some_and(|why| {
+                why.starts_with("overlapping projections: estimated 1D reactions")
+                    && why.contains("not verified on a")
+            })
+    };
+    for design in [true, false] {
+        let report = |source: &str| match design {
+            true => report(source),
+            false => report(&source.replace("timber_design({\"C24\": \"C24\"})\n", "")),
+        };
+        let between = |before: &str, after: &str| {
+            ReportChanges::between(&report(before), &Renames::new(), &report(after))
+        };
+        assert!(report(BEAM).loads.members[0].missing.is_empty());
+
+        // Which posts the beam rests on is known, how they share it is not.
+        let changes = between(BEAM, &split);
+        let on_a = bearing(&changes, "a").unwrap();
+        assert_eq!(on_a.change, ChangeKind::Changed, "{on_a:#?}");
+        assert!(on_a.before.as_ref().unwrap().get("estimated").is_none());
+        assert!(marked(&on_a.after), "{on_a:#?}");
+        let on_a2 = bearing(&changes, "a2").unwrap();
+        assert_eq!(on_a2.change, ChangeKind::Added, "{on_a2:#?}");
+        assert!(marked(&on_a2.after), "{on_a2:#?}");
+        let back = bearing(&between(&split, BEAM), "a2").unwrap();
+        assert_eq!(back.change, ChangeKind::Removed, "{back:#?}");
+        assert!(marked(&back.before), "{back:#?}");
+
+        // Estimated before and after: both numbers say so, the one of the
+        // other end is known.
+        let heavier = between(&split, &posts(0, 80, 400));
+        for on in ["a", "a2"] {
+            let borne = bearing(&heavier, on).unwrap();
+            assert_eq!(borne.change, ChangeKind::Changed, "{borne:#?}");
+            assert!(marked(&borne.before) && marked(&borne.after), "{borne:#?}");
+        }
+        let on_b = bearing(&heavier, "b").unwrap();
+        assert_eq!(on_b.change, ChangeKind::Changed, "{on_b:#?}");
+        for side in [&on_b.before, &on_b.after] {
+            assert!(side.as_ref().unwrap().get("estimated").is_none());
+        }
+
+        // The posts change places across the beam: the estimate does not see it.
+        let on_a = bearing(&between(&split, &posts(20, 0, 200)), "a").unwrap();
+        assert_eq!(on_a.change, ChangeKind::NotComparable, "{on_a:#?}");
+        assert_eq!(
+            on_a.before.as_ref().unwrap()["loads_n"],
+            on_a.after.as_ref().unwrap()["loads_n"]
+        );
+        assert!(marked(&on_a.before) && marked(&on_a.after), "{on_a:#?}");
+
+        // A new name alone is no change.
+        let renames = Renames::from([("a".to_owned(), "leg".to_owned())]);
+        let renamed = report(&split.replace("\"a\"", "\"leg\""));
+        let changes = ReportChanges::between(&report(&split), &renames, &renamed);
+        assert_eq!(changes.statics, [], "{:#?}", changes.statics);
+    }
+}
+
+/// What a post with an estimated load stands on takes an estimated one too.
+#[test]
+fn an_estimated_load_stays_one_on_its_way_down() {
+    let source = |height: u32| {
+        format!(
+            "load_path(only=[\"f\"])
+self_weight([\"f\"])
+box(\"foot\", (100, 80, 100), grounded=True)
+box(\"foot2\", (100, 20, 100), at=(0, 80, 0), grounded=True)
+box(\"foot3\", (100, 100, 100), at=(2900, 0, 0), grounded=True)
+box(\"a\", (100, 80, 900), at=(0, 0, 100), material=\"C24\", tags=[\"f\"])
+box(\"a2\", (100, 20, 900), at=(0, 80, 100), material=\"C24\", tags=[\"f\"])
+box(\"b\", (100, 100, 900), at=(2900, 0, 100), material=\"C24\", tags=[\"f\"])
+box(\"beam\", (3000, 100, {height}), at=(0, 0, 1000), material=\"C24\", tags=[\"f\"])
+"
+        )
+    };
+    let changes = between(&source(200), &source(400));
+    for (parts, estimated) in [
+        (["beam", "a"], true),
+        (["beam", "a2"], true),
+        (["a", "foot"], true),
+        (["a2", "foot2"], true),
+        (["beam", "b"], false),
+        (["b", "foot3"], false),
+    ] {
+        let borne = of(&changes.statics, &parts);
+        assert_eq!(borne.change, ChangeKind::Changed, "{borne:#?}");
+        for side in [&borne.before, &borne.after] {
+            let mark = side.as_ref().unwrap().get("estimated");
+            assert_eq!(mark.is_some(), estimated, "{borne:#?}");
+        }
+    }
+}
+
 #[test]
 fn a_report_that_left_something_out_does_not_list_everything() {
     let whole = report(SHELF);

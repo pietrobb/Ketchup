@@ -233,6 +233,19 @@ pub struct LoadReport {
     /// open only what is checked with them (review run 1765).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub open_loads: BTreeSet<String>,
+    /// Reactions whose size is an estimate, though the support is known to carry.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub estimated_reactions: Vec<EstimatedReaction>,
+}
+
+/// A reaction of the member `part` on `on` that is a share assumed among
+/// contacts lying side by side, or passes on a load shared so above (review
+/// run 1766: told only in `missing`, it read as a known load).
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct EstimatedReaction {
+    pub part: String,
+    pub on: String,
+    pub reasons: BTreeSet<String>,
 }
 
 /// What may carry `part` besides its reactions (review run 1763: told only in
@@ -2593,6 +2606,8 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
     let mut queue: Vec<usize> = (0..parts.len()).filter(|i| pending[*i] == 0).collect();
     let mut done = vec![false; parts.len()];
     let mut reactions: Vec<Vec<Reaction>> = parts.iter().map(|_| Vec::new()).collect();
+    // Why the loads from above are known only by an estimate, by part.
+    let mut estimates: Vec<BTreeSet<String>> = vec![BTreeSet::new(); parts.len()];
     let mut report = LoadReport::default();
     while let Some(item) = queue.pop() {
         done[item] = true;
@@ -2706,6 +2721,7 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
         let carried = missing[item].clone();
         // Only this group's shares are estimated, not the other span reactions.
         let mut joint_estimates = BTreeMap::new();
+        let mut estimated = vec![estimates[item].clone(); list.len()];
         for (group, basis, is_pull) in estimated_groups {
             let names: Vec<_> = group
                 .iter()
@@ -2715,7 +2731,14 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
                 "{basis}; individual contact reactions not verified on {}",
                 names.join(", ")
             );
+            // A pull is not in the loads passed down, and one supporter takes
+            // the whole of what its contacts share.
+            let shared =
+                !is_pull && (group.iter()).any(|&i| list[i].supporter != list[group[0]].supporter);
             for i in group {
+                if shared {
+                    estimated[i].insert(reason.clone());
+                }
                 joint_estimates.insert((i, is_pull), reason.clone());
                 missing[list[i].supporter].insert(reason.clone());
             }
@@ -2742,7 +2765,15 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
                     lifted_off: lifted[index],
                     equ_uplift_n: equ_uplift[index],
                 });
+                if !estimated[index].is_empty() {
+                    report.estimated_reactions.push(EstimatedReaction {
+                        part: parts[item].name.clone(),
+                        on: parts[target].name.clone(),
+                        reasons: estimated[index].clone(),
+                    });
+                }
             }
+            estimates[target].append(&mut estimated[index]);
             let entry = |joints: &mut BTreeMap<String, JointLoad>, joint: &str, is_pull: bool| {
                 let load = joints.entry(joint.to_owned()).or_insert_with(|| JointLoad {
                     loads_n: Loads::new(),

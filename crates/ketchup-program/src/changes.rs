@@ -368,16 +368,21 @@ fn object(value: Value) -> Map<String, Value> {
 }
 
 /// Both states without what they share, the kind of a relation aside and that
-/// it was read off the boxes: a number without `approx` is one of the solids.
+/// it was read off the boxes or is an estimate: a number without `approx` is
+/// one of the solids, and one without `estimated` is known. A load that is an
+/// estimate on either side stays on both, though the numbers are equal.
 fn differing(
     mut before: Option<Map<String, Value>>,
     mut after: Option<Map<String, Value>>,
 ) -> (Option<Value>, Option<Value>) {
     if let (Some(before), Some(after)) = (&mut before, &mut after) {
+        let estimated = before.contains_key("estimated") || after.contains_key("estimated");
         let shared: Vec<String> = before
             .iter()
             .filter(|(key, value)| {
-                !["kind", "approx"].contains(&key.as_str()) && after.get(*key) == Some(*value)
+                !["kind", "approx", "estimated"].contains(&key.as_str())
+                    && !(estimated && *key == "loads_n")
+                    && after.get(*key) == Some(*value)
             })
             .map(|(key, _)| key.clone())
             .collect();
@@ -415,7 +420,8 @@ type StaticKey = (&'static str, Option<String>, Vec<String>);
 
 /// Every bearing of a member on a support, summed over its places, and the
 /// verdict of every joint and member check. A bearing that is not verified, or
-/// whose loads are not all known, has that `status` and why (`missing`).
+/// whose loads are not all known, has that `status` and why (`missing`); one
+/// that takes an assumed share of a load says why in `estimated`.
 fn static_states(report: &Report, renames: &Renames) -> BTreeMap<StaticKey, Map<String, Value>> {
     let name = |part: &str| now(renames, part).to_owned();
     let mut borne: BTreeMap<[String; 2], (Loads, f64, bool)> = BTreeMap::new();
@@ -462,6 +468,19 @@ fn static_states(report: &Report, renames: &Renames) -> BTreeMap<StaticKey, Map<
             state.insert("missing".to_owned(), json!(missing));
         }
     }
+    let mut estimates: BTreeMap<[String; 2], BTreeSet<&String>> = BTreeMap::new();
+    for estimate in &report.loads.estimated_reactions {
+        estimates
+            .entry([name(&estimate.part), name(&estimate.on)])
+            .or_default()
+            .extend(&estimate.reasons);
+    }
+    for (parts, reasons) in estimates {
+        states
+            .entry(("carries", None, parts.to_vec()))
+            .or_default()
+            .insert("estimated".to_owned(), json!(reasons));
+    }
     for joint in &report.joints {
         let parts = joint.parts.iter().map(|part| name(part)).collect();
         states.insert(
@@ -493,15 +512,23 @@ fn static_changes(before: &Report, renames: &Renames, after: &Report) -> Vec<Cha
         // The words of a reason alone (a part called otherwise) are no change.
         let said = |state: &Option<Map<String, Value>>| {
             let mut state = state.clone();
-            state.as_mut().map(|state| state.remove("missing"));
+            if let Some(state) = &mut state {
+                state.remove("missing");
+                if let Some(why) = state.get_mut("estimated") {
+                    *why = json!(true);
+                }
+            }
             state
         };
         let same = said(&was) == said(&is);
-        let open = carries && is.as_ref().is_some_and(not_verified);
+        // An assumed share may stay the same where the real one moved.
+        let open = carries
+            && (is.as_ref())
+                .is_some_and(|state| not_verified(state) || state.contains_key("estimated"));
         if same && !(open && key.2.iter().any(&edited)) {
             continue;
         }
-        let change = if carries && !bearing_known(was.as_ref(), is.as_ref()) {
+        let change = if same || (carries && !bearing_known(was.as_ref(), is.as_ref())) {
             ChangeKind::NotComparable
         } else {
             kind_of(was.is_some(), is.is_some())

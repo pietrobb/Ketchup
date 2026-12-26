@@ -479,3 +479,53 @@ area_load(\"snow\", kind=\"snow\", kn_m2=2.0, on=[\"s\"], source=\"test\")
         );
     }
 }
+
+/// Review run 1766: how two posts side by side share the end of a beam is an
+/// estimate, told as such with the load of each.
+#[test]
+fn a_load_two_posts_share_by_an_estimate_is_told_as_one() {
+    let source = "load_path(only=[\"f\"])
+self_weight([\"f\"])
+box(\"a\", (100, 100, 1000), grounded=True, material=\"C24\")
+box(\"b\", (100, 100, 1000), at=(2900, 0, 0), grounded=True, material=\"C24\")
+box(\"beam\", (3000, 100, 200), at=(0, 0, 1000), material=\"C24\", tags=[\"f\"])
+";
+    let edited = source
+        .replace("box(\"a\", (100, 100, 1000)", "box(\"a\", (100, 80, 1000)")
+        .replace("(3000, 100, 200)", "(3000, 100, 400)")
+        + "box(\"a2\", (100, 20, 1000), at=(0, 80, 0), grounded=True, material=\"C24\")\n";
+    let mut wire = Wire::new();
+    for (source, new) in [(source, true), (&edited, false)] {
+        let applied = wire
+            .call_within(apply(source, new), Duration::from_secs(60))
+            .result
+            .unwrap();
+        if !applied["exact_collisions"].is_null() {
+            settled_exact_check(&mut wire, &applied);
+        }
+    }
+    let paged = wire
+        .answer_within(
+            page(wire.app.live_bridge_stamp(), 0),
+            Duration::from_secs(60),
+        )
+        .result
+        .unwrap();
+    for (on, change, estimated) in [
+        ("a", "changed", true),
+        ("a2", "added", true),
+        ("b", "changed", false),
+    ] {
+        let row = (paged["rows"].as_array().unwrap().iter())
+            .find(|row| row["about"] == "carries" && row["parts"] == json!(["beam", on]))
+            .unwrap_or_else(|| panic!("no row of {on}: {paged:#}"));
+        assert_eq!(row["change"], change, "{row:#}");
+        assert!(row["after"]["loads_n"]["permanent"].is_number(), "{row:#}");
+        let why = row["after"]["estimated"][0].as_str();
+        assert_eq!(
+            why.is_some_and(|why| why.starts_with("overlapping projections")),
+            estimated,
+            "{row:#}"
+        );
+    }
+}
