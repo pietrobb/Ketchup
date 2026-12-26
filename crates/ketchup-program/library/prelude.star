@@ -3676,8 +3676,8 @@ def _opening_in(name, o, origin, along, up, out, depth, length, top_v):
 #     It calls the builtins material_weight(material, kg_m3= or kg_m2=, source=) for one
 #     material and weight_scope([tags]); call them directly for a single material.
 #     Every load_path() member and every part whose weight comes down on one (a deck, boards,
-#     insulation, a cupboard), or that touches or nearly meets one while resting on nothing,
-#     must be in scope: a check without their weight is not_verified (own_weight_uncounted
+#     insulation, a cupboard), or that rests on nothing and touches, nearly meets or hangs
+#     from one, also through other parts, must be in scope: a check without their weight is not_verified (own_weight_uncounted
 #     names them).
 #   weight_left_out(tags=None, reason=)  (builtin)
 #     the own weight of the members and what rests on them with one of the tags (or of all)

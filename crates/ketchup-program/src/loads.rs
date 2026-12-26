@@ -26,6 +26,7 @@ use crate::near_pairs::near_pairs;
 use crate::validate::{Issue, Severity};
 use anchorage::{Anchorage, Footing, across_beyond, beyond_side, reaches_beyond, weaker};
 use beam::{LastBearing, support_shares};
+use brace::fasteners_between;
 pub use brace::{Brace, BraceAnchorage, IgnoredBracing};
 use ketchup_geometry::linalg::{self, cross, dot, length, sub};
 use ketchup_model::tolerance::CONTACT_FIT_MM;
@@ -2275,19 +2276,6 @@ fn depth(part: &Part, frame: &Frame) -> f64 {
         .fold(0.0, f64::max)
 }
 
-/// The fasteners of every joint between the parts named `a` and `b`, in millimetres.
-fn fasteners_between(model: &ProgramModel, a: &str, b: &str) -> Vec<[f64; 3]> {
-    model
-        .joints
-        .iter()
-        .filter(|joint| {
-            let [x, y] = [joint.parts[0].as_str(), joint.parts[1].as_str()];
-            joint.fastens() && ((x, y) == (a, b) || (x, y) == (b, a))
-        })
-        .flat_map(|joint| joint.fasteners_mm.iter().copied())
-        .collect()
-}
-
 /// What each part of a model bears on, and what that read of it.
 struct Bearings<'a> {
     member: Vec<bool>,
@@ -2297,6 +2285,10 @@ struct Bearings<'a> {
     touches: Vec<BTreeSet<usize>>,
     /// Where each part stands on what carries nothing.
     stands_on: Vec<Vec<Support>>,
+    /// What else each part touches from below or the side, not known to carry it.
+    beside: Vec<BTreeSet<usize>>,
+    /// What each part is fastened to by a joint, across a gap too.
+    tied: Vec<BTreeSet<usize>>,
     /// The members and the ground a part declared `fixed` touches beside or above
     /// it: held there, whatever lies below it.
     held: Vec<BTreeSet<usize>>,
@@ -2384,6 +2376,7 @@ fn bearings<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'a>) -> Bearin
     let mut fixed_to: Vec<Vec<Support>> = parts.iter().map(|_| Vec::new()).collect();
     let mut touches: Vec<BTreeSet<usize>> = parts.iter().map(|_| BTreeSet::new()).collect();
     let mut stands_on: Vec<Vec<Support>> = parts.iter().map(|_| Vec::new()).collect();
+    let mut beside: Vec<BTreeSet<usize>> = parts.iter().map(|_| BTreeSet::new()).collect();
     // So too a part that carries nothing beside or under a member or the ground
     // leans on it or hangs from it only where a joint ties them; a carrier
     // (sheathing on its studs) and a part of the tags `fixed` lean as they are.
@@ -2410,6 +2403,7 @@ fn bearings<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'a>) -> Bearin
             may_hold[item].insert((true, carrier, doubted_floor(&parts[carrier].name)));
         }
         let Some(lean) = certain else {
+            beside[item].insert(carrier);
             return;
         };
         if !holds(lean) {
@@ -2552,6 +2546,8 @@ fn bearings<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'a>) -> Bearin
         stands_on: (stands_on.into_iter())
             .map(|contacts| grouped(contacts, None))
             .collect(),
+        beside,
+        tied: lost::tied(model),
         held,
         frames,
         supports,
@@ -2673,7 +2669,7 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
                 missing[item].insert(reason);
                 lost.extend(lost::told_below(
                     item,
-                    parts,
+                    model,
                     &bearings,
                     newtons,
                     &unsized_loads,
@@ -2863,7 +2859,7 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
         }
     }
     open_loads.extend(lost.iter().map(|(_, reason)| reason.clone()));
-    lost::pass_down(lost, &bearings, &mut missing, &mut report.joints);
+    lost::pass_down(lost, model, &bearings, &mut missing, &mut report.joints);
     shared.leave_open(&mut open_loads, &mut missing, &mut report.joints);
     report.doubtful_supports = (parts.iter().zip(doubted))
         .flat_map(|(part, doubts)| {

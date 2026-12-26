@@ -117,9 +117,10 @@ impl OwnWeight {
 /// Whether each part is a member or its weight comes down on one, also through
 /// parts that are no carriers (review run 1791: a deck not named as one passed
 /// its load on, and its missing weight was not told). So does a part resting on
-/// nothing that touches or nearly meets a member (review run 1792): weighed, it
-/// leaves that member open ([`lost::told_below`]). What shows a member in other
-/// detail (`alternatives()`) weighs nothing more.
+/// nothing that touches or nearly meets a member (review run 1792) or hangs from
+/// one through others (review run 1793): weighed, it leaves that member open
+/// ([`lost::may_go_to`]). What shows a member in other detail (`alternatives()`)
+/// weighs nothing more.
 fn loading(model: &ProgramModel, bearings: &Bearings) -> Vec<bool> {
     let shown_twice = |item: usize| {
         !model.alternative_tags.is_empty()
@@ -133,12 +134,8 @@ fn loading(model: &ProgramModel, bearings: &Bearings) -> Vec<bool> {
                 .map(|support| support.supporter)
                 .collect();
             if supports.is_empty() {
-                let touches = &bearings.touches[item];
-                on.extend(touches);
-                if touches.is_empty() {
-                    let near = lost::nearly_met(item, &model.parts, &bearings.member);
-                    on.extend(near.into_iter().map(|(member, _)| member));
-                }
+                let met = lost::may_go_to(item, model, bearings);
+                on.extend(met.into_iter().map(|(on, _)| on));
             }
             for on in on {
                 above.entry(on).or_default().push(item);

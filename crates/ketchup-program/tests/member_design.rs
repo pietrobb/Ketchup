@@ -514,6 +514,96 @@ box(\"block\", (100, 637, {height:?}), at = (1950, {y}, {z}), material = \"steel
     }
 }
 
+/// Review run 1793: a block screwed under a hanger, itself screwed under the beam,
+/// was named nowhere without its weight, and with it the beam still passed.
+#[test]
+fn a_part_hung_from_a_member_through_others_is_no_silent_pass() {
+    let checked = |block: &str, joints: &str, weighed: &str, declared: &str| {
+        // Not `report()`, which states that such a weight is left out.
+        ketchup_program::run(
+            "hang.star",
+            &format!(
+                "load_path(only = [\"frame\"])
+material_weight(\"steel\", kg_m3 = 7850, source = \"test\")
+self_weight([\"frame\", \"hanger\"{weighed}])
+{declared}
+timber_design({{\"C24\": \"C24\"}})
+box(\"post a\", (100, 100, 2000), material = \"C24\", grounded = True)
+box(\"post b\", (100, 100, 2000), at = (3900, 0, 0), material = \"C24\", grounded = True)
+box(\"beam\", (4000, 100, 160), at = (0, 0, 2000), material = \"C24\", tags = [\"frame\"])
+box(\"hanger\", (100, 100, 40), at = (1950, 0, 1960), material = \"steel\", tags = [\"hanger\"])
+box(\"block\", {block}, material = \"steel\", tags = [\"construction\"])
+joint(\"hanger\", \"beam\", kind = \"screw\")
+{joints}
+"
+            ),
+            &BTreeMap::new(),
+        )
+        .unwrap()
+        .1
+    };
+    let uncounted = |report: &Report| {
+        (report.loads.own_weight.uncounted.as_ref()).map(|uncounted| uncounted.parts.clone())
+    };
+    let screwed = "joint(\"block\", \"hanger\", kind = \"screw\")";
+    // As the block, a plate between it and the hanger.
+    let plate = "box(\"plate\", (100, 100, 40), at = (1950, 0, 1920), material = \"steel\", tags = [\"construction\"])
+joint(\"plate\", \"hanger\", kind = \"screw\")
+joint(\"block\", \"plate\", kind = \"screw\")";
+    // Screwed under the hanger, only touching it, 0.5 mm clear of it, and
+    // screwed under the plate.
+    for (block, joints, named) in [
+        (
+            "(100, 637, 960), at = (1950, 0, 1000)",
+            screwed,
+            &["block"][..],
+        ),
+        ("(100, 637, 960), at = (1950, 0, 1000)", "", &["block"]),
+        ("(100, 637, 959.5), at = (1950, 0, 1000)", "", &["block"]),
+        (
+            "(100, 637, 920), at = (1950, 0, 1000)",
+            plate,
+            &["block", "plate"],
+        ),
+    ] {
+        let open = checked(block, joints, "", "");
+        let beam = member(&open, "beam");
+        assert_eq!(beam.status, "not_verified", "{block} {joints} {beam:?}");
+        assert_eq!(open.exit_code(), 3);
+        assert_eq!(
+            uncounted(&open),
+            Some(named.iter().map(|part| (*part).to_owned()).collect())
+        );
+        // Weighed, its load reaches no member, and the beam above knows it.
+        let weighed = checked(block, joints, ", \"construction\"", "");
+        let beam = member(&weighed, "beam");
+        assert_eq!(beam.status, "not_verified", "{block} {joints} {beam:?}");
+        assert!(
+            (beam.missing.iter())
+                .any(|reason| reason.starts_with("block ") && reason.contains("is not counted")),
+            "{:?}",
+            beam.missing
+        );
+        assert_eq!(weighed.exit_code(), 3);
+        // Left out on purpose the beam is checked, and the block still named.
+        let left_out = "weight_left_out([\"construction\"], reason = \"held by a crane\")";
+        let meant = checked(block, joints, "", left_out);
+        assert_eq!(member(&meant, "beam").status, "pass", "{block} {joints}");
+        assert_eq!(meant.exit_code(), 0, "{:?}", meant.issues);
+        assert_eq!(meant.loads.own_weight.left_out[0].parts, named);
+    }
+    // Standing on the floor under the hanger, or well clear of it, it is no matter
+    // of the beam.
+    for block in [
+        "(100, 637, 1960), at = (1950, 0, 0)",
+        "(100, 637, 100), at = (1950, 0, 1000)",
+    ] {
+        let clear = checked(block, "", "", "");
+        assert_eq!(member(&clear, "beam").status, "pass", "{block}");
+        assert_eq!(uncounted(&clear), None, "{block}");
+    }
+}
+
 /// Review 2026-10-31 P3 (PG-40 rest): the same block hung 0.5 mm under the beam
 /// touched nothing, so the beam passed as if it were not there. A loaded part
 /// resting on nothing leaves every member it nearly meets not verified.
