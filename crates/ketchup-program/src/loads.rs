@@ -14,6 +14,7 @@ mod anchorage;
 mod beam;
 mod brace;
 mod lost;
+mod shared;
 
 use crate::contact::{ContactFaces, doubted_hold, doubted_rest};
 use crate::exact::ExactShapes;
@@ -583,6 +584,11 @@ impl Frame {
         dot(sub(point, self.centre), self.axis) + self.length / 2.0
     }
 
+    /// The horizontal part of the unit axis: 0 for a post.
+    fn across_gravity(&self) -> f64 {
+        self.axis[0].hypot(self.axis[1])
+    }
+
     /// The edge `points` touch: Some(true) on top, Some(false) underneath,
     /// None from the side. Their middle holds an edge only in the outer quarter
     /// of the section's depth from that edge (review 2026-11-08 PG-240: a lath
@@ -845,7 +851,7 @@ fn plan_distance(points: &[[f64; 3]], point: [f64; 2]) -> f64 {
 /// cell of a raster over its broad face goes to the support nearest to it seen
 /// from above, so a support carries the strip it is nearest to, whatever the
 /// size of its contact. None for a standing sheet (a wall board).
-fn tributary_shares(part: &Part, list: &[Support]) -> Option<Vec<f64>> {
+fn tributary_shares(part: &Part, list: &[&Support]) -> Option<Vec<f64>> {
     let size = extents(part);
     let thin = (0..3).min_by(|a, b| size[*a].total_cmp(&size[*b]))?;
     if axes(part)[thin][2].abs() < 0.5 {
@@ -883,11 +889,41 @@ fn tributary_shares(part: &Part, list: &[Support]) -> Option<Vec<f64>> {
     )
 }
 
+/// The fraction of its own load each of `list` takes of a part that is no
+/// member: by the area of it each is nearest to, a standing sheet's by contact
+/// area.
+fn own_shares(part: &Part, list: &[&Support]) -> Vec<f64> {
+    tributary_shares(part, list).unwrap_or_else(|| {
+        let areas: Vec<f64> = list.iter().map(|s| polygon_area(&s.points)).collect();
+        let sum: f64 = areas.iter().sum();
+        areas
+            .iter()
+            .map(|area| {
+                if sum > 0.0 {
+                    area / sum
+                } else {
+                    1.0 / list.len() as f64
+                }
+            })
+            .collect()
+    })
+}
+
+/// The fraction of a load each support takes by the area of it under the load,
+/// where [`supports_under`] finds it.
+fn area_shares(overlaps: &[Option<[f64; 4]>]) -> Vec<f64> {
+    let weights: Vec<f64> = overlaps
+        .iter()
+        .map(|o| o.map_or(0.0, |o| (o[2] - o[0]) * (o[3] - o[1])))
+        .collect();
+    let total: f64 = weights.iter().sum();
+    weights.into_iter().map(|weight| weight / total).collect()
+}
+
 /// A part that is no member (a deck, a sheet) shares its own loads among its
-/// supports by the area of it each is nearest to (a standing sheet by contact
-/// area), and passes each load it carries to the supports under where that
-/// load bears on it seen from above (searching up to 1 m around it), at that
-/// place along them.
+/// supports ([`own_shares`]), and passes each load it carries to the supports
+/// under where that load bears on it seen from above (searching up to 1 m
+/// around it), at that place along them.
 fn sheet_shares(part: &Part, patches: &[Patch], list: &[Support], frames: &[Frame]) -> Vec<Pieces> {
     let mut out: Vec<Pieces> = list.iter().map(|_| Vec::new()).collect();
     let mut own = Loads::new();
@@ -901,36 +937,19 @@ fn sheet_shares(part: &Part, patches: &[Patch], list: &[Support], frames: &[Fram
             add(&mut own, &patch.loads_n, 1.0);
             continue;
         };
-        let weights: Vec<f64> = overlaps
-            .iter()
-            .map(|o| o.map_or(0.0, |o| (o[2] - o[0]) * (o[3] - o[1])))
-            .collect();
-        let total: f64 = weights.iter().sum();
+        let weights = area_shares(&overlaps);
         for (k, support) in list.iter().enumerate() {
             let Some(o) = overlaps[k] else {
                 continue;
             };
             let mut share = Loads::new();
-            add(&mut share, &patch.loads_n, weights[k] / total);
+            add(&mut share, &patch.loads_n, weights[k]);
             let corners = [[o[0], o[1]], [o[2], o[1]], [o[0], o[3]], [o[2], o[3]]];
             out[k].push((share, frames[support.supporter].plan_range(&corners)));
         }
     }
     if !own.is_empty() {
-        let factors = tributary_shares(part, list).unwrap_or_else(|| {
-            let areas: Vec<f64> = list.iter().map(|s| polygon_area(&s.points)).collect();
-            let sum: f64 = areas.iter().sum();
-            areas
-                .iter()
-                .map(|area| {
-                    if sum > 0.0 {
-                        area / sum
-                    } else {
-                        1.0 / list.len() as f64
-                    }
-                })
-                .collect()
-        });
+        let factors = own_shares(part, &supports);
         for (k, factor) in factors.into_iter().enumerate() {
             let mut share = Loads::new();
             add(&mut share, &own, factor);
@@ -2280,9 +2299,9 @@ struct Bearings<'a> {
     touches: Vec<BTreeSet<usize>>,
     /// Where each part stands on what carries nothing.
     stands_on: Vec<Vec<Support>>,
-    /// Declared `fixed` and touching members or the ground beside or above it:
-    /// held there, whatever lies below it.
-    held: Vec<bool>,
+    /// The members and the ground a part declared `fixed` touches beside or above
+    /// it: held there, whatever lies below it.
+    held: Vec<BTreeSet<usize>>,
     frames: Vec<Frame>,
     supports: Vec<Vec<Support>>,
     /// Both orders of the parts a fastening joint ties together.
@@ -2290,6 +2309,17 @@ struct Bearings<'a> {
     /// What may carry a part besides its `supports` (None: the floor), and why
     /// that is not known.
     doubted: Vec<BTreeSet<(Option<usize>, String)>>,
+}
+
+impl Bearings<'_> {
+    /// Whether a joint holds member `item` down on `support`.
+    fn holds(&self, item: usize, support: &Support, parts: &[Part]) -> bool {
+        let names = (
+            parts[item].name.as_str(),
+            parts[support.supporter].name.as_str(),
+        );
+        support.joint.is_some() || self.joined_pairs.contains(&names)
+    }
 }
 
 /// Where each part rests, leans or hangs (a member through its bearing
@@ -2486,8 +2516,12 @@ fn bearings<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'a>) -> Bearin
             }
         }
     }
-    let held = (0..parts.len())
-        .map(|item| fixed_by_tag[item] && !leans[item].is_empty())
+    let held = (leans.iter().zip(&fixed_by_tag))
+        .map(|(leans, tagged)| {
+            (leans.iter().filter(|_| *tagged))
+                .map(|support| support.supporter)
+                .collect()
+        })
         .collect();
     let frames: Vec<Frame> = parts.iter().map(Frame::of).collect();
     let supports: Vec<Vec<Support>> = rests
@@ -2548,7 +2582,6 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
         doubted,
         ..
     } = &bearings;
-    let joined = |a: &str, b: &str| joined_pairs.contains(&(a, b));
 
     let own = own_loads(model, frames);
     let (mut patches, mut missing) = (own.patches, own.missing);
@@ -2557,7 +2590,7 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
     // Loads that reach no member, by the part they only touch or may rest on.
     let mut lost: Vec<(usize, String)> = Vec::new();
     // Parts below what carries nothing beside a support that counts, and why.
-    let mut shared = lost::Shared::default();
+    let mut shared = shared::Shared::of(parts, &bearings);
     for (reasons, doubts) in missing.iter_mut().zip(doubted) {
         for (on, reason) in doubts {
             reasons.insert(reason.clone());
@@ -2642,7 +2675,7 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
             }
             continue;
         }
-        shared.add(item, parts, &bearings, &patches[item], &unsized_loads);
+        shared.add(item, &patches[item], &unsized_loads);
         let mut passed_on = BTreeSet::new();
         // What each support takes, in pieces with where they act on the supporter
         // (None: along the whole bearing).
@@ -2657,14 +2690,10 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
                 .collect();
             let held: Vec<bool> = list
                 .iter()
-                .map(|support| {
-                    support.joint.is_some()
-                        || joined(&parts[item].name, &parts[support.supporter].name)
-                })
+                .map(|support| bearings.holds(item, support, parts))
                 .collect();
-            let axis = frames[item].axis;
-            let shares =
-                support_shares(&patches[item], &ranges, list, &held, axis[0].hypot(axis[1]));
+            let across = frames[item].across_gravity();
+            let shares = support_shares(&patches[item], &ranges, list, &held, across);
             estimated_groups = shares.estimated_groups;
             if let Some(issue) = shares.last_bearing {
                 let reason = match issue {

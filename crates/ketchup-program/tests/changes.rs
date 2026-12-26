@@ -832,19 +832,20 @@ box(\"deck2\", (1500, 1000, 40), at=(1500, -450, 1200), material=\"C24\", tags=[
         (
             deck,
             load,
-            Some(
-                "crate stands on deck, which is neither a load_path() member nor a carrier; its 0.08 kN is not counted",
-            ),
+            "crate stands on deck, which is neither a load_path() member nor a carrier; its 0.08 kN is not counted",
         ),
         (
             deck,
             post,
-            Some(
-                "top stands on deck, which is neither a load_path() member nor a carrier; its 0.04 kN is not counted",
-            ),
+            "top stands on deck, which is neither a load_path() member nor a carrier; its 0.04 kN is not counted",
         ),
-        // The other half takes it all, so no load is lost, only shifted.
-        (halves, load, None),
+        // The other half takes it all, so no load is lost, but it bends the beam
+        // elsewhere.
+        (
+            halves,
+            load,
+            "crate also stands on deck, which is neither a load_path() member nor a carrier; what of its 0.08 kN goes there is not counted",
+        ),
     ] {
         for design in [true, false] {
             let mut whole = format!("{base}{decks}{load}");
@@ -855,8 +856,7 @@ box(\"deck2\", (1500, 1000, 40), at=(1500, -450, 1200), material=\"C24\", tags=[
             assert_ne!(whole, edited);
             let (before, after) = (report(&whole), report(&edited));
             assert!(before.loads.members[0].missing.is_empty());
-            let missing: Vec<&str> = lost.into_iter().collect();
-            assert_eq!(after.loads.members[0].missing, missing);
+            assert_eq!(after.loads.members[0].missing, [lost]);
             let there = ReportChanges::between(&before, &Renames::new(), &after);
             let back = ReportChanges::between(&after, &Renames::new(), &before);
             assert_eq!(there.relations, [], "nothing moved");
@@ -872,8 +872,7 @@ box(\"deck2\", (1500, 1000, 40), at=(1500, -450, 1200), material=\"C24\", tags=[
                     assert!(known.get("status").is_none(), "{row:#?}");
                     assert_ne!(known["loads_n"], open["loads_n"], "{row:#?}");
                     assert_eq!(open["status"], "not_verified", "{row:#?}");
-                    let why: Vec<&str> = missing.iter().copied().chain([unread]).collect();
-                    assert_eq!(open["missing"], json!(why), "{row:#?}");
+                    assert_eq!(open["missing"], json!([lost, unread]), "{row:#?}");
                 }
             }
             if !design {
@@ -882,14 +881,7 @@ box(\"deck2\", (1500, 1000, 40), at=(1500, -450, 1200), material=\"C24\", tags=[
             // Nor is the check of the beam a better one.
             let check = of(&there.statics, &["beam"]);
             let state = check.after.as_ref().unwrap();
-            if lost.is_some() {
-                assert_eq!(state["status"], "not_verified", "{check:#?}");
-            } else {
-                for check in [check, of(&back.statics, &["beam"])] {
-                    assert_eq!(check.change, ChangeKind::NotComparable, "{check:#?}");
-                }
-                assert_eq!(state["missing"], json!([unread]), "{check:#?}");
-            }
+            assert_eq!(state["status"], "not_verified", "{check:#?}");
         }
     }
 
@@ -1152,7 +1144,7 @@ joint(\"deck\", \"beam2\", kind=\"screw\", bearing=True)
     // The deck knows the crate, its joint to that beam does not.
     assert_eq!(joint, [shared]);
 
-    // Nothing is open where both stand above the same beam.
+    // Both above the same beam it knows all of the crate, but not where it stands.
     let above = one
         .replace(
             "(1000, 200, 40), at=(1000, 950,",
@@ -1174,10 +1166,11 @@ box(\"deck\", (3000, 1200, 40), at=(0, -50, 1240), material=\"C24\", tags=[\"c\"
 box(\"crate\", (1000, 100, 200), at=(1000, 0, 1280), material=\"heavy\", tags=[\"g\"])
 "
     );
-    for source in [&above, &filled] {
-        let ([beam, beam2], joint) = told(source);
-        assert_eq!((beam.0, beam2.0, joint), (vec![], vec![], vec![]));
-    }
+    let ([beam, beam2], joint) = told(&above);
+    assert_eq!(beam.0, [shared.replace("22.25", "2.22")]);
+    assert_eq!((beam2.0, joint), (vec![], vec![]));
+    let ([beam, beam2], joint) = told(&filled);
+    assert_eq!((beam.0, beam2.0, joint), (vec![], vec![], vec![]));
 
     // A light box on the same tray, which that beam knows, does not hide it.
     let tray = one.replace("(1000, 200, 40)", "(400, 200, 40)").replace(
@@ -1197,6 +1190,113 @@ box(\"light\", (400, 200, 40), at=(2000, 950, 1320), material=\"C24\", tags=[\"g
         reason.starts_with("tray also stands on pallet, "),
         "{reason}"
     );
+}
+
+/// Review run 1773: a beam that got a small share of a load by a narrow foot
+/// passed as if it knew the half of it that stands above it on a wide pallet.
+#[test]
+fn a_beam_told_less_of_a_load_than_stands_on_it_is_left_open() {
+    let base = BEAM
+        .replace("only=[\"f\"]", "only=[\"f\"], carriers=[\"c\", \"c2\"]")
+        .replace("self_weight([\"f\"])", "self_weight([\"f\", \"g\"])")
+        + "material_weight(\"heavy\", kg_m3=11340, source=\"test\")
+box(\"a2\", (100, 100, 1000), at=(0, 1000, 0), grounded=True, material=\"C24\")
+box(\"b2\", (100, 100, 1000), at=(2900, 1000, 0), grounded=True, material=\"C24\")
+box(\"beam2\", (3000, 100, 200), at=(0, 1000, 1000), material=\"C24\", tags=[\"f\"])
+";
+    // By beam: why it is open, its status and its utilization; and why joints are.
+    let told = |source: &str| {
+        let report = report(source);
+        let beams = ["beam", "beam2"].map(|beam| {
+            let load = report.loads.members.iter().find(|m| m.part == beam);
+            let check = report.design.members.iter().find(|m| m.part == beam);
+            let check = check.unwrap();
+            (
+                load.unwrap().missing.clone(),
+                json!(check.status).as_str().unwrap().to_owned(),
+                check.utilization.unwrap(),
+            )
+        });
+        let joints = report.loads.joints.into_values();
+        (beams, joints.flat_map(|j| j.missing).collect::<Vec<_>>())
+    };
+    let one = |source: &str| source.replace("[\"c\", \"c2\"]", "[\"c\"]");
+    let shared = "tray also stands on pallet, which is neither a load_path() member nor a carrier; what of its 26.70 kN goes there is not counted";
+    let crated = format!(
+        "{base}box(\"deck\", (3000, 1200, 40), at=(0, -50, 1200), material=\"C24\", tags=[\"c\"])
+box(\"foot\", (400, 200, 40), at=(1000, -50, 1240), material=\"C24\", tags=[\"c\"])
+box(\"foot2\", (40, 200, 40), at=(1000, 950, 1240), material=\"C24\", tags=[\"c\"])
+box(\"pallet\", (340, 200, 40), at=(1060, 950, 1240), material=\"C24\", tags=[\"c2\"])
+box(\"tray\", (400, 1200, 40), at=(1000, -50, 1280), material=\"C24\", tags=[\"c\"])
+box(\"crate\", (400, 1200, 500), at=(1000, -50, 1320), material=\"heavy\", tags=[\"g\"])
+joint(\"deck\", \"beam2\", kind=\"screw\", bearing=True)
+"
+    );
+    let ([beam, beam2], joint) = told(&crated);
+    assert_eq!((beam.0, beam2.0, joint), (vec![], vec![], vec![]));
+    assert!(beam2.2 > 1.5, "{}", beam2.2);
+    let ([beam, beam2], joint) = told(&one(&crated));
+    assert_eq!(beam.0, [""; 0]);
+    assert_eq!(beam2.0, [shared]);
+    // What it is told of it alone would pass.
+    assert!(beam2.1 == "not_verified" && beam2.2 < 0.5, "{beam2:?}");
+    assert_eq!(joint, [shared]);
+    // Nor does the post below it, which stands on the ground.
+    let legged = one(&crated).replace(
+        "at=(0, 1000, 0), grounded=True,",
+        "at=(0, 1000, 0), grounded=True, tags=[\"f\"],",
+    );
+    let members = report(&legged).loads.members;
+    let post = members.iter().find(|m| m.part == "a2").unwrap();
+    assert_eq!(post.missing, [shared]);
+
+    // A pallet held to the side of that beam by its tag fills no space between two.
+    let ledged = one(&crated)
+        .replace("carriers=[\"c\"]", "carriers=[\"c\"], fixed=[\"c2\"]")
+        .replace(
+            "(340, 200, 40), at=(1060, 950,",
+            "(340, 50, 240), at=(1060, 950,",
+        )
+        .replace(
+            "950, 1240), material=\"C24\", tags=[\"c2\"]",
+            "950, 1040), material=\"C24\", tags=[\"c2\"]",
+        )
+        .replace(
+            "(3000, 1200, 40), at=(0, -50,",
+            "(1050, 1200, 40), at=(0, -50,",
+        );
+    let ([_, beam2], _) = told(&ledged);
+    assert_eq!(beam2.0, [shared]);
+
+    // Told all of a load by its end, a beam does not know it bends it in the middle.
+    let along = format!(
+        "{base}box(\"foot\", (20, 100, 40), at=(300, 0, 1200), material=\"C24\", tags=[\"c\"])
+box(\"pallet\", (200, 100, 40), at=(1400, 0, 1200), material=\"C24\", tags=[\"c2\"])
+box(\"tray\", (1300, 100, 40), at=(300, 0, 1240), material=\"C24\", tags=[\"c\"])
+box(\"crate\", (1300, 100, 622), at=(300, 0, 1280), material=\"heavy\", tags=[\"g\"])
+"
+    );
+    let ([beam, _], _) = told(&along);
+    assert_eq!((beam.0, beam.1.as_str()), (vec![], "fail"), "{}", beam.2);
+    let ([beam, _], _) = told(&one(&along));
+    assert_eq!(beam.0, [shared.replace("26.70", "9.00")]);
+    assert!(beam.1 == "not_verified" && beam.2 < 1.0, "{beam:?}");
+    // It knows it where both stand on it side by side.
+    let beside = along.replace("(20, 100, 40)", "(200, 50, 40)").replace(
+        "(200, 100, 40), at=(1400, 0,",
+        "(200, 50, 40), at=(300, 50,",
+    );
+    let ([beam, _], _) = told(&one(&beside));
+    assert_eq!(beam.0, [""; 0]);
+
+    // Insulation held between both beams under the deck takes none of it.
+    let filled = one(&base).replace("carriers=[\"c\"]", "carriers=[\"c\"], fixed=[\"i\"]")
+        + "box(\"insulation\", (3000, 900, 200), at=(0, 100, 1000), material=\"C24\", tags=[\"i\"])
+box(\"deck\", (3000, 1200, 40), at=(0, -50, 1200), material=\"C24\", tags=[\"c\"])
+box(\"crate\", (400, 1010, 200), at=(1000, 0, 1240), material=\"heavy\", tags=[\"g\"])
+";
+    let ([beam, beam2], _) = told(&filled);
+    assert_eq!((beam.0, beam2.0), (vec![], vec![]));
 }
 
 /// Insulation declared `fixed` beside a joist is held there, also where its edge

@@ -1,6 +1,6 @@
 //! Loads that reach no member: why, and the parts that do not know them.
 
-use super::{Bearings, JointLoad, Patch, Support, plan_box, round, supports_under};
+use super::{Bearings, JointLoad, round};
 use crate::model::Part;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -105,174 +105,6 @@ pub(super) fn told_below(
     told
 }
 
-/// What of a part's load goes to a part it stands on that carries nothing, beside
-/// its supports that count, is all told to those: the parts and bearing joints
-/// that do not know it, each with the reason.
-#[derive(Default)]
-pub(super) struct Shared {
-    parts: BTreeSet<(usize, String)>,
-    joints: BTreeSet<(String, String)>,
-}
-
-impl Shared {
-    /// Adds what of the loads `patches` of part `item`, and of those of unknown
-    /// size, is not counted. No support that counts may lead to a part at all
-    /// (review run 1770: a crate on two decks, one of them no carrier, and the
-    /// member below that one passed), or none under where the load stands
-    /// (review run 1771: a deck over two members told the crate to one). A
-    /// member is left out: load_path() checks that it rests on what is declared
-    /// to carry it, and a window frame it touches below is not meant to. So is a
-    /// part held by its `fixed` tag: insulation between members takes nothing to
-    /// the ceiling it touches below.
-    pub(super) fn add(
-        &mut self,
-        item: usize,
-        parts: &[Part],
-        bearings: &Bearings,
-        patches: &[Patch],
-        unsized_loads: &[String],
-    ) {
-        let stands_on = &bearings.stands_on[item];
-        if bearings.member[item] || bearings.held[item] || stands_on.is_empty() {
-            return;
-        }
-        let loaded = |patch: &&Patch| patch.loads_n.values().any(|value| *value > 0.0);
-        let loads: Vec<&Patch> = patches.iter().filter(loaded).collect();
-        let newtons: f64 = (loads.iter().flat_map(|patch| patch.loads_n.values()))
-            .filter(|value| **value > 0.0)
-            .sum();
-        let told = below(item, None, bearings, Way::Told);
-        let all: Vec<&Support> = bearings.supports[item].iter().chain(stands_on).collect();
-        let by_place: Vec<_> = (loads.iter())
-            .map(|patch| {
-                let foot = (!patch.footprint.is_empty()).then(|| plan_box(&patch.footprint, 0.0));
-                (
-                    foot.and_then(|foot| supports_under(foot, &all)),
-                    below(item, foot, bearings, Way::Counted),
-                )
-            })
-            .collect();
-        for (index, contact) in stands_on.iter().enumerate() {
-            let on = contact.supporter;
-            let whole = plan_box(&contact.points, 0.0);
-            let reached = below(on, Some(whole), bearings, Way::Uncounted);
-            for reason in unsized_loads {
-                self.tell(&reached, &told, reason);
-            }
-            if loads.is_empty() {
-                continue;
-            }
-            let reason = format!(
-                "{} also stands on {}, which is neither a load_path() member nor a carrier; what of its {:.2} kN goes there is not counted",
-                parts[item].name,
-                parts[on].name,
-                newtons / 1000.0
-            );
-            self.tell(&reached, &told, &reason);
-            let index = bearings.supports[item].len() + index;
-            for (under, counted) in &by_place {
-                match under.as_ref().map(|under| under[index]) {
-                    None => self.tell(&reached, counted, &reason),
-                    Some(Some(foot)) => {
-                        let reached = below(on, Some(foot), bearings, Way::Uncounted);
-                        self.tell(&reached, counted, &reason);
-                    }
-                    Some(None) => {}
-                }
-            }
-        }
-    }
-
-    fn tell(&mut self, reached: &Below, counted: &Below, reason: &str) {
-        let parts = reached.parts.difference(&counted.parts);
-        self.parts
-            .extend(parts.map(|part| (*part, reason.to_owned())));
-        let joints = reached.joints.difference(&counted.joints);
-        self.joints
-            .extend(joints.map(|joint| ((*joint).to_owned(), reason.to_owned())));
-    }
-
-    /// Leaves them open, once all loads went down.
-    pub(super) fn leave_open(
-        self,
-        open_loads: &mut BTreeSet<String>,
-        missing: &mut [BTreeSet<String>],
-        joints: &mut BTreeMap<String, JointLoad>,
-    ) {
-        for (joint, reason) in &self.joints {
-            leave_joint_open(joint, reason, joints);
-        }
-        for (part, reason) in self.parts {
-            open_loads.insert(reason.clone());
-            missing[part].insert(reason);
-        }
-    }
-}
-
-/// Which of the ways down from a part to follow.
-#[derive(Clone, Copy, PartialEq)]
-enum Way {
-    /// Every support: so goes the reason why the size of a load is not known.
-    Told,
-    /// The supports the load is passed to, under where it stands.
-    Counted,
-    /// Those, and what a part that is no member stands on, but nothing below a
-    /// part held from above (a ceiling takes the insulation on it to no post its
-    /// edge is screwed to).
-    Uncounted,
-}
-
-/// What a load comes to on its way down.
-#[derive(Default)]
-struct Below<'a> {
-    parts: BTreeSet<usize>,
-    joints: BTreeSet<&'a str>,
-}
-
-/// `from` and what a load standing on it at the plan box `foot` (None: all over
-/// it) comes to below it.
-fn below<'a>(from: usize, foot: Option<[f64; 4]>, bearings: &'a Bearings, way: Way) -> Below<'a> {
-    let mut reached = Below::default();
-    let mut open = vec![(from, foot)];
-    let mut seen = BTreeSet::new();
-    while let Some((part, foot)) = open.pop() {
-        if !seen.insert((part, foot.map(|foot| foot.map(f64::to_bits)))) {
-            continue;
-        }
-        reached.parts.insert(part);
-        let mut supports: Vec<&Support> = bearings.supports[part].iter().collect();
-        if way == Way::Uncounted {
-            let hangs = |on: &&Support| {
-                let below = &bearings.stands_on[on.supporter];
-                below.iter().any(|contact| contact.supporter == part)
-            };
-            if supports.iter().any(hangs) {
-                continue;
-            }
-            if !bearings.member[part] && !bearings.sink[part] {
-                supports.extend(&bearings.stands_on[part]);
-            }
-        }
-        // A member shares what it carries among all its supports.
-        let by_place = way != Way::Told && !bearings.member[part];
-        let under = (foot.filter(|_| by_place)).and_then(|foot| supports_under(foot, &supports));
-        for (index, support) in supports.into_iter().enumerate() {
-            // The load report spreads a load over the whole contact; what it does
-            // not count is followed at its place.
-            let whole = plan_box(&support.points, 0.0);
-            let foot = match under.as_ref().map(|under| under[index]) {
-                None => whole,
-                Some(Some(place)) if way == Way::Uncounted => place,
-                Some(Some(_)) => whole,
-                Some(None) => continue,
-            };
-            reached.joints.extend(support.joint.as_deref());
-            open.push((support.supporter, Some(foot)));
-        }
-    }
-    reached
-}
-
 /// Leaves part `item` and the bearing joints that carry it open for `reason`.
 fn leave_open(
     item: usize,
@@ -287,7 +119,11 @@ fn leave_open(
     }
 }
 
-fn leave_joint_open(joint: &str, reason: &str, joints: &mut BTreeMap<String, JointLoad>) {
+pub(super) fn leave_joint_open(
+    joint: &str,
+    reason: &str,
+    joints: &mut BTreeMap<String, JointLoad>,
+) {
     if let Some(load) = joints.get_mut(joint)
         && !load.missing.iter().any(|known| known == reason)
     {
