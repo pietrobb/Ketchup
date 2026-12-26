@@ -18,8 +18,7 @@ pub(super) fn proposal_candidate_snapshot(
     writes: &BTreeSet<AuthoritativeDependency>,
     goal: ProposalGoal,
 ) -> Result<(Snapshot, Vec<ProposalDiffEntry>, String), ProposalPrepareError> {
-    let mut candidate =
-        DocumentStore::from_product(snapshot.revision_id, snapshot.product.as_ref().clone())?;
+    let mut candidate = DocumentStore::from_snapshot(snapshot)?;
     let revision = candidate.apply_batch_with_origin(
         batch,
         RevisionOrigin::Principal(ProposalPrincipal::ManualClient),
@@ -44,8 +43,7 @@ pub(super) fn proposal_candidate_with_validation(
     goal: ProposalGoal,
     validate_drawing_sources: bool,
 ) -> Result<(Vec<ProposalDiffEntry>, String), ProposalPrepareError> {
-    let mut candidate =
-        DocumentStore::from_product(snapshot.revision_id, snapshot.product.as_ref().clone())?;
+    let mut candidate = DocumentStore::from_snapshot(snapshot)?;
     let revision = candidate.apply_batch_with_origin_and_validation(
         batch,
         RevisionOrigin::Principal(ProposalPrincipal::ManualClient),
@@ -71,8 +69,7 @@ pub(super) fn tip_replacement_candidate(
     writes: &BTreeSet<AuthoritativeDependency>,
     goal: ProposalGoal,
 ) -> Result<(Snapshot, Vec<ProposalDiffEntry>, String), ProposalPrepareError> {
-    let mut candidate =
-        DocumentStore::from_product(parent.revision_id, parent.product.as_ref().clone())?;
+    let mut candidate = DocumentStore::from_snapshot(parent)?;
     candidate.next_revision_id = corrected_revision;
     let revision = candidate.apply_batch(batch)?;
     let after = revision.snapshot();

@@ -321,21 +321,17 @@ impl KetchupApp {
         let digest = proposal.command_digest().to_owned();
         self.push_pull.smart_proposal = Some(proposal);
         self.tool_preview.close::<OccurrenceOperationPreview>();
-        if plan.source.topological_reference.is_some()
-            && self
-                .tool_preview
-                .get::<EphemeralBoxPreview>()
-                .is_none_or(|preview| preview.plan != plan)
-        {
-            self.push_pull.face_offset_preview_due =
-                Some(Instant::now() + Duration::from_millis(150));
-        }
+        let changed = (self.tool_preview.get::<EphemeralBoxPreview>())
+            .is_none_or(|preview| preview.plan != plan);
         let said = self.push_pull_digest(&plan, false);
         let preview = EphemeralBoxPreview { plan, batch };
         // Derived just now from this state, so its check need not derive it again.
         let key = self.preview_check_key(&self.document.current(), &preview);
         *self.push_pull.preview_check.borrow_mut() = Some((key, Some(digest)));
         self.tool_preview.open(preview);
+        if changed {
+            self.preview_changed();
+        }
         self.status_key = "status-preview";
         self.digest = said;
         true

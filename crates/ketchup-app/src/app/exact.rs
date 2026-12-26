@@ -340,7 +340,7 @@ impl KetchupApp {
     }
 
     pub(crate) fn refresh_exact_products(&mut self, context: &egui::Context) {
-        self.poll_face_offset_evaluation(context);
+        self.poll_live_preview(context);
         self.carry_box_face_selection_to_exact();
         let snapshot = self.document.current();
         let source = ketchup_application::evaluation::exact_source(&snapshot);
@@ -469,6 +469,14 @@ impl KetchupApp {
         }
         self.exact.worker_path = Some(executable.as_ref().to_owned());
         self.exact.worker_attempted = true;
+    }
+
+    /// From now on no exact worker is there: what is shown is what is installed, and edits are
+    /// made unchecked.
+    #[cfg(feature = "testing")]
+    pub fn headless_forget_exact_worker(&mut self) {
+        self.headless_force_exact_worker_path("");
+        self.exact.worker_path = None;
     }
 
     #[cfg(feature = "testing")]

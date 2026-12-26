@@ -83,12 +83,9 @@ pub(crate) struct LiveState {
     pub(crate) stale_clients: crate::app::stale_ai_clients::StaleClientCheck,
 }
 
-/// Push/Pull input, its exact face-offset evaluation and the last committed
-/// push/pull.
+/// Push/Pull input and the last committed push/pull.
 pub(crate) struct PushPullState {
     pub(crate) distance_input: String,
-    pub(crate) face_offset_evaluation: Option<app::exact_candidate::ExactCandidate>,
-    pub(crate) face_offset_preview_due: Option<Instant>,
     pub(crate) smart_proposal: Option<SmartPushPullProposal>,
     pub(crate) smart_planning: Option<SmartPushPullPlanning>,
     pub(crate) last: Option<LastPushPull>,
@@ -106,6 +103,8 @@ pub(crate) struct SolidToolInputs {
     pub(crate) target: Option<SelectionId>,
     pub(crate) revolve: Option<RevolveToolState>,
     pub(crate) loft_input_sections: Option<(DefinitionId, Vec<LoftSection>)>,
+    /// The value Fillet, Chamfer or Shell offers for what is picked next.
+    pub(crate) finish_offer: String,
     pub(crate) pocket_editor_feature: Option<FeatureId>,
     pub(crate) pocket_depth_input: String,
     /// The depth the input was loaded from; the input differs only after typing.
@@ -409,6 +408,8 @@ pub(crate) struct ExactState {
     pub(crate) worker_attempted: bool,
     /// How long a confirmation waits for the exact result of its edit.
     pub(crate) confirmation_wait: Duration,
+    /// The exact solid the open tool previews.
+    pub(crate) live: crate::app::live_exact_preview::LiveExactPreview,
     /// The confirmed edit whose exact solid is being calculated.
     pub(crate) confirming: Option<crate::app::exact_confirmation::ConfirmingEdit>,
     /// Its finished evaluation, while the edit is confirmed again with it.
@@ -580,6 +581,8 @@ pub(crate) struct RenderState {
     /// `plan` was built while the program was still being evaluated, so it
     /// lacks the threads of program parts until it is built again.
     pub(crate) plan_awaits_program: bool,
+    /// The plan of the document with the solid the open tool previews.
+    pub(crate) preview_plan: Option<crate::app::scene_plan::PreviewPlan>,
     /// The last Move/Rotate/Scale preview plan: its base plan, the placements
     /// it shows and the plan itself.
     pub(crate) moved_plan: Option<MovedPlan>,
@@ -642,6 +645,12 @@ pub(crate) type MovedPlan = (
 );
 
 impl RenderState {
+    /// Lets the next frame build its plans again.
+    pub(crate) fn forget_plans(&mut self) {
+        self.plan = None;
+        self.preview_plan = None;
+    }
+
     /// `plan` with a Move/Rotate/Scale preview's instances placed and Rotate's
     /// copies added; `plan` itself without either. A frame whose placements did not
     /// change (the camera turned, the pointer rested) gets the same plan back, so the

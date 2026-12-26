@@ -6,6 +6,7 @@
 use super::exact_candidate::ExactCandidate;
 use crate::program_transform::PlannedProgramEdit;
 use crate::*;
+use std::rc::Rc;
 
 /// The code of the refusal that only says an edit is still being calculated.
 const CALCULATING: &str = "exact_candidate.calculating";
@@ -34,37 +35,37 @@ impl KetchupApp {
         &mut self,
         snapshot: Snapshot,
         definition_id: DefinitionId,
-    ) -> Result<Option<ExactCandidate>, Rejection> {
+    ) -> Result<Option<Rc<ExactCandidate>>, Rejection> {
         let source = ketchup_application::evaluation::exact_source(&snapshot);
+        self.exact.live.confirmed(&source);
         if let Some(answer) = self.exact.confirmed_answer.take() {
-            return if answer.source == source {
-                Ok(Some(answer))
-            } else {
-                Err(self.catalog.refusal("error-preview-stale"))
-            };
+            if answer.source != source {
+                return Err(self.catalog.refusal("error-preview-stale"));
+            }
+            let answer = Rc::new(answer);
+            if self.exact.live.asks_for(&source) {
+                self.settle_live_preview(&answer);
+            }
+            return Ok(Some(answer));
         }
         let calculating = |app: &Self| {
             Rejection::new(CALCULATING, RejectionPhase::Evaluation)
                 .reason(app.catalog.text("status-exact-calculating"))
         };
-        if (self.exact.confirming.as_ref()).is_some_and(|edit| edit.candidate.source == source) {
+        if self.confirms(&source) {
             return Err(calculating(self));
         }
         self.exact.confirming = None;
-        // A Push/Pull of a face has its preview evaluated while it is dragged.
-        self.push_pull.face_offset_preview_due = None;
-        let shown = (self.push_pull.face_offset_evaluation.take())
-            .filter(|shown| shown.source == source && shown.failure.is_none());
-        let candidate = match shown {
-            Some(shown) => shown,
+        if let Some(shown) = self.exact.live.finished(&source) {
+            return Ok(Some(shown));
+        }
+        let candidate = match self.exact.live.hand_over(&source) {
+            Some(running) => running,
             None => match ExactCandidate::start(self, snapshot, definition_id)? {
                 Some(started) => started,
                 None => return Ok(None),
             },
         };
-        if candidate.ready {
-            return Ok(Some(candidate));
-        }
         self.exact.confirming = Some(ConfirmingEdit {
             candidate,
             since: Instant::now(),
@@ -73,6 +74,11 @@ impl KetchupApp {
             plan: None,
         });
         Err(calculating(self))
+    }
+
+    /// Whether the edit `source` stands for is confirmed and its solid is being calculated.
+    pub(crate) fn confirms(&self, source: &ExactSource) -> bool {
+        (self.exact.confirming.as_ref()).is_some_and(|edit| edit.candidate.source == *source)
     }
 
     /// Notes that what waits for its exact solid is the value of the value box.
@@ -166,15 +172,17 @@ impl KetchupApp {
         self.exact.confirming.is_some()
     }
 
-    /// Stops calculating a confirmed edit; its preview and value stay open.
+    /// Takes a confirmed edit back; its preview and value stay open, and its solid is shown
+    /// once it is calculated.
     pub(crate) fn cancel_confirmation(&mut self) -> bool {
-        let cancelled = self.exact.confirming.take().is_some();
-        if cancelled {
-            self.status_key = "status-preview";
-            self.digest = self.catalog.text("digest-exact-calculation-cancelled");
-            self.drop_waiting_for_the_edit();
-        }
-        cancelled
+        let Some(edit) = self.exact.confirming.take() else {
+            return false;
+        };
+        self.status_key = "status-preview";
+        self.digest = self.catalog.text("digest-exact-calculation-cancelled");
+        self.drop_waiting_for_the_edit();
+        self.go_on_as_live_preview(edit.candidate);
+        true
     }
 
     /// Shows that an edit is being calculated; false when `refusal` is a real one.

@@ -75,6 +75,7 @@ mod fea_review;
 pub(crate) mod file_activity;
 mod file_menu;
 mod finish_commit;
+mod finish_pick;
 pub(crate) mod flat_face;
 pub(crate) mod followed_dimensions;
 #[cfg(test)]
@@ -108,6 +109,7 @@ pub(crate) mod lineweights;
 #[cfg(test)]
 #[path = "app/lineweights_tests.rs"]
 mod lineweights_tests;
+pub(crate) mod live_exact_preview;
 mod local_edit;
 mod local_outliner;
 pub(crate) mod local_time;
@@ -173,10 +175,11 @@ mod save_activity;
 pub(crate) mod saved_views;
 mod scale_grips;
 mod scale_shape;
+pub(crate) mod scene_plan;
 #[cfg(test)]
 #[path = "app/scene_tabs_tests.rs"]
 mod scene_tabs_tests;
-mod screen_projector;
+pub(crate) mod screen_projector;
 mod section;
 mod selection;
 pub(crate) mod selection_history;

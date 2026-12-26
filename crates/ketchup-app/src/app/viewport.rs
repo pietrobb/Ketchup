@@ -1174,8 +1174,8 @@ impl KetchupApp {
             response.request_focus();
             self.value_box.focus = false;
         }
-        if response.changed() && self.active_tool == ActiveTool::PlanarOffset {
-            self.refresh_planar_offset_preview();
+        if response.changed() {
+            self.preview_typed_value();
         }
         // A single-line `TextEdit` surrenders focus on Enter, so the commit has
         // to be accepted on the frame the focus is lost as well.
@@ -1326,38 +1326,7 @@ impl KetchupApp {
             self.hover.presses = [self.hover.presses[1].take(), pressed];
             self.hover.press_points = [self.hover.press_points[1].take(), Some(pointer)];
             let additive = ui.input(|input| input.modifiers.shift);
-            let target = self
-                .hover
-                .snap
-                .as_ref()
-                .filter(|_| self.hover.overlap_index == 0)
-                .filter(|snap| {
-                    matches!(
-                        snap.reference.element,
-                        ElementId::Edge(_) | ElementId::EdgeMidpoint(_)
-                    ) || (matches!(snap.reference.element, ElementId::TopologicalEdge { .. })
-                        && matches!(
-                            snap.kind,
-                            SnapKind::Edge | SnapKind::Midpoint | SnapKind::Center
-                        )
-                        && self
-                            .project(snap.position_mm, response.rect)
-                            .distance(pointer)
-                            <= 3.0
-                        && (snap.kind != SnapKind::Center
-                            || self.hover.target.as_ref().is_some_and(|hit| {
-                                hit.instance_path == snap.reference.instance_path
-                            })))
-                        || (matches!(snap.reference.element, ElementId::Snap { .. })
-                            && self.hover.target.as_ref().is_none_or(|hit| {
-                                hit.instance_path != snap.reference.instance_path
-                            }))
-                        // A line of an underlay where no part is under the pointer.
-                        || (matches!(snap.reference.element, ElementId::Underlay { .. })
-                            && self.hover.target.is_none())
-                })
-                .map(|snap| snap.reference.clone())
-                .or_else(|| self.hover.target.clone());
+            let target = self.clicked_by_select(pointer, response.rect);
             self.press_with_select(target, pointer, response.rect, additive);
             self.press_underlay_grip(grip);
         } else if matches!(
@@ -1374,6 +1343,8 @@ impl KetchupApp {
             self.select_solid_tool_occurrence(selection, keep_tool);
         } else if self.active_tool == ActiveTool::PushPull {
             self.press_push_pull(ui, pointer, response.rect);
+        } else if self.finish_kind().is_some() {
+            self.press_finish_tool(pointer, response.rect);
         } else if self.active_tool == ActiveTool::Move {
             if let Some(mut anchor) = self.take_move_session(Some(ToolSessionPhase::Anchor)) {
                 if !self.move_preview_is_current(&anchor) {
@@ -1878,8 +1849,7 @@ impl KetchupApp {
         self.rebind_exact_results(&snapshot);
         let move_transform_overrides = self.preview_transform_overrides();
         let copies = self.copy_preview_transforms();
-        let use_wgpu_scene = self.push_pull.face_offset_evaluation.is_none()
-            && self.render.wgpu_target_format.is_some()
+        let use_wgpu_scene = self.render.wgpu_target_format.is_some()
             && !self.has_occurrence_operation_preview()
             && !(self.view.contains(ViewFlag::Xray) || self.alt_xray_paints_translucent())
             && !self.view.contains(ViewFlag::Wireframe)
@@ -1895,17 +1865,7 @@ impl KetchupApp {
             && lit.len() > CPU_SELECTION_LIMIT
             && !self.view.contains(ViewFlag::DraftAnalysis);
         let scene_plan = if use_wgpu_scene {
-            let plan = match self.render.plan.as_ref() {
-                Some(plan)
-                    if plan.is_same_revision(&snapshot)
-                        && plan.matches_exact_results(&snapshot, &self.exact.results)
-                        && plan.face_colored() == self.view.contains(ViewFlag::DraftAnalysis)
-                        && !self.render_plan_misses_program() =>
-                {
-                    Arc::clone(plan)
-                }
-                _ => self.rebuild_render_plan(&snapshot),
-            };
+            let plan = self.scene_plan(&snapshot);
             // While turning, only the turned copy shows what is selected.
             let highlighted = if gpu_selection && self.active_tool != ActiveTool::Rotate {
                 lit
@@ -2244,6 +2204,10 @@ impl KetchupApp {
             occurrence_colors,
             ..
         } = *frame;
+        let live_solid = self.live_preview_solid();
+        if live_solid.is_none() {
+            self.forget_previewed_overlays();
+        }
         for (occurrence, copy_transform) in interaction_projection_cache
             .as_ref()
             .expect("interaction cache was built")
@@ -2271,6 +2235,7 @@ impl KetchupApp {
         {
             let occurrence_color = occurrence_colors.get(&occurrence.instance_path).copied();
             let out_of_context = !reach.contains(&occurrence.instance_path);
+            let dimmed = out_of_context && !self.selection.edit_context.is_empty();
             let needs_cpu_overlay = !camera_dragging
                 && ((!frame.gpu_selection && self.selection.contains(&occurrence.instance_path))
                     || self
@@ -2282,7 +2247,8 @@ impl KetchupApp {
             if use_wgpu_scene && !needs_cpu_overlay && !needs_cpu_fill {
                 continue;
             }
-            let preview_package = self.face_offset_preview_package(occurrence.body.definition_id);
+            let preview_package =
+                live_solid.and_then(|solid| solid.package(occurrence.body.definition_id));
             let previewed = preview_package.is_some();
             let Some(package) = preview_package.or_else(|| {
                 match exact_projection.render_packages(occurrence.body.definition_id) {
@@ -2314,9 +2280,9 @@ impl KetchupApp {
                 edges.extend_from_slice(&projected);
             }
             let draft_colors = self.draft_face_colors(&package);
-            let painted = [self.painted_hover_target(), self.selection.primary.as_ref()]
-                .into_iter()
-                .flatten()
+            let painted = (self.painted_hover_target().into_iter())
+                .chain(self.selection.primary.iter())
+                .chain(self.selection.topological.iter().map(|(picked, _)| picked))
                 .filter(|target| {
                     target.definition_id == occurrence.body.definition_id
                         && target.instance_path == occurrence.instance_path
@@ -2324,11 +2290,8 @@ impl KetchupApp {
                 .map(|target| &target.element)
                 .collect::<Vec<_>>();
             // Without a fill or a dimmed context only the hovered and the
-            // primary-selected element can be painted.
-            for triangle_index in overlay.triangles(
-                needs_cpu_fill || (out_of_context && !self.selection.edit_context.is_empty()),
-                &painted,
-            ) {
+            // selected elements can be painted.
+            for triangle_index in overlay.triangles(needs_cpu_fill || dimmed, &painted) {
                 let triangle = &package.triangles()[triangle_index];
                 let points_mm = triangle.vertex_indices.map(world_mm);
                 let normal = triangle_normal(points_mm);
@@ -2340,18 +2303,13 @@ impl KetchupApp {
                             && hovered.element == element
                     });
                 // An overlay-only face is painted by `paint_face_feedback` only
-                // when hovered, primary-selected or dimmed out of context;
+                // when hovered, selected or dimmed out of context;
                 // clipping every other triangle of a hovered 18k-face part cost
                 // ~9 ms per hover frame.
                 if !needs_cpu_fill
                     && !hovered
-                    && (previewed
-                        || !(out_of_context && !self.selection.edit_context.is_empty())
-                            && !self.selection.primary.as_ref().is_some_and(|primary| {
-                                primary.definition_id == occurrence.body.definition_id
-                                    && primary.instance_path == occurrence.instance_path
-                                    && primary.element == element
-                            }))
+                    && !dimmed
+                    && (previewed || !painted.contains(&&element))
                 {
                     continue;
                 }
@@ -2652,6 +2610,7 @@ impl KetchupApp {
         self.paint_face_feedback(painter, faces.iter().chain(&feedback_faces));
         self.paint_hovered_object(painter, response.rect);
         self.paint_hovered_edge(painter, &edges);
+        self.paint_hovered_finish_pick(painter, response.rect);
         self.paint_projected_selection(painter, &edges);
         self.paint_selected_topological_edges(painter, response.rect);
         self.paint_picked_space(painter, response.rect);

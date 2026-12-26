@@ -1,10 +1,10 @@
 //! A candidate edit evaluated by the exact worker before it is committed.
 //! Writing a body's graph does not say that the kernel can build it: a fillet
 //! too large for its edge used to be committed, and the part disappeared behind
-//! a status line that reported success (review R1223og-PP-1, R1223og-PP-2). The
-//! face Push/Pull evaluates its preview in the background; the other tools ask
-//! on Enter. Both commit the solids they were shown. None of them stops the
-//! window for it: see `exact_confirmation`.
+//! a status line that reported success (review R1223og-PP-1, R1223og-PP-2). A
+//! tool may have its preview evaluated in the background, see
+//! `live_exact_preview`; the others ask on Enter. Both commit the solids they
+//! were shown. None of them stops the window for it: see `exact_confirmation`.
 use crate::bounds::body_volume_mm3;
 use crate::program_transform::PlannedProgramEdit;
 use crate::*;
@@ -12,6 +12,7 @@ use ketchup_application::evaluation::{
     EvaluationReport, EvidenceStatus, ExactEvaluationError, ProducerKey, publish_exact_products,
     start_exact_evaluation_scoped,
 };
+use std::rc::Rc;
 
 /// Longest a confirmed edit waits for its exact result, starting the worker
 /// included. The worker has as long for one request alone, so this wait
@@ -20,12 +21,12 @@ pub(crate) const CONFIRMATION_WAIT: Duration = Duration::from_secs(60);
 
 /// Why a candidate has no complete exact result.
 enum Unfinished {
-    /// No worker could be started or there was nothing for it to build.
-    NotAsked,
+    /// There is nothing to build: the shape is one exact geometry does not have.
+    NothingToBuild,
     OutOfTime,
     /// The kernel answered that it cannot build the shape.
     Kernel,
-    /// The worker got the geometry and its answer is missing or unusable.
+    /// No worker could be started, or its answer is missing or unusable.
     NoResult,
 }
 
@@ -155,7 +156,7 @@ impl ExactCandidate {
             topology: ExactResultRegistry::default(),
             ready: false,
             failure: None,
-            unfinished: Unfinished::NotAsked,
+            unfinished: Unfinished::NoResult,
         }))
     }
 
@@ -210,9 +211,9 @@ impl ExactCandidate {
                 let refusal = refusal_reason(&report);
                 let diagnostic = refusal.and_then(kernel_diagnostic);
                 self.unfinished = match (refusal, diagnostic) {
-                    (None, _) => Unfinished::NotAsked,
-                    (Some(_), None) => Unfinished::NoResult,
-                    (Some(_), Some(_)) => Unfinished::Kernel,
+                    (_, Some(_)) => Unfinished::Kernel,
+                    (None, None) if !report.needs_retry() => Unfinished::NothingToBuild,
+                    (_, None) => Unfinished::NoResult,
                 };
                 Err(candidate_rejection(
                     diagnostic
@@ -226,35 +227,46 @@ impl ExactCandidate {
         true
     }
 
-    /// The volume of the solid evaluated for `definition_id`.
-    pub(crate) fn volume_mm3(&self, definition_id: DefinitionId) -> Option<f64> {
+    /// The solid evaluated for `definition_id`, if it is the one the edit changes.
+    pub(crate) fn package(&self, definition_id: DefinitionId) -> Option<Arc<ExactBodyPackage>> {
+        if definition_id != self.definition_id {
+            return None;
+        }
         let snapshot = self.document.current();
-        let package = self.render.get_render(&snapshot, definition_id)?;
-        Some(body_volume_mm3(package))
+        self.render.get_render(&snapshot, definition_id).cloned()
     }
 
-    /// The results of `app` that still hold for `snapshot`, with these added.
-    fn results_over(
-        &self,
-        app: &KetchupApp,
+    /// The volume of the solid evaluated.
+    pub(crate) fn volume_mm3(&self) -> Option<f64> {
+        let package = self.package(self.definition_id)?;
+        Some(body_volume_mm3(&package))
+    }
+
+    /// The results `known` that still hold for `snapshot`, with the `evaluated` ones added.
+    fn over(
+        known: &ExactResultRegistry,
+        evaluated: &ExactResultRegistry,
         snapshot: &Snapshot,
-    ) -> Result<[ExactResultRegistry; 2], Rejection> {
-        let mut merged = [
-            ExactResultRegistry::carried_forward(snapshot, &app.exact.results),
-            ExactResultRegistry::carried_forward(snapshot, &app.exact.topology_results),
-        ];
-        for (registry, evaluated) in merged.iter_mut().zip([&self.render, &self.topology]) {
-            for package in evaluated.values() {
-                // An edit that leaves the solid as it was carried its result along.
-                if registry.get_result(&package.result_key()).is_some() {
-                    continue;
-                }
-                registry
-                    .insert_current(snapshot, Arc::clone(package))
-                    .map_err(|error| failed("exact_candidate.result", error))?;
+    ) -> Result<ExactResultRegistry, Rejection> {
+        let mut merged = ExactResultRegistry::carried_forward(snapshot, known);
+        for package in evaluated.values() {
+            // An edit that leaves the solid as it was carried its result along.
+            if merged.get_result(&package.result_key()).is_some() {
+                continue;
             }
+            merged
+                .insert_current(snapshot, Arc::clone(package))
+                .map_err(|error| failed("exact_candidate.result", error))?;
         }
         Ok(merged)
+    }
+
+    /// The solids the document has with this edit, for drawing it.
+    pub(crate) fn render_over(
+        &self,
+        known: &ExactResultRegistry,
+    ) -> Result<ExactResultRegistry, Rejection> {
+        Self::over(known, &self.render, &self.document.current())
     }
 }
 
@@ -262,26 +274,31 @@ impl KetchupApp {
     /// The exact solid `definition_id` has in `snapshot`, a preview about to be
     /// committed. A body the worker cannot build is an error with its reason,
     /// and so is one it does not finish or is still building; `None` when no
-    /// worker is connected or none starts, and the edit is then committed
-    /// unchecked.
+    /// worker is connected or there is nothing to build, and the edit is then
+    /// committed unchecked.
     pub(crate) fn evaluate_candidate(
         &mut self,
         snapshot: Snapshot,
         definition_id: DefinitionId,
-    ) -> Result<Option<ExactCandidate>, Rejection> {
+    ) -> Result<Option<Rc<ExactCandidate>>, Rejection> {
         if self.exact.worker_path.is_none() {
             return Ok(None);
         }
-        let Some(mut candidate) = self.calculated_candidate(snapshot, definition_id)? else {
+        let Some(candidate) = self.calculated_candidate(snapshot, definition_id)? else {
             return Ok(None);
         };
-        let Some(failure) = candidate.failure.take() else {
-            return Ok(Some(candidate));
-        };
-        match candidate.unfinished {
-            Unfinished::NotAsked => Ok(None),
-            _ => Err(self.exact_refusal(&candidate, failure)),
+        match self.candidate_refusal(&candidate) {
+            Some(refusal) => Err(refusal),
+            None => Ok(candidate.ready.then_some(candidate)),
         }
+    }
+
+    /// Why the edit of the finished `candidate` cannot be made. The live preview and Enter
+    /// ask the same, so that neither says what the other does not do.
+    pub(crate) fn candidate_refusal(&self, candidate: &ExactCandidate) -> Option<Rejection> {
+        let failure = candidate.failure.clone()?;
+        (!matches!(candidate.unfinished, Unfinished::NothingToBuild))
+            .then(|| self.exact_refusal(candidate, failure))
     }
 
     /// `failure` of `candidate` in the user's language: what cannot be built and what to
@@ -292,7 +309,7 @@ impl KetchupApp {
         failure: Rejection,
     ) -> Rejection {
         let refusal = match candidate.unfinished {
-            Unfinished::NotAsked | Unfinished::NoResult => {
+            Unfinished::NothingToBuild | Unfinished::NoResult => {
                 self.catalog.refusal("error-exact-no-result")
             }
             Unfinished::OutOfTime => self.catalog.refusal("error-exact-out-of-time"),
@@ -370,7 +387,9 @@ impl KetchupApp {
                 .complete_mutation_with_work_recovery(apply)
                 .map_err(|error| failed("exact_candidate.commit", error));
         };
-        let [render, topology] = candidate.results_over(self, snapshot)?;
+        let render = ExactCandidate::over(&self.exact.results, &candidate.render, snapshot)?;
+        let known = &self.exact.topology_results;
+        let topology = ExactCandidate::over(known, &candidate.topology, snapshot)?;
         self.complete_mutation_and_exact_results_with_work_recovery(
             move |document, exact_results, topology_results| {
                 apply(document)?;

@@ -19,7 +19,6 @@ fn removing_the_last_topological_selection_clears_the_occurrence_selection() {
     assert_eq!(app.selected_occurrence_count(), 1);
     assert!(app.select_topological_locator_additive(locator, true));
     assert_eq!(app.selected_occurrence_count(), 0);
-    assert!(!app.command_is_enabled(AppCommand::Fillet));
 }
 
 #[test]

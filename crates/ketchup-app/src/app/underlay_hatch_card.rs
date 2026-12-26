@@ -124,6 +124,10 @@ impl KetchupApp {
 
     /// The Hatch card under the Properties card, while a hatch of a drawing is picked alone.
     pub(crate) fn show_underlay_hatch_card(&mut self, ui: &mut egui::Ui) {
+        // Most frames show no hatch: the texts and patterns below are copied for one only.
+        if self.hatch_draft().is_none() {
+            return;
+        }
         let labels = HatchLabels::of(&self.catalog);
         let offered = self.offered_hatch_patterns();
         let palette = self.palette();

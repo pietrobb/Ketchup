@@ -113,8 +113,6 @@ impl KetchupApp {
             feature_history: feature_history_ui::FeatureHistoryUiState::default(),
             push_pull: app_state::PushPullState {
                 distance_input: String::new(),
-                face_offset_evaluation: None,
-                face_offset_preview_due: None,
                 smart_proposal: None,
                 smart_planning: None,
                 last: None,
@@ -128,6 +126,7 @@ impl KetchupApp {
                 target: None,
                 revolve: None,
                 loft_input_sections: None,
+                finish_offer: String::new(),
                 pocket_editor_feature: None,
                 pocket_depth_input: String::new(),
                 pocket_depth_source: String::new(),
@@ -286,6 +285,7 @@ impl KetchupApp {
                 worker_path: None,
                 worker_attempted: false,
                 confirmation_wait: exact_candidate::CONFIRMATION_WAIT,
+                live: Default::default(),
                 confirming: None,
                 confirmed_answer: None,
                 confirmed_plan: None,
@@ -310,6 +310,7 @@ impl KetchupApp {
                 cache: DerivedRenderCache::for_viewport(),
                 plan: None,
                 plan_awaits_program: false,
+                preview_plan: None,
                 moved_plan: None,
                 overlay_edge_cache: RefCell::new(BTreeMap::new()),
                 projected_overlay_edges: RefCell::default(),
@@ -1676,7 +1677,7 @@ impl KetchupApp {
                 .cache
                 .receive_meshes(self.file.container_data.blobs())
         {
-            self.render.plan = None;
+            self.render.forget_plans();
         }
         if self.poll_area_click()
             | self.poll_hatch_clicks()

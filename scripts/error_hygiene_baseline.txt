@@ -11,7 +11,7 @@ crates/ketchup-app/src/app/document.rs let_else_error 1
 crates/ketchup-app/src/app/document.rs or_default 2
 crates/ketchup-app/src/app/document.rs unreachable 2
 crates/ketchup-app/src/app/draft.rs dropped_error 1
-crates/ketchup-app/src/app/drawing.rs dropped_error 16
+crates/ketchup-app/src/app/drawing.rs dropped_error 11
 crates/ketchup-app/src/app/drawing_export_activity.rs let_else_error 1
 crates/ketchup-app/src/app/exact.rs dropped_error 2
 crates/ketchup-app/src/app/exact.rs or_default 1
@@ -283,7 +283,6 @@ crates/ketchup-program/src/eval/annotations.rs or_default 1
 crates/ketchup-program/src/eval/conditions.rs or_default 8
 crates/ketchup-program/src/eval/joints.rs or_default 1
 crates/ketchup-program/src/expect.rs dropped_error 1
-crates/ketchup-program/src/face_at.rs or_default 1
 crates/ketchup-program/src/member_check.rs or_default 2
 crates/ketchup-program/src/member_check.rs str_result 1
 crates/ketchup-program/src/model.rs or_default 1

@@ -147,6 +147,7 @@ Click points; the chain goes on from the last one until Esc. L and A change betw
 Hover a face, press and drag. Screen-space delta is projected onto the screen direction of the face normal, then rounded to `gridStep` when snapping is on.
 - **Top / bottom face** → edits `definition.h`. Digest: `Push/Pull — definition height 760 mm · 3 occurrences follow`.
 - **Side face** → edits the two profile vertices of that edge along the outward normal. Digest: `Smart Push/Pull — unambiguous profile edge, editing the source parameter`.
+- **Face of an exact solid** → the face is drawn swept while it moves. Once the value rests, the exact solid is calculated beside the window and drawn in place of the part; Enter commits that solid. The document does not change before. Fillet, Chamfer and Shell pick their edges or faces while they are the tool and show their solid the same way, after each click and typed value; after Enter the tool stays on.
 - Live value streams into the value box; on release the digest becomes `Committed — height 760 mm · 1 undo step`, and typing a new number + Enter **re-applies exactly** on the last operation (SketchUp VCB semantics).
 - Production rule from the contract: the safe default for an *ambiguous* provenance is **a new feature, never a silent distant parameter change** — the prototype only implements the unambiguous branch; the ambiguous branch must present a choice.
 

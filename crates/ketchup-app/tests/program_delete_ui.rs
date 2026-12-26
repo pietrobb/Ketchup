@@ -60,6 +60,8 @@ impl Program {
             shell.step();
             !shell.app().is_dirty()
         }));
+        // The note that the file is being saved has the keyboard for one more frame.
+        self.shell.step();
         // The window keeps its own file locked.
         let read = self.directory.path().join("read.ketchup");
         std::fs::copy(self.directory.path().join("row.ketchup"), &read).unwrap();

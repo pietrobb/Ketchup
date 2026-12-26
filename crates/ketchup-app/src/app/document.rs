@@ -150,7 +150,7 @@ impl KetchupApp {
         self.exact.topology_results.clear();
         self.exact.result_history.clear();
         self.exact.topology_result_history.clear();
-        self.render.plan = None;
+        self.render.forget_plans();
         self.exact.source = None;
         self.exact.retry_at = None;
         self.status_key = "status-ready";

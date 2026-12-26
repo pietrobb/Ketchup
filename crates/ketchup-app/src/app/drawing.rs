@@ -611,167 +611,6 @@ impl KetchupApp {
         true
     }
 
-    pub(crate) fn general_finish_source_plan(
-        &self,
-        kind: GeneralFinishKind,
-    ) -> Option<GeneralFinishSourcePlan> {
-        let selection = self.selection.primary.as_ref()?;
-        let expected_kind = if kind == GeneralFinishKind::Shell {
-            TopologicalElementKind::Face
-        } else {
-            TopologicalElementKind::Edge
-        };
-        let (definition_id, target_feature_id, topological_selections, references) =
-            self.selected_general_finish_target(expected_kind)?;
-        let snapshot = self.document.current();
-        let target_feature_kind = snapshot.feature(target_feature_id)?.kind().clone();
-        let world_transform = snapshot
-            .resolve_instance_path(&selection.instance_path)
-            .ok()?
-            .world_transform;
-        let exact_graph =
-            ExactBRepGraph::from_snapshot(&snapshot, definition_id, target_feature_id).ok()?;
-        debug_assert!(
-            references
-                .iter()
-                .all(|reference| reference.producer_feature_id == target_feature_id)
-        );
-        Some(GeneralFinishSourcePlan {
-            source_document_id: snapshot.document_id(),
-            source_revision: snapshot.revision_id(),
-            source_digest: snapshot.canonical_digest(),
-            source_primary: self.selection.primary.clone(),
-            source_groups: self.selection.groups.clone(),
-            edit_context: self.selection.edit_context.clone(),
-            definition_id,
-            target_feature_id,
-            target_feature_kind,
-            topological_selections,
-            kind,
-            world_transform,
-            exact_graph,
-        })
-    }
-
-    pub(crate) fn derive_general_finish_preview_plan(
-        &self,
-        source: &GeneralFinishSourcePlan,
-        amount_input: &str,
-    ) -> Option<(GeneralFinishPreviewPlan, CommandBatch)> {
-        let active_kind = match self.active_tool {
-            ActiveTool::Shell => GeneralFinishKind::Shell,
-            ActiveTool::Fillet => GeneralFinishKind::Fillet,
-            ActiveTool::Chamfer => GeneralFinishKind::Chamfer,
-            _ => return None,
-        };
-        if active_kind != source.kind
-            || self.general_finish_source_plan(source.kind).as_ref() != Some(source)
-        {
-            return None;
-        }
-        let amount_mm =
-            parse_distance_mm(amount_input, self.window.decimal).filter(|amount| *amount > 0.0)?;
-        let dimension = Dimension::new(amount_input.to_owned(), amount_mm).ok()?;
-        let snapshot = self.document.current();
-        let generated_feature_id = snapshot
-            .features()
-            .map(|feature| feature.id().0)
-            .max()
-            .unwrap_or(0)
-            .checked_add(1)
-            .map(FeatureId)?;
-        let references = source
-            .topological_selections
-            .iter()
-            .map(|selection| {
-                selection
-                    .resolve_current(&snapshot, &self.exact.topology_results)
-                    .ok()
-                    .map(|resolved| resolved.reference)
-            })
-            .collect::<Option<Vec<_>>>()?;
-        let feature_kind = plan_topology_finish_kind(
-            source.kind,
-            source.target_feature_id,
-            references,
-            dimension,
-        )?;
-        let name_key = match source.kind {
-            GeneralFinishKind::Shell => "model-shell-feature",
-            GeneralFinishKind::Fillet => "model-fillet-feature",
-            GeneralFinishKind::Chamfer => "model-chamfer-feature",
-        };
-        let command = CanonicalCommand::CreateFeature {
-            id: generated_feature_id,
-            definition_id: source.definition_id,
-            name: self.catalog.text(name_key),
-            kind: feature_kind,
-        };
-        let batch = CommandBatch::new(vec![command.clone()]);
-        let preview_snapshot = self.document.preview_batch(&batch).ok()?;
-        let exact_graph = ExactBRepGraph::from_snapshot(
-            &preview_snapshot,
-            source.definition_id,
-            generated_feature_id,
-        )
-        .ok()?;
-        Some((
-            GeneralFinishPreviewPlan {
-                source: source.clone(),
-                generated_feature_id,
-                amount_mm_bits: amount_mm.to_bits(),
-                command,
-                exact_graph,
-            },
-            batch,
-        ))
-    }
-
-    pub(crate) fn refresh_general_finish_preview(&mut self) -> bool {
-        self.tool_preview.close::<GeneralFinishPreview>();
-        let kind = match self.active_tool {
-            ActiveTool::Shell => GeneralFinishKind::Shell,
-            ActiveTool::Fillet => GeneralFinishKind::Fillet,
-            ActiveTool::Chamfer => GeneralFinishKind::Chamfer,
-            _ => return false,
-        };
-        let Some(source) = self.general_finish_source_plan(kind) else {
-            return false;
-        };
-        let Some((plan, batch)) =
-            self.derive_general_finish_preview_plan(&source, &self.value_box.input)
-        else {
-            self.digest = self.catalog.text("digest-general-finish-invalid-amount");
-            return false;
-        };
-        let amount_mm = f64::from_bits(plan.amount_mm_bits);
-        self.tool_preview.open(GeneralFinishPreview { plan, batch });
-        self.status_key = "status-general-finish-preview";
-        self.digest = self.catalog.format(
-            "digest-general-finish-live",
-            &BTreeMap::from([("amount", format_height(amount_mm))]),
-        );
-        true
-    }
-
-    #[must_use]
-    pub fn general_finish_preview_parameters(
-        &self,
-    ) -> Option<(FeatureId, TopologicalElementRef, GeneralFinishKind, f64)> {
-        let (target, references, kind, amount) =
-            self.general_finish_preview_selection_parameters()?;
-        Some((target, references.into_iter().next()?, kind, amount))
-    }
-
-    #[must_use]
-    pub fn general_finish_preview_is_current(&self) -> bool {
-        let Some(preview) = self.tool_preview.get::<GeneralFinishPreview>() else {
-            return false;
-        };
-        self.derive_general_finish_preview_plan(&preview.plan.source, &self.value_box.input)
-            .is_some_and(|(plan, batch)| plan == preview.plan && batch == preview.batch)
-    }
-
     /// Current non-authoritative Circle preview as centre and radius.
     #[must_use]
     pub fn circle_preview_geometry(&self) -> Option<(Vec3, f64)> {
@@ -1573,9 +1412,7 @@ impl KetchupApp {
         if let Some(confirmed) = self.confirm_drawn_shape_preview() {
             return confirmed;
         }
-        if self.push_pull.face_offset_evaluation.is_some()
-            || (self.has_preview() && self.preview_requires_face_offset_evaluation())
-        {
+        if self.has_preview() && self.previews_face_offset() {
             return self.confirm_face_offset_preview();
         }
         let preview = self.tool_preview.get::<EphemeralBoxPreview>().cloned();
@@ -1615,7 +1452,7 @@ impl KetchupApp {
             Ok(None)
         };
         let committed = candidate.and_then(|candidate| {
-            self.commit_candidate(&candidate_snapshot, candidate.as_ref(), move |document| {
+            self.commit_candidate(&candidate_snapshot, candidate.as_deref(), move |document| {
                 proposal
                     .commit(document)
                     .map_err(|error| failed("push_pull.commit", error))?;
@@ -2212,9 +2049,8 @@ impl KetchupApp {
         let typing_value = context.memory(|memory| {
             memory.has_focus(value_field) || memory.had_focus_last_frame(value_field)
         }) && !self.value_box.input.trim().is_empty();
-        // Under Select with no edit in progress the value is for no operation,
-        // and the field keeps its own text Undo and Redo. The shortcut matches
-        // Ctrl+Shift+Z too, which is Redo.
+        // Under Select with no edit in progress the value is for no operation, and the field
+        // keeps its own text Undo and Redo. The shortcut matches Ctrl+Shift+Z too, which is Redo.
         let undo_typed_value = typing_value
             && (self.active_tool != ActiveTool::Select || self.ephemeral_edit_active())
             && context.input_mut(|input| {
@@ -2225,6 +2061,7 @@ impl KetchupApp {
                     ))
             });
         let value_dropped = undo_typed_value || typed_value.dropped;
+        self.edit_finish_value(context, typing);
         let command = if value_dropped {
             Some(AppCommand::Deselect)
         } else {
@@ -2261,16 +2098,7 @@ impl KetchupApp {
                 self.value_box.input.clear();
                 self.value_box.input.push_str(&typed);
                 self.value_box.focus = true;
-                if self.active_tool == ActiveTool::PlanarOffset {
-                    self.refresh_planar_offset_preview();
-                } else if self.active_tool == ActiveTool::Revolve {
-                    self.refresh_revolve_preview();
-                } else if matches!(
-                    self.active_tool,
-                    ActiveTool::Shell | ActiveTool::Fillet | ActiveTool::Chamfer
-                ) {
-                    self.refresh_general_finish_preview();
-                }
+                self.preview_typed_value();
                 if typed_value.confirmed {
                     // As Enter in the field: the typed value, not the preview.
                     self.value_box.focus = false;

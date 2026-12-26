@@ -329,3 +329,99 @@ fn fillet_after_a_cut_and_an_intersect_rounds_the_named_edges() {
     assert!(close(face(&kept, "left").centroid_mm.x, 0.0));
     kept.edge("half.cut_wall", "front").unwrap();
 }
+
+/// Every wall of a hollow is named after the face it follows, also where the open face or
+/// another wall is nearer to it than that face: the walls were as thick as the hollow is deep.
+#[test]
+fn every_wall_of_a_shallow_hollow_is_named() {
+    let backend = ExactBackend::new();
+    let corner = [
+        line("front", [0.0, 0.0], [100.0, 0.0]),
+        line("right", [100.0, 0.0], [100.0, 40.0]),
+        line("step", [100.0, 40.0], [40.0, 40.0]),
+        line("notch", [40.0, 40.0], [40.0, 100.0]),
+        line("back", [40.0, 100.0], [0.0, 100.0]),
+        line("left", [0.0, 100.0], [0.0, 0.0]),
+    ];
+    let square = rectangle(0.0, 0.0, 100.0, 60.0, ["front", "right", "back", "left"]);
+    for (what, profile, wall) in [("box", &square[..], 8.0), ("corner", &corner[..], 9.0)] {
+        let body = backend.named_extrude(profile, 0.0, 20.0).unwrap();
+        let hollow =
+            (backend.named_shell_output(&body.output, body.face_names(), &["end"], wall, "h"))
+                .unwrap_or_else(|error| panic!("{what}: {error}"));
+        assert_eq!(
+            hollow.output.body.topology.faces.len(),
+            2 * profile.len() + 3,
+            "{what}"
+        );
+        assert!(
+            near(face(&hollow, "h.start").bounds_mm.min.z, wall),
+            "{what}"
+        );
+        assert!(
+            near(face(&hollow, "h.front").bounds_mm.min.y, wall),
+            "{what}"
+        );
+        assert!(
+            near(face(&hollow, "h.left").bounds_mm.min.x, wall),
+            "{what}"
+        );
+        assert!(
+            near(face(&hollow, "h.right").bounds_mm.max.x, 100.0 - wall),
+            "{what}"
+        );
+        assert!(
+            hollow.face("h.end").is_err(),
+            "{what}: the open face has no wall"
+        );
+        for side in body.face_names().iter().filter(|side| *side != "end") {
+            hollow.face(side).unwrap();
+            hollow.face(&format!("h.{side}")).unwrap();
+        }
+    }
+    let inner = |name: &str| {
+        let body = backend.named_extrude(&corner, 0.0, 20.0).unwrap();
+        let hollow =
+            (backend.named_shell_output(&body.output, body.face_names(), &["end"], 9.0, "h"))
+                .unwrap();
+        face(&hollow, name).bounds_mm
+    };
+    assert!(near(inner("h.step").max.y, 31.0));
+    assert!(near(inner("h.notch").max.x, 31.0));
+}
+
+/// A round that blends into the open face keeps the kernel's own shell from hollowing the
+/// body, which it handed back full and unopened. Walls that fit nowhere are refused.
+#[test]
+fn a_box_with_rounds_around_its_opening_is_hollowed() {
+    let backend = ExactBackend::new();
+    let square = rectangle(0.0, 0.0, 100.0, 60.0, ["front", "right", "back", "left"]);
+    let body = backend.named_extrude(&square, 0.0, 20.0).unwrap();
+    let round = backend
+        .named_finish(&body, &[("front", "end")], EdgeFinish::Fillet, 3.0)
+        .unwrap();
+    let full = round.output.body.topology.volume_mm3;
+    let hollow =
+        (backend.named_shell_output(&round.output, round.face_names(), &["end"], 2.0, "h"))
+            .unwrap();
+    // 96 x 56 x 18 mm of the box, the mouth narrowed to where the round of 3 mm begins.
+    let inner_round = (1.0 - std::f64::consts::FRAC_PI_4) * 96.0;
+    let mouth = 96.0 * 55.0 * 2.0;
+    let volume = full - (96.0 * 56.0 * 16.0 - inner_round + mouth);
+    let actual = hollow.output.body.topology.volume_mm3;
+    assert!(
+        (actual - volume).abs() < 1.0,
+        "{actual} instead of {volume}"
+    );
+    for name in ["h.start", "h.front", "h.left", "h.right", "h.back", "h.end"] {
+        hollow.face(name).unwrap();
+    }
+    for name in round.face_names() {
+        hollow.face(name).unwrap();
+    }
+    let error = backend
+        .named_shell_output(&round.output, round.face_names(), &["end"], 30.0, "h")
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("walls 30 mm thick do not fit"), "{error}");
+}

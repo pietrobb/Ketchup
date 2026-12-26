@@ -502,6 +502,17 @@ fn circle_square(center: Vec3, x: Vec3, y: Vec3, radius: f64) -> [Vec3; 4] {
         .map(|(s, t)| center + x * (radius * s) + y * (radius * t))
 }
 
+/// Whether `arm` ends on the circle the `arms` of an arc end on, all from its centre.
+fn on_circle(arms: &[Vec3], arm: Vec3) -> bool {
+    let [first, second, ..] = arms else {
+        return false;
+    };
+    let radius = first.length();
+    let across = cross(*first, *second);
+    (arm.length() - radius).abs() <= DEFAULT_LINEAR_TOLERANCE_MM
+        && dot(arm, across).abs() <= DEFAULT_LINEAR_TOLERANCE_MM * across.length()
+}
+
 fn point_box(points: &[Vec3]) -> (Vec3, Vec3) {
     points
         .iter()
@@ -1227,9 +1238,7 @@ impl KetchupApp {
         }
     }
 
-    /// World-space polylines of the selected topological edges. A hole mouth
-    /// split into several open arcs is returned whole: every edge sharing the
-    /// selected edge's circle centre on the same instance is included.
+    /// World-space polylines of the selected topological edges.
     pub(super) fn selected_topological_edge_paths(&self) -> Vec<Vec<Vec3>> {
         let selected: Vec<_> = self
             .selection
@@ -1238,6 +1247,17 @@ impl KetchupApp {
             .map(|(selection, _)| selection)
             .filter(|selection| matches!(selection.element, ElementId::TopologicalEdge { .. }))
             .collect();
+        self.topological_edge_paths(&selected, self.finish_kind().is_none())
+    }
+
+    /// World-space polylines of `selected` topological edges. With `whole_mouths` a hole
+    /// mouth split into several open arcs is returned whole; Fillet and Chamfer take and
+    /// give back one arc of it at a time.
+    pub(super) fn topological_edge_paths(
+        &self,
+        selected: &[&SelectionId],
+        whole_mouths: bool,
+    ) -> Vec<Vec<Vec3>> {
         if selected.is_empty() {
             return Vec::new();
         }
@@ -1250,44 +1270,49 @@ impl KetchupApp {
         let Some(layers) = self.scene_snap_layers(cache, &snapshot) else {
             return Vec::new();
         };
-        let mut centers = Vec::new();
-        for layer in &layers {
-            for (reference, kind, center) in &layer.geometry.points {
-                if *kind == SnapKind::Center && selected.contains(&reference) {
-                    centers.push((&reference.instance_path, layer.at(*center)));
-                }
-            }
-        }
         // Collected once: asking the snap points for every edge of a large
         // scene took seconds.
-        let mut concentric = BTreeSet::<&SelectionId>::new();
-        for layer in &layers {
-            for (candidate, kind, center) in &layer.geometry.points {
-                let center = layer.at(*center);
-                if *kind == SnapKind::Center
-                    && centers.iter().any(|(path, selected_center)| {
-                        **path == candidate.instance_path
-                            && (center - *selected_center).length() <= APPROXIMATION
-                    })
-                {
-                    concentric.insert(candidate);
+        let mut mouths = Vec::new();
+        let mut centers = BTreeMap::<&SelectionId, Vec3>::new();
+        for layer in layers.iter().filter(|_| whole_mouths) {
+            for (reference, kind, center) in &layer.geometry.points {
+                if *kind == SnapKind::Center {
+                    centers.insert(reference, layer.at(*center));
                 }
             }
         }
-        let highlighted = |reference: &SelectionId| {
-            selected.contains(&reference) || concentric.contains(reference)
+        for layer in layers.iter().filter(|_| !centers.is_empty()) {
+            for (reference, points) in &layer.geometry.edges {
+                if selected.contains(&reference)
+                    && let Some(&center) = centers.get(reference)
+                {
+                    let arms = points.iter().map(|p| layer.at(*p) - center).collect();
+                    mouths.push((&reference.instance_path, center, arms));
+                }
+            }
+        }
+        let of_a_mouth = |reference: &SelectionId, points: &[Vec3], layer: &SnapLayer| {
+            centers.get(reference).is_some_and(|center| {
+                (mouths.iter()).any(|(path, middle, arms): &(_, Vec3, Vec<Vec3>)| {
+                    **path == reference.instance_path
+                        && (*center - *middle).length() <= APPROXIMATION
+                        && points
+                            .iter()
+                            .all(|p| on_circle(arms, layer.at(*p) - *middle))
+                })
+            })
         };
         let mut paths: Vec<Vec<Vec3>> = Vec::new();
         for layer in &layers {
             for (reference, points) in &layer.geometry.edges {
-                if highlighted(reference) {
+                if selected.contains(&reference) || of_a_mouth(reference, points, layer) {
                     paths.push(points.iter().map(|p| layer.at(*p)).collect());
                 }
             }
         }
         for layer in &layers {
             for (reference, center, x, y, radius) in &layer.geometry.circles {
-                if highlighted(reference) {
+                if selected.contains(&reference) {
                     let center = layer.at(*center);
                     paths.push(
                         (0..=48)
@@ -1495,7 +1520,8 @@ impl KetchupApp {
         tolerances_px: [f32; N],
         frame: Option<WorkplaneFrame>,
     ) -> Option<Vec<SnapCandidate>> {
-        if !self.face_workflow.snaps_enabled() {
+        // Fillet and Chamfer find the edge they take here, whether points snap or not.
+        if !self.face_workflow.snaps_enabled() && !self.picks_solid_edges() {
             return None;
         }
         let tolerance_px = tolerances_px.into_iter().fold(0.0_f32, f32::max);

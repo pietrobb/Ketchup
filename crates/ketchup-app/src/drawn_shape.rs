@@ -1188,7 +1188,7 @@ impl KetchupApp {
                 };
                 let candidate = self.evaluate_candidate(snapshot.clone(), *definition_id)?;
                 Ok(self
-                    .commit_candidate(&snapshot, candidate.as_ref(), |document| {
+                    .commit_candidate(&snapshot, candidate.as_deref(), |document| {
                         proposal
                             .commit(document)
                             .map_err(|error| failed("drawn_shape.commit", error))

@@ -7,6 +7,7 @@
 //! which tool a typed value is for are decided once, not once per tool.
 
 use super::copy_selection::{Copied, CopyArray};
+use super::live_exact_preview::LivePreviewState;
 use super::underlay_grips::UnderlayGripDrag;
 use crate::app::hole::hole_spec;
 use crate::app::outline_offset::PlanarOffsetPreview;
@@ -312,19 +313,15 @@ impl ToolGesture for PlanarOffsetTool {
     }
 }
 
-/// The exact preview of a Shell, Fillet or Chamfer by the typed amount.
+/// The edges or faces picked in Shell, Fillet or Chamfer, and the exact preview of the typed
+/// amount.
 impl ToolGesture for FinishTool {
     fn is_open(&self, app: &KetchupApp) -> bool {
-        app.tool_preview.get::<GeneralFinishPreview>().is_some()
+        app.finish_picks_open() || app.tool_preview.get::<GeneralFinishPreview>().is_some()
     }
 
     fn is_current(&self, app: &KetchupApp) -> bool {
-        app.tool_preview
-            .get::<GeneralFinishPreview>()
-            .is_some_and(|preview| {
-                let source = &preview.plan.source;
-                app.general_finish_source_plan(source.kind).as_ref() == Some(source)
-            })
+        app.finish_preview_stands()
     }
 
     fn cancel(&self, app: &mut KetchupApp) {
@@ -332,13 +329,14 @@ impl ToolGesture for FinishTool {
     }
 
     fn takes_typed(&self, app: &KetchupApp) -> bool {
-        matches!(
-            app.active_tool,
-            ActiveTool::Shell | ActiveTool::Fillet | ActiveTool::Chamfer
-        )
+        app.finish_kind().is_some()
     }
 
     fn apply_typed(&self, app: &mut KetchupApp) -> bool {
+        if !app.finish_picks_open() {
+            app.digest = app.catalog.text(app.finish_asks_for_key());
+            return false;
+        }
         let applied = app.refresh_general_finish_preview() && app.confirm_general_finish_preview();
         app.await_program_if_planning();
         applied
@@ -522,7 +520,7 @@ impl KetchupApp {
             self.confirm_loft_preview()
         } else {
             // The value these offer is what a typed one replaces (R1223og-PP-8).
-            let offered = self.tool_preview.get::<GeneralFinishPreview>().is_some()
+            let offered = self.finish_kind().is_some()
                 || self.tool_preview.get::<PlanarOffsetPreview>().is_some()
                 || self.tool_preview.get::<RevolvePreview>().is_some();
             offered && self.apply_value_input()
@@ -752,7 +750,7 @@ impl KetchupApp {
             }
             return true;
         }
-        if self.face_offset_failed() {
+        if matches!(self.exact.live.state(), LivePreviewState::Refused(_)) {
             // The status line already names why the exact offset failed.
             return false;
         }

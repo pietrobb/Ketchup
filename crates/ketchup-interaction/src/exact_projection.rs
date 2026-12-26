@@ -91,6 +91,21 @@ impl SnapshotBoundTopologicalSelection {
         }
     }
 
+    /// The same element of the same placed part in `snapshot`, a later revision of the
+    /// document that may have changed anything else.
+    pub fn carried_to(
+        &self,
+        snapshot: &Snapshot,
+        results: &ExactResultRegistry,
+    ) -> Result<Self, TopologicalPickError> {
+        let mut carried = Self {
+            binding: SnapshotBinding::from_snapshot(snapshot),
+            target: self.target.clone(),
+        };
+        carried.target = carried.resolve_current(snapshot, results)?;
+        Ok(carried)
+    }
+
     pub fn prepare_proposal(
         &self,
         document: &DocumentStore,

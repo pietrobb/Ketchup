@@ -2,8 +2,8 @@ use super::*;
 use crate::app::directions::Way;
 use ketchup_model::tolerance::APPROXIMATION;
 
-const HOVER_FILL: Color32 = Color32::from_rgba_premultiplied(24, 94, 120, 120);
-const HOVERED_OUTLINE: Color32 = Color32::from_rgb(76, 156, 216);
+pub(super) const HOVER_FILL: Color32 = Color32::from_rgba_premultiplied(24, 94, 120, 120);
+pub(super) const HOVERED_OUTLINE: Color32 = Color32::from_rgb(76, 156, 216);
 const SELECTED_FILL: Color32 = Color32::from_rgba_premultiplied(128, 66, 18, 140);
 
 impl KetchupApp {
@@ -217,10 +217,12 @@ impl KetchupApp {
 
     /// The hovered target as the viewport paints it. Measure and the camera
     /// tools act on points or the view, not on the face under the pointer, so
-    /// filling that face would only flicker from face to face while aiming.
+    /// filling that face would only flicker from face to face while aiming. Fillet and
+    /// Chamfer take an edge.
     pub(crate) fn painted_hover_target(&self) -> Option<&SelectionId> {
         self.hover.target.as_ref().filter(|_| {
             self.hover.object.is_none()
+                && !self.picks_solid_edges()
                 && !matches!(
                     self.active_tool,
                     ActiveTool::Measure
@@ -284,15 +286,17 @@ impl KetchupApp {
         // Draw the hovered target last, including when it is behind another body.
         for hovered_pass in [false, true] {
             for face in &faces {
-                if face.previewed {
+                // A solid previewed is neither pointed at nor picked, but dimmed like any other.
+                let dimmed = face.out_of_context && !self.selection.edit_context.is_empty();
+                if face.previewed && !dimmed {
                     continue;
                 }
                 let hovered = self.painted_hover_target() == Some(&face.selection);
                 if hovered != hovered_pass {
                     continue;
                 }
-                let selected = self.selection.primary.as_ref() == Some(&face.selection);
-                let fill = if face.out_of_context && !self.selection.edit_context.is_empty() {
+                let selected = self.selection.paints(&face.selection);
+                let fill = if dimmed {
                     Color32::from_rgba_unmultiplied(190, 195, 205, 95)
                 } else if hovered && choosing_hidden_target {
                     HOVER_FILL
