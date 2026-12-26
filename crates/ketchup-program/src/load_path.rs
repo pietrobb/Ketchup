@@ -5,7 +5,7 @@
 //! part through a joint declared `bearing=True`. Touching a part from the side
 //! carries nothing, and resting on one end only does not hold a beam.
 
-use crate::contact::ContactFaces;
+use crate::contact::{ContactFaces, doubted_rest};
 use crate::model::{Joint, Part, ProgramModel, ProgramPartBody};
 use crate::near_pairs::near_pairs;
 use crate::validate::{Issue, Severity};
@@ -51,6 +51,8 @@ const RESTS_ON: f64 = -0.5;
 struct Bearing {
     supporter: usize,
     points: Vec<[f64; 3]>,
+    /// Whether it bears there at all is not known ([`crate::contact::Contact::doubtful`]).
+    doubtful: bool,
 }
 
 /// Centre of the part's volume: the profile centroid of a straight-sided
@@ -216,18 +218,20 @@ pub(crate) fn issues<'a>(
             if model.are_alternatives(a, b) {
                 return ControlFlow::Continue(());
             }
-            for contact in faces.contacts(a, b) {
+            for contact in faces.every_contact(a, b) {
                 if contact.normal[2] <= RESTS_ON {
                     bearings[left].push(Bearing {
                         supporter: right,
                         points: contact.points_mm,
+                        doubtful: contact.doubtful,
                     });
                 } else if contact.normal[2] >= -RESTS_ON {
                     bearings[right].push(Bearing {
                         supporter: left,
                         points: contact.points_mm,
+                        doubtful: contact.doubtful,
                     });
-                } else {
+                } else if !contact.doubtful {
                     beside[left].insert(right);
                     beside[right].insert(left);
                 }
@@ -245,6 +249,7 @@ pub(crate) fn issues<'a>(
         bearings[carried].push(Bearing {
             supporter: carrier,
             points,
+            doubtful: false,
         });
     }
 
@@ -280,23 +285,31 @@ pub(crate) fn issues<'a>(
                     .any(|bearing| bearing.supporter == *other)
         });
     }
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for item in 0..parts.len() {
-            if carried[item] || !may_carry[item] {
-                continue;
-            }
-            let points: Vec<[f64; 3]> = bearings[item]
-                .iter()
-                .filter(|bearing| carried[bearing.supporter])
-                .flat_map(|bearing| bearing.points.iter().copied())
-                .collect();
-            if over([centres[item][0], centres[item][1]], &points) {
-                carried[item] = true;
-                changed = true;
+    let pass_down = |carried: &mut Vec<bool>, doubtful: bool| {
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for item in 0..parts.len() {
+                if carried[item] || !may_carry[item] {
+                    continue;
+                }
+                let points: Vec<[f64; 3]> = bearings[item]
+                    .iter()
+                    .filter(|bearing| carried[bearing.supporter] && (doubtful || !bearing.doubtful))
+                    .flat_map(|bearing| bearing.points.iter().copied())
+                    .collect();
+                if over([centres[item][0], centres[item][1]], &points) {
+                    carried[item] = true;
+                    changed = true;
+                }
             }
         }
+    };
+    pass_down(&mut carried, false);
+    // Those that would be carried if every doubtful bearing held.
+    let mut perhaps = carried.clone();
+    if bearings.iter().flatten().any(|bearing| bearing.doubtful) {
+        pass_down(&mut perhaps, true);
     }
 
     // A bought part whose file is not read yet is a point: as a member it is
@@ -323,13 +336,13 @@ pub(crate) fn issues<'a>(
             let carrying = names(
                 &mut bearings[item]
                     .iter()
-                    .filter(|bearing| carried[bearing.supporter])
+                    .filter(|bearing| carried[bearing.supporter] && !bearing.doubtful)
                     .map(|bearing| bearing.supporter),
             );
             let uncarried = names(
                 &mut bearings[item]
                     .iter()
-                    .filter(|bearing| !carried[bearing.supporter])
+                    .filter(|bearing| !carried[bearing.supporter] && !bearing.doubtful)
                     .map(|bearing| bearing.supporter),
             );
             let sideways = names(&mut beside[item].iter().copied());
@@ -362,10 +375,19 @@ pub(crate) fn issues<'a>(
                     unread.join(", ")
                 ));
             }
+            let doubted: BTreeSet<usize> = bearings[item]
+                .iter()
+                .filter(|bearing| bearing.doubtful)
+                .map(|bearing| bearing.supporter)
+                .collect();
+            for supporter in doubted {
+                message.push_str("; ");
+                message.push_str(&doubted_rest(&part.name, &parts[supporter].name));
+            }
             let (min, max) = bounds[item];
             issues.push(Issue {
                 source_lines: Vec::new(),
-                severity: if unread.is_empty() {
+                severity: if unread.is_empty() && !perhaps[item] {
                     Severity::Error
                 } else {
                     Severity::Warning

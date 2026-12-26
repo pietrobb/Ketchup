@@ -25,6 +25,9 @@ pub struct Contact {
     /// Boundary walk, possibly concave. Holes/disconnected rings are joined
     /// by doubled, zero-area connectors; these are not material edges.
     pub points_mm: Vec<[f64; 3]>,
+    /// The parts may touch on less than this, or not at all: the outline of
+    /// one of the faces is not known ([`FaceFrame::doubtful`]).
+    pub doubtful: bool,
 }
 
 /// Largest total overlap of an opposing planar face pair. Unsupported surfaces
@@ -56,8 +59,8 @@ pub(crate) fn contact_of_frames(
     contact_with_faces(a, b, &planar(a), &planar(b))
 }
 
-/// Every face patch `a` and `b` share (a birdsmouth seat and its plumb face),
-/// not only the largest.
+/// Every face patch `a` and `b` are known to share (a birdsmouth seat and its
+/// plumb face), not only the largest.
 #[must_use]
 pub fn contacts(a: &Part, b: &Part) -> Vec<Contact> {
     ContactFaces::default().contacts(a, b)
@@ -163,6 +166,7 @@ fn contacts_with_faces(
                     origin_mm: face_a.point(min),
                     size_mm: [max[0] - min[0], max[1] - min[1]],
                     points_mm,
+                    doubtful: local_a.doubtful || face_b.doubtful,
                 },
             ));
         }
@@ -204,8 +208,16 @@ impl<'a> ContactFaces<'a> {
         )
     }
 
-    /// Every face patch the parts share, not only the largest.
+    /// Every face patch the parts are known to share, not only the largest:
+    /// what a doubtful one would carry or hold is not verified.
     pub fn contacts(&mut self, a: &'a Part, b: &'a Part) -> Vec<Contact> {
+        let mut found = self.every_contact(a, b);
+        found.retain(|contact| !contact.doubtful);
+        found
+    }
+
+    /// [`Self::contacts`] and the doubtful ones.
+    pub fn every_contact(&mut self, a: &'a Part, b: &'a Part) -> Vec<Contact> {
         let key = (a.name.as_str(), b.name.as_str());
         if let Some(found) = self.pairs.get(&key) {
             #[cfg(test)]
@@ -244,6 +256,14 @@ impl<'a> ContactFaces<'a> {
         self.faces.len()
     }
 }
+
+/// Why a doubtful contact is not counted as a support.
+pub(crate) fn doubted_rest(upper: &str, lower: &str) -> String {
+    format!(
+        "whether {upper} rests on {lower} is not verified: a boolean shaped a face there with a body whose section is not followed"
+    )
+}
+
 fn planar_faces(part: &Part) -> Vec<FaceFrame> {
     part.face_frames()
         .into_iter()

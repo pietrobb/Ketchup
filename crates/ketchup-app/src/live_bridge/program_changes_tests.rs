@@ -289,3 +289,51 @@ fn the_changes_of_a_trimmed_part_are_those_of_its_solid() {
         ]
     );
 }
+
+/// Review run 1760: a post shortened by intersect() showed a gap to its beam and
+/// went on carrying it. The statics say what a trim there says.
+#[test]
+fn a_support_an_edit_cut_away_is_told_as_lost() {
+    const BEAM: &str = "load_path(only=[\"f\"])
+self_weight([\"f\"])
+a = box(\"a\", (100, 100, 1000), grounded=True, material=\"C24\")
+box(\"b\", (100, 100, 1000), at=(2900, 0, 0), grounded=True, material=\"C24\")
+box(\"beam\", (3000, 100, 200), at=(0, 0, 1000), material=\"C24\", tags=[\"f\"])
+";
+    let mut wire = Wire::new();
+    for cut in [
+        "trim(a, (0, 0, 900), (0, 0, 1))\n",
+        "intersect(a, box(\"t\", (100, 100, 900), tool=True))\n",
+        "cut(a, profile=[(-1, -1), (101, -1), (101, 101), (-1, 101)], depth=100, name=\"c\")\n",
+    ] {
+        for (source, new) in [(BEAM.to_owned(), true), (format!("{BEAM}{cut}"), false)] {
+            let applied = wire
+                .call_within(apply(&source, new), Duration::from_secs(60))
+                .result
+                .unwrap();
+            if !applied["exact_collisions"].is_null() {
+                settled_exact_check(&mut wire, &applied);
+            }
+        }
+        let mut request = page(wire.app.live_bridge_stamp(), 0);
+        if let Request::ProgramReport { limit, .. } = &mut request {
+            *limit = 50;
+        }
+        let paged = wire
+            .answer_within(request, Duration::from_secs(60))
+            .result
+            .unwrap();
+        let row = |about: &str, parts: Value| {
+            (paged["rows"].as_array().unwrap().iter())
+                .find(|row| row["about"] == about && row["parts"] == parts)
+                .unwrap_or_else(|| panic!("{cut}: no {about} of {parts} in {paged:#}"))
+        };
+        let relation = row("relation", json!(["a", "beam"]));
+        assert_eq!(relation["after"]["kind"], "gap", "{cut}: {relation:#}");
+        assert_eq!(relation["after"]["gap_mm"], 100.0, "{cut}: {relation:#}");
+        let carries = row("carries", json!(["beam", "a"]));
+        assert_eq!(carries["change"], "removed", "{cut}: {carries:#}");
+        let issue = row("member_not_carried", json!(["beam"]));
+        assert_eq!(issue["change"], "added", "{cut}: {issue:#}");
+    }
+}

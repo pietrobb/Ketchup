@@ -14,7 +14,7 @@ mod anchorage;
 mod beam;
 mod brace;
 
-use crate::contact::ContactFaces;
+use crate::contact::{ContactFaces, doubted_rest};
 use crate::load_path::{joint_points, on_floor};
 use crate::model::{Joint, JointFastening, Part, ProgramModel, ProgramPartBody};
 use crate::near_pairs::near_pairs;
@@ -2270,6 +2270,8 @@ struct Bearings<'a> {
     supports: Vec<Vec<Support>>,
     /// Both orders of the parts a fastening joint ties together.
     joined_pairs: BTreeSet<(&'a str, &'a str)>,
+    /// Why more may carry a part than `supports` says.
+    doubted: Vec<BTreeSet<String>>,
 }
 
 /// Where each part rests, leans or hangs (a member through its bearing
@@ -2342,6 +2344,7 @@ fn bearings<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'a>) -> Bearin
             touches[item].insert(carrier);
         }
     };
+    let mut doubted: Vec<BTreeSet<String>> = parts.iter().map(|_| BTreeSet::new()).collect();
     let bounds: Vec<_> = parts.iter().map(Part::world_bounds).collect();
     near_pairs(
         &bounds,
@@ -2350,7 +2353,7 @@ fn bearings<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'a>) -> Bearin
         |left, right| {
             let (a, b) = (&parts[left], &parts[right]);
             if !model.are_alternatives(a, b) {
-                for contact in faces.contacts(a, b) {
+                for contact in faces.every_contact(a, b) {
                     let support = |supporter| Support {
                         supporter,
                         points: contact.points_mm.clone(),
@@ -2363,6 +2366,9 @@ fn bearings<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'a>) -> Bearin
                     } else if contact.normal[2] >= -RESTS_ON {
                         (right, left)
                     } else {
+                        if contact.doubtful {
+                            continue;
+                        }
                         for (item, other) in [(left, right), (right, left)] {
                             if leans_on[other] {
                                 fix_to(item, other, support(other), true);
@@ -2372,7 +2378,12 @@ fn bearings<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'a>) -> Bearin
                         }
                         continue;
                     };
-                    if may_carry[lower] {
+                    if contact.doubtful {
+                        if may_carry[lower] && !sink[upper] {
+                            doubted[upper]
+                                .insert(doubted_rest(&parts[upper].name, &parts[lower].name));
+                        }
+                    } else if may_carry[lower] {
                         rests[upper].push(support(lower));
                     } else if leans_on[upper] {
                         // Hangs from it (a ceiling board under a joist), unless it carries it.
@@ -2437,6 +2448,7 @@ fn bearings<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'a>) -> Bearin
         frames,
         supports,
         joined_pairs,
+        doubted,
     }
 }
 
@@ -2456,11 +2468,15 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
         frames,
         supports,
         joined_pairs,
+        doubted,
     } = bearings(model, faces);
     let joined = |a: &str, b: &str| joined_pairs.contains(&(a, b));
 
     let own = own_loads(model, &frames);
     let (mut patches, mut missing) = (own.patches, own.missing);
+    for (reasons, doubts) in missing.iter_mut().zip(doubted) {
+        reasons.extend(doubts);
+    }
     let Braces {
         braced,
         stray,

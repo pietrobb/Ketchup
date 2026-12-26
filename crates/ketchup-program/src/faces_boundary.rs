@@ -1,6 +1,7 @@
 //! Boundary sampling and plane sections of generic extrusions.
 use super::*;
 use crate::contact::polygon::{self, Rings};
+use crate::extent;
 use ketchup_model::tolerance::{
     BOUNDARY_CHORD_MM, BOUNDARY_MIN_ANGLE_RAD, DEFAULT_LINEAR_TOLERANCE_MM,
 };
@@ -60,6 +61,170 @@ pub(crate) fn profile_outline(segments: &[ProgramProfileSegment]) -> Vec<[f64; 2
         }
     }
     points
+}
+
+/// How far beside a face its two sides are looked at: clear of the tolerance a
+/// section takes its ends in with.
+const BESIDE_MM: f64 = 10.0 * DEFAULT_LINEAR_TOLERANCE_MM;
+
+/// `face` moved to its outer side, or to its inner one.
+pub(super) fn beside(face: &FaceFrame, outer: bool) -> FaceFrame {
+    let mut moved = face.clone();
+    moved.offset(if outer { BESIDE_MM } else { -BESIDE_MM });
+    moved
+}
+
+/// Section of `part`, as its first `operations` leave it, with the plane of
+/// `face` (both in world), in the coordinates of `face`: its body and what
+/// booleans, cuts and pockets take off or add. Holes and edge finishes are
+/// left out. `None` where the solid is not followed: the plane meets a body
+/// that is neither an extrusion nor turned all round square to the plane, or
+/// a shell, or a face pushed after something was taken off.
+pub(super) fn solid_section(
+    part: &Part,
+    operations: &[ProgramOperation],
+    face: &FaceFrame,
+) -> Option<Rings> {
+    // Back through the mirrors: the plane as it was at each operation. Its
+    // face coordinates stay.
+    let mut at = face.clone();
+    let mut steps = Vec::new();
+    for (index, operation) in operations.iter().enumerate().rev() {
+        match operation {
+            ProgramOperation::Mirror(mirror) => at = part.mirrored_plane(mirror, &at),
+            ProgramOperation::Boolean(_)
+            | ProgramOperation::Cut(_)
+            | ProgramOperation::Pocket(_)
+            | ProgramOperation::Shell(_) => steps.push((index, operation, at.clone())),
+            ProgramOperation::Hole(_)
+            | ProgramOperation::Finish(_)
+            | ProgramOperation::FaceOffset(_) => {}
+        }
+    }
+    let mut rings = body_section(part, operations, &at)?;
+    for (index, operation, at) in steps.into_iter().rev() {
+        let (tool, kind) = match operation {
+            ProgramOperation::Boolean(boolean) => {
+                let tool = &boolean.tool;
+                (solid_section(tool, &tool.operations, &at)?, boolean.kind)
+            }
+            ProgramOperation::Cut(cut) => (
+                extrusion_section(&part.cut_tool(index, cut), &at),
+                ProgramBooleanKind::Subtract,
+            ),
+            ProgramOperation::Pocket(pocket) => (
+                extrusion_section(&part.pocket_tool(pocket).tool, &at),
+                ProgramBooleanKind::Subtract,
+            ),
+            _ if rings.is_empty() => continue,
+            _ => return None,
+        };
+        match kind {
+            ProgramBooleanKind::Subtract if tool.is_empty() || rings.is_empty() => {}
+            ProgramBooleanKind::Subtract => rings = polygon::boolean(&rings, &tool, true),
+            ProgramBooleanKind::Intersect => rings = polygon::boolean(&rings, &tool, false),
+            ProgramBooleanKind::Union => {
+                let added = polygon::boolean(&tool, &rings, true);
+                rings.extend(added);
+            }
+        }
+    }
+    Some(rings)
+}
+
+/// [`solid_section`] of the body alone, with the faces `operations` push.
+fn body_section(part: &Part, operations: &[ProgramOperation], face: &FaceFrame) -> Option<Rings> {
+    let pushed =
+        |operation: &ProgramOperation| matches!(operation, ProgramOperation::FaceOffset(_));
+    if let ProgramPartBody::Extrusion {
+        segments,
+        distance_mm,
+        caps,
+    } = &part.body
+    {
+        if !operations.iter().any(pushed) {
+            return Some(extrusion_section(part, face));
+        }
+        let mut whole = true;
+        for operation in operations {
+            match operation {
+                ProgramOperation::FaceOffset(offset)
+                    if !whole || !extent::follows(part, &offset.face) =>
+                {
+                    return None;
+                }
+                ProgramOperation::Boolean(_)
+                | ProgramOperation::Cut(_)
+                | ProgramOperation::Pocket(_) => whole = false,
+                _ => {}
+            }
+        }
+        let mut pulled = part.clone();
+        pulled.operations = operations.iter().filter(|o| pushed(o)).cloned().collect();
+        let (profile, span, _) = pulled.pulled_profile(segments, *distance_mm, caps);
+        pulled.at_mm = part.to_world([0.0, 0.0, span[0]]);
+        pulled.body = ProgramPartBody::extrusion(profile, span[1] - span[0]);
+        return Some(extrusion_section(&pulled, face));
+    }
+    let (min, max) = part.body_bounds();
+    let side = |corner: [f64; 3]| dot(minus(corner, face.origin_mm), face.normal);
+    let sides = Obb::new(part.at_mm, &part.rotation, min, max)
+        .corners()
+        .map(side);
+    if sides.iter().all(|&s| s > DEFAULT_LINEAR_TOLERANCE_MM)
+        || sides.iter().all(|&s| s < -DEFAULT_LINEAR_TOLERANCE_MM)
+    {
+        return Some(Vec::new());
+    }
+    turned_section(part, face)
+}
+
+/// The circles in which a plane square to its axis cuts a body turned all round.
+fn turned_section(part: &Part, face: &FaceFrame) -> Option<Rings> {
+    let ProgramPartBody::Revolve {
+        segments,
+        axis_start_mm,
+        axis_end_mm,
+        angle_degrees,
+    } = &part.body
+    else {
+        return None;
+    };
+    let start = flat(*axis_start_mm);
+    let axis = frame::normalized(minus(flat(*axis_end_mm), start))?;
+    let normal = frame::apply_transposed(&part.rotation, face.normal);
+    if *angle_degrees < 360.0 || dot(axis, normal).abs() < 1.0 - ketchup_model::tolerance::ROUNDING
+    {
+        return None;
+    }
+    let height = dot(minus(part.to_local(face.origin_mm), start), axis);
+    let across = [-axis[1], axis[0], 0.0];
+    let outline: Vec<_> = profile_outline(segments)
+        .into_iter()
+        .map(|point| minus(flat(point), start))
+        .map(|from| [dot(from, across), dot(from, axis) - height])
+        .collect();
+    let centre = face.coordinates(part.to_world(plus(start, scaled(axis, height))));
+    let outline = vec![outline];
+    let circles = polygon::edges(&outline)
+        .filter(|(p, q)| (p[1] > 0.0) != (q[1] > 0.0))
+        .map(|(p, q)| (p[0] + (q[0] - p[0]) * p[1] / (p[1] - q[1])).abs())
+        .filter(|radius| *radius > BOUNDARY_CHORD_MM)
+        .map(|radius| {
+            let half = |from: f64, to: f64| ProgramProfileSegment {
+                arc: Some(ProgramArc {
+                    center_mm: centre,
+                    clockwise: false,
+                }),
+                ..ProgramProfileSegment::line(
+                    "",
+                    [centre[0] + from, centre[1]],
+                    [centre[0] + to, centre[1]],
+                )
+            };
+            profile_outline(&[half(radius, -radius), half(-radius, radius)])
+        });
+    Some(circles.collect())
 }
 
 /// Section of an extrusion in world coordinates projected onto `face`.

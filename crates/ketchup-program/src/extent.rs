@@ -23,7 +23,7 @@ type Point = [f64; 3];
 // not a tolerance: rounding of coordinates turned into world and back.
 const ROUNDING_MM: f64 = 1.0e-6;
 // not a tolerance: longer than any part, for a cut through all of it.
-const THROUGH_MM: f64 = 1.0e6;
+pub(crate) const THROUGH_MM: f64 = 1.0e6;
 /// Most corners a clipped body keeps; one with more is not clipped further.
 const MAX_CORNERS: usize = 96;
 /// Points looked at along each line known to lie in the body.

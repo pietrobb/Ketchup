@@ -1,4 +1,4 @@
-use ketchup_program::{run, validate};
+use ketchup_program::{Severity, run, validate};
 use std::collections::BTreeMap;
 
 /// Messages of the parts the load path reports as not carried.
@@ -126,4 +126,126 @@ buildup(\"wall\", (0, 0, 0), (1, 0, 0), (0, 0, 1), 4000,
             "{header}: {min:?} {max:?}"
         );
     }
+}
+
+/// What `ends`, applied to post `a` of a beam on two 1 m posts, leaves of its
+/// support: the area the beam bears on `a` with, whether it is reported as not
+/// carried and how gravely, and whether its check says that resting on `a` is
+/// not verified.
+fn borne(ends: &str) -> (Option<f64>, Option<Severity>, bool) {
+    let source = format!(
+        "load_path(only = [\"f\"])
+self_weight([\"f\"])
+timber_design({{\"C24\": \"C24\"}})
+a = box(\"a\", (100, 100, 1000), grounded = True, material = \"C24\")
+box(\"b\", (100, 100, 1000), at = (2900, 0, 0), grounded = True, material = \"C24\")
+box(\"beam\", (3000, 100, 200), at = (0, 0, 1000), material = \"C24\", tags = [\"f\"])
+{ends}"
+    );
+    let report = run("cut_support.star", &source, &BTreeMap::new())
+        .unwrap_or_else(|error| panic!("{ends}: {error}"))
+        .1;
+    let beam = (report.loads.members.iter())
+        .find(|member| member.part == "beam")
+        .unwrap();
+    let on_a = (beam.reactions.iter()).find(|reaction| reaction.part == "a");
+    let issue = (report.issues.iter())
+        .find(|issue| issue.kind == "member_not_carried" && issue.parts == ["beam"]);
+    (
+        on_a.map(|reaction| reaction.contact_mm2.round()),
+        issue.map(|issue| issue.severity),
+        (beam.missing.iter())
+            .any(|reason| reason.starts_with("whether beam rests on a is not verified")),
+    )
+}
+
+/// Review run 1760: a post shortened by intersect() still carried the beam on
+/// the end it no longer had. So did one shortened by cut(), by a turned tool, or
+/// trimmed once more where it already ended.
+#[test]
+fn an_end_that_was_cut_away_carries_nothing() {
+    let turned = |profile: &str, operation: &str| {
+        format!(
+            "t = revolve(\"t\", axis = [(0, 0), (0, 1)], profile = {profile}, tool = True, at = (50, 50, 0))
+rotate(t, axis = (1, 0, 0), angle = 90, pivot = (50, 50, 0))
+{operation}(a, t)\n"
+        )
+    };
+    for ends in [
+        "trim(a, (0, 0, 900), (0, 0, 1))\n",
+        "intersect(a, box(\"t\", (100, 100, 900), tool = True))\n",
+        "intersect(a, box(\"t\", (300, 300, 1000), at = (-100, -100, -100), tool = True))\n",
+        "t = box(\"t\", (100, 100, 1000), tool = True)\ntrim(t, (0, 0, 900), (0, 0, 1))\nintersect(a, t)\n",
+        "intersect(a, box(\"t\", (100, 100, 900), at = (0, 0, 100), tool = True))\nmirror(a, axis = \"z\")\n",
+        "cut(a, profile = [(-1, -1), (101, -1), (101, 101), (-1, 101)], depth = 100, name = \"c\")\n",
+        "trim(a, (0, 0, 700), (0, 0, 1))\ntrim(a, (0, 0, 1000), (0, 0, 1))\n",
+        &turned("[(0, 0), (40, 0), (40, 900), (0, 900)]", "intersect"),
+        &turned("[(0, 900), (200, 900), (200, 1100), (0, 1100)]", "subtract"),
+    ] {
+        assert_eq!(borne(ends), (None, Some(Severity::Error), false), "{ends}");
+    }
+}
+
+#[test]
+fn what_is_left_of_a_cut_end_carries_with_its_own_area() {
+    for (ends, area) in [
+        ("", 10_000.0),
+        // Tools flush with the post or wider than it leave its end as it was,
+        // counted once.
+        ("intersect(a, box(\"t\", (100, 100, 1000), tool = True))\n", 10_000.0),
+        (
+            "intersect(a, box(\"t\", (300, 300, 3000), at = (-100, -100, -100), tool = True))\n",
+            10_000.0,
+        ),
+        // Cut down to where the beam lies: the new end carries it.
+        (
+            "push_pull(a, face = \"z+\", distance = 300, name = \"p\")\nintersect(a, box(\"t\", (100, 100, 1000), tool = True))\n",
+            10_000.0,
+        ),
+        ("intersect(a, box(\"t\", (50, 100, 1000), tool = True))\n", 5_000.0),
+        (
+            "cut(a, profile = [(-1, -1), (50, -1), (50, 101), (-1, 101)], depth = 100, name = \"c\")\n",
+            5_000.0,
+        ),
+        (
+            "t = revolve(\"t\", axis = [(0, 0), (0, 1)], profile = [(20, 0), (40, 0), (40, 1000), (20, 1000)], tool = True, at = (50, 50, 0))
+rotate(t, axis = (1, 0, 0), angle = 90, pivot = (50, 50, 0))
+intersect(a, t)\n",
+            (std::f64::consts::PI * (1_600.0 - 400.0)).round(),
+        ),
+    ] {
+        let (bears_on, not_carried, doubted) = borne(ends);
+        assert!(
+            bears_on.is_some_and(|found| (found - area).abs() <= 1.0),
+            "{ends}: {bears_on:?}"
+        );
+        assert_eq!((not_carried, doubted), (None, false), "{ends}");
+    }
+}
+
+/// A tool whose section is not followed: whether the end is still there is not
+/// known, so the support is neither counted nor reported as gone.
+#[test]
+fn an_end_shaped_by_a_tool_that_is_not_followed_is_not_verified() {
+    let tapered = |height: u32| {
+        format!(
+            "t = loft(\"t\", sections = [([(0, 0), (100, 0), (100, 100), (0, 100)], 0), ([(20, 20), (80, 20), (80, 80), (20, 80)], {height})], tool = True)
+intersect(a, t)\n"
+        )
+    };
+    assert_eq!(
+        borne(&tapered(1_200)),
+        (None, Some(Severity::Warning), true)
+    );
+    let taken = |x: i32| {
+        format!(
+            "t = loft(\"t\", sections = [([(0, 0), (100, 0), (100, 100), (0, 100)], 0), ([(20, 20), (80, 20), (80, 80), (20, 80)], 200)], tool = True, at = ({x}, 0, 900))
+subtract(a, t)\n"
+        )
+    };
+    assert_eq!(borne(&taken(0)), (None, Some(Severity::Warning), true));
+    // It misses the post: the whole end is there.
+    assert_eq!(borne(&taken(200)), (Some(10_000.0), None, false));
+    // The tool ends under the beam: nothing is left there, whatever its shape.
+    assert_eq!(borne(&tapered(900)), (None, Some(Severity::Error), false));
 }
