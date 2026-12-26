@@ -44,7 +44,7 @@ Menu contents (✓ = checkable toggle, ● = wired in the prototype):
 | Menu | Items |
 |---|---|
 | File | ● New model (Ctrl+N) · Open… (Ctrl+O) · Save (Ctrl+S) · Save As… (Ctrl+Shift+S) — Import… · Export exact (STEP)… · Export mesh (OBJ)… — ● Document info… · Exit (Alt+F4) |
-| Edit | ● Undo (Ctrl+Z) · ● Redo (Ctrl+Y) — ● Delete (Del) · ● Make unique — ● Select all (Ctrl+A) · ● Deselect (Esc) — Preferences… |
+| Edit | ● Undo (Ctrl+Z) · ● Redo (Ctrl+Y) — ● Delete (Del) · ● Delete guides · ● Make unique — ● Select all (Ctrl+A) · ● Deselect (Esc) — Preferences… |
 | View | ● Isometric · ● Top · ● Front · ● Zoom fit (Shift+Z) — ✓● Ground grid · ✓● Axes · ✓● Guides · ✓● Dimensions · ✓● Snapping — ✓● Dark interface |
 | Draw | ● Line (L) · ● Rectangle (R) · ● Circle (C) · ● Arc (A) · ● Polygon (N) · ● Ellipse (E) · ● Spline (S) |
 | Tools | ● Select (Space) · ● Push / Pull (P) · ● Move (M) · ● Rotate (Q) · ● Mirror (I) · ● Scale · ● Measure (T) — ● Orbit (O) · ● Pan (H) |
@@ -154,7 +154,7 @@ Hover a face, press and drag. Screen-space delta is projected onto the screen di
 Drag a solid on its own base plane (ray ∩ plane at `pos.z`), snapped to `gridStep`. Near an axis, or parallel or square to the edge pointed at last, it runs exactly along that way, painted from the point grabbed; Shift holds the way shown, or with none the dominant axis. **Ctrl/Cmd at press = copy**, which pushes a new *occurrence of the same definition* (not a duplicated definition) and selects it. A selected group is copied whole, as a new group with everything in it; Duplicate, the clipboard, Mirror and the patterns copy the same way, and inside an opened group the copy stays in that group. Value box accepts an exact distance along the last direction after release.
 
 ### Measure
-Two snapped clicks read a distance and change nothing. The second one runs along the same ways as a move, but only as far as the face pointed at. A drag from a straight edge, a line of a drawing or a guide leaves a construction guide parallel to it, one from a corner, crossing or centre a guide point, each as one Undo step; a distance typed while dragging sets it, one typed after letting go corrects it in the same step. Guides are dashed, endless, snapped to by every tool, belong to no part and go into no export. Select picks one before the part under it and Delete removes it; Edit has **Delete guides**, View > Display the **Guides** switch.
+Two snapped clicks read a distance and change nothing. The second one runs along the same ways as a move, but only as far as the face pointed at. A drag from a straight edge, a line of a drawing or a guide leaves a construction guide parallel to it, one from a corner, crossing or centre a guide point, each as one Undo step; a distance typed while dragging sets it, one typed after letting go corrects it in the same step. Guides are dashed, endless, snapped to by every tool, belong to no part and go into no export. Select picks one before the part under it and Delete removes it; **Edit > Delete guides** removes all of them, **View > Display > Guides** shows and hides them.
 
 ### Make unique
 Clones the selected occurrence's definition and repoints only that occurrence. Digest: `Made unique — new definition, other occurrences untouched`.
