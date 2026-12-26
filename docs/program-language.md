@@ -62,7 +62,8 @@ a pair only one of the two reports measured on the exact solids, or neither did 
 edit changed one of its parts: how it sits now is unverified, even where both sides read the
 same. So it does for `carries` when a report has `status: not_verified` there: whether that
 support carries is not known (`missing` says why), so it is neither lost nor counted, and the
-loads of the other supports are those without it. `removed` is a support known to be gone.
+loads of the other supports are those without it. So too where what hangs from or leans on the
+part that rests may not: its loads are those without it. `removed` is a support known to be gone.
 The answer shows the first 8 rows of each list, clashes and lost contacts first; `counts` has the totals, `truncated` says rows
 are left out, and `section=changes` pages them all. `state` is `compared`, `pending` while
 the checks run, or `unknown` with the reason (a new document, a report cut short): unknown

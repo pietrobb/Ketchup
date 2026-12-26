@@ -301,6 +301,151 @@ joint(\"beam\", \"b\", kind=\"hanger\", bearing=True)
     );
 }
 
+/// Two beams, each hung between two posts, and a board of `at` and `size`
+/// screwed to both.
+fn board_on_two_beams(size: &str, at: &str) -> String {
+    let mut source = "load_path(only=[\"f\"])
+self_weight([\"f\", \"c\"])
+timber_design({\"C24\": \"C24\"})
+"
+    .to_owned();
+    for (n, y) in [(1, 0), (2, 1000)] {
+        source += &format!(
+            "box(\"a{n}\", (100, 100, 1000), at=(0, {y}, 0), grounded=True, material=\"C24\")
+box(\"b{n}\", (100, 100, 1000), at=(2900, {y}, 0), grounded=True, material=\"C24\")
+box(\"beam{n}\", (2800, 100, 200), at=(100, {y}, 800), material=\"C24\", tags=[\"f\"])
+joint(\"beam{n}\", \"a{n}\", kind=\"hanger\", bearing=True)
+joint(\"beam{n}\", \"b{n}\", kind=\"hanger\", bearing=True)
+"
+        );
+    }
+    source
+        + &format!(
+            "box(\"board\", {size}, at={at}, material=\"C24\", tags=[\"c\"])
+joint(\"board\", \"beam1\", kind=\"screw\")
+joint(\"board\", \"beam2\", kind=\"screw\")
+"
+        )
+}
+
+/// Review run 1764: a board that may hang from a beam, or lean on its side,
+/// left the beam without a word, and its load to the other beam as a plain
+/// change.
+#[test]
+fn a_part_that_may_hang_from_or_lean_on_a_member_is_not_told_as_lost() {
+    let loft = |at: &str| {
+        format!(
+            "t = loft(\"t\", sections=[([(0, 0), (100, 0), (100, 100), (0, 100)], 0), ([(20, 20), (80, 20), (80, 80), (20, 80)], 200)], tool=True, at={at})\nsubtract(\"beam1\", t)\n"
+        )
+    };
+    for (whole, tool) in [
+        // Under both beams.
+        (
+            board_on_two_beams("(2600, 1100, 100)", "(200, 0, 700)"),
+            loft("(1400, 0, 700)"),
+        ),
+        // Between them, against their sides.
+        (
+            board_on_two_beams("(2600, 900, 100)", "(200, 100, 850)"),
+            loft("(1400, 50, 850)"),
+        ),
+    ] {
+        let base = report(&whole);
+        // Each beam takes about half of the board besides its own weight.
+        let on_post = |beam: &str| {
+            let member = (base.loads.members.iter())
+                .find(|member| member.part == beam)
+                .unwrap();
+            member.reactions[0].loads_n["permanent"]
+        };
+        assert!(on_post("beam1") > 300.0, "{}", on_post("beam1"));
+        assert!((on_post("beam1") / on_post("beam2") - 1.0).abs() < 0.05);
+        assert!(base.loads.doubtful_supports.is_empty());
+
+        let edited = report(&format!("{whole}{tool}"));
+        let doubts: Vec<_> = (edited.loads.doubtful_supports.iter())
+            .map(|doubt| (doubt.part.as_str(), doubt.on.as_deref()))
+            .collect();
+        assert_eq!(doubts, [("board", Some("beam1"))]);
+        let changes = ReportChanges::between(&base, &Renames::new(), &edited);
+        for parts in [
+            ["beam1", "a1"],
+            ["beam1", "b1"],
+            ["beam2", "a2"],
+            ["beam2", "b2"],
+        ] {
+            let borne = of(&changes.statics, &parts);
+            assert_eq!(borne.change, ChangeKind::NotComparable, "{borne:#?}");
+            let after = borne.after.as_ref().unwrap();
+            assert_eq!(after["status"], "not_verified", "{after:#}");
+            assert!(
+                after["missing"][0]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("whether board hangs from or leans on beam1 is not verified"),
+                "{after:#}"
+            );
+        }
+        for member in &edited.design.members {
+            assert_eq!(member.status.to_string(), "not_verified", "{member:#?}");
+        }
+    }
+}
+
+/// What a doubtful contact would not hold anyway raises no doubt.
+#[test]
+fn a_doubtful_touch_that_would_hold_nothing_raises_no_doubt() {
+    let loft = "t = loft(\"t\", sections=[([(0, 0), (100, 0), (100, 100), (0, 100)], 0), ([(20, 20), (80, 20), (80, 80), (20, 80)], 200)], tool=True, at=(1400, 0, 700))\nsubtract(\"beam1\", t)\n";
+    let under = board_on_two_beams("(2600, 1100, 100)", "(200, 0, 700)");
+    for whole in [
+        // Not screwed to the beam the tool shaped.
+        under.replace("joint(\"board\", \"beam1\", kind=\"screw\")\n", ""),
+        // Rests on two blocks, so it hangs from neither beam.
+        format!(
+            "{under}box(\"c\", (100, 1100, 700), at=(200, 0, 0), grounded=True)
+box(\"d\", (100, 1100, 700), at=(2700, 0, 0), grounded=True)
+"
+        ),
+    ] {
+        let edited = report(&format!("{whole}{loft}"));
+        let doubts = &edited.loads.doubtful_supports;
+        assert!(doubts.is_empty(), "{doubts:#?}");
+    }
+}
+
+/// A post whose foot is not followed may still carry what is screwed to its
+/// side.
+#[test]
+fn a_part_screwed_to_a_post_that_may_stand_on_the_floor_is_not_verified() {
+    let whole = "load_path(only=[\"f\"])
+self_weight([\"f\", \"c\"])
+timber_design({\"C24\": \"C24\"})
+box(\"post\", (100, 100, 2000), material=\"C24\")
+box(\"stud\", (100, 100, 2000), at=(1100, 0, 0), material=\"C24\", tags=[\"f\"])
+box(\"rail\", (1000, 100, 100), at=(100, 0, 1500), material=\"C24\", tags=[\"c\"])
+joint(\"rail\", \"post\", kind=\"screw\")
+joint(\"rail\", \"stud\", kind=\"screw\")
+";
+    assert!(report(whole).loads.doubtful_supports.is_empty());
+    let edited = report(&format!(
+        "{whole}t = loft(\"t\", sections=[([(0, 0), (100, 0), (100, 100), (0, 100)], 0), ([(20, 20), (80, 20), (80, 80), (20, 80)], 200)], tool=True, at=(0, 0, -100))\nsubtract(\"post\", t)\n"
+    ));
+    assert!(
+        (edited.loads.doubtful_supports.iter())
+            .any(|doubt| doubt.part == "rail" && doubt.on.as_deref() == Some("post")),
+        "{:#?}",
+        edited.loads.doubtful_supports
+    );
+    let stud = (edited.loads.members.iter())
+        .find(|member| member.part == "stud")
+        .unwrap();
+    assert!(
+        (stud.missing.iter()).any(|reason| reason.starts_with("whether post stands on the floor")),
+        "{:?}",
+        stud.missing
+    );
+}
+
 #[test]
 fn a_report_that_left_something_out_does_not_list_everything() {
     let whole = report(SHELF);

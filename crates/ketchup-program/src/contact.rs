@@ -264,6 +264,13 @@ pub(crate) fn doubted_rest(upper: &str, lower: &str) -> String {
     )
 }
 
+/// [`doubted_rest`] of a part under `carrier` or beside it.
+pub(crate) fn doubted_hold(part: &str, carrier: &str) -> String {
+    format!(
+        "whether {part} hangs from or leans on {carrier} is not verified: a boolean shaped a face there with a body whose section is not followed"
+    )
+}
+
 fn planar_faces(part: &Part) -> Vec<FaceFrame> {
     part.face_frames()
         .into_iter()

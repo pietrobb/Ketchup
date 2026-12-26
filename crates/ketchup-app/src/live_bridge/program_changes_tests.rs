@@ -380,3 +380,57 @@ box(\"beam\", (3000, 100, 200), at=(0, 0, 1000), material=\"C24\", tags=[\"f\"])
         assert_eq!(issue["change"], "added", "{cut}: {issue:#}");
     }
 }
+
+/// Review run 1764: a board screwed under two beams left the one a tool that is
+/// not followed had shaped, and its load to the other, as plain changes.
+#[test]
+fn a_board_that_may_hang_from_a_beam_is_not_told_as_moved_to_the_other() {
+    let mut source = "load_path(only=[\"f\"])
+self_weight([\"f\", \"c\"])
+timber_design({\"C24\": \"C24\"})
+box(\"board\", (2600, 1100, 100), at=(200, 0, 700), material=\"C24\", tags=[\"c\"])
+"
+    .to_owned();
+    for (n, y) in [(1, 0), (2, 1000)] {
+        source += &format!(
+            "box(\"a{n}\", (100, 100, 1000), at=(0, {y}, 0), grounded=True, material=\"C24\")
+box(\"b{n}\", (100, 100, 1000), at=(2900, {y}, 0), grounded=True, material=\"C24\")
+box(\"beam{n}\", (2800, 100, 200), at=(100, {y}, 800), material=\"C24\", tags=[\"f\"])
+joint(\"beam{n}\", \"a{n}\", kind=\"hanger\", bearing=True)
+joint(\"beam{n}\", \"b{n}\", kind=\"hanger\", bearing=True)
+joint(\"board\", \"beam{n}\", kind=\"screw\")
+"
+        );
+    }
+    let edited = format!(
+        "{source}t = loft(\"t\", sections=[([(0, 0), (100, 0), (100, 100), (0, 100)], 0), ([(20, 20), (80, 20), (80, 80), (20, 80)], 200)], tool=True, at=(1400, 0, 700))\nsubtract(\"beam1\", t)\n"
+    );
+    let mut wire = Wire::new();
+    for (source, new) in [(&source, true), (&edited, false)] {
+        let applied = wire
+            .call_within(apply(source, new), Duration::from_secs(60))
+            .result
+            .unwrap();
+        if !applied["exact_collisions"].is_null() {
+            settled_exact_check(&mut wire, &applied);
+        }
+    }
+    let mut request = page(wire.app.live_bridge_stamp(), 0);
+    if let Request::ProgramReport { limit, .. } = &mut request {
+        *limit = 50;
+    }
+    let paged = wire
+        .answer_within(request, Duration::from_secs(60))
+        .result
+        .unwrap();
+    let carries: Vec<&Value> = (paged["rows"].as_array().unwrap().iter())
+        .filter(|row| row["about"] == "carries")
+        .collect();
+    assert_eq!(carries.len(), 4, "{paged:#}");
+    for row in carries {
+        assert_eq!(row["change"], "not_comparable", "{row:#}");
+        assert_eq!(row["after"]["status"], "not_verified", "{row:#}");
+        let why = row["after"]["missing"][0].as_str().unwrap();
+        assert!(why.starts_with("whether board hangs from or leans on beam1"));
+    }
+}

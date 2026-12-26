@@ -14,7 +14,7 @@ mod anchorage;
 mod beam;
 mod brace;
 
-use crate::contact::{ContactFaces, doubted_rest};
+use crate::contact::{ContactFaces, doubted_hold, doubted_rest};
 use crate::exact::ExactShapes;
 use crate::load_path::{doubted_floor, doubted_joint, joint_points, joint_reaches, on_floor};
 use crate::model::{Joint, JointFastening, Part, ProgramModel, ProgramPartBody};
@@ -2364,14 +2364,34 @@ fn bearings<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'a>) -> Bearin
         .zip(&may_carry)
         .map(|(tagged, carries)| *tagged || *carries)
         .collect();
-    let mut fix_to = |item: usize, carrier: usize, support: Support, lean: bool| {
-        if lean && fixed[item] {
-            leans[item].push(support);
-        } else if joined(&parts[item].name, &parts[carrier].name) {
-            let held = if lean { &mut leans } else { &mut fixed_to };
-            held[item].push(support);
+    // Of these, the ones not known to hold: whether it would lean, on what, why.
+    let mut may_hold: Vec<BTreeSet<(bool, usize, String)>> =
+        parts.iter().map(|_| BTreeSet::new()).collect();
+    let mut fix_to = |item: usize, carrier: usize, support: Support, doubtful: bool| {
+        // It would lean on a part that may stand on the floor if that does.
+        let may_stand = unsure[carrier] && !member[carrier];
+        let certain = if leans_on[carrier] {
+            Some(true)
         } else {
+            (may_carry[carrier] && !may_carry[item]).then_some(false)
+        };
+        let tied = joined(&parts[item].name, &parts[carrier].name);
+        let holds = |lean: bool| tied || (lean && fixed[item]);
+        if may_stand && holds(true) {
+            may_hold[item].insert((true, carrier, doubted_floor(&parts[carrier].name)));
+        }
+        let Some(lean) = certain else {
+            return;
+        };
+        if !holds(lean) {
             touches[item].insert(carrier);
+        } else if doubtful {
+            let reason = doubted_hold(&parts[item].name, &parts[carrier].name);
+            may_hold[item].insert((lean, carrier, reason));
+        } else if lean {
+            leans[item].push(support);
+        } else {
+            fixed_to[item].push(support);
         }
     };
     let bounds: Vec<_> = parts.iter().map(Part::world_bounds).collect();
@@ -2395,33 +2415,22 @@ fn bearings<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'a>) -> Bearin
                     } else if contact.normal[2] >= -RESTS_ON {
                         (right, left)
                     } else {
-                        if contact.doubtful {
-                            continue;
-                        }
                         for (item, other) in [(left, right), (right, left)] {
-                            if leans_on[other] {
-                                fix_to(item, other, support(other), true);
-                            } else if may_carry[other] && !may_carry[item] {
-                                fix_to(item, other, support(other), false);
-                            }
+                            fix_to(item, other, support(other), contact.doubtful);
                         }
                         continue;
                     };
                     if unsure[lower] && !member[lower] && !sink[upper] {
                         doubted[upper].insert((Some(lower), doubted_floor(&parts[lower].name)));
                     }
-                    if contact.doubtful {
-                        if may_carry[lower] && !sink[upper] {
-                            let reason = doubted_rest(&parts[upper].name, &parts[lower].name);
-                            doubted[upper].insert((Some(lower), reason));
-                        }
-                    } else if may_carry[lower] {
-                        rests[upper].push(support(lower));
-                    } else if leans_on[upper] {
+                    if !may_carry[lower] {
                         // Hangs from it (a ceiling board under a joist), unless it carries it.
-                        fix_to(lower, upper, support(upper), true);
-                    } else if may_carry[upper] {
-                        fix_to(lower, upper, support(upper), false);
+                        fix_to(lower, upper, support(upper), contact.doubtful);
+                    } else if !contact.doubtful {
+                        rests[upper].push(support(lower));
+                    } else if !sink[upper] {
+                        let reason = doubted_rest(&parts[upper].name, &parts[lower].name);
+                        doubted[upper].insert((Some(lower), reason));
                     }
                 }
             }
@@ -2462,6 +2471,18 @@ fn bearings<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'a>) -> Bearin
             area: 0.0,
             joint: Some(joint.name.clone()),
         });
+    }
+    // Only what would take a load is doubted: a part that rests on something
+    // hangs from nothing, and one that leans is not held by what is fixed to it.
+    for (item, held) in may_hold.into_iter().enumerate() {
+        if sink[item] || member[item] || !rests[item].is_empty() {
+            continue;
+        }
+        for (lean, carrier, reason) in held {
+            if lean || leans[item].is_empty() {
+                doubted[item].insert((Some(carrier), reason));
+            }
+        }
     }
     let frames: Vec<Frame> = parts.iter().map(Frame::of).collect();
     let supports: Vec<Vec<Support>> = rests
