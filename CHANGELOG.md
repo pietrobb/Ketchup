@@ -18,7 +18,7 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 
 **Drawing and solids**
 
-- **Fillet**, **Chamfer** and **Shell** need nothing selected first: click the edges or faces and see the finished shape after each click and typed value. After Enter the tool stays on. A program gets **Shell** as a line of its own. Turning a large model no longer slows down while **Push/Pull** shows a moved face.
+- **Fillet**, **Chamfer** and **Shell** need nothing selected first: click the edges or faces and see the finished shape after each. After Enter the tool stays on. A program gets **Shell** as its own line and takes the edges and faces that cuts, rounds and walls left. Turning a large model stays fast while **Push/Pull** shows a moved face.
 - **Fillet**, **Chamfer** and **Shell** are built exactly before they are applied. A value that does not fit is refused with the reason and, for a fillet or chamfer, the largest size that fits; the part used to disappear. **Push/Pull** of a drawn shape and **Revolve** are checked in the same way. A cut of one solid by another that takes nothing away is refused. The window goes on meanwhile and Esc stops it; what you click, type or save in the meantime is done right after.
 - Imported solids take **Fillet**, **Chamfer** and **Hole** as soon as they are open.
 - The drawing tools draw on the flat face under the pointer, also a turned or sloped one: a side of a board, a rafter, a roof. A small square at the pointer shows the plane; the arrow keys still pin one. In the Front, Back, Left and Right views shapes, **Move** and **Rotate** work in the plane of the view.
