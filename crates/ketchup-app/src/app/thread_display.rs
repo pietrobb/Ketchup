@@ -3,7 +3,7 @@
 //! geometry stays a plain cylinder.
 
 use crate::program_evaluation::Lookup;
-use crate::renderer::{DefinitionLines, FaceColors, single_precision};
+use crate::renderer::{DefinitionLines, single_precision};
 use crate::*;
 use ketchup_application::threads::{ThreadCylinder, modeled_threads_batch, thread_cylinders};
 use ketchup_geometry::linalg;
@@ -12,29 +12,6 @@ use ketchup_geometry::linalg;
 const CHORDS_PER_QUARTER_TURN: u32 = 4;
 
 impl KetchupApp {
-    /// The instanced plan of `snapshot` with its threads drawn; it waits for
-    /// the program's evaluation to draw the outside threads of program parts.
-    pub(crate) fn rebuild_render_plan(&mut self, snapshot: &Snapshot) -> Arc<InstancedRenderPlan> {
-        let (threads, awaits_program) = match self.document_threads(snapshot) {
-            Some(threads) => (threads, false),
-            None => (thread_cylinders(snapshot, None), true),
-        };
-        let lines = thread_lines(&threads);
-        let plan = Arc::new(InstancedRenderPlan::from_snapshot_with_lines(
-            snapshot,
-            &self.exact.results,
-            &lines,
-            self.view
-                .contains(ViewFlag::DraftAnalysis)
-                .then_some(super::draft::draft_face_rgb as FaceColors),
-            self.file.container_data.blobs(),
-            &mut self.render.cache,
-        ));
-        self.render.plan = Some(Arc::clone(&plan));
-        self.render.plan_awaits_program = awaits_program;
-        plan
-    }
-
     /// Every thread of `snapshot`, its program parts' included; `None` while
     /// the program is still being evaluated. A program that failed names no
     /// threads of its own.
@@ -98,14 +75,6 @@ impl KetchupApp {
             "digest-modeled-threads-off"
         });
         true
-    }
-
-    /// Whether the plan lacks program threads that could be drawn now.
-    pub(crate) fn render_plan_misses_program(&self) -> bool {
-        self.render.plan_awaits_program
-            && self.document.current_rule_program().is_some_and(|program| {
-                matches!(self.program_evaluations.try_get(program), Lookup::Ready(_))
-            })
     }
 }
 

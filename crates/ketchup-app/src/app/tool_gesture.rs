@@ -7,6 +7,7 @@
 //! which tool a typed value is for are decided once, not once per tool.
 
 use super::copy_selection::{Copied, CopyArray};
+use super::live_exact_preview::LivePreviewState;
 use super::underlay_grips::UnderlayGripDrag;
 use crate::app::hole::hole_spec;
 use crate::app::outline_offset::PlanarOffsetPreview;
@@ -752,7 +753,7 @@ impl KetchupApp {
             }
             return true;
         }
-        if self.face_offset_failed() {
+        if matches!(self.exact.live.state(), LivePreviewState::Refused(_)) {
             // The status line already names why the exact offset failed.
             return false;
         }

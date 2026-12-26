@@ -21,9 +21,8 @@ impl KetchupApp {
             .filter(|_| self.has_preview());
         DrawnPreview {
             stretched,
-            stretched_as_box: self.push_pull.face_offset_evaluation.is_none()
-                && stretched
-                    .is_some_and(|preview| preview.plan.source.topological_reference.is_none()),
+            stretched_as_box: stretched
+                .is_some_and(|preview| preview.plan.source.topological_reference.is_none()),
             moved: self.move_preview_transform_overrides(),
             operation: self.operation_preview(),
         }

@@ -2801,7 +2801,7 @@ fn topology_bound_push_pull_uses_the_selected_planar_face_and_rejects_tamper() {
     );
     planar_push_pull::tests::wait_preview(&mut app);
     let preview_bounds = app
-        .face_offset_preview_package(planar_push_pull::tests::TEST_PRISM_DEFINITION)
+        .live_preview_package(planar_push_pull::tests::TEST_PRISM_DEFINITION)
         .unwrap()
         .bounds_mm();
     assert!((preview_bounds[1][1] - 65.0).abs() < 1.0e-5);
@@ -2829,7 +2829,7 @@ fn topology_bound_push_pull_uses_the_selected_planar_face_and_rejects_tamper() {
     assert!(minimum_face.start_preview());
     planar_push_pull::tests::wait_preview(&mut minimum_face);
     let bounds = minimum_face
-        .face_offset_preview_package(planar_push_pull::tests::TEST_PRISM_DEFINITION)
+        .live_preview_package(planar_push_pull::tests::TEST_PRISM_DEFINITION)
         .unwrap()
         .bounds_mm();
     assert!((bounds[0][0] + 5.0).abs() < 1.0e-5);

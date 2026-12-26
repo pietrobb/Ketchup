@@ -2,7 +2,6 @@
 //! evaluated in the background while the user drags or types, drawn as a
 //! swept guide until it arrives, and committed with its exact result.
 use super::*;
-use crate::app::exact_candidate::ExactCandidate;
 use crate::planar_push_pull::planar_face;
 
 pub(super) struct FaceOffsetDragMesh {
@@ -13,108 +12,23 @@ pub(super) struct FaceOffsetDragMesh {
 }
 
 impl KetchupApp {
-    pub(super) fn preview_requires_face_offset_evaluation(&self) -> bool {
-        // A bare polygon profile previews as its own prism, so only a picked face
-        // of an evaluated body waits for the exact offset.
+    /// Whether the open preview is a Push/Pull of a picked face of an evaluated body, whose
+    /// exact solid is asked for. A bare polygon profile previews as its own prism.
+    pub(super) fn previews_face_offset(&self) -> bool {
         self.tool_preview
             .get::<EphemeralBoxPreview>()
             .is_some_and(|preview| preview.plan.source.topological_reference.is_some())
     }
 
-    pub(super) fn begin_face_offset_evaluation(&mut self) {
-        let Some(preview) = self
-            .tool_preview
-            .get::<EphemeralBoxPreview>()
-            .filter(|preview| preview.plan.source.topological_reference.is_some())
-        else {
-            self.push_pull.face_offset_evaluation = None;
-            return;
-        };
-        let Some(proposal) = self.push_pull.smart_proposal.as_ref() else {
-            return;
-        };
-        let Some(snapshot) = proposal.preview(&self.document) else {
-            return;
-        };
-        let source = ketchup_application::evaluation::exact_source(&snapshot);
-        if self
-            .push_pull
-            .face_offset_evaluation
-            .as_ref()
-            .is_some_and(|evaluation| evaluation.source == source || evaluation.task.is_some())
-        {
-            return;
-        }
-        match ExactCandidate::start(self, snapshot, preview.plan.source.target.definition_id) {
-            Ok(evaluation) => self.push_pull.face_offset_evaluation = evaluation,
-            Err(error) => self.report_face_offset_failure(
-                &self
-                    .catalog
-                    .refusal("error-exact-no-result")
-                    .caused_by(error),
-            ),
-        }
+    /// The document with the face moved and the shape it belongs to.
+    pub(super) fn face_offset_edit(&self) -> Option<(Snapshot, DefinitionId)> {
+        let preview = self.tool_preview.get::<EphemeralBoxPreview>()?;
+        let proposal = self.push_pull.smart_proposal.as_ref()?;
+        let definition_id = preview.plan.source.target.definition_id;
+        Some((proposal.preview(&self.document)?, definition_id))
     }
 
-    /// [`ExactCandidate::finish`] of the preview's evaluation, if one runs.
-    fn finish_face_offset_evaluation(&mut self) -> bool {
-        self.push_pull
-            .face_offset_evaluation
-            .as_mut()
-            .is_some_and(|evaluation| evaluation.finish(None))
-    }
-
-    /// Whether the exact offset of the preview could not be evaluated; its
-    /// reason is on the status line.
-    pub(super) fn face_offset_failed(&self) -> bool {
-        self.push_pull
-            .face_offset_evaluation
-            .as_ref()
-            .is_some_and(|evaluation| evaluation.failure.is_some())
-    }
-
-    pub(super) fn poll_face_offset_evaluation(&mut self, context: &egui::Context) {
-        if let Some(due) = self.push_pull.face_offset_preview_due {
-            if !self.has_preview() {
-                self.push_pull.face_offset_preview_due = None;
-            } else if Instant::now() >= due
-                && self
-                    .push_pull
-                    .face_offset_evaluation
-                    .as_ref()
-                    .is_none_or(|evaluation| evaluation.task.is_none())
-            {
-                self.push_pull.face_offset_preview_due = None;
-                self.begin_face_offset_evaluation();
-            } else {
-                context.request_repaint_after(Duration::from_millis(16));
-            }
-        }
-        let running = self
-            .push_pull
-            .face_offset_evaluation
-            .as_ref()
-            .is_some_and(|evaluation| evaluation.task.is_some());
-        if !running {
-            return;
-        }
-        if !self.finish_face_offset_evaluation() {
-            context.request_repaint_after(Duration::from_millis(16));
-        } else if !self.face_offset_evaluation_is_current() {
-            context.request_repaint();
-        } else if let Some(refusal) = self.face_offset_refusal() {
-            self.report_face_offset_failure(&refusal);
-        }
-    }
-
-    /// Why the exact offset of the preview could not be evaluated, in the user's language.
-    fn face_offset_refusal(&self) -> Option<Rejection> {
-        let evaluation = self.push_pull.face_offset_evaluation.as_ref()?;
-        let failure = evaluation.failure.clone()?;
-        Some(self.exact_refusal(evaluation, failure))
-    }
-
-    fn report_face_offset_failure(&mut self, refusal: &Rejection) {
+    pub(super) fn report_face_offset_failure(&mut self, refusal: &Rejection) {
         ketchup_rejection::log!("Push/Pull refused: {}", refusal.causes().join(": "));
         self.status_key = "status-preview";
         self.digest = self.catalog.format(
@@ -141,44 +55,6 @@ impl KetchupApp {
             .changed_definition()
     }
 
-    fn face_offset_evaluation_is_current(&self) -> bool {
-        self.push_pull
-            .face_offset_evaluation
-            .as_ref()
-            .is_some_and(|evaluation| {
-                self.push_pull
-                    .smart_proposal
-                    .as_ref()
-                    .and_then(|proposal| proposal.preview(&self.document))
-                    .is_some_and(|snapshot| {
-                        ketchup_application::evaluation::exact_source(&snapshot)
-                            == evaluation.source
-                    })
-            })
-    }
-
-    pub(super) fn face_offset_preview_package(
-        &self,
-        definition_id: DefinitionId,
-    ) -> Option<Arc<ExactBodyPackage>> {
-        let evaluation = self
-            .push_pull
-            .face_offset_evaluation
-            .as_ref()
-            .filter(|evaluation| evaluation.ready)?;
-        let preview = self.tool_preview.get::<EphemeralBoxPreview>()?;
-        if preview.plan.source.target.definition_id != definition_id
-            || !self.has_preview()
-            || !self.face_offset_evaluation_is_current()
-        {
-            return None;
-        }
-        evaluation
-            .render
-            .get_render(&evaluation.document.current(), definition_id)
-            .cloned()
-    }
-
     /// Confirms an exact-face Push/Pull with its exact offset; one that is still being
     /// evaluated is confirmed by the frame that finds it done. A preview whose
     /// evaluation failed (a worker that timed out on a loaded machine) is evaluated
@@ -187,15 +63,12 @@ impl KetchupApp {
         if !self.has_preview() {
             return false;
         }
-        let planned = self.push_pull.smart_proposal.as_ref().and_then(|proposal| {
-            let preview = self.tool_preview.get::<EphemeralBoxPreview>()?.clone();
-            Some((proposal.preview(&self.document)?, preview))
-        });
-        let Some((snapshot, preview)) = planned else {
+        let preview = self.tool_preview.get::<EphemeralBoxPreview>().cloned();
+        let Some(((snapshot, definition_id), preview)) = self.face_offset_edit().zip(preview)
+        else {
             self.status_key = "error-preview-stale";
             return false;
         };
-        let definition_id = preview.plan.source.target.definition_id;
         let evaluation = match self.calculated_candidate(snapshot.clone(), definition_id) {
             Ok(Some(evaluation)) => evaluation,
             Ok(None) => {
@@ -211,7 +84,6 @@ impl KetchupApp {
         };
         if let Some(failure) = evaluation.failure.clone() {
             let refusal = self.exact_refusal(&evaluation, failure);
-            self.push_pull.face_offset_evaluation = Some(evaluation);
             self.report_face_offset_failure(&refusal);
             return false;
         }
@@ -280,11 +152,7 @@ impl KetchupApp {
         let preview = self.tool_preview.get::<EphemeralBoxPreview>()?;
         let source = &preview.plan.source;
         let reference = source.topological_reference.as_ref()?;
-        if !self.has_preview()
-            || self
-                .face_offset_preview_package(source.target.definition_id)
-                .is_some()
-        {
+        if !self.has_preview() || self.live_preview_solid().is_some() {
             return None;
         }
         let world_face = self.selected_planar_face(&source.target)?;

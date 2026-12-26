@@ -879,8 +879,7 @@ impl KetchupApp {
     }
 
     pub(crate) fn clear_push_pull_preview(&mut self) {
-        self.push_pull.face_offset_evaluation = None;
-        self.push_pull.face_offset_preview_due = None;
+        self.exact.live.clear();
         self.tool_preview.close::<EphemeralBoxPreview>();
         self.push_pull.smart_proposal = None;
         self.push_pull.smart_planning = None;

@@ -194,3 +194,49 @@ fn perf_house_filleting_a_box_edge_beside_the_house_stays_interactive() {
     perf_release_within_budget("Fillet confirm", started.elapsed());
     perf_wait_for_commit(&mut harness, revision, "Fillet");
 }
+
+/// The exact solid of a pushed face of the house is shown by the GPU scene: neither the drag,
+/// nor the frame that first draws the solid, nor turning the view around it is slow.
+#[test]
+#[ignore = "perf: release timing budget, runs nightly"]
+fn perf_house_previewing_a_pushed_face_of_the_house_stays_interactive() {
+    let _turn = one_at_a_time();
+    let mut harness = harness(house());
+    tool(&mut harness, AppCommand::PushPull);
+    let centre = harness.state().camera.viewport_rect.unwrap().center();
+    event(&mut harness, egui::Event::PointerMoved(centre));
+    button(&mut harness, centre, true);
+    button(&mut harness, centre, false);
+    assert!(harness.state().push_pull_click_anchor_active());
+    let before = harness.state().canonical_digest();
+    let drag = (1..=DRAG_STEPS)
+        .map(|step| {
+            let to = centre + Vec2::new(0.0, 4.0 * step as f32);
+            event(&mut harness, egui::Event::PointerMoved(to))
+        })
+        .collect::<Vec<_>>();
+    perf_frames_within_budget("dragged face", &drag);
+    assert!(
+        harness.state().previews_face_offset(),
+        "{}",
+        harness.state().digest
+    );
+
+    // The frame that draws the solid is the one after it is there.
+    step_until(&mut harness, PATIENCE, "the moved face", |app| {
+        app.live_preview_solid().is_some()
+    });
+    let frame = Instant::now();
+    harness.step();
+    perf_frames_within_budget("first solid", &[frame.elapsed()]);
+    let turned = (0..DRAG_STEPS)
+        .map(|_| {
+            harness.state_mut().camera.yaw += 0.02;
+            let frame = Instant::now();
+            harness.step();
+            frame.elapsed()
+        })
+        .collect::<Vec<_>>();
+    perf_frames_within_budget("turned view of the solid", &turned);
+    assert_eq!(harness.state().canonical_digest(), before);
+}

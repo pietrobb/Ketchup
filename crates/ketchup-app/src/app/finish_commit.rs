@@ -31,8 +31,8 @@ impl KetchupApp {
             .map_err(|error| failed("solid_batch.preview", error))
             .and_then(|snapshot| {
                 let candidate = self.evaluate_candidate(snapshot.clone(), definition_id)?;
-                candidate.as_ref().map_or(Ok(()), check)?;
-                self.commit_candidate(&snapshot, candidate.as_ref(), |document| {
+                candidate.as_deref().map_or(Ok(()), check)?;
+                self.commit_candidate(&snapshot, candidate.as_deref(), |document| {
                     document
                         .apply_batch(batch)
                         .map(drop)
@@ -61,8 +61,7 @@ impl KetchupApp {
         let result = source.result_definition_id;
         let committed = self.commit_checked_solid_batch(&preview.batch, result, |candidate| {
             let removes = uncut_mm3.is_none_or(|uncut_mm3| {
-                (candidate.volume_mm3(result))
-                    .is_none_or(|left| uncut_mm3 - left > ROUNDING * uncut_mm3)
+                (candidate.volume_mm3()).is_none_or(|left| uncut_mm3 - left > ROUNDING * uncut_mm3)
             });
             if removes { Ok(()) } else { Err(nothing) }
         });

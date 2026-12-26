@@ -1279,8 +1279,8 @@ impl KetchupApp {
             response.request_focus();
             self.value_box.focus = false;
         }
-        if response.changed() && self.active_tool == ActiveTool::PlanarOffset {
-            self.refresh_planar_offset_preview();
+        if response.changed() {
+            self.preview_typed_value();
         }
         // A single-line `TextEdit` surrenders focus on Enter, so the commit has
         // to be accepted on the frame the focus is lost as well.
@@ -2020,8 +2020,7 @@ impl KetchupApp {
         self.rebind_exact_results(&snapshot);
         let move_transform_overrides = self.preview_transform_overrides();
         let copies = self.copy_preview_transforms();
-        let use_wgpu_scene = self.push_pull.face_offset_evaluation.is_none()
-            && self.render.wgpu_target_format.is_some()
+        let use_wgpu_scene = self.render.wgpu_target_format.is_some()
             && !self.has_occurrence_operation_preview()
             && !(self.view.contains(ViewFlag::Xray) || self.alt_xray_paints_translucent())
             && !self.view.contains(ViewFlag::Wireframe)
@@ -2037,17 +2036,7 @@ impl KetchupApp {
             && lit.len() > CPU_SELECTION_LIMIT
             && !self.view.contains(ViewFlag::DraftAnalysis);
         let scene_plan = if use_wgpu_scene {
-            let plan = match self.render.plan.as_ref() {
-                Some(plan)
-                    if plan.is_same_revision(&snapshot)
-                        && plan.matches_exact_results(&snapshot, &self.exact.results)
-                        && plan.face_colored() == self.view.contains(ViewFlag::DraftAnalysis)
-                        && !self.render_plan_misses_program() =>
-                {
-                    Arc::clone(plan)
-                }
-                _ => self.rebuild_render_plan(&snapshot),
-            };
+            let plan = self.scene_plan(&snapshot);
             // While turning, only the turned copy shows what is selected.
             let highlighted = if gpu_selection && self.active_tool != ActiveTool::Rotate {
                 lit
@@ -2386,6 +2375,7 @@ impl KetchupApp {
             occurrence_colors,
             ..
         } = *frame;
+        let live_solid = self.live_preview_solid();
         for (occurrence, copy_transform) in interaction_projection_cache
             .as_ref()
             .expect("interaction cache was built")
@@ -2424,7 +2414,8 @@ impl KetchupApp {
             if use_wgpu_scene && !needs_cpu_overlay && !needs_cpu_fill {
                 continue;
             }
-            let preview_package = self.face_offset_preview_package(occurrence.body.definition_id);
+            let preview_package =
+                live_solid.and_then(|solid| solid.package(occurrence.body.definition_id));
             let previewed = preview_package.is_some();
             let Some(package) = preview_package.or_else(|| {
                 match exact_projection.render_packages(occurrence.body.definition_id) {

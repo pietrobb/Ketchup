@@ -340,7 +340,7 @@ impl KetchupApp {
     }
 
     pub(crate) fn refresh_exact_products(&mut self, context: &egui::Context) {
-        self.poll_face_offset_evaluation(context);
+        self.poll_live_preview(context);
         self.carry_box_face_selection_to_exact();
         let snapshot = self.document.current();
         let source = ketchup_application::evaluation::exact_source(&snapshot);

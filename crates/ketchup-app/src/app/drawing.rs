@@ -744,13 +744,10 @@ impl KetchupApp {
             self.digest = self.catalog.text("digest-general-finish-invalid-amount");
             return false;
         };
-        let amount_mm = f64::from_bits(plan.amount_mm_bits);
         self.tool_preview.open(GeneralFinishPreview { plan, batch });
         self.status_key = "status-general-finish-preview";
-        self.digest = self.catalog.format(
-            "digest-general-finish-live",
-            &BTreeMap::from([("amount", format_height(amount_mm))]),
-        );
+        self.report_previewed_finish();
+        self.preview_changed();
         true
     }
 
@@ -1573,9 +1570,7 @@ impl KetchupApp {
         if let Some(confirmed) = self.confirm_drawn_shape_preview() {
             return confirmed;
         }
-        if self.push_pull.face_offset_evaluation.is_some()
-            || (self.has_preview() && self.preview_requires_face_offset_evaluation())
-        {
+        if self.has_preview() && self.previews_face_offset() {
             return self.confirm_face_offset_preview();
         }
         let preview = self.tool_preview.get::<EphemeralBoxPreview>().cloned();
@@ -1615,7 +1610,7 @@ impl KetchupApp {
             Ok(None)
         };
         let committed = candidate.and_then(|candidate| {
-            self.commit_candidate(&candidate_snapshot, candidate.as_ref(), move |document| {
+            self.commit_candidate(&candidate_snapshot, candidate.as_deref(), move |document| {
                 proposal
                     .commit(document)
                     .map_err(|error| failed("push_pull.commit", error))?;

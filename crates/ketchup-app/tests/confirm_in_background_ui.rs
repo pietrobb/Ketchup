@@ -91,6 +91,76 @@ fn the_window_goes_on_while_a_confirmed_edit_is_calculated_and_esc_stops_it() {
     }
 }
 
+/// The solid a Push/Pull of a face shows is calculated beside the window from the drag on
+/// (R1223og-PP-G1): the pointer goes on meanwhile and Esc leaves the part as it was.
+#[test]
+fn a_dragged_face_goes_on_while_its_solid_is_calculated_and_esc_leaves_the_part() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut shell = boxed();
+    let before = shell.app().canonical_digest();
+    let undo = shell.app().undo_step_count();
+    hang(&mut shell, directory.path());
+    shell.press_key(Key::P);
+    let top = v(50.0, 30.0, 20.0);
+    click(&mut shell, top);
+    let mut shown = Vec::new();
+    for height in [25.0, 30.0, 35.0] {
+        let to = at(&shell, v(50.0, 30.0, height));
+        shell.move_pointer(to);
+        let calculated = shell.wait_until(|shell| {
+            shell.step();
+            shell.app().live_preview_runs()
+        });
+        assert!(calculated, "{}", shell.app().action_digest());
+        shown.push(shell.app().value_input().to_owned());
+        assert!(shell.app().preview_action_digest().is_some());
+    }
+    shown.dedup();
+    assert_eq!(
+        shown.len(),
+        3,
+        "each step of the drag is followed: {shown:?}"
+    );
+    assert_eq!(shell.app().canonical_digest(), before);
+    shell.press_key(Key::Escape);
+    assert!(shell.app().preview_action_digest().is_none());
+    assert_eq!(shell.app().canonical_digest(), before);
+    assert_eq!(shell.app().undo_step_count(), undo);
+
+    answer_again(&mut shell);
+    click(&mut shell, top);
+    typed(&mut shell, "10");
+    let what = shell.app().action_digest().to_owned();
+    assert_eq!(shell.app().undo_step_count(), undo + 1, "{what}");
+    assert_close(volume(&shell, &what), 180_000.0, 1e-5, &what);
+}
+
+/// Fillet shows the rounded part for the value typed, before Enter.
+#[test]
+fn a_fillet_shows_its_solid_for_the_value_typed_and_esc_takes_it_back() {
+    let mut shell = fillet(false);
+    let before = shell.app().canonical_digest();
+    let whole = volume(&shell, "the box");
+    shell.type_text("5");
+    let rounded = shell.wait_until(|shell| {
+        shell.step();
+        (shell.app().live_preview_volume_mm3())
+            .is_some_and(|shown| (shown - (whole - FILLET_5_MM3)).abs() < 1.0)
+    });
+    assert!(rounded, "{:?}", shell.app().live_preview_volume_mm3());
+    // Typed on, 5 becomes 50, which does not fit; the refusal names what does.
+    shell.type_text("0");
+    let refused = shell.wait_until(|shell| {
+        shell.step();
+        shell.app().action_digest().contains("19.9")
+    });
+    assert!(refused, "{}", shell.app().action_digest());
+    assert!(shell.app().live_preview_volume_mm3().is_none());
+    assert_eq!(shell.app().canonical_digest(), before);
+    shell.press_key(Key::Escape);
+    assert_eq!(shell.app().canonical_digest(), before);
+}
+
 #[test]
 fn another_value_replaces_the_one_being_calculated() {
     let directory = tempfile::tempdir().unwrap();
