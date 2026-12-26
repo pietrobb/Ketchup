@@ -188,3 +188,35 @@ fn a_motion_condition_that_cannot_be_checked_is_an_error_and_any_other_asks_for_
         assert!(error.message.contains(says), "{error}");
     }
 }
+
+/// Review run 1781: which declared travel nothing asks to check.
+#[test]
+fn travel_that_no_condition_covers_from_end_to_end_is_listed() {
+    let parts = "a=box('a',(10,10,10))\nb=box('b',(10,10,10),at=(50,0,0))\njoint(a,b,kind='motion',name='swing',motion=rotate_motion((0,0,1),-90,0))\ng=component('leaf',[a,b])\ninstance('copy',g,at=(0,500,0))\n";
+    let left = |conditions: &str, asked| {
+        let source = format!("{parts}{conditions}");
+        let model = evaluate("travel.star", &source, &BTreeMap::new())
+            .unwrap()
+            .model;
+        (model.unchecked_travel(asked).into_iter())
+            .map(|open| {
+                assert_eq!((open.unit, open.travel), ("degrees", [-90.0, 0.0]));
+                (open.motion, open.checked)
+            })
+            .collect::<Vec<_>>()
+    };
+    let both = |checked: &[[f64; 2]]| {
+        ["swing", "copy/swing"].map(|name| (name.to_owned(), checked.to_vec()))
+    };
+    assert_eq!(left("", None), both(&[]));
+    // A condition holds for the copies too, a single question does not.
+    assert_eq!(left("expect_motion('swing')", None), []);
+    assert_eq!(left("", Some(("swing", 0.0, -90.0))), both(&[])[1..]);
+    // Ranges that meet are one; a gap between them stays open.
+    let halves = "expect_motion('swing',start=-40)\nexpect_motion('swing',end=";
+    assert_eq!(left(&format!("{halves}-40)"), None), []);
+    assert_eq!(
+        left(&format!("{halves}-50)"), None),
+        both(&[[-90.0, -50.0], [-40.0, 0.0]])
+    );
+}

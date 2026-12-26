@@ -96,6 +96,34 @@ fn tools_state(report: &Report) -> Value {
     })
 }
 
+/// Names in `validation` the declared motions whose travel was not checked from
+/// end to end: not by the conditions of the program, nor by `asked`, the motion
+/// the call itself checks. Not asked for, so named without a verdict.
+pub(super) fn name_unchecked_travel(
+    validation: &mut Value,
+    model: &ProgramModel,
+    asked: Option<&ketchup_application::ProgramMotionCheck>,
+) {
+    let open =
+        model.unchecked_travel(asked.map(|asked| (asked.name.as_str(), asked.from, asked.to)));
+    if let Some(left) = validation["not_assessed"].as_array_mut() {
+        left.retain(|name| name != "motion_travel");
+        if !open.is_empty() {
+            left.push(json!("motion_travel"));
+        }
+    }
+    validation["motion_travel"] = if open.is_empty() {
+        Value::Null
+    } else {
+        json!({
+            "state": "not_assessed",
+            "motion_count": open.len(),
+            "motions": open.iter().take(8).collect::<Vec<_>>(),
+            "missing": "Whether these motions hit anything on the way was not checked beyond the checked ranges: state expect_motion(name) in the program, which every check then settles, or validate with the motion argument over the whole travel.",
+        })
+    };
+}
+
 pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Value>) -> Value {
     let has = |kind: &str| report.issues.iter().any(|issue| issue.kind == kind);
     let exact_complete = exact.is_some_and(|value| value["state"] == "verified");
@@ -200,7 +228,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
     } else {
         "passed"
     };
-    json!({
+    let mut summary = json!({
         "load_capacity": load_capacity,
         "state": state,
         "program": {"state": "accepted", "method": "starlark_evaluation"},
@@ -229,7 +257,9 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
         },
         "workshop_tools": tools,
         "not_assessed": not_assessed
-    })
+    });
+    name_unchecked_travel(&mut summary, model, None);
+    summary
 }
 
 #[cfg(test)]

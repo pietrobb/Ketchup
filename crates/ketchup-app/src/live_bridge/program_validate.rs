@@ -150,6 +150,11 @@ fn validate(
             cancelled.clone(),
         );
         merge_check(&mut result, "motion", check);
+        program_validation_summary::name_unchecked_travel(
+            &mut result["validation"],
+            &evaluated.model,
+            Some(&motion),
+        );
     }
     if let Some((selection, exact_results)) = options.checks {
         let checks =

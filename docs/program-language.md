@@ -773,6 +773,10 @@ warnings and block no edit. One stated as meant with `accept_limit()` is no
 issue; `limits_accepted` lists it with the measured value, the limit and the reason, and as `assumes` the tool taken
 for the one the workshop lacks; inner corners that one leaves too round are a
 miss of their own. Without `workshop()` it lists `workshop_tools` in `not_assessed`.
+A declared motion whose travel neither `expect_motion()` nor the `motion` of the
+call covers from end to end is no failure, but `not_assessed` lists
+`motion_travel`, and `validation.motion_travel` names the motions, their travel
+and the ranges of it that were checked.
 Standalone `ketchup-program` has no OCCT and reports that limit.
 
 Checks report; they never stop the program from being evaluated or built.

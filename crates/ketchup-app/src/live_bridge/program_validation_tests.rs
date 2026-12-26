@@ -127,6 +127,100 @@ fn requested_motion_finds_hidden_path_collision_without_editing() {
     }
 }
 
+/// Review run 1781: a sliding part ran into another on its declared way, no
+/// condition covered it, and the summary passed without a word of it.
+#[test]
+fn a_declared_travel_that_was_not_checked_is_named() {
+    let _turn = integration_support::file_turn();
+    let (mut app, mut bridge) = setup();
+    app.new_document();
+    let base = "a=box('a',(2,2,2),at=(-100,0,0))\nb=box('b',(2,2,2))\nbox('obstacle',(2,2,2),at=(10,0,0))\nc=box('c',(2,2,2),at=(0,50,0))\njoint(a,b,kind='motion',name='travel',motion=slide((1,0,0),0,20))\njoint(a,c,kind='motion',name='lift',motion=slide((0,0,1),0,5))\n";
+    let open = |motion: &str, end: f64, checked: Value| json!({"motion": motion, "unit": "mm", "travel": [0.0, end], "checked": checked});
+    let lift = open("lift", 5.0, json!([]));
+    let ask = |name: &str, to: f64| json!({"name": name, "from": 0, "to": to});
+    for (conditions, asked, state, left) in [
+        (
+            "",
+            Value::Null,
+            "passed",
+            vec![open("travel", 20.0, json!([])), lift.clone()],
+        ),
+        // One of two motions, and the first part of a travel only.
+        (
+            "expect_motion('lift')\nexpect_motion('travel',end=3)",
+            Value::Null,
+            "passed",
+            vec![open("travel", 20.0, json!([[0.0, 3.0]]))],
+        ),
+        (
+            "expect_motion('travel')",
+            Value::Null,
+            "failed",
+            vec![lift.clone()],
+        ),
+        // What the call itself checks.
+        (
+            "",
+            ask("travel", 3.0),
+            "passed",
+            vec![open("travel", 20.0, json!([[0.0, 3.0]])), lift.clone()],
+        ),
+        ("", ask("travel", 20.0), "failed", vec![lift.clone()]),
+        // Outside the limits nothing is checked.
+        (
+            "",
+            ask("lift", 6.0),
+            "incomplete",
+            vec![open("travel", 20.0, json!([])), lift.clone()],
+        ),
+        (
+            "expect_motion('travel',end=3)",
+            ask("lift", 5.0),
+            "passed",
+            vec![open("travel", 20.0, json!([[0.0, 3.0]]))],
+        ),
+        (
+            "expect_motion('travel',end=3)\nexpect_motion('lift')",
+            ask("travel", 20.0),
+            "failed",
+            vec![],
+        ),
+    ] {
+        let source = RuleProgramSource {
+            variants: Default::default(),
+            file_name: "travel.star".into(),
+            source: format!("{base}{conditions}\n"),
+            overrides: BTreeMap::new(),
+        };
+        app.apply_program_source(source, false).unwrap();
+        let mut request = json!({"method":"validate_program"});
+        if !asked.is_null() {
+            request["motion"] = asked.clone();
+        }
+        let request = serde_json::from_value(request).unwrap();
+        let result = bridge.execute(&mut app, request, false).unwrap();
+        let validation = &result["validation"];
+        let case = format!("{conditions:?} {asked}: {validation:#}");
+        assert_eq!(validation["state"], state, "{case}");
+        let named = validation["not_assessed"].as_array().unwrap();
+        assert_eq!(
+            named.contains(&json!("motion_travel")),
+            !left.is_empty(),
+            "{case}"
+        );
+        let travel = &validation["motion_travel"];
+        if left.is_empty() {
+            assert_eq!(*travel, Value::Null, "{case}");
+        } else {
+            assert_eq!(travel["state"], "not_assessed", "{case}");
+            assert_eq!(travel["motion_count"], left.len(), "{case}");
+            assert_eq!(travel["motions"], json!(left), "{case}");
+            let missing = travel["missing"].as_str().unwrap();
+            assert!(missing.contains("expect_motion"), "{case}");
+        }
+    }
+}
+
 #[test]
 fn program_validation_does_not_publish_results_for_a_replaced_document() {
     let (mut app, mut bridge) = setup();

@@ -75,10 +75,7 @@ pub const MOTION_BLOCKED: &str = "motion_blocked";
 impl CoveredMotion<'_> {
     #[must_use]
     pub fn unit(&self) -> &'static str {
-        match self.motion.kind {
-            AssemblyJointKind::Prismatic { .. } => "mm",
-            _ => "degrees",
-        }
+        self.motion.unit()
     }
 
     /// The condition in words, for messages.
@@ -118,7 +115,27 @@ impl CoveredMotion<'_> {
     }
 }
 
+/// A declared motion some of whose travel nothing asks to check.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct UncheckedTravel {
+    pub motion: String,
+    pub unit: &'static str,
+    /// The declared limits.
+    pub travel: [f64; 2],
+    /// The parts of it that a check covers, in order.
+    pub checked: Vec<[f64; 2]>,
+}
+
 impl ProgramMotion {
+    /// The unit of its position and limits.
+    #[must_use]
+    pub fn unit(&self) -> &'static str {
+        match self.kind {
+            AssemblyJointKind::Prismatic { .. } => "mm",
+            _ => "degrees",
+        }
+    }
+
     pub fn transform(&self) -> Option<Transform> {
         self.kind.transform_from_zero()
     }
@@ -194,6 +211,39 @@ impl ProgramModel {
                     && covered.motion.limits.contains(covered.to)
             })
             .collect()
+    }
+
+    /// The motions whose declared travel neither the conditions of the program
+    /// nor `asked`, a check of one motion from one position to another, cover
+    /// from end to end.
+    #[must_use]
+    pub fn unchecked_travel(&self, asked: Option<(&str, f64, f64)>) -> Vec<UncheckedTravel> {
+        let covered = self.covered_motions();
+        let unchecked = |motion: &ProgramMotion| {
+            let limits = motion.limits;
+            let mut spans = (covered.iter())
+                .map(|covered| (covered.motion.name.as_str(), covered.from, covered.to))
+                .chain(asked.filter(|(_, from, to)| limits.contains(*from) && limits.contains(*to)))
+                .filter(|(name, ..)| *name == motion.name)
+                .map(|(_, from, to)| [from.min(to), from.max(to)])
+                .collect::<Vec<_>>();
+            spans.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            let mut checked: Vec<[f64; 2]> = Vec::new();
+            for [from, to] in spans {
+                match checked.last_mut() {
+                    Some(last) if from <= last[1] => last[1] = last[1].max(to),
+                    _ => checked.push([from, to]),
+                }
+            }
+            let travel = [limits.min(), limits.max()];
+            (travel[0] < travel[1] && checked != [travel]).then(|| UncheckedTravel {
+                motion: motion.name.clone(),
+                unit: motion.unit(),
+                travel,
+                checked,
+            })
+        };
+        self.motions.iter().filter_map(unchecked).collect()
     }
 
     fn motions_of<'m>(

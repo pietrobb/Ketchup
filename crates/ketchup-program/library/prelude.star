@@ -4036,7 +4036,8 @@ def snow_load(sk, pitch, exposure = 1.0, thermal = 1.0):
 # Other attributes (e.g. grain) remain program metadata; they are not evaluator inputs.
 # Motion: name a joint, e.g. joint(a,b,kind="motion",name="travel",motion=slide((1,0,0),0,100)).
 # State what the motion must keep with expect_motion() (topic intent): it is then checked
-# after every edit without asking. For a single question about a motion,
+# after every edit without asking. A travel nothing covers from end to end is named in
+# validation.motion_travel, not failed. For a single question about a motion,
 # MCP program(action="validate",motion={"name":"travel","from":0,"to":100}) checks the
 # whole interval using native solid distances and conservative interval travel bounds.
 # Units: mm for slide, degrees for rotation. Stay inside declared limits. Other joints
