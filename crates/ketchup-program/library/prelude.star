@@ -3730,8 +3730,9 @@ def _opening_in(name, o, origin, along, up, out, depth, length, top_v):
 #   supports by the lever rule, over more supports as simple spans between them; other
 #   parts share theirs by contact area. Missing inputs are listed, never guessed.
 #   What stands partly on a part that is neither a member nor a carrier is told whole to
-#   its other supports, and the members only that part leads to are not_verified: name it
-#   in carriers. A member passes nothing to such a part (a window frame under a header).
+#   its other supports. The members that part leads to below the load, and those supports
+#   do not, are not_verified: name it in carriers. A member passes nothing to such a part
+#   (a window frame under a header).
 #   Example:
 #     load_path(only = ["joists"], carriers = ["deck"])
 #     self_weight(["construction"])

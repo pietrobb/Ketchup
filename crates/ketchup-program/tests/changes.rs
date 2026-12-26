@@ -1112,6 +1112,93 @@ joint(\"sill\", \"b\", kind=\"screw\", bearing=True)
     }
 }
 
+/// Review run 1771: a carrier that lies on both beams hands a load only to the
+/// one below it, and the other passed as if it knew what stands above it.
+#[test]
+fn a_load_a_shared_deck_hands_to_one_beam_leaves_the_other_open() {
+    let base = BEAM
+        .replace("only=[\"f\"]", "only=[\"f\"], carriers=[\"c\", \"c2\"]")
+        .replace("self_weight([\"f\"])", "self_weight([\"f\", \"g\"])")
+        + "material_weight(\"heavy\", kg_m3=11340, source=\"test\")
+box(\"a2\", (100, 100, 1000), at=(0, 1000, 0), grounded=True, material=\"C24\")
+box(\"b2\", (100, 100, 1000), at=(2900, 1000, 0), grounded=True, material=\"C24\")
+box(\"beam2\", (3000, 100, 200), at=(0, 1000, 1000), material=\"C24\", tags=[\"f\"])
+box(\"deck\", (3000, 1200, 40), at=(0, -50, 1200), material=\"C24\", tags=[\"c\"])
+box(\"foot\", (1000, 200, 40), at=(1000, -50, 1240), material=\"C24\", tags=[\"c\"])
+box(\"pallet\", (1000, 200, 40), at=(1000, 950, 1240), material=\"C24\", tags=[\"c2\"])
+box(\"crate\", (1000, 1000, 200), at=(1000, 50, 1280), material=\"heavy\", tags=[\"g\"])
+joint(\"deck\", \"beam2\", kind=\"screw\", bearing=True)
+";
+    let one = base.replace("[\"c\", \"c2\"]", "[\"c\"]");
+    let told = |source: &str| {
+        let report = report(source);
+        let beams = ["beam", "beam2"].map(|beam| {
+            let load = report.loads.members.iter().find(|m| m.part == beam);
+            let check = report.design.members.iter().find(|m| m.part == beam);
+            (
+                load.unwrap().missing.clone(),
+                json!(check.unwrap().status).as_str().unwrap().to_owned(),
+            )
+        });
+        let joints = report.loads.joints.into_values();
+        (beams, joints.flat_map(|j| j.missing).collect::<Vec<_>>())
+    };
+    let shared = "crate also stands on pallet, which is neither a load_path() member nor a carrier; what of its 22.25 kN goes there is not counted";
+    let ([beam, beam2], joint) = told(&base);
+    assert_eq!((beam.0, beam2.0, joint), (vec![], vec![], vec![]));
+    let ([beam, beam2], joint) = told(&one);
+    assert_eq!(beam.0, [""; 0]);
+    assert_eq!(beam2, (vec![shared.to_owned()], "not_verified".to_owned()));
+    // The deck knows the crate, its joint to that beam does not.
+    assert_eq!(joint, [shared]);
+
+    // Nothing is open where both stand above the same beam.
+    let above = one
+        .replace(
+            "(1000, 200, 40), at=(1000, 950,",
+            "(400, 200, 40), at=(1600, -50,",
+        )
+        .replace("(1000, 200, 40)", "(400, 200, 40)")
+        .replace(
+            "(1000, 1000, 200), at=(1000, 50,",
+            "(1000, 100, 200), at=(1000, 0,",
+        );
+    // Nor where a filling below the deck reaches the other beam, but not there.
+    let (beams, _) = one.split_once("box(\"deck\"").unwrap();
+    let filled = format!(
+        "{beams}box(\"rim\", (3000, 100, 40), at=(0, -50, 1200), material=\"C24\", tags=[\"c\"])
+box(\"rim2\", (3000, 100, 40), at=(0, 1050, 1200), material=\"C24\", tags=[\"c\"])
+box(\"filling\", (3000, 1000, 20), at=(0, 50, 1200), material=\"C24\")
+box(\"filling2\", (3000, 1000, 20), at=(0, 50, 1220), material=\"C24\")
+box(\"deck\", (3000, 1200, 40), at=(0, -50, 1240), material=\"C24\", tags=[\"c\"])
+box(\"crate\", (1000, 100, 200), at=(1000, 0, 1280), material=\"heavy\", tags=[\"g\"])
+"
+    );
+    for source in [&above, &filled] {
+        let ([beam, beam2], joint) = told(source);
+        assert_eq!((beam.0, beam2.0, joint), (vec![], vec![], vec![]));
+    }
+
+    // A light box on the same tray, which that beam knows, does not hide it.
+    let tray = one.replace("(1000, 200, 40)", "(400, 200, 40)").replace(
+        "(1000, 1000, 200), at=(1000, 50, 1280)",
+        "(400, 1200, 200), at=(1000, -50, 1320)",
+    )
+        + "box(\"foot2\", (400, 200, 40), at=(2000, 950, 1240), material=\"C24\", tags=[\"c\"])
+box(\"tray\", (1400, 1200, 40), at=(1000, -50, 1280), material=\"C24\", tags=[\"c\"])
+box(\"light\", (400, 200, 40), at=(2000, 950, 1320), material=\"C24\", tags=[\"g\"])
+";
+    let ([beam, beam2], _) = told(&tray);
+    assert_eq!(beam.0, [""; 0]);
+    let [reason] = &beam2.0[..] else {
+        panic!("{beam2:?}")
+    };
+    assert!(
+        reason.starts_with("tray also stands on pallet, "),
+        "{reason}"
+    );
+}
+
 #[test]
 fn a_report_that_left_something_out_does_not_list_everything() {
     let whole = report(SHELF);

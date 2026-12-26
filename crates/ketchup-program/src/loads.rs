@@ -668,6 +668,20 @@ fn plan_overlap(a: [f64; 4], b: [f64; 4]) -> Option<[f64; 4]> {
     (o[2] > o[0] && o[3] > o[1]).then_some(o)
 }
 
+/// Where each of `supports` lies under a load bearing on the plan box `foot`,
+/// searching up to 1 m around it. None where none does.
+fn supports_under(foot: [f64; 4], supports: &[&Support]) -> Option<Vec<Option<[f64; 4]>>> {
+    let [x0, y0, x1, y1] = foot;
+    [0.0, 0.5, 100.0, 300.0, 1000.0].iter().find_map(|margin| {
+        let foot = [x0 - margin, y0 - margin, x1 + margin, y1 + margin];
+        let overlaps: Vec<_> = supports
+            .iter()
+            .map(|support| plan_overlap(foot, plan_box(&support.points, 0.5)))
+            .collect();
+        overlaps.iter().any(Option::is_some).then_some(overlaps)
+    })
+}
+
 /// Where a part bears on one supporter.
 struct Support {
     supporter: usize,
@@ -870,28 +884,21 @@ fn tributary_shares(part: &Part, list: &[Support]) -> Option<Vec<f64>> {
 fn sheet_shares(part: &Part, patches: &[Patch], list: &[Support], frames: &[Frame]) -> Vec<Pieces> {
     let mut out: Vec<Pieces> = list.iter().map(|_| Vec::new()).collect();
     let mut own = Loads::new();
+    let supports: Vec<&Support> = list.iter().collect();
     for patch in patches {
         if patch.footprint.is_empty() {
             add(&mut own, &patch.loads_n, 1.0);
             continue;
         }
-        let found = [0.0, 0.5, 100.0, 300.0, 1000.0].iter().find_map(|margin| {
-            let foot = plan_box(&patch.footprint, *margin);
-            let overlaps: Vec<Option<[f64; 4]>> = list
-                .iter()
-                .map(|support| plan_overlap(foot, plan_box(&support.points, 0.5)))
-                .collect();
-            let weights: Vec<f64> = overlaps
-                .iter()
-                .map(|o| o.map_or(0.0, |o| (o[2] - o[0]) * (o[3] - o[1])))
-                .collect();
-            let total: f64 = weights.iter().sum();
-            (total > 0.0).then_some((overlaps, weights, total))
-        });
-        let Some((overlaps, weights, total)) = found else {
+        let Some(overlaps) = supports_under(plan_box(&patch.footprint, 0.0), &supports) else {
             add(&mut own, &patch.loads_n, 1.0);
             continue;
         };
+        let weights: Vec<f64> = overlaps
+            .iter()
+            .map(|o| o.map_or(0.0, |o| (o[2] - o[0]) * (o[3] - o[1])))
+            .collect();
+        let total: f64 = weights.iter().sum();
         for (k, support) in list.iter().enumerate() {
             let Some(o) = overlaps[k] else {
                 continue;
@@ -2264,8 +2271,8 @@ struct Bearings<'a> {
     sink: Vec<bool>,
     /// What each part touches without a joint that would let it lean there.
     touches: Vec<BTreeSet<usize>>,
-    /// What each part stands on that carries nothing.
-    stands_on: Vec<BTreeSet<usize>>,
+    /// Where each part stands on what carries nothing.
+    stands_on: Vec<Vec<Support>>,
     frames: Vec<Frame>,
     supports: Vec<Vec<Support>>,
     /// Both orders of the parts a fastening joint ties together.
@@ -2338,7 +2345,7 @@ fn bearings<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'a>) -> Bearin
     // still runs one way down. Touching a carrier without a joint holds nothing.
     let mut fixed_to: Vec<Vec<Support>> = parts.iter().map(|_| Vec::new()).collect();
     let mut touches: Vec<BTreeSet<usize>> = parts.iter().map(|_| BTreeSet::new()).collect();
-    let mut stands_on = touches.clone();
+    let mut stands_on: Vec<Vec<Support>> = parts.iter().map(|_| Vec::new()).collect();
     // So too a part that carries nothing beside or under a member or the ground
     // leans on it or hangs from it only where a joint ties them; a carrier
     // (sheathing on its studs) and a part of the tags `fixed` lean as they are.
@@ -2408,7 +2415,7 @@ fn bearings<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'a>) -> Bearin
                         doubted[upper].insert((Some(lower), doubted_floor(&parts[lower].name)));
                     }
                     if !may_carry[lower] {
-                        stands_on[upper].insert(lower);
+                        stands_on[upper].push(support(lower));
                         // Hangs from it (a ceiling board under a joist), unless it carries it.
                         fix_to(lower, upper, support(upper), contact.doubtful);
                     } else if !contact.doubtful {
@@ -2497,7 +2504,9 @@ fn bearings<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'a>) -> Bearin
         member,
         sink,
         touches,
-        stands_on,
+        stands_on: (stands_on.into_iter())
+            .map(|contacts| grouped(contacts, None))
+            .collect(),
         frames,
         supports,
         joined_pairs,
@@ -2534,7 +2543,7 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
     // Loads that reach no member, by the part they only touch or may rest on.
     let mut lost: Vec<(usize, String)> = Vec::new();
     // Parts below what carries nothing beside a support that counts, and why.
-    let mut shared: Vec<(usize, String)> = Vec::new();
+    let mut shared = lost::Shared::default();
     for (reasons, doubts) in missing.iter_mut().zip(doubted) {
         for (on, reason) in doubts {
             reasons.insert(reason.clone());
@@ -2619,13 +2628,7 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
             }
             continue;
         }
-        shared.extend(lost::shared_with(
-            item,
-            parts,
-            &bearings,
-            newtons,
-            &unsized_loads,
-        ));
+        shared.add(item, parts, &bearings, &patches[item], &unsized_loads);
         // What each support takes, in pieces with where they act on the supporter
         // (None: along the whole bearing).
         let mut lifted = Vec::new();
@@ -2805,11 +2808,9 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
             }
         }
     }
-    open_loads.extend(lost.iter().chain(&shared).map(|(_, reason)| reason.clone()));
+    open_loads.extend(lost.iter().map(|(_, reason)| reason.clone()));
     lost::pass_down(lost, &bearings, &mut missing, &mut report.joints);
-    for (item, reason) in shared {
-        lost::leave_open(item, &reason, &bearings, &mut missing, &mut report.joints);
-    }
+    shared.leave_open(&mut open_loads, &mut missing, &mut report.joints);
     report.doubtful_supports = (parts.iter().zip(doubted))
         .flat_map(|(part, doubts)| {
             doubts.iter().map(|(on, reason)| DoubtfulSupport {
