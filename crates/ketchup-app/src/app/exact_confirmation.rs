@@ -179,6 +179,8 @@ impl KetchupApp {
             self.status_key = "status-preview";
             self.digest = self.catalog.text("digest-exact-calculation-cancelled");
             self.drop_waiting_for_the_edit();
+            // The evaluation stopped was the preview's too: it is shown once calculated anew.
+            self.preview_changed();
         }
         cancelled
     }

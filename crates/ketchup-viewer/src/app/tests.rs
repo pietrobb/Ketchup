@@ -2122,9 +2122,12 @@ fn unsaved_comments_of_a_session_that_does_not_open_are_kept_until_the_customer_
 /// so it is killed with its `.part` not renamed.
 static HOLD_PACKAGE_WRITER: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+/// Done once the package writer is held, its `.part` written.
+static PACKAGE_WRITER_HELD: std::sync::Once = std::sync::Once::new();
 
 pub(crate) fn hold_package_writer() {
     if HOLD_PACKAGE_WRITER.load(std::sync::atomic::Ordering::SeqCst) {
+        PACKAGE_WRITER_HELD.call_once(|| {});
         loop {
             std::thread::park();
         }
@@ -2170,6 +2173,8 @@ fn session_with_a_package_writer_to_kill() {
     add_comment(&mut app, "And brass handles");
     keeper.keep(&mut app).unwrap();
     assert!(keeper.writing());
+    // The writer is a thread of its own and may not have begun yet.
+    PACKAGE_WRITER_HELD.wait();
     println!("\n{KILL_NOW}");
     loop {
         std::thread::park();

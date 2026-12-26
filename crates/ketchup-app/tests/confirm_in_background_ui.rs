@@ -161,6 +161,27 @@ fn a_fillet_shows_its_solid_for_the_value_typed_and_esc_takes_it_back() {
     assert_eq!(shell.app().canonical_digest(), before);
 }
 
+/// The edit stopped was the one shown; the tool stood there with nothing drawn until another
+/// value was typed.
+#[test]
+fn esc_goes_back_to_the_preview_of_the_value_it_did_not_confirm() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut shell = fillet(false);
+    let before = shell.app().canonical_digest();
+    hang(&mut shell, directory.path());
+    confirm(&mut shell, "5");
+    assert!(shell.app().confirmation_running());
+    shell.press_key(Key::Escape);
+    answer_again(&mut shell);
+    let shown = shell.wait_until(|shell| {
+        shell.step();
+        (shell.app().live_preview_volume_mm3())
+            .is_some_and(|shown| (shown - (120_000.0 - FILLET_5_MM3)).abs() < 1.0)
+    });
+    assert!(shown, "{}", shell.app().action_digest());
+    assert_eq!(shell.app().canonical_digest(), before);
+}
+
 #[test]
 fn another_value_replaces_the_one_being_calculated() {
     let directory = tempfile::tempdir().unwrap();
