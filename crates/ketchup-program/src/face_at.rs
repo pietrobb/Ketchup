@@ -74,7 +74,10 @@ impl Part {
             let [x, y, z] = corner;
             [if extruded { x } else { x.hypot(z) }, y]
         };
-        let mut sides = segments.iter().filter(|segment| {
+        // The outline says nothing of the height: a flat or round side of an extrusion that no
+        // frame holds was joined with one of another body.
+        let sought = (segments.iter()).filter(|segment| !extruded || segment.bezier.is_some());
+        let mut sides = sought.filter(|segment| {
             (face.corners.iter()).all(|corner| distance(segment, drawn(*corner)) <= PICK_MATCH_MM)
         });
         let side = sides.next()?;

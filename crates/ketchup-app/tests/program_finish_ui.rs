@@ -9,6 +9,7 @@ use crate::solids_by_hand::{click, idle, typed, v};
 use eframe::egui::Key;
 use ketchup_app::AppCommand;
 use ketchup_interaction::Vec3;
+use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
 const BOX: &str = "box(\"part\", (100, 60, 20))\n";
@@ -198,4 +199,29 @@ fn the_edge_of_the_board_pointed_at_is_taken_where_two_lie_flush() {
             "{said}"
         );
     }
+}
+
+/// The front of a part and of a block joined onto it are one face without a name of its own.
+#[test]
+fn an_edge_of_a_face_joined_of_two_bodies_is_refused_with_the_reason() {
+    let block = "box(\"cap\", (40, 60, 20), at=(0, 0, 20))";
+    let source = format!("{BOX}union(\"part\", {block}, name=\"join\")\n");
+    let mut program = Program::new(&source);
+    (program.shell).click_menu_command("menu-view", AppCommand::ViewIso);
+    program.shell = tool(program.shell, AppCommand::Chamfer);
+    click(&mut program.shell, v(70.0, 0.0, 20.0));
+    program.shell.press_key(Key::Enter);
+    idle(&mut program.shell);
+    let digest = program.shell.app().action_digest().to_owned();
+    let unnamed = BTreeMap::from([("part", "part".to_owned())]);
+    let reason = (program.shell.catalog()).format("program-edge-unnamed", &unnamed);
+    assert!(digest.contains(&reason), "{digest}");
+    assert_eq!(program.source().unwrap(), source);
+    // The other edges of the part are finished as ever.
+    let (line, removed) = finished(&source, AppCommand::Chamfer, &[v(100.0, 30.0, 20.0)], "2");
+    assert_eq!(
+        line,
+        "chamfer(\"part\", edges=[[\"x+\", \"z+\"]], distance=2)\n"
+    );
+    assert!((removed - 120.0).abs() < 1e-3, "{removed}");
 }

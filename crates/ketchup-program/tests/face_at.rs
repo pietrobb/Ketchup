@@ -165,6 +165,29 @@ fn a_face_beside_a_side_is_not_taken_for_it() {
     assert_eq!(wall(399.7, [13.0, 18.0]), None);
 }
 
+/// The front of a part and of the block joined onto it are one face, and neither name is its own;
+/// the kernel does not find it by one of them.
+#[test]
+fn a_face_joined_of_two_bodies_has_no_name() {
+    let joined = part(
+        "b = box(\"b\", (100, 60, 20))\n\
+         union(b, box(\"t\", (40, 60, 20), at=(0, 0, 20)), name = \"join\")\n",
+        "b",
+    );
+    let front = |corners: &[[f64; 3]]| name(&joined, corners, [0.0, -1.0, 0.0], None);
+    let step = [
+        [0.0, 0.0, 0.0],
+        [100.0, 0.0, 0.0],
+        [100.0, 0.0, 20.0],
+        [40.0, 0.0, 20.0],
+        [40.0, 0.0, 40.0],
+        [0.0, 0.0, 40.0],
+    ];
+    assert_eq!(front(&step), None);
+    assert_eq!(front(&step[..3]).as_deref(), Some("y-"));
+    assert_eq!(front(&step[3..5]).as_deref(), Some("join.y-"));
+}
+
 #[test]
 fn a_revolved_face_is_found_from_its_radius() {
     let seat = part(
