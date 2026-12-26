@@ -133,6 +133,30 @@ fn a_fillet_is_picked_in_the_tool_and_seen_before_enter() {
     assert_volumes(&shell, &[BOX_MM3 - 2.0 * rounded_mm3(5.0)]);
 }
 
+/// The key that deletes a part outside the tool edits the value the box shows for the edge.
+#[test]
+fn backspace_with_an_edge_picked_edits_the_value_and_deletes_nothing() {
+    let mut shell = tool(boxed(), AppCommand::Fillet);
+    let undo = shell.app().undo_step_count();
+    click(&mut shell, FRONT);
+    shows(&mut shell, BOX_MM3 - rounded_mm3(1.0));
+    shell.press_key(Key::Backspace);
+    type_text(&mut shell, "12");
+    shows(&mut shell, BOX_MM3 - rounded_mm3(12.0));
+    shell.press_key(Key::Enter);
+    idle(&mut shell);
+    assert_eq!(shell.app().undo_step_count(), undo + 1);
+    // The next edge starts from the last value.
+    click(&mut shell, BACK);
+    shell.press_key(Key::Backspace);
+    let one_more = BOX_MM3 - rounded_mm3(12.0) - rounded_mm3(1.0);
+    shows(&mut shell, one_more);
+    shell.press_key(Key::Enter);
+    idle(&mut shell);
+    assert_eq!(shell.app().undo_step_count(), undo + 2);
+    assert_volumes(&shell, &[one_more]);
+}
+
 #[test]
 fn a_shell_takes_the_faces_clicked_and_drops_one_clicked_again() {
     let mut shell = tool(boxed(), AppCommand::Shell);

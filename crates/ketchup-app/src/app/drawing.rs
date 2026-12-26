@@ -2064,6 +2064,17 @@ impl KetchupApp {
         let value_dropped = undo_typed_value || typed_value.dropped;
         let command = if value_dropped {
             Some(AppCommand::Deselect)
+        } else if !typing
+            && self.finish_picks_open()
+            && context
+                .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Backspace))
+        {
+            // The box shows the value of what is picked: Backspace edits it there, as it
+            // does once the value is being typed, and does not delete the part.
+            self.value_box.input.pop();
+            self.value_box.focus = true;
+            self.preview_typed_value();
+            None
         } else {
             context.input_mut(|input| keymap::pressed(input, typing))
         };
