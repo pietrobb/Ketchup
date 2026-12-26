@@ -338,7 +338,6 @@ impl KetchupApp {
 
     /// Previews the finish of what is picked by the value of the value box. When there is
     /// none, the status line says why.
-
     pub(crate) fn refresh_general_finish_preview(&mut self) -> bool {
         self.tool_preview.close::<GeneralFinishPreview>();
         let Some(kind) = (self.finish_kind()).filter(|_| self.finish_picks_open()) else {
