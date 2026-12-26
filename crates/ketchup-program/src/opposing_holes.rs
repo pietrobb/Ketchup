@@ -90,6 +90,7 @@ pub(crate) fn issues(
             };
             issues.push(Issue {
                 source_lines: Vec::new(),
+                subject: None,
                 severity: if meeting { Severity::Error } else { Severity::Warning },
                 kind: if meeting { "opposing_holes_intersect" } else { WALL_TOO_THIN },
                 parts: vec![part.name.clone()],

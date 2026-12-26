@@ -448,6 +448,7 @@ pub(crate) fn relations_with_faces<'a>(
     let (relations, truncated) = relations_by_bounds(model, issues, exact, true, faces);
     let issue = truncated.then(|| Issue {
         source_lines: Vec::new(),
+        subject: None,
         severity: crate::Severity::Warning,
         kind: RELATIONS_TRUNCATED,
         parts: Vec::new(),

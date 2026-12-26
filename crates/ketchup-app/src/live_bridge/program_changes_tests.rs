@@ -731,3 +731,78 @@ box(\"beam\", (3000, 100, 200), at=(0, 0, 1000), material=\"C24\", tags=[\"f\"])
         );
     }
 }
+
+/// Review run 1783: a state just undone is reported without the exact solids, so
+/// what they had found in it read as the doing of an edit elsewhere.
+#[test]
+fn what_only_the_solids_tell_is_not_blamed_on_an_edit_elsewhere() {
+    const DOOR: &str = "a=box('side',(18,500,700),grounded=True)
+d=box('door',(600,18,700),at=(0,-20,0))
+joint(a,d,kind='motion',name='swing',motion=rotate_motion((0,0,1),-110,0,pivot=(0,-20,0)))
+expect_motion('swing',clearance=2)
+extrude('t',profile=[(0,0),(100,0),(0,100)],distance=20,at=(3000,0,0),grounded=True)
+box('c',(60,60,20),at=(3030,30,0),grounded=True)
+";
+    const POST: &str = "box('post',(50,50,700),at=(300,-420,0),grounded=True)\n";
+    const FAR: &str = "box('far',(10,10,10),at=(5000,0,0),grounded=True)\n";
+    fn edit(wire: &mut Wire, source: &str, new: bool) -> Vec<Value> {
+        let applied = wire
+            .call_within(apply(source, new), Duration::from_secs(60))
+            .result
+            .unwrap();
+        settled_exact_check(wire, &applied);
+        let mut request = page(wire.app.live_bridge_stamp(), 0);
+        if let Request::ProgramReport { limit, .. } = &mut request {
+            *limit = 50;
+        }
+        let paged = wire
+            .answer_within(request, Duration::from_secs(60))
+            .result
+            .unwrap();
+        assert_eq!(paged["state"] == "compared", !new, "{paged:#}");
+        paged["rows"].as_array().unwrap().clone()
+    }
+    let row = |rows: &[Value], about: &str| {
+        (rows.iter())
+            .find(|row| row["about"] == about)
+            .cloned()
+            .unwrap_or_else(|| panic!("no {about} in {rows:#?}"))
+    };
+    let blocked = format!("{DOOR}{POST}");
+    let elsewhere = format!("{blocked}{FAR}");
+    let mut wire = Wire::new();
+
+    // Both states measured: an edit elsewhere changes nothing, and what one
+    // clears or blocks is told as its doing.
+    edit(&mut wire, &blocked, true);
+    assert_eq!(edit(&mut wire, &elsewhere, false), [json!(null); 0]);
+    let cleared = edit(&mut wire, &format!("{DOOR}{FAR}"), false);
+    assert_eq!(row(&cleared, "motion_blocked")["change"], "removed");
+    let back = edit(&mut wire, &elsewhere, false);
+    assert_eq!(row(&back, "motion_blocked")["change"], "added");
+
+    // Just undone, the state before is known by its boxes only.
+    let source = elsewhere.replace("at=(5000,", "at=(5100,");
+    assert!(wire.call(Request::Undo { expected: None }).ok);
+    assert!(wire.call(Request::Undo { expected: None }).ok);
+    let rows = edit(&mut wire, &source, false);
+    for (about, before) in [
+        ("motion_blocked", "is not verified"),
+        ("collision", "needs the exact shapes"),
+    ] {
+        let row = row(&rows, about);
+        assert_eq!(row["change"], "not_comparable", "{row:#}");
+        assert!(row["before"].as_str().unwrap().contains(before), "{row:#}");
+        assert!(row["after"].is_string(), "{row:#}");
+    }
+    for row in &rows {
+        assert_eq!(row["change"], "not_comparable", "{row:#}");
+    }
+
+    // So it is where the edit did clear the way: that it was blocked is not known.
+    assert!(wire.call(Request::Undo { expected: None }).ok);
+    let rows = edit(&mut wire, &format!("{DOOR}{FAR}"), false);
+    let open = row(&rows, "motion_unverified");
+    assert_eq!(open["change"], "not_comparable", "{open:#}");
+    assert_eq!(open["after"], json!(null), "{open:#}");
+}

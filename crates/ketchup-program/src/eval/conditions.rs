@@ -29,6 +29,7 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
         if !condition {
             model.declared_issues.push(crate::validate::Issue {
                 source_lines: Vec::new(),
+                subject: None,
                 severity,
                 kind: crate::validate::PROGRAM_CONDITION_FAILED,
                 parts,

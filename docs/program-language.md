@@ -60,7 +60,12 @@ once their check ended; `approx: true` marks a number read off the boxes of part
 not their boxes (a trim, a profile), and such a gap is the least one. `not_comparable` marks
 a pair only one of the two reports measured on the exact solids, or neither did while the
 edit changed one of its parts: how it sits now is unverified, even where both sides read the
-same. So it does for `carries` when a report has `status: not_verified` there: whether that
+same. So it does an issue whose check one of the reports left open (`motion_unverified`,
+`collision_unverified` and the like, as after opening or undo, when the state before is known by
+its boxes only): the row of `motion_blocked` or `collision` has that open check on the other side,
+or the open one stands alone where the other report found nothing. It may have been there before
+the edit; `added` and `removed` are given where both reports settled the check, or a part of it
+came or went. So it does for `carries` when a report has `status: not_verified` there: whether that
 support carries is not known (`missing` says why), so it is neither lost nor counted, and the
 loads of the other supports are those without it. So too where what hangs from or leans on the
 part that rests may not: its loads are those without it. And so where a load is not known (an
@@ -114,7 +119,8 @@ the patched lines), and `call_stack` (each called `function` and where it was ca
 
 Full report fields:
 - `issues`: severity, kind, parts, message, location in mm, a hint, and
-  `source_lines` (`first`/`last`) of the program lines that define the parts;
+  `source_lines` (`first`/`last`) of the program lines that define the parts; `subject`
+  names the condition, motion or free space, the same for its open and its settled issue;
 - `relations`: how parts sit against each other, one entry per pair that
   touches, overlaps, is jointed, or is within 20 mm: `kind` `contact` (the
   touching `faces` of each part in its own frame and `area_mm2`), `touch`

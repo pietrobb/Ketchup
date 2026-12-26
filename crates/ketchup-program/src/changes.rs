@@ -7,13 +7,14 @@ use crate::loads::Loads;
 use crate::near_gap::{NEAR_GAP, NEAR_GAP_UNVERIFIED};
 use crate::relations::{OverlapStatus, RELATIONS_TRUNCATED, Relation, RelationKind};
 use crate::validate::{
-    CHECKS_UNVERIFIED, COLLISION_UNVERIFIED, IMPORT_UNREAD, Issue, PURCHASED_ASSEMBLY_CONTACT,
-    Severity,
+    CHECKS_UNVERIFIED, COLLISION_UNVERIFIED, IMPORT_UNREAD, PURCHASED_ASSEMBLY_CONTACT, Severity,
 };
 use crate::{ProgramModel, Report};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+
+mod issues;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -26,7 +27,9 @@ pub enum ChangeKind {
     /// the edit changed a part, whose solid may sit otherwise now. So too what
     /// carries what, where a report does not know whether a support carries:
     /// it neither came nor went, and the loads of the others are those
-    /// without it.
+    /// without it. So too an issue whose check one of the reports left open
+    /// (`motion_unverified`, `collision_unverified`): what the other found may
+    /// have been there all along.
     NotComparable,
 }
 
@@ -140,7 +143,7 @@ impl ReportChanges {
     pub fn between(before: &Report, renames: &Renames, after: &Report) -> Self {
         let cut = [before.cut_kinds(), after.cut_kinds()];
         Self {
-            issues: issue_changes(before, renames, after, &cut),
+            issues: issues::issue_changes(before, renames, after, &cut),
             incomplete: cut[0].union(&cut[1]).copied().collect(),
             relations: relation_changes(before, renames, after),
             statics: static_changes(before, renames, after),
@@ -150,62 +153,6 @@ impl ReportChanges {
 
 fn now<'a>(renames: &'a Renames, name: &'a str) -> &'a str {
     renames.get(name).map_or(name, String::as_str)
-}
-
-/// Issues of one kind on the same parts are one entry whose message changed.
-/// `cut`: the kinds each report lists only in part. One missing from such a
-/// list may be there all the same, so it neither came nor went for certain.
-fn issue_changes(
-    before: &Report,
-    renames: &Renames,
-    after: &Report,
-    cut: &[BTreeSet<&'static str>; 2],
-) -> Vec<Change> {
-    type Listed<'a> = BTreeMap<(&'a str, Vec<&'a str>), Vec<&'a Issue>>;
-    fn listed<'a>(report: &'a Report, name: impl Fn(&'a str) -> &'a str) -> Listed<'a> {
-        let mut by_key = Listed::new();
-        for issue in &report.issues {
-            let mut parts: Vec<&str> = issue.parts.iter().map(|part| name(part)).collect();
-            parts.sort_unstable();
-            by_key.entry((issue.kind, parts)).or_default().push(issue);
-        }
-        by_key
-    }
-    let mut old = listed(before, |name| now(renames, name));
-    let mut new = listed(after, |name| name);
-    let keys: BTreeSet<_> = old.keys().chain(new.keys()).cloned().collect();
-    let mut changes = Vec::new();
-    for key in keys {
-        let mut was = old.remove(&key).unwrap_or(Vec::new());
-        let mut is = new.remove(&key).unwrap_or(Vec::new());
-        is.retain(|issue| {
-            let same = was
-                .iter()
-                .position(|old| old.message == issue.message && old.severity == issue.severity);
-            same.map(|index| was.remove(index)).is_none()
-        });
-        for index in 0..was.len().max(is.len()) {
-            let (was, is) = (was.get(index), is.get(index));
-            let Some(issue) = is.or(was) else { continue };
-            if was.is_none() && cut[0].contains(issue.kind)
-                || is.is_none() && cut[1].contains(issue.kind)
-            {
-                continue;
-            }
-            changes.push(Change {
-                change: kind_of(was.is_some(), is.is_some()),
-                about: issue.kind.to_owned(),
-                severity: Some(issue.severity),
-                joint: None,
-                parts: key.1.iter().map(|&part| part.to_owned()).collect(),
-                before: was.map(|issue| json!(issue.message)),
-                after: is.map(|issue| json!(issue.message)),
-            });
-        }
-    }
-    // What is wrong now before what was put right, errors first.
-    changes.sort_by_key(|change| (change.after.is_none(), change.severity));
-    changes
 }
 
 fn kind_of(before: bool, after: bool) -> ChangeKind {
@@ -243,7 +190,10 @@ fn unmeasured(relation: &Relation) -> bool {
 fn comparable(a: &Relation, b: &Relation) -> bool {
     let gaps = [a, b].map(|relation| (relation.kind == RelationKind::Gap, relation.gap_mm));
     let one_gap_unknown = matches!(gaps, [(true, a), (true, b)] if a.is_some() != b.is_some());
-    on_boxes(a) == on_boxes(b) && !one_gap_unknown
+    // Boxes that overlap in one, solids that do in the other.
+    let [a_open, b_open] =
+        [a, b].map(|relation| relation.kind == RelationKind::Overlap && unmeasured(relation));
+    on_boxes(a) == on_boxes(b) && !one_gap_unknown && a_open == b_open
 }
 
 /// The relation with its parts in name order, called as they are now.
@@ -261,6 +211,14 @@ fn ordered(relation: &Relation, renames: &Renames) -> Relation {
     relation
 }
 
+/// The relations of `report` by their parts, called as they are now.
+fn by_parts(report: &Report, renames: &Renames) -> BTreeMap<[String; 2], Relation> {
+    (report.relations.iter())
+        .map(|relation| ordered(relation, renames))
+        .map(|relation| (relation.parts.clone(), relation))
+        .collect()
+}
+
 /// Whether the edit changed the part called so now.
 fn edited<'a>(
     before: &'a Report,
@@ -274,16 +232,7 @@ fn edited<'a>(
 }
 
 fn relation_changes(before: &Report, renames: &Renames, after: &Report) -> Vec<Change> {
-    let none = Renames::new();
-    let by_parts = |report: &Report, renames: &Renames| -> BTreeMap<[String; 2], Relation> {
-        report
-            .relations
-            .iter()
-            .map(|relation| ordered(relation, renames))
-            .map(|relation| (relation.parts.clone(), relation))
-            .collect()
-    };
-    let (old, new) = (by_parts(before, renames), by_parts(after, &none));
+    let (old, new) = (by_parts(before, renames), by_parts(after, &Renames::new()));
     let edited = edited(before, renames, after);
     let pairs: BTreeSet<_> = old.keys().chain(new.keys()).collect();
     let mut changes = Vec::new();

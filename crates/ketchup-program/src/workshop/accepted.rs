@@ -235,6 +235,7 @@ impl<'a> Exceptions<'a> {
             let side = (one.side).map_or_else(String::new, |side| format!(" {} it", side.name()));
             issues.push(Issue {
                 source_lines: Vec::new(),
+                subject: None,
                 severity: Severity::Warning,
                 kind: ACCEPTED_LIMIT_UNUSED,
                 parts: vec![one.part.clone()],

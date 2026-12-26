@@ -39,6 +39,7 @@ pub fn issues(plans: &[CuttingPlan]) -> Vec<crate::Issue> {
                 hint: "Give stock() a size the piece fits, or make the piece fit the stock."
                     .to_owned(),
                 source_lines: Vec::new(),
+                subject: None,
             })
         })
         .collect()

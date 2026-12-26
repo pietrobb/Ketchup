@@ -303,6 +303,7 @@ impl Report {
             where_mm: None,
             hint: "Ask for the report again, or check fewer parts at a time.".to_owned(),
             source_lines: Vec::new(),
+            subject: None,
         }]);
         report
     }
@@ -364,6 +365,7 @@ impl Report {
             where_mm: None,
             hint: "Ask for the report again, or check fewer parts at a time.".to_owned(),
             source_lines: Vec::new(),
+            subject: None,
         });
         self.set_issues(issues);
     }
@@ -440,6 +442,7 @@ fn first_listed(
         hint: "Fix the issues listed and ask for the report again, or check fewer parts at a time."
             .to_owned(),
         source_lines: Vec::new(),
+        subject: None,
     });
     Refined {
         issues: listed,

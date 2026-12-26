@@ -139,6 +139,7 @@ fn blocked(covered: &CoveredMotion<'_>, result: &Value) -> Vec<Issue> {
             };
             Some(Issue {
                 source_lines: Vec::new(),
+                subject: Some(covered.subject()),
                 severity: Severity::Error,
                 kind: MOTION_BLOCKED,
                 message: format!(

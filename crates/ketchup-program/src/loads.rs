@@ -367,6 +367,7 @@ impl LoadReport {
                 where_mm: None,
                 hint: format!("Give fasteners=[...] at points where {a} and {b} meet."),
                 source_lines: Vec::new(),
+                subject: None,
             }
         });
         self.unassigned
@@ -383,6 +384,7 @@ impl LoadReport {
                     hint: "Join it to what carries it with joint(), or rest it on a member."
                         .to_owned(),
                     source_lines: Vec::new(),
+                    subject: None,
                 }
             })
             .chain(stray)
@@ -394,6 +396,7 @@ impl LoadReport {
                 where_mm: None,
                 hint: ignored.hint.clone(),
                 source_lines: Vec::new(),
+                subject: None,
             }))
             .chain(self.edge_on.iter().map(|(part, loads)| Issue {
                 severity: Severity::Warning,
@@ -407,6 +410,7 @@ impl LoadReport {
                 hint: "Lay it flat if it carries the load, or put the load on the part it carries."
                     .to_owned(),
                 source_lines: Vec::new(),
+                subject: None,
             }))
             .chain(self.small_anchorages.iter().map(|[member, anchorage]| Issue {
                 severity: Severity::Warning,
@@ -420,6 +424,7 @@ impl LoadReport {
                     "Brace {member} from a wall, post or frame, or make sure {anchorage} is anchored to hold it."
                 ),
                 source_lines: Vec::new(),
+                subject: None,
             }))
             .chain(self.doubtful_joint_kinds.iter().map(|doubtful| {
                 let [a, b] = &doubtful.parts;
@@ -450,6 +455,7 @@ impl LoadReport {
                     where_mm: None,
                     hint,
                     source_lines: Vec::new(),
+                    subject: None,
                 }
             }))
             .collect()

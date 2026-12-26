@@ -338,6 +338,7 @@ fn report(part: &Part, found: Vec<Finding>, issues: &mut Vec<Issue>) {
         let round = |value: f64| (value * 1000.0).round() / 1000.0 + 0.0;
         issues.push(Issue {
             source_lines: Vec::new(),
+            subject: None,
             severity: Severity::Warning,
             kind: worst.miss.kind,
             parts: vec![part.name.clone()],

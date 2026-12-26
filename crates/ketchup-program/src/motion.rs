@@ -95,11 +95,19 @@ impl CoveredMotion<'_> {
         )
     }
 
+    /// The condition and the motion it is held for: a condition covers the
+    /// instanced copies of its motion too.
+    #[must_use]
+    pub fn subject(&self) -> String {
+        format!("{}: {}", self.condition.name, self.motion.name)
+    }
+
     /// The condition was not settled, and `reason` says why.
     #[must_use]
     pub fn unverified(&self, reason: &str, hint: String) -> crate::Issue {
         crate::Issue {
             source_lines: Vec::new(),
+            subject: Some(self.subject()),
             severity: crate::Severity::Warning,
             kind: MOTION_UNVERIFIED,
             parts: self.motion.endpoints.to_vec(),
@@ -402,6 +410,7 @@ pub(crate) fn issues(model: &ProgramModel, issues: &mut Vec<crate::Issue>) {
         if !motion.limits.contains(motion.position) {
             issues.push(crate::Issue {
                 source_lines: Vec::new(),
+                subject: None,
                 severity: crate::Severity::Error,
                 kind: "joint_out_of_range",
                 parts: motion.endpoints.to_vec(),
@@ -432,6 +441,7 @@ fn condition_issues(
 ) {
     let invalid = |parts: Vec<String>, message: String, hint: &str| crate::Issue {
         source_lines: Vec::new(),
+        subject: None,
         severity: crate::Severity::Error,
         kind: "motion_condition_invalid",
         parts,

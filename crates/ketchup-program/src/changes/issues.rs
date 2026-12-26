@@ -1,0 +1,288 @@
+//! Which issues an edit brought, cleared or left. A check that is open in one
+//! report and settled in the other (the exact solids were measured only once)
+//! says nothing of the edit: what it found may have been there before.
+
+use super::{Change, ChangeKind, Renames, by_parts, comparable, edited, kind_of, now, unmeasured};
+use crate::Report;
+use crate::clearance::{FREE_SPACE_OCCUPIED, FREE_SPACE_UNVERIFIED};
+use crate::connectivity::{DISCONNECTED_GROUP, GROUP_CONTACT_UNVERIFIED};
+use crate::expect::EXPECTATION_UNVERIFIED;
+use crate::motion::{MOTION_BLOCKED, MOTION_UNVERIFIED};
+use crate::near_gap::{NEAR_GAP, NEAR_GAP_UNVERIFIED};
+use crate::relations::{Relation, RelationKind};
+use crate::validate::{
+    COLLISION_UNVERIFIED, HOLE_UNVERIFIED, HOLE_WALL_TOO_THIN, Issue, JOINT_UNVERIFIED,
+    PURCHASED_ASSEMBLY_CONTACT, Severity,
+};
+use serde_json::json;
+use std::collections::{BTreeMap, BTreeSet};
+
+const COLLISION: &str = "collision";
+const FLOATING_PART: &str = "floating_part";
+const MEMBER_NOT_CARRIED: &str = "member_not_carried";
+
+/// The kinds that say a check which can find an issue of `kind` is open.
+fn open_kinds(kind: &str) -> &'static [&'static str] {
+    match kind {
+        // Boxes that meet may hold solids that overlap, or ones just apart.
+        COLLISION | PURCHASED_ASSEMBLY_CONTACT | NEAR_GAP => {
+            &[COLLISION_UNVERIFIED, NEAR_GAP_UNVERIFIED]
+        }
+        "joint_without_contact" => &[JOINT_UNVERIFIED],
+        "expectation_failed" => &[EXPECTATION_UNVERIFIED],
+        MOTION_BLOCKED => &[MOTION_UNVERIFIED],
+        FREE_SPACE_OCCUPIED => &[FREE_SPACE_UNVERIFIED],
+        DISCONNECTED_GROUP => &[GROUP_CONTACT_UNVERIFIED],
+        "hole_breaks_through" | "through_hole_too_shallow" | HOLE_WALL_TOO_THIN => {
+            &[HOLE_UNVERIFIED]
+        }
+        _ => &[],
+    }
+}
+
+/// Whether the issue says that its check is open. A member that only may not be
+/// carried is a warning.
+fn is_open(issue: &Issue) -> bool {
+    [
+        COLLISION_UNVERIFIED,
+        NEAR_GAP_UNVERIFIED,
+        JOINT_UNVERIFIED,
+        EXPECTATION_UNVERIFIED,
+        MOTION_UNVERIFIED,
+        FREE_SPACE_UNVERIFIED,
+        GROUP_CONTACT_UNVERIFIED,
+        HOLE_UNVERIFIED,
+    ]
+    .contains(&issue.kind)
+        || (issue.kind == MEMBER_NOT_CARRIED && issue.severity == Severity::Warning)
+}
+
+/// What an issue is about: its parts by the names they have now, and its
+/// subject unless a part was renamed, whose name that of a condition may hold.
+#[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
+struct About<'a> {
+    parts: Vec<&'a str>,
+    subject: Option<&'a str>,
+}
+
+/// Issues of one kind about the same that are not the same in both reports.
+struct Row<'a> {
+    about: About<'a>,
+    /// Before and after; at least one is there.
+    sides: [Option<&'a Issue>; 2],
+}
+
+impl Row<'_> {
+    /// The report without the issue: 0 before, 1 after.
+    fn missing(&self) -> Option<usize> {
+        self.sides.iter().position(Option::is_none)
+    }
+
+    fn is_open(&self) -> bool {
+        self.sides.iter().flatten().any(|issue| is_open(issue))
+    }
+}
+
+/// Issues of one kind about the same are one row whose message changed; those
+/// alike in both reports are none.
+fn differing<'a>(before: &'a Report, renames: &'a Renames, after: &'a Report) -> Vec<Row<'a>> {
+    type Listed<'a> = BTreeMap<(&'a str, About<'a>), [Vec<&'a Issue>; 2]>;
+    let renamed: BTreeSet<&str> = (renames.iter())
+        .filter(|(was, now)| was != now)
+        .map(|(_, now)| now.as_str())
+        .collect();
+    let mut listed = Listed::new();
+    for (side, report) in [before, after].into_iter().enumerate() {
+        for issue in &report.issues {
+            let mut parts: Vec<&str> = (issue.parts.iter())
+                .map(|part| if side == 0 { now(renames, part) } else { part })
+                .collect();
+            parts.sort_unstable();
+            let known = [MOTION_BLOCKED, MOTION_UNVERIFIED].contains(&issue.kind)
+                || !parts.iter().any(|part| renamed.contains(part));
+            let subject = issue.subject.as_deref().filter(|_| known);
+            let about = About { parts, subject };
+            listed.entry((issue.kind, about)).or_default()[side].push(issue);
+        }
+    }
+    let mut rows = Vec::new();
+    for ((_, about), [mut was, mut is]) in listed {
+        is.retain(|issue| {
+            let same = was
+                .iter()
+                .position(|old| old.message == issue.message && old.severity == issue.severity);
+            same.map(|index| was.remove(index)).is_none()
+        });
+        rows.extend((0..was.len().max(is.len())).map(|index| Row {
+            about: about.clone(),
+            sides: [was.get(index).copied(), is.get(index).copied()],
+        }));
+    }
+    rows
+}
+
+/// Whether both are about one check. A motion is blocked by a pair of parts,
+/// while its open check names those the motion joins.
+fn same_check(kind: &str, a: &About<'_>, b: &About<'_>) -> bool {
+    a.subject == b.subject && (kind == MOTION_BLOCKED || a.parts == b.parts)
+}
+
+/// `cut`: the kinds each report lists only in part. One missing from such a
+/// list may be there all the same, so it neither came nor went for certain.
+pub(super) fn issue_changes(
+    before: &Report,
+    renames: &Renames,
+    after: &Report,
+    cut: &[BTreeSet<&'static str>; 2],
+) -> Vec<Change> {
+    let measured = Measured {
+        relations: [by_parts(before, renames), by_parts(after, &Renames::new())],
+    };
+    let edited = edited(before, renames, after);
+    let present: [BTreeSet<&str>; 2] = [
+        (before.part_prints.keys())
+            .map(|name| now(renames, name))
+            .collect(),
+        after.part_prints.keys().map(String::as_str).collect(),
+    ];
+    let (open, settled): (Vec<_>, Vec<_>) = differing(before, renames, after)
+        .into_iter()
+        .filter(|row| {
+            let kind = row.sides.iter().flatten().map(|issue| issue.kind).next();
+            row.missing()
+                .zip(kind)
+                .is_none_or(|(side, kind)| !cut[side].contains(kind))
+        })
+        .partition(Row::is_open);
+    let mut told = BTreeSet::new();
+    let mut changes = Vec::new();
+    for row in settled {
+        let Some(issue) = row.sides[1].or(row.sides[0]) else {
+            continue;
+        };
+        let mut sides = row.sides;
+        let not_comparable = if let Some(side) = row.missing() {
+            let kinds = open_kinds(issue.kind);
+            for (index, other) in open.iter().enumerate() {
+                let left_open = other.sides[side].filter(|other| kinds.contains(&other.kind));
+                if left_open.is_some() && same_check(issue.kind, &row.about, &other.about) {
+                    sides[side] = sides[side].or(left_open);
+                    told.insert(index);
+                }
+            }
+            sides[side].is_some()
+                || (kinds.iter().any(|kind| cut[side].contains(kind))
+                    && measured.left_open(&row.about.parts, side))
+                || (issue.kind == FLOATING_PART && measured.held_on_boxes(&row.about.parts, side))
+        } else {
+            match issue.kind {
+                // The least volume the boxes prove, then that of the solids.
+                COLLISION => !issue.parts.iter().any(&edited),
+                NEAR_GAP | "joint_without_contact" | "expectation_failed" => {
+                    measured.otherwise(&row.about.parts)
+                }
+                _ => false,
+            }
+        };
+        let change = if not_comparable {
+            ChangeKind::NotComparable
+        } else {
+            kind_of(row.sides[0].is_some(), row.sides[1].is_some())
+        };
+        changes.push(told_as(change, issue, &row.about, sides));
+    }
+    for (index, row) in open.iter().enumerate() {
+        let Some(issue) = row.sides[1].or(row.sides[0]) else {
+            continue;
+        };
+        if told.contains(&index) {
+            continue;
+        }
+        // The check of a part only one report has came or went with it.
+        let with_part = (row.about.parts.iter())
+            .any(|part| present[0].contains(part) != present[1].contains(part));
+        let change = if with_part && row.missing().is_some() {
+            kind_of(row.sides[0].is_some(), row.sides[1].is_some())
+        } else {
+            ChangeKind::NotComparable
+        };
+        changes.push(told_as(change, issue, &row.about, row.sides));
+    }
+    // What is wrong now before what was put right, errors first; what the edit
+    // may have nothing to do with last.
+    changes.sort_by_key(|change| {
+        (
+            change.change == ChangeKind::NotComparable,
+            change.after.is_none(),
+            change.severity,
+        )
+    });
+    changes
+}
+
+fn told_as(
+    change: ChangeKind,
+    issue: &Issue,
+    about: &About<'_>,
+    [was, is]: [Option<&Issue>; 2],
+) -> Change {
+    Change {
+        change,
+        about: issue.kind.to_owned(),
+        severity: Some(issue.severity),
+        joint: None,
+        parts: about.parts.iter().map(|&part| part.to_owned()).collect(),
+        before: was.map(|issue| json!(issue.message)),
+        after: is.map(|issue| json!(issue.message)),
+    }
+}
+
+/// How the parts sit before and after, to tell what only one report measured.
+struct Measured {
+    relations: [BTreeMap<[String; 2], Relation>; 2],
+}
+
+impl Measured {
+    /// Whether a pair of `parts` has its numbers from the boxes in one report
+    /// and from the solids in the other.
+    fn otherwise(&self, parts: &[&str]) -> bool {
+        self.relations[0].iter().any(|(pair, was)| {
+            pair.iter().all(|part| parts.contains(&part.as_str()))
+                && (self.relations[1].get(pair)).is_some_and(|is| !comparable(was, is))
+        })
+    }
+
+    /// Whether a pair of `parts` was not measured in the report `side`, whose
+    /// list of open checks may have left it out.
+    fn left_open(&self, parts: &[&str], side: usize) -> bool {
+        self.relations[side].iter().any(|(pair, relation)| {
+            pair.iter().all(|part| parts.contains(&part.as_str())) && unmeasured(relation)
+        })
+    }
+
+    /// Whether what `parts` are held by in the report `side` meets there only by
+    /// the boxes, while the other report measured the solids.
+    fn held_on_boxes(&self, parts: &[&str], side: usize) -> bool {
+        let mut reached: BTreeSet<&str> = parts.iter().copied().collect();
+        let mut held = Vec::new();
+        let mut left: Vec<_> = (self.relations[side].iter())
+            .filter(|(_, relation)| relation.kind != RelationKind::Gap || relation.joint.is_some())
+            .collect();
+        loop {
+            let (near, far): (Vec<_>, Vec<_>) = (left.into_iter())
+                .partition(|(pair, _)| pair.iter().any(|part| reached.contains(part.as_str())));
+            if near.is_empty() {
+                break;
+            }
+            for (pair, relation) in near {
+                reached.extend(pair.iter().map(String::as_str));
+                held.push((pair, relation));
+            }
+            left = far;
+        }
+        held.into_iter().any(|(pair, relation)| {
+            unmeasured(relation)
+                && (self.relations[1 - side].get(pair)).is_some_and(|other| !unmeasured(other))
+        })
+    }
+}

@@ -327,6 +327,7 @@ fn unverified(model: &ProgramModel, exact: &ExactShapes, expectation: &Expectati
     if let Some((part, file)) = point.and_then(|part| Some((part, part.unread_import()?))) {
         return Issue {
             source_lines: Vec::new(),
+            subject: Some(expectation.name.clone()),
             severity: Severity::Warning,
             kind: EXPECTATION_UNVERIFIED,
             parts: expectation.parts.clone(),
@@ -366,6 +367,7 @@ fn unverified(model: &ProgramModel, exact: &ExactShapes, expectation: &Expectati
     let tool = open.is_some_and(|(a, b)| model.part(&a.name).and(model.part(&b.name)).is_none());
     Issue {
         source_lines: Vec::new(),
+        subject: Some(expectation.name.clone()),
         severity: Severity::Warning,
         kind: EXPECTATION_UNVERIFIED,
         parts: expectation.parts.clone(),
@@ -403,6 +405,7 @@ pub fn check(model: &ProgramModel, exact: &ExactShapes, issues: &mut Vec<Issue>)
             // cannot be measured and must not look met.
             issues.push(Issue {
                 source_lines: Vec::new(),
+                subject: Some(expectation.name.clone()),
                 severity: Severity::Error,
                 kind: "expectation_unmeasurable",
                 parts: expectation.parts.clone(),
@@ -427,6 +430,7 @@ pub fn check(model: &ProgramModel, exact: &ExactShapes, issues: &mut Vec<Issue>)
         let unit = &expectation.unit;
         issues.push(Issue {
             source_lines: Vec::new(),
+            subject: Some(expectation.name.clone()),
             severity: Severity::Error,
             kind: "expectation_failed",
             parts: expectation.parts.clone(),

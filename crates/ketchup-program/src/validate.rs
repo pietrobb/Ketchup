@@ -65,6 +65,8 @@ struct DeclaredIssue {
     where_mm: Option<([f64; 3], [f64; 3])>,
     hint: String,
     #[serde(default)]
+    subject: Option<String>,
+    #[serde(default)]
     source_lines: Vec<crate::SourceLines>,
 }
 
@@ -85,6 +87,7 @@ impl<'de> Deserialize<'de> for Issue {
             message: issue.message,
             where_mm: issue.where_mm,
             hint: issue.hint,
+            subject: issue.subject,
             source_lines: issue.source_lines,
         })
     }
@@ -104,6 +107,7 @@ pub(crate) fn report_issues<'de, D: serde::Deserializer<'de>>(
                 message: issue.message,
                 where_mm: issue.where_mm,
                 hint: issue.hint,
+                subject: issue.subject,
                 source_lines: issue.source_lines,
             })
         })
@@ -119,6 +123,10 @@ pub struct Issue {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub where_mm: Option<([f64; 3], [f64; 3])>,
     pub hint: String,
+    /// The name of the condition, motion or free space the issue is about, the
+    /// same whether its check found something or was left open.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
     /// The program lines that define the issue's parts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub source_lines: Vec<crate::SourceLines>,
@@ -474,6 +482,7 @@ fn too_many_collisions(kind: &'static str, limit: usize) -> Issue {
     };
     Issue {
         source_lines: Vec::new(),
+        subject: None,
         severity,
         kind,
         parts: Vec::new(),
@@ -572,6 +581,7 @@ fn collision(
     if crate::imported::same_part_twice(a, b) {
         issues.push(Issue {
             source_lines: Vec::new(),
+            subject: None,
             severity: Severity::Error,
             kind: "collision",
             parts: vec![a.name.clone(), b.name.clone()],
@@ -594,6 +604,7 @@ fn collision(
             Some(pair) if pair.penetrating() && crate::imported::same_assembly_placement(a, b) => {
                 issues.push(Issue {
                     source_lines: Vec::new(),
+                    subject: None,
                     severity: Severity::Warning,
                     kind: PURCHASED_ASSEMBLY_CONTACT,
                     parts: vec![a.name.clone(), b.name.clone()],
@@ -613,6 +624,7 @@ fn collision(
             Some(pair) if pair.penetrating() => {
                 issues.push(Issue {
                     source_lines: Vec::new(),
+                    subject: None,
                     severity: Severity::Error,
                     kind: "collision",
                     parts: vec![a.name.clone(), b.name.clone()],
@@ -635,6 +647,7 @@ fn collision(
         if let Some(volume) = crate::certain_overlap::certain_overlap_mm3(a, b) {
             issues.push(Issue {
                 source_lines: Vec::new(),
+                subject: None,
                 severity: Severity::Error,
                 kind: "collision",
                 parts: vec![a.name.clone(), b.name.clone()],
@@ -657,6 +670,7 @@ fn collision(
         }
         issues.push(Issue {
             source_lines: Vec::new(),
+            subject: None,
             severity: Severity::Warning,
             kind: COLLISION_UNVERIFIED,
             parts: vec![a.name.clone(), b.name.clone()],
@@ -678,6 +692,7 @@ fn collision(
     }
     issues.push(Issue {
         source_lines: Vec::new(),
+        subject: None,
         severity: Severity::Error,
         kind: "collision",
         parts: vec![a.name.clone(), b.name.clone()],
@@ -769,6 +784,7 @@ pub(crate) fn part_holes(
         if let Some((false, at, face)) = fit {
             issues.push(Issue {
                 source_lines: Vec::new(),
+                subject: None,
                 severity: Severity::Error,
                 kind: "hole_outside_face",
                 parts: vec![part.name.clone()],
@@ -794,6 +810,7 @@ pub(crate) fn part_holes(
         if hole.through && hole.depth_mm < thickness - CONTACT_FIT_MM {
             issues.push(Issue {
                 source_lines: Vec::new(),
+                subject: None,
                 severity: Severity::Error,
                 kind: "through_hole_too_shallow",
                 parts: vec![part.name.clone()],
@@ -811,6 +828,7 @@ pub(crate) fn part_holes(
         } else if !hole.through && hole.depth_mm >= thickness - CONTACT_FIT_MM {
             issues.push(Issue {
                 source_lines: Vec::new(),
+                subject: None,
                 severity: Severity::Error,
                 kind: "hole_breaks_through",
                 parts: vec![part.name.clone()],
@@ -840,6 +858,7 @@ pub(crate) fn part_holes(
             };
             issues.push(Issue {
                 source_lines: Vec::new(),
+                subject: None,
                 severity: Severity::Warning,
                 kind: HOLE_WALL_TOO_THIN,
                 parts: vec![part.name.clone()],
@@ -862,6 +881,7 @@ pub(crate) fn part_holes(
     if let Some((_, first)) = unverified.first() {
         issues.push(Issue {
             source_lines: Vec::new(),
+            subject: None,
             severity: Severity::Warning,
             kind: HOLE_UNVERIFIED,
             parts: vec![part.name.clone()],
@@ -1008,6 +1028,7 @@ fn joints<'a>(
         };
         issues.push(Issue {
             source_lines: Vec::new(),
+            subject: None,
             severity,
             kind,
             parts: joint.parts.to_vec(),
@@ -1077,6 +1098,7 @@ fn params(model: &ProgramModel, issues: &mut Vec<Issue>) {
             };
             issues.push(Issue {
                 source_lines: Vec::new(),
+                subject: None,
                 severity: Severity::Error,
                 kind: "param_out_of_range",
                 parts: Vec::new(),
@@ -1094,6 +1116,7 @@ fn params(model: &ProgramModel, issues: &mut Vec<Issue>) {
         if low || high {
             issues.push(Issue {
                 source_lines: Vec::new(),
+                subject: None,
                 severity: Severity::Error,
                 kind: "param_out_of_range",
                 parts: Vec::new(),
@@ -1208,6 +1231,7 @@ fn support<'a>(
         if part.is_solid() && !any_unread && !standing.contains(&root(&groups, index)) {
             issues.push(Issue {
                 source_lines: Vec::new(),
+                subject: None,
                 severity: Severity::Warning,
                 kind: "floating_part",
                 parts: vec![part.name.clone()],
@@ -1241,6 +1265,7 @@ fn unread_imports(model: &ProgramModel, issues: &mut Vec<Issue>) {
         };
         issues.push(Issue {
             source_lines: Vec::new(),
+            subject: None,
             severity: Severity::Warning,
             kind: IMPORT_UNREAD,
             parts: vec![part.name.clone()],
@@ -1310,6 +1335,7 @@ fn production(model: &ProgramModel, issues: &mut Vec<Issue>) {
                 )
             },
             source_lines: Vec::new(),
+            subject: None,
         });
     }
     if !made_any {
@@ -1340,6 +1366,7 @@ fn production(model: &ProgramModel, issues: &mut Vec<Issue>) {
         hint: "Tag them with tag(parts, \"<tag>\") to order them, or leave them out on purpose."
             .to_owned(),
         source_lines: Vec::new(),
+        subject: None,
     });
 }
 
@@ -1377,6 +1404,7 @@ fn alternatives_counted(model: &ProgramModel, issues: &mut Vec<Issue>) {
             where_mm: None,
             hint: alternatives_hint(model, set, counted.first().copied().unwrap_or_default()),
             source_lines: Vec::new(),
+            subject: None,
         });
     }
 }

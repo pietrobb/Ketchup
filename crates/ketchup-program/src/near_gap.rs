@@ -268,6 +268,7 @@ pub(crate) fn issues(model: &ProgramModel, exact: &ExactShapes, issues: &mut Vec
         if listed == MAX_NEAR_GAPS {
             issues.push(Issue {
                 source_lines: Vec::new(),
+                subject: None,
                 severity: Severity::Warning,
                 kind: NEAR_GAP,
                 parts: Vec::new(),
@@ -350,6 +351,7 @@ fn issue(near: &Near, gap: Option<f64>) -> Issue {
     };
     Issue {
         source_lines: Vec::new(),
+        subject: None,
         severity: Severity::Warning,
         kind,
         parts: vec![a.name.clone(), b.name.clone()],

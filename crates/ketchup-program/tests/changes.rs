@@ -133,6 +133,199 @@ c = box(\"c\", (20, 20, 20), at=(70, 70, 0), grounded=True)
     );
 }
 
+/// The report of `source` once `pairs` were measured on the solids.
+fn measured(source: &str, pairs: &[(&str, &str, ExactPair)]) -> Report {
+    let (evaluated, mut report) = run("changes.star", source, &BTreeMap::new()).unwrap();
+    let mut exact = ExactShapes::default();
+    for (a, b, pair) in pairs {
+        exact.insert(a, b, *pair);
+    }
+    report.apply_refined(refine(&evaluated.model, &exact));
+    report
+}
+
+fn apart(mm: f64) -> ExactPair {
+    ExactPair {
+        distance_mm: Some(mm),
+        ..ExactPair::default()
+    }
+}
+
+/// Review run 1783: what only the measured solids tell was there before the edit
+/// too, whether it is found or not.
+#[test]
+fn an_issue_only_one_report_could_settle_is_neither_brought_nor_cleared() {
+    let overlap = ExactPair {
+        common_volume_mm3: 500.0,
+        common_thickness_mm: 5.0,
+        distance_mm: Some(0.0),
+        ..ExactPair::default()
+    };
+    let wedge =
+        "t = extrude(\"t\", profile=[(0, 0), (100, 0), (0, 100)], distance=20, grounded=True)
+c = box(\"c\", (20, 20, 20), at=(AT), grounded=True)
+";
+    let (corner, beside) = (
+        wedge.replace("AT", "70, 70, 0"),
+        wedge.replace("AT", "102, 0, 0"),
+    );
+    let gap = format!("{corner}expect_gap(t, c, 5)\n");
+    let joint = format!("{corner}joint(t, c, kind=\"screw\")\n");
+    let far = "box(\"far\", (10, 10, 10), at=(5000, 0, 0), grounded=True)\n";
+    for (source, pair, about) in [
+        (&corner, overlap, "collision"),
+        (&corner, apart(0.5), "near_gap"),
+        (&gap, apart(28.3), "expectation_failed"),
+        (&joint, apart(28.3), "joint_without_contact"),
+    ] {
+        let edited = format!("{source}{far}");
+        let pairs = [("t", "c", pair)];
+        let row = |before: &Report, after: &Report| {
+            let changes = ReportChanges::between(before, &Renames::new(), after);
+            assert!(
+                (changes.issues.iter()).all(|row| row.change == ChangeKind::NotComparable),
+                "{about}: {:#?}",
+                changes.issues
+            );
+            (changes.issues.iter())
+                .find(|row| row.about == about)
+                .unwrap_or_else(|| panic!("no {about} in {:#?}", changes.issues))
+                .clone()
+        };
+        let there = row(&report(source), &measured(&edited, &pairs));
+        let back = row(&measured(source, &pairs), &report(&edited));
+        // Both sides say what is known there.
+        assert!(
+            there.before.is_some() && there.after.is_some(),
+            "{there:#?}"
+        );
+        assert_eq!((there.before, there.after), (back.after, back.before));
+
+        // Measured twice it is no change of an edit elsewhere, and one of the
+        // edit where the pair was moved.
+        let both = [measured(source, &pairs), measured(&edited, &pairs)];
+        let changes = ReportChanges::between(&both[0], &Renames::new(), &both[1]);
+        assert_eq!(changes.issues, [], "{about}");
+        let moved = measured(&source.replace("70, 70, 0", "300, 0, 0"), &[]);
+        if about != "expectation_failed" && about != "joint_without_contact" {
+            let changes = ReportChanges::between(&both[0], &Renames::new(), &moved);
+            assert_eq!(of(&changes.issues, &["c", "t"]).change, ChangeKind::Removed);
+            let changes = ReportChanges::between(&moved, &Renames::new(), &both[0]);
+            assert_eq!(of(&changes.issues, &["c", "t"]).change, ChangeKind::Added);
+        }
+    }
+
+    // A pair the boxes settle is told as before, and an open one the edit
+    // brought with its part came with it.
+    let cleared = between(&corner, &beside);
+    assert!(
+        (cleared.issues.iter()).all(|row| row.about.ends_with("_unverified")),
+        "{:#?}",
+        cleared.issues
+    );
+    let (alone, _) = corner.split_once("c = ").unwrap();
+    for (before, after, change) in [
+        (alone, &*corner, ChangeKind::Added),
+        (&*corner, alone, ChangeKind::Removed),
+    ] {
+        let changes = between(before, after);
+        assert!(!changes.issues.is_empty());
+        for row in &changes.issues {
+            assert_eq!(row.change, change, "{row:#?}");
+        }
+    }
+}
+
+/// One condition left open says nothing of another on the same parts.
+#[test]
+fn an_open_condition_does_not_hide_what_the_edit_did_to_another() {
+    let source = |z: u32| {
+        format!(
+            "t = extrude(\"t\", profile=[(0, 0), (100, 0), (0, 100)], distance=20, grounded=True)
+c = box(\"c\", (20, 20, 20), at=(70, 70, {z}), grounded=True)
+expect_gap(t, c, 28.3, name=\"gap\")
+expect(\"level\", terms=[(1, (\"reach\", c, (0, 0, 1))), (-1, (\"reach\", t, (0, 0, 1)))])
+"
+        )
+    };
+    let before = report(&source(0));
+    let after = measured(&source(5), &[("t", "c", apart(28.3))]);
+    let changes = ReportChanges::between(&before, &Renames::new(), &after);
+    let told: Vec<_> = (changes.issues.iter())
+        .filter(|row| row.about.starts_with("expectation"))
+        .map(|row| (row.about.as_str(), row.change))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            ("expectation_failed", ChangeKind::Added),
+            ("expectation_unverified", ChangeKind::NotComparable)
+        ],
+        "{:#?}",
+        changes.issues
+    );
+}
+
+/// A round seat rests on a leg under its corner only by its box: once that is
+/// measured it floats, with what stands on it.
+#[test]
+fn a_part_found_to_float_by_measuring_alone_is_not_blamed_on_the_edit() {
+    let source = |x: u32| {
+        format!(
+            "seat = revolve(\"seat\", profile=[(0, 0), (150, 0), (150, 20), (0, 20)], axis=[(0, 0), (0, 1)], at=(0, 0, 400))
+rotate(seat, axis=(1, 0, 0), angle=90)
+box(\"leg\", (30, 30, 400), at=({x}, {x}, 0))
+box(\"cup\", (20, 20, 20), at=(0, 0, 420))
+"
+        )
+    };
+    let touching = ExactPair {
+        contact_area_mm2: 400.0,
+        distance_mm: Some(0.0),
+        ..ExactPair::default()
+    };
+    let solids = |x: u32, leg: ExactPair| {
+        measured(
+            &source(x),
+            &[("seat", "leg", leg), ("seat", "cup", touching)],
+        )
+    };
+    let (boxes, floating) = (report(&source(120)), solids(120, apart(19.7)));
+    for (before, after) in [(&boxes, &floating), (&floating, &boxes)] {
+        let changes = ReportChanges::between(before, &Renames::new(), after);
+        for part in ["seat", "cup"] {
+            let row = of(&changes.issues, &[part]);
+            assert_eq!(row.about, "floating_part");
+            assert_eq!(row.change, ChangeKind::NotComparable, "{row:#?}");
+        }
+    }
+    // Measured before too, it is the edit that moved the leg away.
+    let changes = ReportChanges::between(&solids(60, touching), &Renames::new(), &floating);
+    for part in ["seat", "cup"] {
+        assert_eq!(of(&changes.issues, &[part]).change, ChangeKind::Added);
+    }
+}
+
+/// Boxes that overlap and solids that do are told apart in the relation too.
+#[test]
+fn an_overlap_only_one_report_measured_is_not_a_change_of_the_edit() {
+    let source =
+        "t = extrude(\"t\", profile=[(0, 0), (100, 0), (0, 100)], distance=20, grounded=True)
+c = box(\"c\", (20, 20, 20), at=(70, 70, 0), grounded=True)
+";
+    let overlap = ExactPair {
+        common_volume_mm3: 500.0,
+        common_thickness_mm: 5.0,
+        distance_mm: Some(0.0),
+        ..ExactPair::default()
+    };
+    let solids = measured(source, &[("t", "c", overlap)]);
+    let changes = ReportChanges::between(&report(source), &Renames::new(), &solids);
+    let pair = of(&changes.relations, &["c", "t"]);
+    assert_eq!(pair.change, ChangeKind::NotComparable, "{pair:#?}");
+    assert_eq!(pair.after.as_ref().unwrap()["status"], "collision");
+}
+
 /// Review run 1759: relations read off the boxes in both reports hid what an
 /// edit did to the solids, or gave the gap of the boxes as theirs.
 #[test]
