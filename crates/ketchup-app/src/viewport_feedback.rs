@@ -275,7 +275,9 @@ impl KetchupApp {
         // Draw the hovered target last, including when it is behind another body.
         for hovered_pass in [false, true] {
             for face in &faces {
-                if face.previewed {
+                // A solid previewed is neither pointed at nor picked, but dimmed like any other.
+                let dimmed = face.out_of_context && !self.selection.edit_context.is_empty();
+                if face.previewed && !dimmed {
                     continue;
                 }
                 let hovered = self.painted_hover_target() == Some(&face.selection);
@@ -283,7 +285,7 @@ impl KetchupApp {
                     continue;
                 }
                 let selected = self.selection.paints(&face.selection);
-                let fill = if face.out_of_context && !self.selection.edit_context.is_empty() {
+                let fill = if dimmed {
                     Color32::from_rgba_unmultiplied(190, 195, 205, 95)
                 } else if hovered && choosing_hidden_target {
                     HOVER_FILL

@@ -2347,6 +2347,9 @@ impl KetchupApp {
             ..
         } = *frame;
         let live_solid = self.live_preview_solid();
+        if live_solid.is_none() {
+            self.forget_previewed_overlays();
+        }
         for (occurrence, copy_transform) in interaction_projection_cache
             .as_ref()
             .expect("interaction cache was built")
@@ -2374,6 +2377,7 @@ impl KetchupApp {
         {
             let occurrence_color = occurrence_colors.get(&occurrence.instance_path).copied();
             let out_of_context = !reach.contains(&occurrence.instance_path);
+            let dimmed = out_of_context && !self.selection.edit_context.is_empty();
             let needs_cpu_overlay = !camera_dragging
                 && ((!frame.gpu_selection && self.selection.contains(&occurrence.instance_path))
                     || self
@@ -2429,10 +2433,7 @@ impl KetchupApp {
                 .collect::<Vec<_>>();
             // Without a fill or a dimmed context only the hovered and the
             // selected elements can be painted.
-            for triangle_index in overlay.triangles(
-                needs_cpu_fill || (out_of_context && !self.selection.edit_context.is_empty()),
-                &painted,
-            ) {
+            for triangle_index in overlay.triangles(needs_cpu_fill || dimmed, &painted) {
                 let triangle = &package.triangles()[triangle_index];
                 let points_mm = triangle.vertex_indices.map(world_mm);
                 let normal = triangle_normal(points_mm);
@@ -2449,9 +2450,8 @@ impl KetchupApp {
                 // ~9 ms per hover frame.
                 if !needs_cpu_fill
                     && !hovered
-                    && (previewed
-                        || !(out_of_context && !self.selection.edit_context.is_empty())
-                            && !painted.contains(&&element))
+                    && !dimmed
+                    && (previewed || !painted.contains(&&element))
                 {
                     continue;
                 }

@@ -266,23 +266,26 @@ impl KetchupApp {
             return;
         }
         let snapshot = self.document.current();
+        let projection = self.hover.projection_cache.borrow();
+        let part = projection.as_ref().and_then(|cache| {
+            (cache.canonical.occurrences().iter())
+                .find(|part| part.instance_path == hit.instance_path)
+        });
         let package = self.exact.results.get_render(&snapshot, hit.definition_id);
-        let part = snapshot.resolve_instance_path(&hit.instance_path).ok();
         let (Some(package), Some(part)) = (package, part) else {
             return;
         };
-        let ordinals = planar_push_pull::canonical_face_ordinals(package);
-        let vertices = package.vertices();
+        let forward = self.camera_basis().2;
+        let transform = part.canonical_world_transform;
+        let placed = self.placed_overlay(part, package, transform, (rect, forward), (false, false));
+        let Some((overlay, _)) = placed else {
+            return;
+        };
         let mut mesh = egui::Mesh::default();
-        for (index, triangle) in package.triangles().iter().enumerate() {
-            let corners = triangle.vertex_indices.map(|vertex| {
-                let [x, y, z] = vertices[mesh_index(vertex)].position_mm;
-                transform_model_point(part.world_transform, Vec3::new(x, y, z))
-            });
-            let normal = triangle_normal(corners);
-            if planar_push_pull::triangle_element(package, &ordinals, index, normal) == hit.element
-                && let Some(polygon) = self.section_polygon(&corners, rect)
-            {
+        for index in overlay.triangles(false, &[&hit.element]) {
+            let corners = package.triangles()[index].vertex_indices;
+            let corners = corners.map(|vertex| overlay.vertices.world_mm[mesh_index(vertex)]);
+            if let Some(polygon) = self.section_polygon(&corners, rect) {
                 viewport_feedback::add_filled_polygon(
                     &mut mesh,
                     polygon.points(),

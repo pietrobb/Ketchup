@@ -237,6 +237,84 @@ fn an_edit_of_the_document_ends_the_preview_over_the_one_before() {
     assert!(removed_mm3(&app).is_none());
 }
 
+const VIEWPORT: Rect = Rect::from_min_max(Pos2::ZERO, Pos2::new(800.0, 600.0));
+
+/// The overlay of the solid previewed was worked out in every frame it was pointed at.
+#[test]
+fn the_overlay_of_the_solid_is_worked_out_once_and_goes_with_the_preview() {
+    let mut app = chamfered_box();
+    app.wait_for_live_preview();
+    app.enable_headless_instanced_scene();
+    let overlays = |app: &KetchupApp| {
+        let overlays = app.render.occurrence_overlays.borrow();
+        (overlays.builds(), overlays.resident_bytes())
+    };
+    app.hover.target = app.selection.primary.clone();
+    app.project_viewport_scene(VIEWPORT, false);
+    let first = overlays(&app);
+    assert!(first.1 > 0);
+    app.project_viewport_scene(VIEWPORT, false);
+    assert_eq!(overlays(&app), first);
+
+    app.tool_preview.close::<GeneralFinishPreview>();
+    app.clear_selection();
+    app.hover.target = None;
+    app.project_viewport_scene(VIEWPORT, false);
+    assert_eq!(overlays(&app), (first.0, 0));
+}
+
+/// A copy outside the group open stays dimmed while its part is previewed.
+#[test]
+fn a_copy_out_of_reach_stays_dimmed_with_the_solid_previewed() {
+    let mut app = chamfered_box();
+    app.selection.clear();
+    app.tool_preview.close::<GeneralFinishPreview>();
+    let far = Transform::from_translation(200.0, 0.0, 0.0).unwrap();
+    app.document
+        .apply_batch(&CommandBatch::new(vec![
+            CanonicalCommand::CreateGroup {
+                id: GroupId(1),
+                name: "open".into(),
+                transform: Transform::identity(),
+                parent: None,
+            },
+            CanonicalCommand::CreateOccurrence {
+                id: OccurrenceId(2),
+                definition_id: TEST_PRISM_DEFINITION,
+                name: "copy".into(),
+                transform: far,
+                parent: Some(GroupId(1)),
+                tags: Default::default(),
+                visible: true,
+            },
+        ]))
+        .unwrap();
+    app.rebind_exact_results(&app.document.current());
+    app.enable_headless_instanced_scene();
+    app.selection.edit_context = vec![EditContext::Group(GroupId(1))];
+    let dimmed = |app: &mut KetchupApp| {
+        let context = egui::Context::default();
+        let output = context.run(egui::RawInput::default(), |context| {
+            let faces = app.project_viewport_scene(VIEWPORT, false).feedback_faces;
+            let layer = egui::LayerId::background();
+            app.paint_face_feedback(&context.layer_painter(layer), faces.iter());
+        });
+        let grey = Color32::from_rgba_unmultiplied(190, 195, 205, 95);
+        crate::viewport_feedback::output_has_fill(&output.shapes, &[], |fill| fill == grey)
+    };
+    assert!(dimmed(&mut app), "before");
+    let edge = TopologicalPickLocator {
+        instance_path: InstancePath::root(OccurrenceId(2)),
+        producer_feature_id: FeatureId(2),
+        kind: TopologicalElementKind::Edge,
+        ordinal: 1,
+    };
+    assert!(app.prepare_general_finish(edge, GeneralFinishKind::Chamfer, 1.0));
+    app.wait_for_live_preview();
+    assert!(removed_mm3(&app).is_some(), "{}", app.digest);
+    assert!(dimmed(&mut app), "with the solid shown");
+}
+
 /// Offset, a pattern and other tools close or replace the preview of the tool before them
 /// without knowing of its solid.
 #[test]
