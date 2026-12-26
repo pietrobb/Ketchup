@@ -1,8 +1,10 @@
 //! Parts that almost touch: a gap wider than the contact fit but under
 //! [`NEAR_GAP_MM`] is usually a slip of a sum, and neither a collision nor a
 //! missing contact names it. A gap the program states is meant: `expect_gap()`
-//! (any distance condition of the pair) checks it, and a joint of the pair
-//! checks it against its `max_gap`. A part standing snugly between two opposite
+//! (any distance condition of the pair) checks it, and a joint of the pair whose
+//! `max_gap` is itself no wider than [`NEAR_GAP_MM`] checks it against that. A
+//! wider `max_gap` (a door across its reveal) only bounds the gap from above and
+//! says nothing of a hair of one (capability review 1777). A part standing snugly between two opposite
 //! walls of the other (a pin in its bore, a tongue in its groove) is a fit, not a
 //! gap, and is left alone, whichever operation made the walls. Other parts whose
 //! boxes overlap while a solid is smaller than its box (one in the corner of an
@@ -83,7 +85,9 @@ fn unstated(model: &ProgramModel, meeting: bool) -> Vec<Near<'_>> {
         .iter()
         .map(|(a, b)| (a.as_str(), b.as_str()))
         .chain(
-            (model.joints.iter()).map(|joint| (joint.parts[0].as_str(), joint.parts[1].as_str())),
+            (model.joints.iter())
+                .filter(|joint| joint.max_gap_mm <= NEAR_GAP_MM)
+                .map(|joint| (joint.parts[0].as_str(), joint.parts[1].as_str())),
         )
         .flat_map(|(a, b)| [(a, b), (b, a)])
         .collect();

@@ -1568,7 +1568,8 @@ def hinge(door, side, count = None, margin = None, cup = 35, cup_depth = 13, cup
             operations.append(hole(side, side_face, world = vec_add(plate, vec_scale(along, offset)), diameter = plate_hole,
                  depth = plate_depth, id = "%s:plate:%d.%d" % (label, i + 1, j + 1)))
         links.append(joint_link(operations))
-    joint(door, side, kind = "hinge", fasteners = cups, fastener = "hinge %s mm with plate" % cup, links = links, max_gap = max(gap, 0) + 0.5, name = label)
+    # The reveal found, not one stated: over 1 mm, so that a hair of it is still a near_gap.
+    joint(door, side, kind = "hinge", fasteners = cups, fastener = "hinge %s mm with plate" % cup, links = links, max_gap = max(gap + 0.5, 1.1), name = label)
     return cups
 
 #@topic fasteners: Standard nuts, washers, bolts, threaded rods and reinforcing bars (ISO 4032, DIN 934, ISO 7040, DIN 6334, ISO 7089, ISO 4017, ISO 4014, ISO 4762, DIN 975, B500B EN 10080)
@@ -2609,7 +2610,8 @@ def slot_profile(name, designation, length, section = None, section_source = Non
 #     apart or overlapping; with face, face to face against that target face
 #   expect_gap(part, target, mm, tolerance=0.1)  clearance of mm between them;
 #     parts under 1 mm apart that do not touch are a near_gap warning until
-#     expect_gap or a joint of the two says that the gap is meant; a part
+#     expect_gap, or a joint of the two with max_gap of at most 1, says that
+#     the gap is meant (a wider max_gap or a hinge() does not); a part
 #     snug between two opposite walls of the other (pin in its bore, panel in
 #     its groove) is a fit, not asked; one near a single wall is
 #   expect_flush(part, target, face, tolerance=0.1)  level with target's face

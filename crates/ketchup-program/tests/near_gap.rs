@@ -48,6 +48,16 @@ fn touching_parts_a_real_clearance_and_a_stated_gap_are_not_named() {
     }
 }
 
+/// A joint across a reveal bounds the gap from above only (capability review 1777).
+#[test]
+fn a_joint_across_a_wider_reveal_does_not_say_a_hair_is_meant() {
+    let wide = "joint(shelf,right,kind='hinge',max_gap=3)";
+    assert_eq!(shelf(0.3, wide).len(), 1);
+    assert!(shelf(2.0, wide).is_empty());
+    let stated = format!("{wide}\nexpect_gap(shelf,right,0.3)");
+    assert!(shelf(0.3, &stated).is_empty());
+}
+
 #[test]
 fn many_equal_slips_are_listed_up_to_a_limit_that_says_so() {
     let source = "for i in range(150):\n    box('board '+str(i),(100,20,300),at=(i*100.5,0,0))\n";

@@ -230,6 +230,25 @@ fn almost_touching_solids_are_measured_without_being_asked_and_only_the_near_one
     assert_eq!(exact["measurements_total"], 0, "{exact}");
 }
 
+/// Capability review 1777: the joint of `hinge()` took whatever reveal it found.
+#[test]
+fn a_door_hinged_a_hair_from_its_side_is_named_on_the_exact_solids() {
+    let _turn = crate::integration_support::file_turn();
+    let (report, exact) = checked(
+        "side=box('side',(18,450,600),grounded=True)\n\
+         door=box('door',(560,18,560),at=(18.3,0,20))\nhinge(door,side)\n"
+            .into(),
+    );
+    assert_eq!(exact["state"], "verified", "{exact}");
+    let near: Vec<_> = (report.issues.iter())
+        .filter(|issue| issue.kind.starts_with("near_gap"))
+        .collect();
+    assert_eq!(near.len(), 1, "{:?}", report.issues);
+    assert_eq!(near[0].kind, "near_gap");
+    assert_eq!(near[0].parts, ["side", "door"]);
+    assert!(near[0].message.contains("0.3 mm apart"), "{near:?}");
+}
+
 #[test]
 fn a_gap_at_the_edge_of_the_contact_fit_is_measured_too() {
     let _turn = crate::integration_support::file_turn();
