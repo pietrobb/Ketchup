@@ -806,6 +806,120 @@ box(\"beam\", (3000, 100, 200), at=(0, 0, 1000), material=\"C24\", tags=[\"f\"])
     assert_eq!(row.unwrap().change, ChangeKind::NotComparable);
 }
 
+/// Review run 1768: a load on a deck that is no carrier any more vanished from
+/// the beam below, which read as a smaller known load.
+#[test]
+fn a_load_on_a_deck_that_carries_no_more_is_not_told_as_gone() {
+    let base = BEAM
+        .replace("only=[\"f\"]", "only=[\"f\"], carriers=[\"c\", \"c2\"]")
+        .replace(
+            "self_weight([\"f\"])",
+            "self_weight([\"f\", \"c\", \"c2\", \"g\"])",
+        );
+    // Thicker than what still counts as near the beam.
+    let deck =
+        "box(\"deck\", (3000, 1000, 40), at=(0, -450, 1200), material=\"C24\", tags=[\"c\"])\n";
+    let halves =
+        "box(\"deck\", (1500, 1000, 40), at=(0, -450, 1200), material=\"C24\", tags=[\"c\"])
+box(\"deck2\", (1500, 1000, 40), at=(1500, -450, 1200), material=\"C24\", tags=[\"c2\"])
+";
+    let load =
+        "box(\"crate\", (1000, 100, 200), at=(1000, 0, 1240), material=\"C24\", tags=[\"g\"])\n";
+    let post =
+        "box(\"top\", (100, 100, 1000), at=(1000, 0, 1240), material=\"C24\", tags=[\"f\"])\n";
+    let unread = "deck is neither a load_path() member nor a carrier, nor on the ground: what rests on it is not looked at";
+    for (decks, load, lost) in [
+        (
+            deck,
+            load,
+            Some(
+                "crate stands on deck, which is neither a load_path() member nor a carrier; its 0.08 kN is not counted",
+            ),
+        ),
+        (
+            deck,
+            post,
+            Some(
+                "top stands on deck, which is neither a load_path() member nor a carrier; its 0.04 kN is not counted",
+            ),
+        ),
+        // The other half takes it all, so no load is lost, only shifted.
+        (halves, load, None),
+    ] {
+        for design in [true, false] {
+            let mut whole = format!("{base}{decks}{load}");
+            if !design {
+                whole = whole.replace("timber_design({\"C24\": \"C24\"})\n", "");
+            }
+            let edited = whole.replace("[\"c\", \"c2\"]", "[\"c2\"]");
+            assert_ne!(whole, edited);
+            let (before, after) = (report(&whole), report(&edited));
+            assert!(before.loads.members[0].missing.is_empty());
+            let missing: Vec<&str> = lost.into_iter().collect();
+            assert_eq!(after.loads.members[0].missing, missing);
+            let there = ReportChanges::between(&before, &Renames::new(), &after);
+            let back = ReportChanges::between(&after, &Renames::new(), &before);
+            assert_eq!(there.relations, [], "nothing moved");
+            for on in ["a", "b"] {
+                let there = of(&there.statics, &["beam", on]);
+                let back = of(&back.statics, &["beam", on]);
+                for (row, known, open) in [
+                    (there, &there.before, &there.after),
+                    (back, &back.after, &back.before),
+                ] {
+                    assert_eq!(row.change, ChangeKind::NotComparable, "{row:#?}");
+                    let (known, open) = (known.as_ref().unwrap(), open.as_ref().unwrap());
+                    assert!(known.get("status").is_none(), "{row:#?}");
+                    assert_ne!(known["loads_n"], open["loads_n"], "{row:#?}");
+                    assert_eq!(open["status"], "not_verified", "{row:#?}");
+                    let why: Vec<&str> = missing.iter().copied().chain([unread]).collect();
+                    assert_eq!(open["missing"], json!(why), "{row:#?}");
+                }
+            }
+            if !design {
+                continue;
+            }
+            // Nor is the check of the beam a better one.
+            let check = of(&there.statics, &["beam"]);
+            let state = check.after.as_ref().unwrap();
+            if lost.is_some() {
+                assert_eq!(state["status"], "not_verified", "{check:#?}");
+            } else {
+                for check in [check, of(&back.statics, &["beam"])] {
+                    assert_eq!(check.change, ChangeKind::NotComparable, "{check:#?}");
+                }
+                assert_eq!(state["missing"], json!([unread]), "{check:#?}");
+            }
+        }
+    }
+
+    // Nor does it get lost on a pallet between them whose weight is not counted.
+    let pallet = "box(\"pallet\", (1000, 100, 40), at=(1000, 0, 1240), material=\"C24\")\n";
+    let raised = load.replace("1240", "1280");
+    for source in [&base, &base.replace("[\"c\", \"c2\"]", "[\"c2\"]")] {
+        let stacked = report(&format!("{source}{deck}{pallet}{raised}"));
+        let missing = &stacked.loads.members[0].missing;
+        assert!(
+            (missing.iter()).any(|reason| reason.starts_with("crate stands on pallet, ")),
+            "{missing:?}"
+        );
+    }
+
+    // A crate that is taken away, or moved to one half, is known to be.
+    let whole = format!("{base}{halves}{load}");
+    for edited in [
+        whole.replace(load, ""),
+        whole.replace("at=(1000, 0, 1240)", "at=(1800, 0, 1240)"),
+    ] {
+        let changes = between(&whole, &edited);
+        for parts in [&["beam", "a"][..], &["beam", "b"], &["beam"]] {
+            let row = of(&changes.statics, parts);
+            assert_eq!(row.change, ChangeKind::Changed, "{row:#?}");
+            assert!(row.after.as_ref().unwrap().get("missing").is_none());
+        }
+    }
+}
+
 #[test]
 fn a_report_that_left_something_out_does_not_list_everything() {
     let whole = report(SHELF);

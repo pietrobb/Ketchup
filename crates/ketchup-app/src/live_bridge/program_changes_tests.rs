@@ -536,6 +536,72 @@ load_path(only=[\"f\"])
     }
 }
 
+/// Review run 1768: a load on a deck that is no carrier any more vanished from
+/// the beam below, or went to its other end, as if that were known.
+#[test]
+fn a_load_on_a_deck_that_carries_no_more_is_not_told_as_known() {
+    let source = "load_path(only=[\"f\"], carriers=[\"c\", \"c2\"])
+self_weight([\"f\", \"c\", \"c2\", \"g\"])
+timber_design({\"C24\": \"C24\"})
+box(\"a\", (100, 100, 1000), grounded=True, material=\"C24\")
+box(\"b\", (100, 100, 1000), at=(2900, 0, 0), grounded=True, material=\"C24\")
+box(\"beam\", (3000, 100, 200), at=(0, 0, 1000), material=\"C24\", tags=[\"f\"])
+box(\"deck\", (1500, 1000, 40), at=(0, -450, 1200), material=\"C24\", tags=[\"c\"])
+box(\"deck2\", (1500, 1000, 40), at=(1500, -450, 1200), material=\"C24\", tags=[\"c2\"])
+box(\"crate\", (1000, 100, 200), at=(1000, 0, 1240), material=\"C24\", tags=[\"g\"])
+";
+    let half = source.replace("[\"c\", \"c2\"]", "[\"c2\"]");
+    let none = source.replace(", carriers=[\"c\", \"c2\"]", "");
+    let mut wire = Wire::new();
+    let mut new = true;
+    for (source, side) in [
+        (source, None),
+        (&*half, Some("after")),
+        (source, Some("before")),
+        (&*none, Some("after")),
+        (source, Some("before")),
+    ] {
+        let applied = wire
+            .call_within(apply(source, new), Duration::from_secs(60))
+            .result
+            .unwrap();
+        new = false;
+        if !applied["exact_collisions"].is_null() {
+            settled_exact_check(&mut wire, &applied);
+        }
+        let Some(side) = side else { continue };
+        let paged = wire
+            .answer_within(
+                page(wire.app.live_bridge_stamp(), 0),
+                Duration::from_secs(60),
+            )
+            .result
+            .unwrap();
+        let rows = paged["rows"].as_array().unwrap();
+        assert!(!rows.iter().any(|row| row["about"] == "relation"));
+        for on in ["a", "b"] {
+            let row = (rows.iter())
+                .find(|row| row["about"] == "carries" && row["parts"] == json!(["beam", on]))
+                .unwrap_or_else(|| panic!("{paged:#}"));
+            assert_eq!(row["change"], "not_comparable", "{row:#}");
+            assert_eq!(row[side]["status"], "not_verified", "{row:#}");
+            assert_ne!(row["before"]["loads_n"], row["after"]["loads_n"], "{row:#}");
+            let why = row[side]["missing"].to_string();
+            assert!(
+                why.contains("deck is neither a load_path() member"),
+                "{row:#}"
+            );
+        }
+        let check = (rows.iter())
+            .find(|row| row["about"] == "member" && row["parts"] == json!(["beam"]))
+            .unwrap_or_else(|| panic!("{paged:#}"));
+        assert!(
+            check["change"] == "not_comparable" || check[side]["status"] == "not_verified",
+            "{check:#}"
+        );
+    }
+}
+
 /// Review run 1766: how two posts side by side share the end of a beam is an
 /// estimate, told as such with the load of each.
 #[test]

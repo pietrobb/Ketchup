@@ -236,6 +236,10 @@ pub struct LoadReport {
     /// Reactions whose size is an estimate, though the support is known to carry.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub estimated_reactions: Vec<EstimatedReaction>,
+    /// What each loaded part that is no member passes its load on to (a crate
+    /// to the deck under it, the deck to its beams).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub passed_on: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// A reaction of the member `part` on `on` that is a share assumed among
@@ -2301,6 +2305,8 @@ struct Bearings<'a> {
     sink: Vec<bool>,
     /// What each part touches without a joint that would let it lean there.
     touches: Vec<BTreeSet<usize>>,
+    /// What each part stands on that carries nothing.
+    stands_on: Vec<BTreeSet<usize>>,
     frames: Vec<Frame>,
     supports: Vec<Vec<Support>>,
     /// Both orders of the parts a fastening joint ties together.
@@ -2373,6 +2379,7 @@ fn bearings<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'a>) -> Bearin
     // still runs one way down. Touching a carrier without a joint holds nothing.
     let mut fixed_to: Vec<Vec<Support>> = parts.iter().map(|_| Vec::new()).collect();
     let mut touches: Vec<BTreeSet<usize>> = parts.iter().map(|_| BTreeSet::new()).collect();
+    let mut stands_on = touches.clone();
     // So too a part that carries nothing beside or under a member or the ground
     // leans on it or hangs from it only where a joint ties them; a carrier
     // (sheathing on its studs) and a part of the tags `fixed` lean as they are.
@@ -2442,6 +2449,7 @@ fn bearings<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'a>) -> Bearin
                         doubted[upper].insert((Some(lower), doubted_floor(&parts[lower].name)));
                     }
                     if !may_carry[lower] {
+                        stands_on[upper].insert(lower);
                         // Hangs from it (a ceiling board under a joist), unless it carries it.
                         fix_to(lower, upper, support(upper), contact.doubtful);
                     } else if !contact.doubtful {
@@ -2530,6 +2538,7 @@ fn bearings<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'a>) -> Bearin
         member,
         sink,
         touches,
+        stands_on,
         frames,
         supports,
         joined_pairs,
@@ -2550,6 +2559,7 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
         member,
         sink,
         touches,
+        stands_on,
         frames,
         supports,
         joined_pairs,
@@ -2645,6 +2655,19 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
                         format!(
                             "{} touches it without a joint; its {:.2} kN is not counted",
                             parts[item].name,
+                            newtons / 1000.0
+                        ),
+                    ));
+                }
+                // Nor does what it stands on, which may rest on a member (review
+                // run 1768: the beam under a deck that is no carrier passed).
+                for &under in &stands_on[item] {
+                    lost.push((
+                        under,
+                        format!(
+                            "{} stands on {}, which is neither a load_path() member nor a carrier; its {:.2} kN is not counted",
+                            parts[item].name,
+                            parts[under].name,
                             newtons / 1000.0
                         ),
                     ));
@@ -2823,6 +2846,11 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
                 if loads.is_empty() {
                     continue;
                 }
+                if !member[item] {
+                    (report.passed_on.entry(parts[item].name.clone()))
+                        .or_default()
+                        .insert(parts[target].name.clone());
+                }
                 let (lo, hi) = range.unwrap_or((from_mm, to_mm));
                 patches[target].push(Patch {
                     from_mm: lo.max(0.0),
@@ -2863,6 +2891,9 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
                 below.push(support.supporter);
             }
             below.extend(doubted[item].iter().filter_map(|(on, _)| *on));
+            if supports[item].is_empty() && !sink[item] {
+                below.extend(&stands_on[item]);
+            }
         }
     }
     report.doubtful_supports = (parts.iter().zip(&doubted))

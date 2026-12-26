@@ -68,8 +68,10 @@ part that rests may not: its loads are those without it. And so where a load is 
 member): the numbers leave it out, it was not taken away. And so where one of the two reports does
 not look at the support though the parts were not moved apart: the part that rests is no
 `load_path()` member there or is grounded, the one under it is neither a member nor a carrier nor on
-the ground, or no loads are calculated. Loads that differ for that are `not_verified` too. `removed`
-is a support known to be gone; of a `joint` or `member` it is a check no longer made.
+the ground, or no loads are calculated. Loads that differ for that are `not_verified` too, also
+under a part that is no member (the beam under a deck), and a `joint` or `member` check made with
+them is `not_comparable`, with why in `missing`. `removed` is a support known to be gone; of a
+`joint` or `member` it is a check no longer made.
 `estimated` in `before` or `after` of a `carries` row says why `loads_n` there is only an assumed
 share: supports side by side under one end of a member, or what stands under them. That the
 support carries is known, how much it takes is not verified. Such a row with equal numbers is

@@ -502,10 +502,24 @@ fn static_states(report: &Report, renames: &Renames) -> StaticStates {
 
 type StaticStates = BTreeMap<StaticKey, Map<String, Value>>;
 
+/// Where the loads of `report` go down, from which part to which, a member or
+/// not, by the names the parts have now.
+fn ways_down(report: &Report, renames: &Renames, states: &StaticStates) -> BTreeSet<[String; 2]> {
+    let name = |part: &str| now(renames, part).to_owned();
+    (report.loads.passed_on.iter())
+        .flat_map(|(part, on)| on.iter().map(move |on| [name(part), name(on)]))
+        .chain(
+            (states.keys())
+                .filter(|key| key.0 == "carries")
+                .map(|key| [key.2[0].clone(), key.2[1].clone()]),
+        )
+        .collect()
+}
+
 /// Marks as not verified what `report` does not tell of the supports `other`
 /// has: each it does not look at, though both parts are there and nothing says
-/// they are apart, and the loads which differ for that. Both reports come with
-/// the names their parts have now.
+/// they are apart, and the loads and checks which differ for that. Both reports
+/// come with the names their parts have now.
 fn mark_unread(
     states: &mut StaticStates,
     (report, renames): (&Report, &Renames),
@@ -527,13 +541,18 @@ fn mark_unread(
             (pair, apart)
         })
         .collect();
+    let ways = ways_down(report, renames, states);
+    let other_ways = ways_down(other_report, other_renames, other);
     let mut open: Vec<(String, String)> = Vec::new();
-    for key in other.keys().filter(|key| key.0 == "carries") {
-        if states.contains_key(key) {
+    for way in &other_ways {
+        let key = ("carries", None, way.to_vec());
+        // Without a row there, the part is no member: only its load goes down.
+        let member = other.contains_key(&key);
+        if states.contains_key(&key) || (!member && ways.contains(way)) {
             continue;
         }
         let [part, on] = [0, 1].map(|index| {
-            let name = key.2[index].as_str();
+            let name = way[index].as_str();
             names.get(name).copied().unwrap_or(name)
         });
         let mut pair = [part, on];
@@ -545,20 +564,28 @@ fn mark_unread(
         {
             continue;
         }
-        let now = key.2[1].as_str();
+        let now = way[1].as_str();
         let declared = (other_report.unread_supports)
             .declared_to_carry(other_names.get(now).copied().unwrap_or(now));
-        if let Some(reason) = report.unread_supports.why(part, on, declared) {
-            let state = object(json!({"status": NOT_VERIFIED, "missing": [reason]}));
-            states.insert(key.clone(), state);
-            open.extend(key.2.iter().map(|name| (name.clone(), reason.clone())));
+        let unread = &report.unread_supports;
+        let reason = if member {
+            unread.why(part, on, declared)
+        } else {
+            unread.why_not_passed(part, on, declared)
+        };
+        if let Some(reason) = reason {
+            if member {
+                let state = object(json!({"status": NOT_VERIFIED, "missing": [reason]}));
+                states.insert(key, state);
+            }
+            open.extend(way.iter().map(|name| (name.clone(), reason.clone())));
         }
     }
     // The other supports of the part take what that one does not, and so does
     // what stands under either.
     let mut below: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    for key in other.keys().filter(|key| key.0 == "carries") {
-        below.entry(&key.2[0]).or_default().insert(&key.2[1]);
+    for [part, on] in ways.union(&other_ways) {
+        below.entry(part).or_default().insert(on);
     }
     let mut seen = BTreeSet::new();
     while let Some((part, reason)) = open.pop() {
@@ -572,7 +599,6 @@ fn mark_unread(
             if !state.contains_key("loads_n") {
                 continue;
             }
-            open.push((key.2[1].clone(), reason.clone()));
             if other.get(key).and_then(|other| other.get("loads_n")) == state.get("loads_n") {
                 continue;
             }
@@ -586,6 +612,23 @@ fn mark_unread(
         }
         for on in below.get(part.as_str()).into_iter().flatten() {
             open.push(((*on).to_owned(), reason.clone()));
+        }
+    }
+    // A check made with those loads tells no more than they do.
+    for (key, state) in states.iter_mut().filter(|(key, _)| key.0 != "carries") {
+        let differs = (other.get(key))
+            .is_some_and(|other| other.get("utilization") != state.get("utilization"));
+        if !differs || not_verified(state) {
+            continue;
+        }
+        let missing: BTreeSet<&String> = (seen.iter())
+            .filter(|(_, reason)| {
+                (key.2.iter()).all(|part| seen.contains(&(part.clone(), reason.clone())))
+            })
+            .map(|(_, reason)| reason)
+            .collect();
+        if !missing.is_empty() {
+            state.insert("missing".to_owned(), json!(missing));
         }
     }
 }
@@ -622,7 +665,12 @@ fn static_changes(before: &Report, renames: &Renames, after: &Report) -> Vec<Cha
         if same && !(open && key.2.iter().any(&edited)) {
             continue;
         }
-        let change = if same || (carries && !bearing_known(was.as_ref(), is.as_ref())) {
+        // A check has `missing` only where its loads were not all looked at.
+        let unread = [&was, &is]
+            .into_iter()
+            .flatten()
+            .any(|state| !carries && state.contains_key("missing"));
+        let change = if same || unread || (carries && !bearing_known(was.as_ref(), is.as_ref())) {
             ChangeKind::NotComparable
         } else {
             kind_of(was.is_some(), is.is_some())

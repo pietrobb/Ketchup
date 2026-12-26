@@ -65,16 +65,23 @@ impl UnreadSupports {
         self.members.contains(on) || self.carriers.contains(on)
     }
 
-    /// Why the loads would not tell that `part` rests on `on`; None: they would.
+    /// Why the loads would not tell that the member `part` rests on `on`; None:
+    /// they would.
     /// `declared`: elsewhere `on` was [declared to carry](Self::declared_to_carry).
     pub(crate) fn why(&self, part: &str, on: &str, declared: bool) -> Option<String> {
-        if let Some(reason) = self.no_loads {
-            return Some(format!("no loads are calculated: {reason}"));
-        }
-        if !self.members.contains(part) {
+        if self.no_loads.is_none() && !self.members.contains(part) {
             return Some(format!(
                 "{part} is no load_path() member: what it rests on is not looked at"
             ));
+        }
+        self.why_not_passed(part, on, declared)
+    }
+
+    /// Why the load of `part`, a member or not, would not go on to `on` though
+    /// it rests there; None: it would.
+    pub(crate) fn why_not_passed(&self, part: &str, on: &str, declared: bool) -> Option<String> {
+        if let Some(reason) = self.no_loads {
+            return Some(format!("no loads are calculated: {reason}"));
         }
         if self.grounded.contains(part) {
             return Some(format!(
