@@ -9,7 +9,8 @@ fn the_lineweights_button_turns_real_weights_off_and_on() {
     let mut harness = shell();
     assert!(harness.state().lineweights(), "shown by default");
 
-    harness.get_by_label("LWT").click();
+    // Not at its place: the button moves as the exact progress beside it changes.
+    harness.get_by_label("LWT").click_accesskit();
     harness.step();
     harness.step();
     let app = harness.state();
