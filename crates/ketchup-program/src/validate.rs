@@ -1280,26 +1280,41 @@ fn unread_imports(model: &ProgramModel, issues: &mut Vec<Issue>) {
     }
 }
 
+/// The tags the parts carry.
+pub(crate) fn carried_tags(model: &ProgramModel) -> std::collections::BTreeSet<&str> {
+    (model.parts.iter())
+        .flat_map(|part| part.tags.iter().map(String::as_str))
+        .collect()
+}
+
+pub(crate) fn quoted(tags: &mut dyn Iterator<Item = &str>) -> String {
+    tags.map(|tag| format!("{tag:?}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// For a tag no part carries.
+pub(crate) fn carried_tags_hint(carried: &std::collections::BTreeSet<&str>) -> String {
+    if carried.is_empty() {
+        "No part carries a tag; give the parts theirs with tag().".to_owned()
+    } else {
+        format!(
+            "Check the spelling; the parts carry {}.",
+            quoted(&mut carried.iter().copied())
+        )
+    }
+}
+
 /// What `production(tags=…)` leaves out without being told to: tags no part
 /// carries (an error when nothing is made at all) and bought parts and bars
 /// that carry none of its tags, which then reach no hardware list or bar
 /// schedule.
 fn production(model: &ProgramModel, issues: &mut Vec<Issue>) {
-    use std::collections::BTreeSet;
     alternatives_counted(model, issues);
     if model.production_scope.is_empty() {
         return;
     }
-    let carried = model
-        .parts
-        .iter()
-        .flat_map(|part| part.tags.iter().map(String::as_str))
-        .collect::<BTreeSet<_>>();
-    let quoted = |tags: &mut dyn Iterator<Item = &str>| {
-        tags.map(|tag| format!("{tag:?}"))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
+    let carried = carried_tags(model);
     let made_any = model.parts.iter().any(|part| model.in_production(part));
     let unused = quoted(
         &mut model
@@ -1326,14 +1341,7 @@ fn production(model: &ProgramModel, issues: &mut Vec<Issue>) {
                 )
             },
             where_mm: None,
-            hint: if carried.is_empty() {
-                "No part carries a tag; tag the parts that are made with tag().".to_owned()
-            } else {
-                format!(
-                    "Check the spelling; the parts carry {}.",
-                    quoted(&mut carried.iter().copied())
-                )
-            },
+            hint: carried_tags_hint(&carried),
             source_lines: Vec::new(),
             subject: None,
         });
@@ -1492,6 +1500,7 @@ pub(crate) fn validate_with_faces<'a>(
     unread_imports(model, &mut issues);
     params(model, &mut issues);
     production(model, &mut issues);
+    crate::loads::unused_tags(model, &mut issues);
     crate::motion::issues(model, &mut issues);
     collisions(model, exact, &mut issues);
     crate::near_gap::issues(model, exact, &mut issues);

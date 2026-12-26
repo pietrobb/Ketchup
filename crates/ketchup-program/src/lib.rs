@@ -188,7 +188,7 @@ pub enum Statics {
     /// Some member or joint fails.
     Failed,
     /// None fails, but some member or joint is not verified, some load
-    /// reaches no member, or there is no member to check what is declared with.
+    /// reaches no member, or no member is checked with what is declared.
     NotVerified,
 }
 
@@ -211,7 +211,7 @@ impl Report {
                 _ => verdict = Statics::NotVerified,
             }
         }
-        if !self.loads.unassigned.is_empty() || self.loads.uncalculated.is_some() {
+        if !self.loads.unassigned.is_empty() || !self.loads.uncalculated.is_empty() {
             verdict = Statics::NotVerified;
         }
         verdict

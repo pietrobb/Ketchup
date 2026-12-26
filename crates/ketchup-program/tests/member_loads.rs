@@ -332,7 +332,6 @@ fn touching_posts_preserve_the_bearing_force_and_moment() {
         let result = report(
             &format!(
                 r#"load_path(only = ["frame"], carriers = ["pad"])
-weight_scope(["heavy"])
 timber_design({{"C24": "C24"}})
 area_load("G", kind = "permanent", kn_m2 = 500, on = ["pad"], source = "test")
 box("left", ({left}, 100, 2000), at = (2900, 0, 0), material = "C24", grounded = True)
@@ -399,7 +398,6 @@ fn posts_with_overlapping_projections_preserve_the_longitudinal_moment() {
         let result = report(
             &format!(
                 r#"load_path(only = ["frame"], carriers = ["pad"])
-weight_scope(["heavy"])
 timber_design({{"C24": "C24"}})
 area_load("G", kind = "permanent", kn_m2 = 500, on = ["pad"], source = "test")
 box("front", (60, 50, 2000), at = ({a}, 0, 0), material = "C24", grounded = True)
@@ -484,7 +482,6 @@ fn three_posts_with_overlapping_projections_preserve_the_longitudinal_moment() {
         let result = report(
             &format!(
                 r#"load_path(only = ["frame"], carriers = ["pad"])
-weight_scope(["heavy"])
 timber_design({{"C24": "C24"}})
 area_load("G", kind = "permanent", kn_m2 = 500, on = ["pad"], source = "test")
 box("front", (60, 30, 2000), at = ({a}, 0, 0), material = "C24", grounded = True)
@@ -592,7 +589,6 @@ fn check_three_posts(depth: i32, cases: &[[i32; 3]]) {
         let result = report(
             &format!(
                 r#"load_path(only = ["frame"], carriers = ["pad"])
-weight_scope(["heavy"])
 timber_design({{"C24": "C24"}})
 area_load("G", kind = "permanent", kn_m2 = 600, on = ["pad"], source = "test")
 box("left", ({a}, 100, 2000), at = (2900, 0, 0), material = "C24", grounded = True)
@@ -705,7 +701,6 @@ fn continuous_bearing_cannot_hide_an_untransferred_moment() {
             let result = report(
                 &format!(
                     r#"load_path(only = ["frame"], carriers = ["pad"])
-weight_scope(["heavy"])
 timber_design({{"C24": "C24"}})
 area_load("G", kind = "permanent", kn_m2 = 500, on = ["pad"], source = "test")
 box("base", (600, 100, 100), grounded = True)
@@ -821,7 +816,6 @@ box("live", (20, 100, 10), at = ({}, 0, 2200), material = "OSB", tags = ["pad", 
         let result = report(
             &format!(
                 r#"load_path(only = ["frame"], carriers = ["pad"])
-weight_scope(["heavy"])
 timber_design({{"C24": "C24"}})
 area_load("G", kind = "permanent", kn_m2 = 500, on = ["g"], source = "test")
 box("post b", (100, 100, 2000), at = (2900, 0, 0), material = "C24", grounded = True)
@@ -905,7 +899,6 @@ fn losing_contact_is_not_tipping_over_the_last_bearing() {
             let result = report(
                 &format!(
                     r#"load_path(only = ["frame"], carriers = ["pad"])
-weight_scope(["heavy"])
 timber_design({{"C24": "C24"}})
 area_load("strip", kind = "permanent", kn_m2 = 500, on = ["pad"], source = "test")
 {a}
@@ -1060,7 +1053,6 @@ box("outside", (1500, 1000, 20), at = (3000, -450, 2200), material = "OSB", tags
     report(
         &format!(
             "load_path(only = [\"frame\"], carriers = [\"deck\"])
-weight_scope([\"heavy\"])
 area_load(\"finish\", kind = \"permanent\", kn_m2 = {g}, on = [\"deck\"], source = \"test\")
 area_load(\"live\", kind = \"imposed\", kn_m2 = {q}, on = [\"live\"], source = \"test\")
 box(\"post a\", (100, 100, 2000), material = \"C24\", grounded = True)

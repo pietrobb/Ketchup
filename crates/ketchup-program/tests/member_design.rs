@@ -1482,6 +1482,12 @@ fn an_area_load_on_a_part_standing_on_edge_is_reported() {
         .unwrap_or_else(|| panic!("{:?}", edge_on.issues));
     assert_eq!(issue.parts, ["pad"]);
     assert!(issue.message.contains("point"), "{}", issue.message);
+    // Nothing else takes the load, so it is no part of any check (review run 1789).
+    let [open] = edge_on.loads.uncalculated.as_slice() else {
+        panic!("{:?}", edge_on.loads.uncalculated);
+    };
+    assert_eq!(open.declared, ["area_load(\"point\")"]);
+    assert_eq!(edge_on.statics(), ketchup_program::Statics::NotVerified);
 }
 
 /// PG-163 (review 2026-11-04 r19): any part standing on the floor counted as

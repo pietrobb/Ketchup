@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// them and without declared loads.
 pub(super) fn statics_summary(report: &Report) -> Value {
     let uncalculated = &report.loads.uncalculated;
-    if report.design.is_empty() && report.joints.is_empty() && uncalculated.is_none() {
+    if report.design.is_empty() && report.joints.is_empty() && uncalculated.is_empty() {
         return Value::Null;
     }
     let joints_not_verified = report
@@ -222,11 +222,11 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
     let mut load_state = None;
     let uncalculated = &report.loads.uncalculated;
     // As in Report::statics(): a bearing joint or a declared load asks for the
-    // check without members.
+    // check without members, and a load on no part leaves it open with them.
     let load_capacity = if report.design.is_empty()
         && report.joints.is_empty()
         && report.loads.unassigned.is_empty()
-        && uncalculated.is_none()
+        && uncalculated.is_empty()
     {
         not_assessed.insert(0, "load_capacity");
         Value::Null
@@ -250,7 +250,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
         } else if members.not_verified > 0
             || joints_open > 0
             || unassigned > 0
-            || uncalculated.is_some()
+            || !uncalculated.is_empty()
         {
             "incomplete"
         } else {
@@ -918,18 +918,44 @@ box('deck', (4000, 600, 20), at = (0, -270, 2100), material = 'OSB', tags = ['de
             (said, report.exit_code(), kinds)
         };
         let no_path = "the program has no load_path()";
-        for (declared, named, missing) in [
+        let path = "load_path(only = ['frame'], carriers = ['deck'])\n";
+        // Review run 1789: with a member, a load on no part vanished alike.
+        let slip = format!("{path}{own}{}{classes}", live.replace("'deck'", "'dekc'"));
+        let light = live.replace("2.0", "0.1");
+        let unweighed = format!("{path}self_weight(['fraem'])\n{light}{classes}");
+        let spelling = "the parts carry \"deck\", \"frame\"";
+        let only = "load_path(only=[...])";
+        for (declared, named, missing, hint) in [
+            (
+                slip,
+                json!(["area_load(\"live\")"]),
+                "no part carries \"dekc\"",
+                spelling,
+            ),
+            (
+                unweighed,
+                json!(["self_weight()"]),
+                "no part carries \"fraem\"",
+                spelling,
+            ),
             (
                 format!("{live}{classes}"),
                 json!(["area_load(\"live\")", "timber_design()"]),
                 no_path,
+                only,
             ),
-            (own.to_owned(), json!(["self_weight()"]), no_path),
-            (classes.to_owned(), json!(["timber_design()"]), no_path),
+            (own.to_owned(), json!(["self_weight()"]), no_path, only),
+            (
+                classes.to_owned(),
+                json!(["timber_design()"]),
+                no_path,
+                only,
+            ),
             (
                 format!("load_path(only = ['fraem'])\n{own}"),
                 json!(["self_weight()"]),
                 "no part is a member of its load_path()",
+                only,
             ),
         ] {
             let (open, code, kinds) = summarized(&declared);
@@ -937,10 +963,14 @@ box('deck', (4000, 600, 20), at = (0, -270, 2100), material = 'OSB', tags = ['de
             assert_eq!(code, 3, "{declared}");
             let loads = &open["load_capacity"];
             assert_eq!(loads["state"], "incomplete", "{declared}{open:#}");
+            let [open] = loads["uncalculated"].as_array().unwrap().as_slice() else {
+                panic!("{declared}{loads:#}");
+            };
             assert_eq!(
-                loads["uncalculated"],
-                json!({"declared": named, "missing": missing})
+                (&open["declared"], &open["missing"]),
+                (&named, &json!(missing))
             );
+            assert!(open["hint"].as_str().unwrap().contains(hint), "{open:#}");
             assert!(
                 kinds.contains(&ketchup_program::loads::LOADS_UNVERIFIED),
                 "{declared}{kinds:?}"
@@ -954,10 +984,18 @@ box('deck', (4000, 600, 20), at = (0, -270, 2100), material = 'OSB', tags = ['de
         assert_eq!(control["state"], "passed", "{control:#}");
         assert_eq!(control["load_capacity"], Value::Null);
         // With a member the check is made.
-        let path = "load_path(only = ['frame'], carriers = ['deck'])\n";
         let (failed, code, _) = summarized(&format!("{path}{live}{classes}"));
         assert_eq!((&failed["state"], code), (&json!("failed"), 1));
-        assert_eq!(failed["load_capacity"]["uncalculated"], Value::Null);
+        assert_eq!(failed["load_capacity"]["uncalculated"], json!([]));
+        // A load of zero is left out of nothing.
+        let none = live.replace("2.0", "0.0").replace("'deck'", "'dekc'");
+        let (passed, code, _) = summarized(&format!("{path}{own}{none}{classes}"));
+        assert_eq!((&passed["state"], code), (&json!("passed"), 0));
+        // One tag of two that no part carries is told and leaves the check made.
+        let one = light.replace("'deck'", "'deck', 'dekc'");
+        let (passed, code, kinds) = summarized(&format!("{path}{own}{one}{classes}"));
+        assert_eq!((&passed["state"], code), (&json!("passed"), 0));
+        assert_eq!(kinds, [ketchup_program::loads::LOAD_TAG_UNUSED]);
     }
 
     #[test]

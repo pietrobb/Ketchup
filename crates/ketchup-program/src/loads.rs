@@ -31,8 +31,8 @@ use ketchup_model::tolerance::CONTACT_FIT_MM;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
-pub(crate) use uncalculated::NO_LOAD_PATH;
-pub use uncalculated::{LOADS_UNVERIFIED, Uncalculated};
+pub use uncalculated::{LOAD_TAG_UNUSED, LOADS_UNVERIFIED, Uncalculated};
+pub(crate) use uncalculated::{NO_LOAD_PATH, unused_tags};
 
 pub(crate) const MAINTENANCE_LOAD: &str = "roof";
 pub const LOAD_KINDS: [&str; 4] = ["permanent", "imposed", MAINTENANCE_LOAD, "snow"];
@@ -245,9 +245,9 @@ pub struct LoadReport {
     /// to the deck under it, the deck to its beams).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub passed_on: Vec<PassedOn>,
-    /// Declared loads and strength classes with no member to check.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub uncalculated: Option<Uncalculated>,
+    /// Declared loads and strength classes no member is checked with.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uncalculated: Vec<Uncalculated>,
 }
 
 /// The parts `on` which the loaded `part` passes its load.
@@ -335,7 +335,7 @@ pub const DECLARED_BRACING_IGNORED: &str = "declared_bracing_ignored";
 impl LoadReport {
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.members.is_empty() && self.uncalculated.is_none()
+        self.members.is_empty() && self.uncalculated.is_empty()
     }
 
     /// A warning for every unassigned part, naming it and what it touches,
@@ -2572,7 +2572,7 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
     let unloaded = model.weight_scope.is_empty() && model.area_loads.is_empty();
     if model.load_paths.is_empty() || (unloaded && model.strength_classes.is_empty()) {
         return LoadReport {
-            uncalculated: Uncalculated::of(model),
+            uncalculated: Uncalculated::of(model, &BTreeMap::new()),
             ..LoadReport::default()
         };
     }
@@ -2909,7 +2909,7 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
         ));
     }
     report.open_loads = open_loads;
-    report.uncalculated = Uncalculated::of(model);
+    report.uncalculated = Uncalculated::of(model, &own.edge_on);
     report.stray_fasteners = stray;
     report.edge_on = own.edge_on;
     report.unassigned.extend(own.unread);
