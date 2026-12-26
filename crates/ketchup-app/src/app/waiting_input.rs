@@ -888,16 +888,17 @@ impl KetchupApp {
             return;
         }
         self.hold_value(context);
+        // A paste of nothing, or of more than is read, says so in its turn.
         let pasted = context.input(|input| {
-            input.events.iter().find_map(|event| match event {
-                egui::Event::Paste(text) if text.len() <= super::clipboard::MAX_BYTES => {
-                    Some(text.clone())
-                }
+            let text = input.events.iter().find_map(|event| match event {
+                egui::Event::Paste(text) => Some(text.as_str()),
                 _ => None,
-            })
+            });
+            text.filter(|text| text.len() <= super::clipboard::MAX_BYTES)
+                .map_or_else(String::new, str::to_owned)
         });
         match context.input_mut(|input| keymap::pressed(input, false)) {
-            Some(AppCommand::Paste) => self.ask_later(Waiting::Paste(pasted.unwrap_or_default())),
+            Some(AppCommand::Paste) => self.ask_later(Waiting::Paste(pasted)),
             Some(AppCommand::Undo) if !self.nothing_waits() => {
                 self.undo_what_waits();
             }
