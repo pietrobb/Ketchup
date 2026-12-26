@@ -424,6 +424,8 @@ impl KetchupApp {
             {
                 pressed.window_drawn = drawn;
                 std::mem::swap(&mut self.selection, &mut pressed.other);
+                // Nor is a guide it began on picked.
+                self.picked_mark = None;
             }
         } else if let Some(drag) = self.gesture.drag.get_mut::<UnderlayGripDrag>() {
             drag.cursor = pointer;

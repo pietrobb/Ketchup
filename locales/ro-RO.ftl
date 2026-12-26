@@ -132,6 +132,7 @@ help-move = Mută obiectul selectat cu milimetri
 action-move = Mută
 action-rotate-90 = Rotește 90°
 action-delete = Șterge
+command-delete-guides = Șterge liniile ajutătoare
 tool-push-pull = Împinge/Trage
 help-push-pull = Selectați orice față, apoi trageți-o sau introduceți extinderea exactă.
 action-push-pull-preview = Modifică extinderea feței selectate
@@ -804,6 +805,7 @@ command-search = Căutare comenzi
 command-search-placeholder = Căutați comenzi…
 search-words-push-pull = extrudare, extrudează, îngroașă
 search-words-delete = radieră, elimină, înlătură
+search-words-guides = linie ajutătoare, linie de construcție, linie de ghidaj, punct ajutător, ruletă
 search-words-measure = ruletă, riglă, distanță, lungime
 search-words-ungroup = degrupează, desfă grupul, separă
 search-words-section = secțiune, tăiere, taie
@@ -816,6 +818,7 @@ command-unavailable-zoom-limit = Indisponibil acum: zoomul este la limită.
 command-unavailable-nothing-hidden = Indisponibil acum: nimic nu este ascuns.
 command-unavailable-already-shaded = Indisponibil acum: vederea este deja umbrită.
 command-unavailable-nothing-unused = Indisponibil acum: nimic nu este nefolosit.
+command-unavailable-no-guides = Indisponibil acum: documentul nu are linii ajutătoare.
 command-unavailable-two-solids = Indisponibil acum: modelul are nevoie de cel puțin două solide exacte.
 command-unavailable-pick-object = Indisponibil acum: selectați mai întâi o piesă, un grup sau o componentă.
 command-unavailable-pick-two-objects = Indisponibil acum: selectați mai întâi cel puțin două piese, grupuri sau componente.
@@ -2521,6 +2524,15 @@ digest-axes-shown = Axe afișate
 digest-axes-hidden = Axe ascunse
 digest-guides-shown = Linii ajutătoare afișate
 digest-guides-hidden = Linii ajutătoare ascunse
+digest-guide-picked = Linie ajutătoare selectată · Delete o șterge
+digest-guide-point-picked = Punct ajutător selectat · Delete îl șterge
+digest-guide-deleted = Linie ajutătoare ștearsă · 1 pas de anulare
+digest-guide-point-deleted = Punct ajutător șters · 1 pas de anulare
+digest-guides-deleted = { $count ->
+        [one] { $count } linie ajutătoare ștearsă
+        [few] { $count } linii ajutătoare șterse
+       *[other] { $count } de linii ajutătoare șterse
+    } · 1 pas de anulare
 digest-white-background-shown = Fundal alb activat
 digest-white-background-hidden = Fundal alb dezactivat
 digest-shadows-shown = Umbre activate

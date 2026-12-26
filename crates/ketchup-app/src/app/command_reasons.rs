@@ -77,6 +77,7 @@ impl KetchupApp {
             }
             AppCommand::ViewShaded => "command-unavailable-already-shaded",
             AppCommand::PurgeUnused => "command-unavailable-nothing-unused",
+            AppCommand::DeleteGuides => "command-unavailable-no-guides",
             AppCommand::Deselect => "command-unavailable-nothing-selected",
             AppCommand::SelectAll if !self.context_objects().is_empty() => {
                 "command-unavailable-all-selected"

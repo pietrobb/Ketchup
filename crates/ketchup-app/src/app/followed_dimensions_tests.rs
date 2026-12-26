@@ -238,7 +238,7 @@ fn a_lost_dimension_is_named_to_clients_and_by_the_export() {
         })
     );
     assert_eq!(painted(&app, "?"), Some(app.palette().warning));
-    app.picked_annotation = Some("width".into());
+    app.picked_mark = Some(super::picked_mark::PickedMark::Annotation("width".into()));
     assert_eq!(painted(&app, "?"), Some(app.palette().accent));
     let picked = app.picked_annotation_summary().unwrap();
     assert_eq!(

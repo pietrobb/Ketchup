@@ -132,6 +132,7 @@ help-move = Posunúť vybraný objekt o milimetre
 action-move = Posunúť
 action-rotate-90 = Otočiť o 90°
 action-delete = Odstrániť
+command-delete-guides = Odstrániť pomocné čiary
 tool-push-pull = Tlačiť/ťahať
 help-push-pull = Vyberte ľubovoľnú plochu a potiahnite ju alebo zadajte presný rozmer.
 action-push-pull-preview = Zmeniť rozmer vybranej plochy
@@ -800,6 +801,7 @@ command-search = Vyhľadávanie príkazov
 command-search-placeholder = Hľadať príkazy…
 search-words-push-pull = vysunúť, vytiahnuť, vytlačiť, hrúbka
 search-words-delete = zmazať, vymazať, odstrániť, guma
+search-words-guides = pomocná čiara, konštrukčná čiara, vodiaca čiara, pomocný bod, meter
 search-words-measure = meter, pravítko, vzdialenosť, dĺžka
 search-words-ungroup = zrušiť skupinu, rozdeliť, rozpojiť
 search-words-section = rez, prierez, zrezať
@@ -812,6 +814,7 @@ command-unavailable-zoom-limit = Teraz nedostupné: priblíženie je na hranici.
 command-unavailable-nothing-hidden = Teraz nedostupné: nič nie je skryté.
 command-unavailable-already-shaded = Teraz nedostupné: pohľad je už tieňovaný.
 command-unavailable-nothing-unused = Teraz nedostupné: nič nie je nepoužité.
+command-unavailable-no-guides = Teraz nedostupné: v dokumente nie sú žiadne pomocné čiary.
 command-unavailable-two-solids = Teraz nedostupné: model musí mať aspoň dve presné telesá.
 command-unavailable-pick-object = Teraz nedostupné: najprv vyber diel, skupinu alebo komponent.
 command-unavailable-pick-two-objects = Teraz nedostupné: najprv vyber aspoň dva diely, skupiny alebo komponenty.
@@ -2399,6 +2402,15 @@ digest-axes-shown = Osi boli zobrazené
 digest-axes-hidden = Osi boli skryté
 digest-guides-shown = Pomocné čiary boli zobrazené
 digest-guides-hidden = Pomocné čiary boli skryté
+digest-guide-picked = Vybratá pomocná čiara · Delete ju odstráni
+digest-guide-point-picked = Vybratý pomocný bod · Delete ho odstráni
+digest-guide-deleted = Pomocná čiara bola odstránená · 1 krok späť
+digest-guide-point-deleted = Pomocný bod bol odstránený · 1 krok späť
+digest-guides-deleted = { $count ->
+        [one] Bola odstránená { $count } pomocná čiara
+        [few] Boli odstránené { $count } pomocné čiary
+       *[other] Bolo odstránených { $count } pomocných čiar
+    } · 1 krok späť
 digest-white-background-shown = Biele pozadie bolo zapnuté
 digest-white-background-hidden = Biele pozadie bolo vypnuté
 digest-shadows-shown = Tiene boli zapnuté

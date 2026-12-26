@@ -132,6 +132,7 @@ mod outliner;
 pub(crate) mod overlay_edges;
 pub(crate) mod patterns;
 pub(crate) mod pdm_activity;
+pub(crate) mod picked_mark;
 mod polygon_tool;
 pub(crate) mod presentation_dialog;
 pub(crate) mod presentation_export;

@@ -69,7 +69,7 @@ struct Choice {
     space: Option<(super::spaces_ui::SpaceRow, BTreeSet<InstancePath>)>,
     dimension: Option<(PersistentDimensionId, BTreeSet<InstancePath>)>,
     joint: Option<(ketchup_geometry::prismatic::JointId, BTreeSet<InstancePath>)>,
-    annotation: Option<String>,
+    mark: Option<super::picked_mark::PickedMark>,
 }
 
 /// How the model was looked at: the camera, the display switches and the section plane.
@@ -193,6 +193,7 @@ impl Waiting {
                             | C::SelectAll
                             | C::UnhideAll
                             | C::PurgeUnused
+                            | C::DeleteGuides
                             | C::Ortho
                             | C::ZoomWindow
                             | C::DiscardRefusedUnderlayEdit
@@ -404,7 +405,7 @@ impl KetchupApp {
             space: self.picked_space.clone(),
             dimension: self.picked_dimension.clone(),
             joint: self.picked_joint.clone(),
-            annotation: self.picked_annotation.clone(),
+            mark: self.picked_mark.clone(),
         }
     }
 

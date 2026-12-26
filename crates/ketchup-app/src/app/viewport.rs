@@ -1397,11 +1397,9 @@ impl KetchupApp {
             // A grip taken up by a click is put down where this click lets go; it picks
             // nothing.
         } else if self.active_tool == ActiveTool::Select
-            && self.pick_annotation_at(ui.ctx(), pointer, response.rect)
+            && self.pick_mark_at(ui, pointer, response.rect)
         {
-            // An annotation drawn over the model is picked before what lies under it.
-            self.hover.presses = [self.hover.presses[1].take(), None];
-            self.hover.press_points = [self.hover.press_points[1].take(), None];
+            // What is drawn over the model is picked before what lies under it.
         } else if self.active_tool == ActiveTool::Select {
             let grip = self.underlay_grip_at_screen(pointer, response.rect);
             let pressed = self
@@ -1567,7 +1565,8 @@ impl KetchupApp {
         if self.active_tool == ActiveTool::Select
             && response.double_clicked()
             && let Some(target) = self.hover.target.clone()
-            // Not a click on an annotation, then one on the part under it.
+            // Not a click on an annotation, then one on the part under it. A guide has no
+            // double click of its own, so one on it opens the part under it.
             && self
                 .hover
                 .presses
@@ -2941,7 +2940,7 @@ impl KetchupApp {
             );
         }
         if self.right_click_picks(response)
-            && !self.right_click_annotation(response)
+            && !self.right_click_mark(response)
             && let Some(target) = self.hover.target.clone()
         {
             if self.selection.contains(&target.instance_path) {

@@ -204,7 +204,7 @@ impl KetchupApp {
             dimension_fields: Default::default(),
             picked_joint: None,
             joint_fields: Default::default(),
-            picked_annotation: None,
+            picked_mark: None,
             hover: app_state::HoverState {
                 target: None,
                 object: None,
@@ -1213,6 +1213,7 @@ impl KetchupApp {
                 self.menu_command(ui, AppCommand::Paste);
                 self.menu_command(ui, AppCommand::Duplicate);
                 self.menu_command(ui, AppCommand::Delete);
+                self.menu_command(ui, AppCommand::DeleteGuides);
                 self.menu_command(ui, AppCommand::Group);
                 self.menu_command(ui, AppCommand::Ungroup);
                 self.menu_command(ui, AppCommand::MakeUnique);
@@ -1688,7 +1689,7 @@ impl KetchupApp {
         let palette = self.palette();
         super::ui_fonts::install_ui_fonts(context);
         apply_shell_style(context, palette);
-        self.drop_covered_annotation_pick();
+        self.drop_covered_mark();
         self.keys_in_order(context);
 
         // Chrome surfaces carry a hairline on the edge they meet the viewport

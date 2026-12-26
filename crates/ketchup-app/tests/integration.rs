@@ -33,6 +33,7 @@ mod garden_studio_source_parity;
 mod gravity_support_panel;
 mod group_copy_ui;
 mod group_shapes_ui;
+mod guide_pick_ui;
 mod guides_ui;
 mod harness;
 mod headless_shell;

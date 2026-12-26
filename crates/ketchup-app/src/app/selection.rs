@@ -109,15 +109,13 @@ impl KetchupApp {
     }
 
     pub(crate) fn deselect_source_plan(&self) -> Option<DeselectSourcePlan> {
-        (!self.selection.is_empty() || self.picked_annotation_name().is_some()).then(|| {
-            DeselectSourcePlan {
-                source_revision: self.document_revision(),
-                occurrence_paths: self.selection.occurrences.clone(),
-                occurrence_count: self.selection.occurrences.len(),
-                primary: self.selection.primary.clone(),
-                groups: self.selection.groups.clone(),
-                edit_context: self.selection.edit_context.clone(),
-            }
+        (!self.selection.is_empty() || self.current_mark().is_some()).then(|| DeselectSourcePlan {
+            source_revision: self.document_revision(),
+            occurrence_paths: self.selection.occurrences.clone(),
+            occurrence_count: self.selection.occurrences.len(),
+            primary: self.selection.primary.clone(),
+            groups: self.selection.groups.clone(),
+            edit_context: self.selection.edit_context.clone(),
         })
     }
 
@@ -129,7 +127,7 @@ impl KetchupApp {
         }
         self.end_transform_correction();
         self.selection.clear();
-        self.picked_annotation = None;
+        self.picked_mark = None;
         self.digest = self.catalog.text("digest-selection-cleared");
         true
     }
@@ -929,7 +927,7 @@ impl KetchupApp {
         self.picked_space = None;
         self.picked_dimension = None;
         self.picked_joint = None;
-        self.picked_annotation = None;
+        self.picked_mark = None;
         self.tool_preview.close::<EphemeralBoxPreview>();
         self.status_key = "status-object-deleted";
         self.digest = self.catalog.format(
@@ -959,8 +957,8 @@ impl KetchupApp {
         if self.picked_underlay_objects().is_some() {
             return self.delete_picked_underlay_objects();
         }
-        if let Some(name) = self.picked_annotation_name().map(str::to_owned) {
-            return self.delete_picked_annotation(&name);
+        if let Some(mark) = self.current_mark().cloned() {
+            return self.delete_mark(&mark);
         }
         if !self.selected_instance_paths().is_empty() {
             self.digest = refusal.reason_text().to_owned();
@@ -1218,7 +1216,7 @@ impl KetchupApp {
             // The brush, or its wait for the source, was in progress.
         } else if self.selection_count() > 0
             || self.selection.underlay.is_some()
-            || self.picked_annotation_name().is_some()
+            || self.current_mark().is_some()
         {
             self.dispatch_command(AppCommand::Deselect);
         } else {

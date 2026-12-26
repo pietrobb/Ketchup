@@ -126,7 +126,7 @@ impl KetchupApp {
             self.menu_command(ui, AppCommand::Cut);
             self.menu_command(ui, AppCommand::Duplicate);
         }
-        self.annotation_menu_rows(ui);
+        self.mark_menu_rows(ui);
         self.menu_command(ui, AppCommand::Paste);
         self.menu_command(ui, AppCommand::SelectAll);
         self.menu_command(ui, AppCommand::InvertSelection);

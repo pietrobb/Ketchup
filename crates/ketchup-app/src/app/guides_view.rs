@@ -1,7 +1,9 @@
 //! The construction guides of the document in the viewport: dashed endless lines and small
 //! crosses over the model, and the points every tool snaps to on them (R1223og-SN-G2). A
-//! guide is no part: what names one here is never selected, moved or turned.
+//! guide is no part: what names one here is never selected, moved or turned. A click on one
+//! picks it as an annotation is picked (`picked_mark`).
 
+use super::annotations_view::{PICK_REACH_POINTS, distance_to_segment};
 use super::directions::is_on_edge;
 use super::screen_projector::ScreenProjector;
 use super::section::clip_segment;
@@ -54,6 +56,41 @@ pub(crate) struct GuideSnap {
     pub(crate) along: Option<Vec3>,
 }
 
+/// A guide as it is seen: a line cut to the view, or a point, as is a line seen end-on.
+enum Seen {
+    Line([Pos2; 2]),
+    Cross(Pos2),
+}
+
+impl Seen {
+    fn arms(at: Pos2) -> [[Pos2; 2]; 2] {
+        [Vec2::new(CROSS, 0.0), Vec2::new(0.0, CROSS)].map(|arm| [at - arm, at + arm])
+    }
+
+    fn paint(&self, painter: &egui::Painter, stroke: Stroke) {
+        match self {
+            Self::Line(ends) => {
+                painter.extend(egui::Shape::dashed_line(ends, stroke, DASH, GAP));
+            }
+            Self::Cross(at) => {
+                for arm in Self::arms(*at) {
+                    painter.line_segment(arm, stroke);
+                }
+            }
+        }
+    }
+
+    fn distance(&self, pointer: Pos2) -> f32 {
+        match self {
+            Self::Line(ends) => distance_to_segment(pointer, *ends),
+            Self::Cross(at) => {
+                let [a, b] = Self::arms(*at).map(|arm| distance_to_segment(pointer, arm));
+                a.min(b)
+            }
+        }
+    }
+}
+
 /// The two far ends of a guide line.
 fn ends(through_mm: [f64; 3], along: [f64; 3]) -> [Vec3; 2] {
     let (through, half) = (Vec3::from(through_mm), Vec3::from(along) * HALF_LENGTH_MM);
@@ -103,41 +140,56 @@ impl KetchupApp {
         self.paint_annotations(painter, rect);
     }
 
+    /// Where `guide` is seen in `rect`.
+    fn see_guide(&self, projector: &ScreenProjector, rect: Rect, guide: &Guide) -> Option<Seen> {
+        match guide {
+            Guide::Line { through_mm, along } => self
+                .seen_segment(projector, rect, ends(*through_mm, *along))
+                .map(|seen| {
+                    if seen[0].distance(seen[1]) < 1.0 {
+                        Seen::Cross(seen[0])
+                    } else {
+                        Seen::Line(seen)
+                    }
+                }),
+            Guide::Point { at_mm } => self
+                .seen_segment(projector, rect, [Vec3::from(*at_mm); 2])
+                .map(|[at, _]| Seen::Cross(at)),
+        }
+    }
+
+    /// Paints the guides, the picked one in the selection colour.
     fn paint_guides(&self, painter: &egui::Painter, rect: Rect) {
         let guides = self.shown_guides();
         if guides.is_empty() {
             return;
         }
-        let stroke = Stroke::new(1.0_f32, self.palette().dim);
+        let palette = self.palette();
+        let picked = self.picked_guide();
         let projector = self.screen_projector(rect);
-        let cross = |at: Pos2| {
-            for arm in [Vec2::new(CROSS, 0.0), Vec2::new(0.0, CROSS)] {
-                painter.line_segment([at - arm, at + arm], stroke);
-            }
-        };
         for guide in guides {
-            match guide {
-                Guide::Line { through_mm, along } => {
-                    let Some(seen) = self.seen_segment(&projector, rect, ends(through_mm, along))
-                    else {
-                        continue;
-                    };
-                    // Seen end-on it is one point.
-                    if seen[0].distance(seen[1]) < 1.0 {
-                        cross(seen[0]);
-                    } else {
-                        painter.extend(egui::Shape::dashed_line(&seen, stroke, DASH, GAP));
-                    }
-                }
-                Guide::Point { at_mm } => {
-                    if let Some([at, _]) =
-                        self.seen_segment(&projector, rect, [Vec3::from(at_mm); 2])
-                    {
-                        cross(at);
-                    }
-                }
+            let stroke = if picked == Some(guide) {
+                Stroke::new(1.5_f32, palette.accent)
+            } else {
+                Stroke::new(1.0_f32, palette.dim)
+            };
+            if let Some(seen) = self.see_guide(&projector, rect, &guide) {
+                seen.paint(painter, stroke);
             }
         }
+    }
+
+    /// The shown guides near enough to `pointer` for a click to pick, the nearest first.
+    pub(crate) fn guides_under(&self, pointer: Pos2, rect: Rect) -> Vec<Guide> {
+        let projector = self.screen_projector(rect);
+        let mut near = (self.shown_guides().into_iter())
+            .filter_map(|guide| {
+                let distance = self.see_guide(&projector, rect, &guide)?.distance(pointer);
+                (distance <= PICK_REACH_POINTS).then_some((distance, guide))
+            })
+            .collect::<Vec<_>>();
+        near.sort_by(|(a, _), (b, _)| a.total_cmp(b));
+        near.into_iter().map(|(_, guide)| guide).collect()
     }
 
     /// The straight line of the guide `reference` names, from far end to far end.

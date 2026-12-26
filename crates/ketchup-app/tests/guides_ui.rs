@@ -17,15 +17,15 @@ use ketchup_model::guide::Guide;
 use ketchup_model::persistence;
 use ketchup_view_format::Package;
 
-fn along(through: Vec3, along: Vec3) -> Guide {
+pub(crate) fn along(through: Vec3, along: Vec3) -> Guide {
     Guide::line(through.to_array(), along.to_array()).unwrap()
 }
 
-fn along_x(y: f64, z: f64) -> Guide {
+pub(crate) fn along_x(y: f64, z: f64) -> Guide {
     along(v(0.0, y, z), Vec3::X)
 }
 
-fn along_y(x: f64, z: f64) -> Guide {
+pub(crate) fn along_y(x: f64, z: f64) -> Guide {
     along(v(x, 0.0, z), Vec3::Y)
 }
 
@@ -41,7 +41,7 @@ fn save_with(snapshot: &Snapshot, guides: &[Guide], path: &std::path::Path) {
 }
 
 /// The document of `shell` with `guides`, opened from its file.
-fn with_guides(mut shell: Shell, guides: &[Guide]) -> Shell {
+pub(crate) fn with_guides(mut shell: Shell, guides: &[Guide]) -> Shell {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("guides.ketchup");
     save_with(&shell.app().document_snapshot(), guides, &path);
@@ -77,7 +77,7 @@ fn click_crossing(shell: &mut Shell, point: Vec3) {
 
 /// The dashes painted on the line on screen through `points`, as the shares of the way
 /// between them where each begins and ends.
-fn dashes(shell: &Shell, points: [Vec3; 2]) -> Vec<[f32; 2]> {
+pub(crate) fn dashes(shell: &Shell, points: [Vec3; 2]) -> Vec<[f32; 2]> {
     let [from, to] = points.map(|point| shell.app().viewport_position(point).unwrap());
     let way = to - from;
     let share = |point: Pos2| {
@@ -336,17 +336,13 @@ fn guides_stay_where_they_are_in_an_opened_turned_group() {
 }
 
 #[test]
-fn a_hidden_guide_is_not_snapped_to_and_a_guide_never_keeps_a_part_from_being_selected() {
-    let crossing = v(64.0, 22.0, 40.0);
+fn a_hidden_guide_is_not_snapped_to() {
     let (shell, _) = scene(&[]);
     let mut shell = with_guides(shell, &[along_x(22.0, 40.0), along_y(64.0, 40.0)]);
-    let pointer = beside(&shell, crossing);
-    shell.click_at(pointer);
-    assert_eq!(shell.app().selected_occurrence_count(), 1);
-    shell.press_key(Key::Escape);
     shell.click_submenu_command("menu-view", "menu-display", view_guides());
     shell.close_menu("menu-view");
     shell.press_key(Key::L);
+    let pointer = beside(&shell, v(64.0, 22.0, 40.0));
     shell.move_pointer(pointer);
     shell.settle();
     let marked = shell.app().hovered_snap_kind();

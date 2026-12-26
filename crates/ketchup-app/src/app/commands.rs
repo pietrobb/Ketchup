@@ -56,7 +56,7 @@ impl KetchupApp {
                         || self.picked_dimension_id().is_some()
                         || self.picked_joint_id().is_some()
                         || self.picked_underlay_objects().is_some()
-                        || self.picked_annotation_name().is_some()
+                        || self.current_mark().is_some()
                 }
                 // With no drawing to draw into, drawing into one makes one.
                 AppCommand::DrawIntoUnderlay
@@ -199,6 +199,7 @@ impl KetchupApp {
                 AppCommand::RenameOccurrence => self.can_rename(),
                 AppCommand::RenameDefinition => self.definition_rename_source_plan().is_some(),
                 AppCommand::PurgeUnused => self.purge_unused_source_plan().is_some(),
+                AppCommand::DeleteGuides => !snapshot.guides().is_empty(),
                 AppCommand::Hide => self.selection_visibility_source_plan(false).is_some(),
                 AppCommand::HideOthers => self.hide_others_source_plan().is_some(),
                 AppCommand::Unhide => self.selection_visibility_source_plan(true).is_some(),
@@ -448,6 +449,7 @@ impl KetchupApp {
             AppCommand::Delete => {
                 self.delete_selected();
             }
+            AppCommand::DeleteGuides => self.delete_every_guide(),
             AppCommand::Deselect => {
                 self.clear_selection();
             }

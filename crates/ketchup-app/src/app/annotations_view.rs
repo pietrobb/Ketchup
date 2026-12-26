@@ -1,9 +1,7 @@
 //! The drawing annotations of the document in the viewport: texts, dimensions with
 //! the value the document measured, leaders and drawn lines, laid out by the same
 //! marks the plan sheet draws. Their points follow the model; their text and the
-//! marks of a dimension keep one size on screen at every zoom. A click on one picks
-//! it; it stays no part, so the part selection is empty while it is picked. A click on
-//! the picked one picks what lies under it.
+//! marks of a dimension keep one size on screen at every zoom.
 
 use crate::program_evaluation::Lookup;
 use crate::renderer::single_precision;
@@ -18,7 +16,7 @@ use ketchup_model::sheet_pdf::{Anchor, Mark, SheetFont};
 const POINTS_PER_PAPER_MM: f64 = 4.0;
 /// How near the pointer must come to a line of an annotation, or to the box of
 /// its text, to pick it, in screen points.
-const PICK_REACH_POINTS: f32 = 4.0;
+pub(crate) const PICK_REACH_POINTS: f32 = 4.0;
 
 /// One annotation as the viewport draws it this frame, in screen points.
 pub(crate) struct DrawnAnnotation {
@@ -64,7 +62,7 @@ impl DrawnAnnotation {
     }
 }
 
-fn distance_to_segment(point: Pos2, [start, end]: [Pos2; 2]) -> f32 {
+pub(crate) fn distance_to_segment(point: Pos2, [start, end]: [Pos2; 2]) -> f32 {
     let along = end - start;
     let length = along.length_sq();
     let share = if length > 0.0 {
@@ -76,30 +74,6 @@ fn distance_to_segment(point: Pos2, [start, end]: [Pos2; 2]) -> f32 {
 }
 
 impl KetchupApp {
-    /// The picked annotation's name while nothing else is selected and the annotation
-    /// is still shown.
-    pub(crate) fn picked_annotation_name(&self) -> Option<&str> {
-        let name = self.picked_annotation.as_ref()?;
-        if !self.selection.is_empty() {
-            return None;
-        }
-        let snapshot = self.document.current();
-        snapshot
-            .annotations()
-            .iter()
-            .any(|annotation| annotation.name == *name && snapshot.tags_visible(&annotation.tags))
-            .then_some(name.as_str())
-    }
-
-    /// Lets go of an annotation that something else was selected over, or that is no longer
-    /// shown, so it does not come back once that is deselected or deleted, for the next
-    /// Delete to remove unseen (R1223og-SN-3).
-    pub(crate) fn drop_covered_annotation_pick(&mut self) {
-        if self.picked_annotation_name().is_none() {
-            self.picked_annotation = None;
-        }
-    }
-
     /// The picked annotation for a client: its name, kind, the text it writes,
     /// the names of its tags and, of a dimension, whether it follows what it measures.
     pub(crate) fn picked_annotation_summary(&self) -> Option<serde_json::Value> {
@@ -127,88 +101,19 @@ impl KetchupApp {
         Some(summary)
     }
 
-    /// Picks the annotation `name` and says what it is.
-    fn pick_annotation(&mut self, name: &str) -> bool {
-        let annotations = self.shown_annotations();
-        let Some(annotation) = annotations.get(name) else {
-            return false;
-        };
-        self.clear_selection();
-        self.picked_space = None;
-        self.picked_dimension = None;
-        self.picked_joint = None;
-        self.picked_annotation = Some(annotation.name.clone());
-        self.digest = self.picked_annotation_text(&annotations, annotation);
-        true
-    }
-
     /// The names of the shown annotations under `pointer`, the last drawn first.
-    fn annotations_under(&self, context: &egui::Context, pointer: Pos2, rect: Rect) -> Vec<String> {
+    pub(crate) fn annotations_under(
+        &self,
+        context: &egui::Context,
+        pointer: Pos2,
+        rect: Rect,
+    ) -> Vec<String> {
         self.drawn_annotations(context, rect)
             .into_iter()
             .rev()
             .filter(|drawn| drawn.reaches(pointer))
             .map(|drawn| drawn.name)
             .collect()
-    }
-
-    /// Picks the shown annotation under `pointer`, the last drawn first, as it is
-    /// drawn on top; a click beside every annotation lets go of the picked one.
-    /// A click on the picked one goes through to what lies under it: the next annotation
-    /// there, then the part, so a wall under labels that keep their size on screen as the
-    /// plan is zoomed out is still picked (review 2026-10-24 UI-26). Whether one was picked.
-    pub(crate) fn pick_annotation_at(
-        &mut self,
-        context: &egui::Context,
-        pointer: Pos2,
-        rect: Rect,
-    ) -> bool {
-        let under = self.annotations_under(context, pointer, rect);
-        let picked = self
-            .picked_annotation_name()
-            .and_then(|picked| under.iter().position(|name| name == picked));
-        let Some(name) = under.get(picked.map_or(0, |at| at + 1)).cloned() else {
-            self.picked_annotation = None;
-            return false;
-        };
-        self.pick_annotation(&name)
-    }
-
-    /// A right-click with Select picks the shown annotation on top there, or keeps the
-    /// picked one when it is under it too, so the menu acts on what was pointed at; one on
-    /// a selected part keeps the selection. Whether an annotation is picked by it.
-    pub(crate) fn right_click_annotation(&mut self, response: &egui::Response) -> bool {
-        let on_selected = self
-            .hover
-            .target
-            .as_ref()
-            .is_some_and(|target| self.selection.contains(&target.instance_path));
-        let Some(pointer) = response.interact_pointer_pos() else {
-            return false;
-        };
-        if on_selected || self.active_tool != ActiveTool::Select {
-            return false;
-        }
-        let under = self.annotations_under(&response.ctx, pointer, response.rect);
-        if let Some(picked) = self.picked_annotation_name()
-            && under.iter().any(|name| name == picked)
-        {
-            return true;
-        }
-        (under.first()).is_some_and(|name| self.pick_annotation(name))
-    }
-
-    /// The rows the viewport's right-click menu shows for the picked annotation.
-    pub(crate) fn annotation_menu_rows(&mut self, ui: &mut egui::Ui) {
-        if let Some(name) = self.picked_annotation_name() {
-            ui.label(
-                egui::RichText::new(name)
-                    .color(self.palette().faint)
-                    .size(SHELL_SMALL_SIZE),
-            );
-            ui.separator();
-            self.menu_command(ui, AppCommand::Delete);
-        }
     }
 
     /// Deletes the annotation `name` as one Undo step. One the current program makes would
@@ -242,7 +147,7 @@ impl KetchupApp {
             self.digest = error.to_string();
             return false;
         }
-        self.picked_annotation = None;
+        self.picked_mark = None;
         self.digest = self.catalog.format(
             "digest-annotation-deleted",
             &BTreeMap::from([("name", name.to_owned())]),

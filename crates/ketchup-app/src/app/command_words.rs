@@ -8,6 +8,9 @@ const fn words_key(command: AppCommand) -> Option<&'static str> {
     match command {
         AppCommand::PushPull => Some("search-words-push-pull"),
         AppCommand::Delete => Some("search-words-delete"),
+        AppCommand::DeleteGuides | AppCommand::View(ViewFlag::Guides) => {
+            Some("search-words-guides")
+        }
         AppCommand::Measure => Some("search-words-measure"),
         AppCommand::Ungroup => Some("search-words-ungroup"),
         AppCommand::Section => Some("search-words-section"),

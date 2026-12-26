@@ -971,6 +971,7 @@ pub enum AppCommand {
     Paste,
     Duplicate,
     Delete,
+    DeleteGuides,
     Deselect,
     SelectAll,
     InvertSelection,
@@ -1696,8 +1697,7 @@ pub struct KetchupApp {
     selection: SelectionState,
     /// The mass the dock last showed for the selection, until it or the document changes.
     selection_mass: RefCell<selection_mass_ui::SelectionMassCache>,
-    /// The space or clearance volume picked in the dock or by a validator
-    /// finding, with the part selection it was picked together with.
+    /// The space or clearance volume picked, with the part selection it was picked with.
     picked_space: Option<(app::spaces_ui::SpaceRow, BTreeSet<InstancePath>)>,
     space_fields: app::spaces_ui::SpaceFields,
     /// The dimension picked in the dock, with the part selection it was picked with.
@@ -1705,8 +1705,8 @@ pub struct KetchupApp {
     dimension_fields: app::dimensions_ui::DimensionFields,
     /// The declared joint picked in the dock, with the part selection picked with it.
     picked_joint: Option<(ketchup_geometry::prismatic::JointId, BTreeSet<InstancePath>)>,
-    /// The annotation picked in the viewport, by name, while nothing else is selected.
-    picked_annotation: Option<String>,
+    /// The annotation or guide picked in the viewport, while nothing else is selected.
+    picked_mark: Option<app::picked_mark::PickedMark>,
     joint_fields: app::joints_ui::JointFields,
     hover: app_state::HoverState,
     active_tool: ActiveTool,
