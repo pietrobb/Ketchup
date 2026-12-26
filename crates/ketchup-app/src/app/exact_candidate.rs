@@ -21,12 +21,12 @@ pub(crate) const CONFIRMATION_WAIT: Duration = Duration::from_secs(60);
 
 /// Why a candidate has no complete exact result.
 enum Unfinished {
-    /// No worker could be started or there was nothing for it to build.
-    NotAsked,
+    /// There is nothing to build: the shape is one exact geometry does not have.
+    NothingToBuild,
     OutOfTime,
     /// The kernel answered that it cannot build the shape.
     Kernel,
-    /// The worker got the geometry and its answer is missing or unusable.
+    /// No worker could be started, or its answer is missing or unusable.
     NoResult,
 }
 
@@ -156,7 +156,7 @@ impl ExactCandidate {
             topology: ExactResultRegistry::default(),
             ready: false,
             failure: None,
-            unfinished: Unfinished::NotAsked,
+            unfinished: Unfinished::NoResult,
         }))
     }
 
@@ -211,9 +211,9 @@ impl ExactCandidate {
                 let refusal = refusal_reason(&report);
                 let diagnostic = refusal.and_then(kernel_diagnostic);
                 self.unfinished = match (refusal, diagnostic) {
-                    (None, _) => Unfinished::NotAsked,
-                    (Some(_), None) => Unfinished::NoResult,
-                    (Some(_), Some(_)) => Unfinished::Kernel,
+                    (_, Some(_)) => Unfinished::Kernel,
+                    (None, None) if !report.needs_retry() => Unfinished::NothingToBuild,
+                    (_, None) => Unfinished::NoResult,
                 };
                 Err(candidate_rejection(
                     diagnostic
@@ -274,8 +274,8 @@ impl KetchupApp {
     /// The exact solid `definition_id` has in `snapshot`, a preview about to be
     /// committed. A body the worker cannot build is an error with its reason,
     /// and so is one it does not finish or is still building; `None` when no
-    /// worker is connected or none starts, and the edit is then committed
-    /// unchecked.
+    /// worker is connected or there is nothing to build, and the edit is then
+    /// committed unchecked.
     pub(crate) fn evaluate_candidate(
         &mut self,
         snapshot: Snapshot,
@@ -287,13 +287,18 @@ impl KetchupApp {
         let Some(candidate) = self.calculated_candidate(snapshot, definition_id)? else {
             return Ok(None);
         };
-        let Some(failure) = candidate.failure.clone() else {
-            return Ok(Some(candidate));
-        };
-        match candidate.unfinished {
-            Unfinished::NotAsked => Ok(None),
-            _ => Err(self.exact_refusal(&candidate, failure)),
+        match self.candidate_refusal(&candidate) {
+            Some(refusal) => Err(refusal),
+            None => Ok(candidate.ready.then_some(candidate)),
         }
+    }
+
+    /// Why the edit of the finished `candidate` cannot be made. The live preview and Enter
+    /// ask the same, so that neither says what the other does not do.
+    pub(crate) fn candidate_refusal(&self, candidate: &ExactCandidate) -> Option<Rejection> {
+        let failure = candidate.failure.clone()?;
+        (!matches!(candidate.unfinished, Unfinished::NothingToBuild))
+            .then(|| self.exact_refusal(candidate, failure))
     }
 
     /// `failure` of `candidate` in the user's language: what cannot be built and what to
@@ -304,7 +309,7 @@ impl KetchupApp {
         failure: Rejection,
     ) -> Rejection {
         let refusal = match candidate.unfinished {
-            Unfinished::NotAsked | Unfinished::NoResult => {
+            Unfinished::NothingToBuild | Unfinished::NoResult => {
                 self.catalog.refusal("error-exact-no-result")
             }
             Unfinished::OutOfTime => self.catalog.refusal("error-exact-out-of-time"),

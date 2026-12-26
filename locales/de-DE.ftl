@@ -2094,6 +2094,7 @@ digest-loft-live = Exakte Loft-Vorschau mit Spline-Profilen · Dokument unverän
 digest-loft-committed = Loft übernommen · 1 Rückgängig-Schritt
 digest-loft-invalid-inputs = Loft erfordert 2–16 begrenzte Spline-Profile in streng aufsteigender Höhenreihenfolge
 digest-general-finish-live = Vorschau exaktes Feature { $amount } mm · Dokument unverändert
+digest-general-finish-unchecked = Die Form mit { $amount } mm lässt sich nicht vorab anzeigen; Enter wendet sie ohne exakte Prüfung an
 digest-general-finish-committed = Exaktes Feature { $amount } mm übernommen · 1 Rückgängig-Schritt
 digest-drawn-shape-pocket-live = Tasche { $amount } mm in Teil { $part } · Enter übernimmt
 digest-drawn-shape-boss-live = Erhebung { $amount } mm aus Teil { $part } · Enter übernimmt

@@ -4,8 +4,8 @@
 
 use crate::harness;
 use crate::solids_by_hand::{
-    assert_close, at, boxed, click, draw_on_front, hanging_worker, idle, program_box, solids,
-    typed, v, worker,
+    assert_close, at, boxed, click, draw_on_front, gated_worker, hanging_worker, idle, program_box,
+    solids, typed, v, worker,
 };
 use eframe::egui::Key;
 use harness::Shell;
@@ -168,11 +168,18 @@ fn esc_goes_back_to_the_preview_of_the_value_it_did_not_confirm() {
     let directory = tempfile::tempdir().unwrap();
     let mut shell = fillet(false);
     let before = shell.app().canonical_digest();
-    hang(&mut shell, directory.path());
+    (shell.app_mut()).headless_force_exact_worker_path(gated_worker(directory.path()));
     confirm(&mut shell, "5");
     assert!(shell.app().confirmation_running());
-    shell.press_key(Key::Escape);
-    answer_again(&mut shell);
+    shell.press_key_once(Key::Escape);
+    assert!(!shell.app().confirmation_running());
+    assert!(
+        shell.app().live_preview_runs(),
+        "it goes on for the preview"
+    );
+    let cancelled = shell.catalog().text("digest-exact-calculation-cancelled");
+    assert_eq!(shell.app().action_digest(), cancelled);
+    std::fs::write(directory.path().join("go"), "").unwrap();
     let shown = shell.wait_until(|shell| {
         shell.step();
         (shell.app().live_preview_volume_mm3())

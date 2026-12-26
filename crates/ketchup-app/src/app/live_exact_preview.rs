@@ -49,6 +49,8 @@ pub(crate) struct LiveExactPreview {
     shown: Option<Rc<ExactCandidate>>,
     /// The last edit that cannot be built and why, in the user's language.
     refused: Option<(ExactSource, Rejection)>,
+    /// What the status line was last told about the open preview.
+    said: String,
 }
 
 /// How far the solid of the open preview is.
@@ -101,6 +103,13 @@ impl LiveExactPreview {
         self.wanted = None;
         if self.basis.is_some() {
             self.asked = Some(source.clone());
+        }
+    }
+
+    /// Notes that the document went on to `revision` without changing the part previewed.
+    pub(crate) fn follow(&mut self, revision: u64) {
+        if let Some(basis) = &mut self.basis {
+            basis.revision = revision;
         }
     }
 
@@ -158,6 +167,17 @@ impl KetchupApp {
             primary: self.selection.primary.clone(),
             picks: self.selection.topological.clone(),
         }
+    }
+
+    /// Goes on calculating `candidate`, whose confirmation was taken back, when it is what the
+    /// open preview shows; the solid is announced once it is there.
+    pub(crate) fn go_on_as_live_preview(&mut self, candidate: ExactCandidate) {
+        if self.live_preview_stands() && self.exact.live.asks_for(&candidate.source) {
+            self.exact.live.running = Some(candidate);
+        } else {
+            self.preview_changed();
+        }
+        self.exact.live.said.clone_from(&self.digest);
     }
 
     fn live_preview_stands(&self) -> bool {
@@ -252,15 +272,14 @@ impl KetchupApp {
     /// newer one is there.
     pub(crate) fn settle_live_preview(&mut self, finished: &Rc<ExactCandidate>) {
         let asked = self.exact.live.asks_for(&finished.source);
-        match finished.failure.clone() {
+        match self.candidate_refusal(finished) {
             None => {
                 let live = &mut self.exact.live;
                 if asked || matches!(live.state(), LivePreviewState::Calculating) {
                     live.shown = Some(Rc::clone(finished));
                 }
             }
-            Some(failure) if asked => {
-                let refusal = self.exact_refusal(finished, failure);
+            Some(refusal) if asked => {
                 self.exact.live.refuse(finished.source.clone(), refusal);
             }
             Some(_) => {}
@@ -271,9 +290,11 @@ impl KetchupApp {
     }
 
     /// Says that the solid is calculated, what is shown now or why it cannot be built. A
-    /// Push/Pull goes on naming its distance.
+    /// Push/Pull goes on naming its distance. Only a refusal replaces what something else said
+    /// meanwhile, such as why a click took nothing.
     fn report_live_state(&mut self) {
         let moves_a_face = self.previews_face_offset();
+        let said_last = self.digest == self.exact.live.said;
         match self.exact.live.state() {
             LivePreviewState::Refused(refusal) => {
                 let refusal = refusal.clone();
@@ -283,24 +304,35 @@ impl KetchupApp {
                     self.report_exact_refusal(&refusal);
                 }
             }
-            LivePreviewState::Calculating if !moves_a_face => {
+            LivePreviewState::Calculating if !moves_a_face && said_last => {
                 self.digest = self.catalog.text("status-exact-calculating");
             }
-            LivePreviewState::Ready if !moves_a_face => self.report_previewed_finish(),
-            LivePreviewState::Calculating | LivePreviewState::Ready | LivePreviewState::Idle => {}
+            LivePreviewState::Ready if !moves_a_face && said_last => {
+                return self.report_previewed_finish();
+            }
+            LivePreviewState::Calculating | LivePreviewState::Ready | LivePreviewState::Idle => {
+                return;
+            }
         }
+        self.exact.live.said.clone_from(&self.digest);
     }
 
-    /// Names the size of the fillet, chamfer or shell previewed.
+    /// Names the size of the fillet, chamfer or shell previewed, or says that nobody can show
+    /// or check it.
     pub(crate) fn report_previewed_finish(&mut self) {
         let Some(preview) = self.tool_preview.get::<GeneralFinishPreview>() else {
             return;
         };
         let amount_mm = f64::from_bits(preview.plan.amount_mm_bits);
-        self.digest = self.catalog.format(
-            "digest-general-finish-live",
-            &BTreeMap::from([("amount", format_height(amount_mm))]),
-        );
+        let key = if self.exact.worker_path.is_none() {
+            "digest-general-finish-unchecked"
+        } else {
+            "digest-general-finish-live"
+        };
+        self.digest = self
+            .catalog
+            .format(key, &BTreeMap::from([("amount", format_height(amount_mm))]));
+        self.exact.live.said.clone_from(&self.digest);
     }
 
     /// The solid drawn in place of the committed one. A Push/Pull of a face draws the face

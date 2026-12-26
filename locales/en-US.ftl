@@ -2094,6 +2094,7 @@ digest-loft-live = Exact spline-profile Loft preview · document unchanged
 digest-loft-committed = Loft committed · 1 undo step
 digest-loft-invalid-inputs = Loft requires 2–16 bounded spline profiles in strictly increasing elevation order
 digest-general-finish-live = Exact feature preview { $amount } mm · document unchanged
+digest-general-finish-unchecked = The shape with { $amount } mm cannot be previewed; Enter applies it without an exact check
 digest-general-finish-committed = Exact feature { $amount } mm committed · 1 undo step
 digest-drawn-shape-pocket-live = Pocket { $amount } mm into part { $part } · Enter commits
 digest-drawn-shape-boss-live = Boss { $amount } mm out of part { $part } · Enter commits

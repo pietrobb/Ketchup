@@ -188,6 +188,38 @@ impl KetchupApp {
         open
     }
 
+    /// Keeps the picks and their preview over a change of the document that left the part
+    /// picked as it was, such as hiding or renaming another one: the edit is planned again for
+    /// the document as it is now. A pick that is gone leaves all of them to be dropped.
+    pub(crate) fn carry_finish_picks(&mut self, snapshot: &Snapshot) {
+        let picks = &self.selection.topological;
+        if !self.finish_picks_open() || picks.iter().all(|(_, pick)| pick.is_current(snapshot)) {
+            return;
+        }
+        self.rebind_exact_results(snapshot);
+        let carried = (self.selection.topological.iter())
+            .map(|(hit, pick)| {
+                let pick = pick.carried_to(snapshot, &self.exact.topology_results)?;
+                Ok((hit.clone(), pick))
+            })
+            .collect::<Result<Vec<_>, ketchup_interaction::exact_projection::TopologicalPickError>>(
+            );
+        match carried {
+            Ok(carried) => self.selection.topological = carried,
+            Err(error) => {
+                ketchup_rejection::log!("the finish picks ended with the edit: {error:?}");
+                return;
+            }
+        }
+        if self.tool_preview.get::<GeneralFinishPreview>().is_some() {
+            let said = self.digest.clone();
+            self.exact.live.follow(snapshot.revision_id());
+            self.refresh_general_finish_preview();
+            // What the change says of itself stays in the status line.
+            self.digest = said;
+        }
+    }
+
     /// Goes on after a finish was made: the next picks get the same value.
     pub(crate) fn finish_again(&mut self) {
         self.offer_finish_value(self.value_box.input.clone());

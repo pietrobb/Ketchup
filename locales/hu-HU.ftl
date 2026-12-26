@@ -2094,6 +2094,7 @@ digest-loft-live = Pontos spline-profilos loftolás előnézete · a dokumentum 
 digest-loft-committed = Loftolás rögzítve · 1 visszavonási lépés
 digest-loft-invalid-inputs = A loftoláshoz 2–16 határolt spline-profil kell szigorúan növekvő magassági sorrendben
 digest-general-finish-live = Pontos alakzat előnézete: { $amount } mm · a dokumentum változatlan
+digest-general-finish-unchecked = A { $amount } mm-es alakzatot nem lehet előre megmutatni; az Enter pontos ellenőrzés nélkül alkalmazza
 digest-general-finish-committed = Pontos alakzat { $amount } mm-rel rögzítve · 1 visszavonási lépés
 digest-drawn-shape-pocket-live = Zseb { $amount } mm mélyen a(z) { $part } alkatrészbe · Enterrel rögzíted
 digest-drawn-shape-boss-live = Kiemelkedés { $amount } mm-rel a(z) { $part } alkatrészből · Enterrel rögzíted

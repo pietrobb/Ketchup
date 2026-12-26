@@ -421,3 +421,22 @@ fn of_two_rims_only_the_one_taken_is_marked() {
     shows(&mut shell, volume - cut(30.0, -1.0));
     assert_eq!(curves(&shell, picked), 1);
 }
+
+/// Another part hidden, shown or renamed while a fillet is previewed changes nothing about it.
+#[test]
+fn the_picks_outlive_a_change_of_another_part() {
+    let mut shell = tool(two_boxes(), AppCommand::Fillet);
+    click(&mut shell, FRONT);
+    shows(&mut shell, BOX_MM3 - rounded_mm3(1.0));
+    for key in ["outliner-hide-part", "outliner-show-part"] {
+        let args = BTreeMap::from([("name", "Box-2".to_owned())]);
+        let eye = shell.catalog().format(key, &args);
+        shell.click_row(&eye);
+        shows(&mut shell, BOX_MM3 - rounded_mm3(1.0));
+    }
+    let undo = shell.app().undo_step_count();
+    shell.press_key(Key::Enter);
+    idle(&mut shell);
+    assert_eq!(shell.app().undo_step_count(), undo + 1);
+    assert_volumes(&shell, &[12_000.0, BOX_MM3 - rounded_mm3(1.0)]);
+}

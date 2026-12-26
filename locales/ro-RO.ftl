@@ -2122,6 +2122,7 @@ digest-loft-live = Previzualizare loft exact cu profile spline · document nesch
 digest-loft-committed = Loftul a fost confirmat · 1 pas de anulare
 digest-loft-invalid-inputs = Loftul necesită 2–16 profile spline delimitate în ordinea strict crescătoare a cotei
 digest-general-finish-live = Previzualizare caracteristică exactă { $amount } mm · document neschimbat
+digest-general-finish-unchecked = Forma cu { $amount } mm nu poate fi previzualizată; Enter o aplică fără verificare exactă
 digest-general-finish-committed = Caracteristica exactă { $amount } mm a fost confirmată · 1 pas de anulare
 digest-drawn-shape-pocket-live = Buzunar de { $amount } mm în piesa { $part } · Enter confirmă
 digest-drawn-shape-boss-live = Proeminență de { $amount } mm din piesa { $part } · Enter confirmă

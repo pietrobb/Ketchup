@@ -2073,6 +2073,7 @@ digest-loft-live = Presný náhľad prechodu spline profilmi · dokument nezmene
 digest-loft-committed = Prechod profilmi potvrdený · 1 krok späť
 digest-loft-invalid-inputs = Prechod profilmi vyžaduje 2–16 ohraničených spline profilov v prísne vzostupnom poradí výšky
 digest-general-finish-live = Náhľad presného prvku { $amount } mm · dokument nezmenený
+digest-general-finish-unchecked = Tvar s { $amount } mm sa nedá ukázať vopred; Enter ho použije bez presnej kontroly
 digest-general-finish-committed = Presný prvok { $amount } mm potvrdený · 1 krok späť
 digest-drawn-shape-pocket-live = Vybranie { $amount } mm do dielu { $part } · Enter potvrdí
 digest-drawn-shape-boss-live = Výstupok { $amount } mm z dielu { $part } · Enter potvrdí

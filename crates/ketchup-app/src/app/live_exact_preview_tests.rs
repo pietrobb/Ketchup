@@ -145,6 +145,84 @@ fn a_refused_confirmation_is_not_calculated_again_for_the_preview() {
     assert_eq!(app.digest, format!("{refused} and more"));
 }
 
+/// The solid that arrives while the user reads why a click took nothing says nothing of itself.
+#[test]
+fn the_solid_that_arrives_leaves_the_answer_to_a_refused_click() {
+    let mut app = chamfered_box();
+    let refused = app.catalog.text("error-finish-other-part");
+    for wait in ["asked", "calculated"] {
+        if wait == "calculated" {
+            typed(&mut app, "2");
+            app.start_live_preview_now();
+            assert_eq!(app.digest, app.catalog.text("status-exact-calculating"));
+        }
+        app.digest.clone_from(&refused);
+        app.wait_for_live_preview();
+        assert!(removed_mm3(&app).is_some());
+        assert_eq!(app.digest, refused, "{wait}");
+    }
+    // A value that cannot be built is said all the same.
+    typed(&mut app, "500");
+    app.digest.clone_from(&refused);
+    app.wait_for_live_preview();
+    assert!(app.digest.contains("mm"), "{}", app.digest);
+}
+
+/// Esc takes the confirmation back; what is calculated is the solid of the preview, and it is
+/// not calculated again.
+#[test]
+fn a_confirmation_taken_back_goes_on_calculating_for_the_preview() {
+    let mut app = chamfered_box();
+    assert!(!app.apply_value_input());
+    assert!(app.confirmation_running());
+    let undo = app.undo_step_count();
+    assert!(app.cancel_confirmation());
+    let cancelled = app.catalog.text("digest-exact-calculation-cancelled");
+    assert!(app.live_preview_runs(), "the same evaluation goes on");
+    app.start_live_preview_now();
+    assert_eq!(app.digest, cancelled);
+    app.finish_live_preview(PATIENCE);
+    assert!(removed_mm3(&app).expect("the solid is shown") > 1.0);
+    assert_ne!(app.digest, cancelled);
+    app.start_live_preview_now();
+    assert!(!app.live_preview_runs(), "once is enough");
+    assert_eq!(app.undo_step_count(), undo);
+    // Enter has nothing left to wait for.
+    assert!(app.apply_value_input(), "{}", app.digest);
+    assert_eq!(app.undo_step_count(), undo + 1);
+}
+
+/// The preview said "not applied" of a value that Enter then applied unchecked.
+#[test]
+fn without_an_answer_of_the_worker_the_preview_and_enter_refuse_alike() {
+    let mut app = chamfered_box();
+    app.exact.worker_path = Some(std::env::temp_dir().join("no-such-exact-worker.exe"));
+    let before = app.canonical_digest();
+    app.wait_for_live_preview();
+    let reason = app.catalog.text("error-exact-no-result");
+    assert!(app.digest.contains(&reason), "{}", app.digest);
+    app.digest.clear();
+    assert!(!app.apply_value_and_wait());
+    assert!(app.digest.contains(&reason), "{}", app.digest);
+    assert_eq!(app.canonical_digest(), before);
+}
+
+/// Without a worker nothing is previewed, and the status line does not say it is.
+#[test]
+fn without_a_worker_the_status_says_that_the_value_is_applied_unchecked() {
+    let mut app = chamfered_box();
+    app.exact.worker_path = None;
+    typed(&mut app, "2");
+    let said = (app.catalog).format(
+        "digest-general-finish-unchecked",
+        &BTreeMap::from([("amount", format_height(2.0))]),
+    );
+    assert_eq!(app.digest, said);
+    app.wait_for_live_preview();
+    assert_eq!(app.digest, said);
+    assert!(app.apply_value_input(), "{}", app.digest);
+}
+
 #[test]
 fn an_edit_of_the_document_ends_the_preview_over_the_one_before() {
     let mut app = chamfered_box();

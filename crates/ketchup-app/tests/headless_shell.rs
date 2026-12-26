@@ -287,12 +287,9 @@ fn copy_limit_exceeded(shell: &Shell, copies: usize) -> String {
 }
 
 fn install_general_finish_graph_result(shell: &mut Shell, producer_feature_id: FeatureId) {
-    // A file that is no exact worker: the installed result names faces and
-    // edges the real one does not, so it could not build what follows.
-    shell
-        .app_mut()
-        .connect_exact_worker(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))
-        .unwrap();
+    // The installed result names faces and edges an exact worker does not, so
+    // none could build what follows.
+    shell.app_mut().headless_forget_exact_worker();
     let snapshot = shell.app().document_snapshot();
     let graph =
         ExactBRepGraph::from_snapshot(&snapshot, DefinitionId(1), producer_feature_id).unwrap();

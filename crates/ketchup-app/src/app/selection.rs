@@ -1032,6 +1032,7 @@ impl KetchupApp {
             self.selection.primary = None;
         }
         self.refresh_selected_groups(&snapshot);
+        self.carry_finish_picks(&snapshot);
         if self.selection.primary.is_none()
             || self
                 .selection

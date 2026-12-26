@@ -471,6 +471,14 @@ impl KetchupApp {
         self.exact.worker_attempted = true;
     }
 
+    /// From now on no exact worker is there: what is shown is what is installed, and edits are
+    /// made unchecked.
+    #[cfg(feature = "testing")]
+    pub fn headless_forget_exact_worker(&mut self) {
+        self.headless_force_exact_worker_path("");
+        self.exact.worker_path = None;
+    }
+
     #[cfg(feature = "testing")]
     pub fn headless_install_exact_package(&mut self, package: ExactBodyPackage) -> bool {
         if let Some(task) = self.exact.task.take() {

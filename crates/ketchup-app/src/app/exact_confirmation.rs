@@ -172,17 +172,17 @@ impl KetchupApp {
         self.exact.confirming.is_some()
     }
 
-    /// Stops calculating a confirmed edit; its preview and value stay open.
+    /// Takes a confirmed edit back; its preview and value stay open, and its solid is shown
+    /// once it is calculated.
     pub(crate) fn cancel_confirmation(&mut self) -> bool {
-        let cancelled = self.exact.confirming.take().is_some();
-        if cancelled {
-            self.status_key = "status-preview";
-            self.digest = self.catalog.text("digest-exact-calculation-cancelled");
-            self.drop_waiting_for_the_edit();
-            // The evaluation stopped was the preview's too: it is shown once calculated anew.
-            self.preview_changed();
-        }
-        cancelled
+        let Some(edit) = self.exact.confirming.take() else {
+            return false;
+        };
+        self.status_key = "status-preview";
+        self.digest = self.catalog.text("digest-exact-calculation-cancelled");
+        self.drop_waiting_for_the_edit();
+        self.go_on_as_live_preview(edit.candidate);
+        true
     }
 
     /// Shows that an edit is being calculated; false when `refusal` is a real one.
