@@ -386,23 +386,26 @@ impl KetchupApp {
             return;
         };
         let estimate = self.drawing_read_estimate();
-        let response = egui::Modal::new(egui::Id::new("file-activity")).show(context, |ui| {
-            // The spinner keeps frames coming, so the finished worker is
-            // picked up without waiting for unrelated input.
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(label);
-            });
-            if let Some((fraction, text)) = estimate {
-                ui.add(egui::ProgressBar::new(fraction).desired_width(320.0));
-                ui.label(text);
-            }
-            ui.add_enabled(
-                !self.file_write_in_progress(),
-                egui::Button::new(self.catalog.text("action-cancel")),
-            )
-            .clicked()
-        });
+        let response = egui::Modal::new(egui::Id::new(super::dialog_keys::FILE_ACTIVITY)).show(
+            context,
+            |ui| {
+                // The spinner keeps frames coming, so the finished worker is
+                // picked up without waiting for unrelated input.
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(label);
+                });
+                if let Some((fraction, text)) = estimate {
+                    ui.add(egui::ProgressBar::new(fraction).desired_width(320.0));
+                    ui.label(text);
+                }
+                ui.add_enabled(
+                    !self.file_write_in_progress(),
+                    egui::Button::new(self.catalog.text("action-cancel")),
+                )
+                .clicked()
+            },
+        );
         if (response.inner || response.should_close()) && !self.file_write_in_progress() {
             self.file.activity.pending = None;
             self.file.activity.opening = None;

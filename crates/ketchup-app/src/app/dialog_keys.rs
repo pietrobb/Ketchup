@@ -16,6 +16,8 @@ const REVIEWS: [&str; 7] = [
     MESH_PROGRESS,
     MESH_REVIEW,
 ];
+/// The window that says which file is read or written.
+pub(crate) const FILE_ACTIVITY: &str = "file-activity";
 pub(crate) const CAM: &str = "cam-review-export";
 pub(crate) const FEA: &str = "static-fea-review";
 pub(crate) const THERMAL: &str = "steady-thermal-review";
@@ -23,11 +25,6 @@ pub(crate) const PDM: &str = "local-pdm-review";
 pub(crate) const PRESENTATION: &str = "presentation-image";
 pub(crate) const MESH_PROGRESS: &str = "mesh-conversion-progress";
 pub(crate) const MESH_REVIEW: &str = "mesh-conversion-review";
-
-/// Whether a menu, a list or a question that waits for its answer lies over everything.
-fn menu_or_question_open(context: &egui::Context) -> bool {
-    egui::Popup::is_any_open(context) || context.memory(|memory| memory.top_modal_layer().is_some())
-}
 
 fn window_under_pointer(context: &egui::Context) -> Option<egui::Id> {
     let pointer = context.input(|input| input.pointer.latest_pos())?;
@@ -72,12 +69,22 @@ impl KetchupApp {
             || self.live.plugin_menu.asks()
     }
 
+    /// Whether a menu, a list or a question that waits for its answer lies over everything.
+    fn menu_or_question_open(&self, context: &egui::Context) -> bool {
+        let modal = context.memory(|memory| memory.top_modal_layer());
+        // egui names the modal of the last frame, and the file it told of may be done since.
+        let done = |modal: egui::LayerId| {
+            modal.id == egui::Id::new(FILE_ACTIVITY) && self.file_activity_label().is_none()
+        };
+        egui::Popup::is_any_open(context) || modal.is_some_and(|modal| !done(modal))
+    }
+
     /// Whether plain keys belong to what lies over the model: an open menu, a dialog wherever
     /// its focus is, or a review under the pointer. A letter typed there must not start a tool
     /// behind it.
     pub(crate) fn dialog_takes_keys(&self, context: &egui::Context) -> bool {
         self.dialog_open()
-            || menu_or_question_open(context)
+            || self.menu_or_question_open(context)
             || window_under_pointer(context)
                 .is_some_and(|window| REVIEWS.iter().any(|review| window == egui::Id::new(review)))
     }
@@ -87,7 +94,7 @@ impl KetchupApp {
     /// that Esc goes on to the tool and the selection.
     pub(crate) fn escape_closes_dialog(&mut self, context: &egui::Context) -> bool {
         // egui closes its menus, lists and modal windows by the same key press.
-        if menu_or_question_open(context) {
+        if self.menu_or_question_open(context) {
             return true;
         }
         if !self.command_search.query.is_empty() {

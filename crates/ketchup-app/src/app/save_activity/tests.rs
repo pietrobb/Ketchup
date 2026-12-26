@@ -57,6 +57,45 @@ fn close(harness: &mut Harness<'_, KetchupApp>) {
         .clear();
 }
 
+/// Ctrl+Z in the very next frame, with no frame of the modifier alone before it.
+fn undo_at_once(harness: &mut Harness<'_, KetchupApp>) {
+    harness.input_mut().events.push(egui::Event::Key {
+        key: egui::Key::Z,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    });
+    harness.step();
+}
+
+/// The window that says the file is saved is still the modal of the frame before: Ctrl+Z given
+/// at once was taken for a key of a dialog and lost (CI of 2026-12-25).
+#[test]
+fn a_shortcut_right_after_the_file_is_saved_is_not_lost() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("saved.ketchup");
+    let mut harness = shell(ScriptedFileDialogs::new());
+    let empty = harness.state().canonical_digest();
+    assert!(harness.state_mut().create_box());
+    let with_box = harness.state().canonical_digest();
+    let (release, gate) = mpsc::channel();
+    let context = harness.ctx.clone();
+    (harness.state_mut()).queue_save_preparation(path, &context, move |document, container| {
+        gate.recv_timeout(Duration::from_secs(10)).unwrap();
+        prepare_save(document, container)
+    });
+    assert_indicated(&mut harness);
+    // While it is shown the keys are its own.
+    undo_at_once(&mut harness);
+    assert_eq!(harness.state().canonical_digest(), with_box);
+    release.send(()).unwrap();
+    wait(&mut harness);
+    assert!(!harness.state().is_dirty());
+    undo_at_once(&mut harness);
+    assert_eq!(harness.state().canonical_digest(), empty);
+}
+
 #[test]
 fn preparation_is_responsive_and_cancel_or_close_never_writes() {
     let directory = tempfile::tempdir().unwrap();

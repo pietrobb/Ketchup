@@ -231,6 +231,11 @@ impl SnapGeometrySlot {
             || missed
     }
 
+    /// Whether a search of this frame went without a part's snaps.
+    fn went_without_parts(&self) -> bool {
+        self.missed.get()
+    }
+
     /// The scene's snaps and every part's that is ready or can be built
     /// here. Unless `wait`, both are those the store's thread has answered,
     /// none before: a hover frame never waits for that thread. The scene's
@@ -1033,6 +1038,9 @@ impl KetchupApp {
             self.wait_for_scene_snaps();
         }
         self.hover.answered_parts_only.set(true);
+        let revision = self.document.current().revision_id();
+        let last = self.hover.snapped_revision.replace(Some(revision));
+        self.hover.snap_is_current.set(last == Some(revision));
     }
 
     /// Ends a viewport frame; asks for another while the current
@@ -1646,6 +1654,22 @@ impl KetchupApp {
                     }
                 }
             }
+        }
+        // The parts are gathered anew when an evaluation ends, which may be while the pointer
+        // rests between the two radii: their snap is held until they come.
+        if cache.snap_geometry.went_without_parts()
+            && self.hover.snap_is_current.get()
+            && self.hover.snapped_revision.get() == Some(snapshot.revision_id())
+            && let Some(held) = retained
+        {
+            add(
+                &held.reference,
+                held.kind,
+                held.position_mm,
+                [5, 0, 0, 0],
+                None,
+                &|_| true,
+            );
         }
         Some(candidates)
     }
