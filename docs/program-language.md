@@ -783,6 +783,10 @@ A declared motion whose travel neither `expect_motion()` nor the `motion` of the
 call covers from end to end is no failure, but `not_assessed` lists
 `motion_travel`, and `validation.motion_travel` names the motions, their travel
 and the ranges of it that were checked.
+In a program with `thermal_check()`, `validation.thermal` says `passed`, `failed`
+or `incomplete` and names the build-ups left `not_verified` with what each
+misses; an open one leaves the summary `incomplete`. So does a bought part whose
+file is not read yet, or a member that only may not be carried.
 Standalone `ketchup-program` has no OCCT and reports that limit.
 
 Checks report; they never stop the program from being evaluated or built.

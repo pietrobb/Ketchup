@@ -1,5 +1,5 @@
 //! Separate accepted edits, declared intent and exact evidence; absence is not a pass.
-use ketchup_program::{ProgramModel, Report};
+use ketchup_program::{Issue, ProgramModel, Report, Severity};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -124,13 +124,53 @@ pub(super) fn name_unchecked_travel(
     };
 }
 
+/// The verdict of the `thermal_check()` build-ups, and what the open ones miss;
+/// null for a program without them. One the report does not hold was not checked.
+fn thermal_summary(report: &Report, model: &ProgramModel) -> Value {
+    if model.thermal.is_empty() {
+        return Value::Null;
+    }
+    let checks = &report.thermal.buildups;
+    let failed = (checks.iter())
+        .filter(|check| check.status == "fail")
+        .map(|check| check.name.as_str())
+        .collect::<Vec<_>>();
+    let open = (model.thermal.iter())
+        .filter_map(
+            |buildup| match checks.iter().find(|c| c.name == buildup.name) {
+                Some(check) if check.status == "not_verified" => {
+                    Some(json!({"name": check.name, "missing": check.missing}))
+                }
+                Some(_) => None,
+                None => Some(json!({"name": buildup.name,
+                    "missing": ["The checks of the program have not finished."]})),
+            },
+        )
+        .collect::<Vec<_>>();
+    json!({
+        "state": if !failed.is_empty() { "failed" } else if !open.is_empty() { "incomplete" } else { "passed" },
+        "buildup_count": model.thermal.len(),
+        "failed_count": failed.len(),
+        "failed": failed.iter().take(8).collect::<Vec<_>>(),
+        "not_verified_count": open.len(),
+        "not_verified": open.iter().take(8).collect::<Vec<_>>(),
+        "details": "report.thermal: U, inner surface and condensation of each build-up",
+    })
+}
+
+/// Whether the issue says that a check is open, not that it found something. A
+/// member that only may not be carried is a warning.
+fn leaves_open(issue: &Issue) -> bool {
+    issue.kind.ends_with("_unverified")
+        || issue.kind == "import_unread"
+        || (issue.kind == "member_not_carried" && issue.severity == Severity::Warning)
+}
+
 pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Value>) -> Value {
     let has = |kind: &str| report.issues.iter().any(|issue| issue.kind == kind);
     let exact_complete = exact.is_some_and(|value| value["state"] == "verified");
-    let unverified = report
-        .issues
-        .iter()
-        .any(|issue| issue.kind.ends_with("_unverified"));
+    let unverified = report.issues.iter().any(leaves_open);
+    let thermal = thermal_summary(report, model);
     let distances = exact.map(|value| &value["distance_measurements_state"]);
     let distance_incomplete = distances.is_some_and(|value| value == "incomplete");
     let required_exact_distances = !ketchup_program::exact::measured_pairs(model).is_empty();
@@ -213,15 +253,20 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
             "unassigned_loads": unassigned
         })
     };
-    // A requested load or tool check is part of the verdict: an overloaded
-    // member or a missed workshop limit fails it.
-    let state = if report.errors > 0 || load_state == Some("failed") || tools["state"] == "failed" {
+    // A requested load, tool or thermal check is part of the verdict: an
+    // overloaded member or a missed workshop limit fails it.
+    let state = if report.errors > 0
+        || load_state == Some("failed")
+        || tools["state"] == "failed"
+        || thermal["state"] == "failed"
+    {
         "failed"
     } else if !exact_complete
         || partial
         || unverified
         || distance_incomplete
         || tools_open
+        || thermal["state"] == "incomplete"
         || load_state == Some("incomplete")
     {
         "incomplete"
@@ -256,6 +301,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
             "exact_manufacturing_verification": "not_evaluated"
         },
         "workshop_tools": tools,
+        "thermal": thermal,
         "not_assessed": not_assessed
     });
     name_unchecked_travel(&mut summary, model, None);
@@ -714,6 +760,93 @@ mod tests {
             thin[0].contains("bore and dowel in plate: 1 mm") && thin[0].contains("at least 4 mm"),
             "{thin:?}"
         );
+    }
+
+    /// Review run 1785: a `thermal_check()` without the outdoor temperature is
+    /// not verified, and the summary passed without a word of it.
+    #[test]
+    fn an_open_thermal_check_is_no_pass_and_says_what_is_missing() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let evaluate = |wool: u32, climate: &str| {
+            let source = format!(
+                "site('SK')
+box('block', (100, 100, 100), grounded = True)
+thermal_check('wall S', element = 'wall', layers = [
+    {{'name': 'plaster', 'thickness': 15, 'lambda': 0.75, 'mu': 10}},
+    {{'name': 'masonry', 'thickness': 240, 'lambda': 0.30, 'mu': 10}},
+    {{'name': 'wool', 'thickness': {wool}, 'lambda': 0.04, 'mu': 1}},
+], theta_i = 20, phi_i = 50, phi_e = 84{climate})"
+            );
+            ketchup_program::run("wall.star", &source, &BTreeMap::new()).unwrap()
+        };
+        let outside = ", theta_e = -15";
+        for (wool, climate, state) in [
+            (160, "", "incomplete"),
+            (160, outside, "passed"),
+            (20, outside, "failed"),
+        ] {
+            let (evaluated, report) = evaluate(wool, climate);
+            let said = summary(&report, &evaluated.model, Some(&exact));
+            assert_eq!(said["state"], state, "{said:#}");
+            let thermal = &said["thermal"];
+            assert_eq!(thermal["state"], state, "{said:#}");
+            assert_eq!(thermal["buildup_count"], 1);
+            if state == "incomplete" {
+                assert_eq!(thermal["not_verified"][0]["name"], "wall S");
+                let missing = thermal["not_verified"][0]["missing"].to_string();
+                assert!(missing.contains("theta_e"), "{missing}");
+            } else {
+                assert_eq!(thermal["not_verified"], json!([]));
+            }
+            // A list cut short does not hide it.
+            let short = summary(&report.first(0, 0), &evaluated.model, Some(&exact));
+            assert_eq!(short["thermal"], *thermal);
+        }
+
+        // Checks that stopped computed no build-up, and passed none.
+        let (evaluated, _) = evaluate(160, outside);
+        let stopped = ketchup_program::ProgramError {
+            code: "check_deadline",
+            message: "out of time".to_owned(),
+            location: None,
+        };
+        let report = ketchup_program::Report::unfinished(&evaluated, &stopped);
+        let said = summary(&report, &evaluated.model, Some(&exact));
+        assert_eq!(said["thermal"]["state"], "incomplete", "{said:#}");
+        assert_eq!(said["thermal"]["not_verified"][0]["name"], "wall S");
+
+        // Not asked for.
+        let (evaluated, report) =
+            ketchup_program::run("box.star", "box('a', (10, 10, 10))", &BTreeMap::new()).unwrap();
+        let said = summary(&report, &evaluated.model, Some(&exact));
+        assert_eq!(said["thermal"], Value::Null);
+        assert_eq!(said["state"], "passed", "{said:#}");
+    }
+
+    /// Open checks whose kind does not end in `_unverified`.
+    #[test]
+    fn a_warning_that_a_check_is_open_is_no_pass_whatever_its_name() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let (evaluated, mut report) =
+            ketchup_program::run("box.star", "box('a', (10, 10, 10))", &BTreeMap::new()).unwrap();
+        let mut state = |kind, severity| {
+            report.set_issues(vec![ketchup_program::Issue {
+                severity,
+                kind,
+                parts: vec!["a".to_owned()],
+                message: String::new(),
+                where_mm: None,
+                hint: String::new(),
+                source_lines: Vec::new(),
+                subject: None,
+            }]);
+            summary(&report, &evaluated.model, Some(&exact))["state"].clone()
+        };
+        use ketchup_program::Severity::{Error, Warning};
+        assert_eq!(state("import_unread", Warning), "incomplete");
+        assert_eq!(state("member_not_carried", Warning), "incomplete");
+        assert_eq!(state("member_not_carried", Error), "failed");
+        assert_eq!(state("floating_part", Warning), "passed");
     }
 
     #[test]

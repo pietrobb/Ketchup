@@ -3707,7 +3707,7 @@ def _opening_in(name, o, origin, along, up, out, depth, length, top_v):
 #     temperature of the place (STN/ČSN 73 0540-3). The report's thermal section gives U
 #     against the requirement, theta_si_c (°C) and f_Rsi against mould. Winter condensation
 #     needs both temperatures (°C) and both relative humidities (%); missing data leave it
-#     not verified. monthly_climate takes 12 dicts in order: month (1..12), theta_i and
+#     not verified, validation.thermal names what. monthly_climate takes 12 dicts in order: month (1..12), theta_i and
 #     theta_e (°C), phi_i and phi_e (0..100 %). Separate from winter: annual_balance
 #     reports signed monthly change and stored condensate (mg/m²) for one condensing
 #     interface, or not_verified with a reason. Not a compliance verdict.
