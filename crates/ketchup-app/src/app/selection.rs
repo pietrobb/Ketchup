@@ -1147,6 +1147,7 @@ impl KetchupApp {
         {
             self.end_transform_correction();
         }
+        self.gesture.measure.placed = None;
         self.face_workflow.set_xray_preview(false);
         if self.feature_history_preview_pending() || self.feature_history_exact_running() {
             self.cancel_feature_history_preview();

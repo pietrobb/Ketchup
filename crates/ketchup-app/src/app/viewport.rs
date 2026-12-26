@@ -898,79 +898,6 @@ impl KetchupApp {
         boxes
     }
 
-    /// The first measured point while a measurement is being taken.
-    pub(crate) const fn measure_anchor(&self) -> Option<Vec3> {
-        match (self.gesture.measure.start, self.gesture.measure.end) {
-            (start, None) => start,
-            _ => None,
-        }
-    }
-
-    /// The measured segment, either finished or following the pointer.
-    pub(crate) fn measure_span(&self) -> Option<(Vec3, Vec3)> {
-        let start = self.gesture.measure.start?;
-        let end = self.gesture.measure.end.or(self.gesture.measure.cursor)?;
-        Some((start, end))
-    }
-
-    /// Record a measured point. Measuring never changes the document.
-    pub(crate) fn add_measured_point(&mut self, point: Vec3) {
-        if let Some(start) = self.measure_anchor() {
-            self.gesture.measure.end = Some(point);
-            self.gesture.measure.cursor = Some(point);
-            self.status_key = "status-ready";
-            self.digest = self.measurement_text(start, point, "digest-measured");
-        } else {
-            self.gesture.measure.start = Some(point);
-            self.gesture.measure.cursor = Some(point);
-            self.gesture.measure.end = None;
-            self.value_box.input.clear();
-            self.status_key = "status-measure-second-point";
-        }
-    }
-
-    pub(crate) fn measurement_text(&self, start: Vec3, end: Vec3, key: &str) -> String {
-        let delta = Vec3::new(end.x - start.x, end.y - start.y, end.z - start.z);
-        self.catalog.format(
-            key,
-            &BTreeMap::from([
-                ("distance", format_height(length(delta))),
-                ("vector", format_vector_mm(delta)),
-            ]),
-        )
-    }
-
-    pub(crate) fn clear_measurement(&mut self) {
-        self.gesture.measure = crate::gesture::MeasureGesture::default();
-    }
-
-    /// The length in millimetres of the edge read with Ctrl held, if any.
-    #[must_use]
-    pub fn measured_edge_length_mm(&self) -> Option<f64> {
-        self.gesture
-            .measure
-            .edge
-            .as_ref()
-            .map(|(_, length)| *length)
-    }
-
-    /// The measured distance in millimetres, once both points are placed.
-    #[must_use]
-    pub fn measured_points(&self) -> Option<(Vec3, Vec3)> {
-        Some((self.gesture.measure.start?, self.gesture.measure.end?))
-    }
-
-    /// The measured distance in millimetres, once both points are placed.
-    #[must_use]
-    pub fn measured_distance_mm(&self) -> Option<f64> {
-        let (start, end) = self.measured_points()?;
-        Some(length(Vec3::new(
-            end.x - start.x,
-            end.y - start.y,
-            end.z - start.z,
-        )))
-    }
-
     fn navigation_anchor(&self, pointer: Pos2, rect: Rect) -> Option<Vec3> {
         // Navigation needs surface depth, not a nearby snap or a wait for its index.
         if let Some(hit) = self.pick_result_with_scene_snap(pointer, rect, 0.0, || None) {
@@ -1535,13 +1462,7 @@ impl KetchupApp {
         } else if self.active_tool == ActiveTool::PlanarOffset {
             self.click_planar_offset(pointer, response.rect);
         } else if self.active_tool == ActiveTool::Measure {
-            let plane_z = self.measure_anchor().map_or_else(
-                || self.rectangle_plane_z(pointer, response.rect),
-                |start| start.z,
-            );
-            if let Some(point) = self.measurement_point_at_screen(pointer, response.rect, plane_z) {
-                self.add_measured_point(point);
-            }
+            self.press_with_measure(ui, pointer, response.rect);
         } else if self.active_tool == ActiveTool::FitUnderlay {
             self.pick_underlay_fit_point(pointer, response.rect);
         } else if matches!(
@@ -1914,36 +1835,7 @@ impl KetchupApp {
                 self.refresh_planar_offset_preview();
             }
         }
-        if let Some(start) = self.measure_anchor()
-            && response.hovered()
-            && let Some(pointer) = ui.input(|input| input.pointer.hover_pos())
-            && let Some(cursor) = self.measurement_point_at_screen(pointer, response.rect, start.z)
-        {
-            self.gesture.measure.cursor = Some(cursor);
-            self.digest = self.measurement_text(start, cursor, "digest-measure-live");
-        }
-        self.gesture.measure.edge = (self.active_tool == ActiveTool::Measure
-            && response.hovered()
-            && ui.input(|input| input.modifiers.command))
-        .then(|| ui.input(|input| input.pointer.hover_pos()))
-        .flatten()
-        .and_then(|pointer| self.edge_at_screen(pointer, response.rect, 8.0));
-        if let Some((_, edge_length)) = &self.gesture.measure.edge {
-            self.digest = self.catalog.format(
-                "digest-measure-edge",
-                &BTreeMap::from([("length", format_height(*edge_length))]),
-            );
-        }
-        if let Some((start, end)) = self.measure_span()
-            && !ui.ctx().wants_keyboard_input()
-            && !self.value_box.focus
-        {
-            self.value_box.input = format_height(length(Vec3::new(
-                end.x - start.x,
-                end.y - start.y,
-                end.z - start.z,
-            )));
-        }
+        self.follow_measuring_pointer(ui, response, dragged || primary_release);
         if response.hovered() {
             let scroll = ui.input(|input| {
                 // egui routes the wheel to X while Shift is held for additive selection.

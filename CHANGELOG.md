@@ -31,10 +31,10 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 - **Hole** and **Draft** on a part of a closed component say to open it; they changed every copy without a word.
 - With an axis locked, **Line**, **Move** and **Measure** stop level with a marked corner beside it, so a post can be as tall as another one. **Rotate** turns exactly to a marked point, **Hole** drills at a marked end or centre, and **Measure** takes the face pointed at.
 - Near an axis, or parallel or square to the edge last pointed at, **Line**, **Move** and **Measure** now run exactly along that direction without a key, and name it on screen. They stop level with the corner last pointed at; the first point of a shape and the second corner of a rectangle line up with it too. Shift holds the direction shown, also in **Move** at a snap point.
+- **Measure** dragged from an edge leaves a dashed guide, from a corner a guide point; type its distance. Every tool snaps to guides. **Edit > Delete guides** removes them, **View > Display > Guides** hides them. A document with guides needs this version or newer.
 - **Line**, **Spline** and the grips of a drawing take a typed step such as `300;400` or a length at an angle such as `1000<45`. Angles also take a slope, `3:12` or `35%`. In **Move**, `[1000;0;2800]` is the point to go to, and the position of the selection can be typed over in its card.
 - **Move** started at a corner the selected parts share with another part moves the selected ones. A grip of **Scale** stays under the pointer in perspective. The value box shows degrees, a factor or millimetres as the tool needs.
 - A dimension picked on the model can be deleted. **Dimension** places its line where the third click goes in a side view, and measures a part when its first point is on one. A dimension drawn on parts stays on the corners, edges and circles it measures when they are moved, turned, resized or joined by **Union**. Once what it measured is gone it shows ? instead of the old size, also in exported files, and says why. Points on a round edge lie exactly on it. A document with such a dimension, or one placed in a side view, needs this version or newer.
-- A greyed-out menu command shows its reason when pointed at. The arrows in the hints are drawn.
 
 **Window**
 

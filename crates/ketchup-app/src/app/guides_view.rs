@@ -179,6 +179,19 @@ impl KetchupApp {
         }
     }
 
+    /// Paints `guide` alone, as the guides are, in `color`.
+    pub(crate) fn paint_guide(
+        &self,
+        painter: &egui::Painter,
+        rect: Rect,
+        guide: &Guide,
+        color: Color32,
+    ) {
+        if let Some(seen) = self.see_guide(&self.screen_projector(rect), rect, guide) {
+            seen.paint(painter, Stroke::new(1.0_f32, color));
+        }
+    }
+
     /// The shown guides near enough to `pointer` for a click to pick, the nearest first.
     pub(crate) fn guides_under(&self, pointer: Pos2, rect: Rect) -> Vec<Guide> {
         let projector = self.screen_projector(rect);

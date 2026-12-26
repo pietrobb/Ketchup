@@ -151,7 +151,8 @@ impl SketchGesture {
     }
 }
 
-/// Two picked points; measuring never changes the document.
+/// Two picked points; clicking them never changes the document, a drag from an edge or a
+/// corner leaves a guide.
 #[derive(Default)]
 pub(crate) struct MeasureGesture {
     pub(crate) start: Option<Vec3>,
@@ -161,6 +162,14 @@ pub(crate) struct MeasureGesture {
     pub(crate) edge: Option<(Vec<Vec3>, f64)>,
     /// The axis the arrow keys pinned the second point to, through the first.
     pub(crate) axis_lock: Option<Axis>,
+    /// What the first point is on, for a guide to be set out from it.
+    pub(crate) from: Option<crate::app::guide_tool::GuideFrom>,
+    /// The button that placed the first point is still held.
+    pub(crate) dragging: bool,
+    /// The value box is being typed into.
+    pub(crate) typing: bool,
+    /// The guide just placed, whose distance a typed value corrects.
+    pub(crate) placed: Option<crate::app::guide_tool::PlacedGuide>,
 }
 
 /// Copy and axis-lock modifiers of the transform tools. Axis locks are kept

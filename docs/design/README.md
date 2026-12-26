@@ -154,7 +154,7 @@ Hover a face, press and drag. Screen-space delta is projected onto the screen di
 Drag a solid on its own base plane (ray ∩ plane at `pos.z`), snapped to `gridStep`. Near an axis, or parallel or square to the edge pointed at last, it runs exactly along that way, painted from the point grabbed; Shift holds the way shown, or with none the dominant axis. **Ctrl/Cmd at press = copy**, which pushes a new *occurrence of the same definition* (not a duplicated definition) and selects it. A selected group is copied whole, as a new group with everything in it; Duplicate, the clipboard, Mirror and the patterns copy the same way, and inside an opened group the copy stays in that group. Value box accepts an exact distance along the last direction after release.
 
 ### Measure
-Two snapped clicks place a persistent dimension with a mm label. The second one runs along the same ways as a move, but only as far as the face pointed at.
+Two snapped clicks read a distance and change nothing. The second one runs along the same ways as a move, but only as far as the face pointed at. A drag from a straight edge, a line of a drawing or a guide leaves a construction guide parallel to it, one from a corner, crossing or centre a guide point, each as one Undo step; a distance typed while dragging sets it, one typed after letting go corrects it in the same step. Guides are dashed, endless, snapped to by every tool, belong to no part and go into no export. Select picks one before the part under it and Delete removes it; Edit has **Delete guides**, View > Display the **Guides** switch.
 
 ### Make unique
 Clones the selected occurrence's definition and repoints only that occurrence. Digest: `Made unique — new definition, other occurrences untouched`.
@@ -163,7 +163,7 @@ Clones the selected occurrence's definition and repoints only that occurrence. D
 Whole-document JSON snapshot before every committed batch; stack capped at 60; redo cleared on new edits. **One committed user batch = one visible undo step** (contract §2). Ctrl+Z / Ctrl+Y.
 
 ### Value box (VCB)
-Typing any of `0-9 . , -` anywhere (outside another input) appends to the value box and focuses it — the user never has to click it. Enter parses `,`, `;`, `x`, `*` as separators and applies to, in priority order: the shape or line just drawn, an active shape, an active line segment, the last push/pull, the last move. A line of a chain counts as just drawn only while the pointer is still at its clicked end; after that the value is the next line. The next point, Esc, another tool, a selection or any other edit ends the correction of a shape. Esc clears the pending gesture. While the exact shape of a confirmed edit is calculated the window goes on: Esc stops it, another value replaces it, another command runs after it and the status line says that it waits; Undo takes back the last thing that waits, and stops it once nothing does.
+Typing any of `0-9 . , -` anywhere (outside another input) appends to the value box and focuses it — the user never has to click it. Enter parses `,`, `;`, `x`, `*` as separators and applies to, in priority order: the shape or line just drawn, an active shape, an active line segment, the last push/pull, the last move, the last guide. A line of a chain counts as just drawn only while the pointer is still at its clicked end; after that the value is the next line. The next point, Esc, another tool, a selection or any other edit ends the correction of a shape. Esc clears the pending gesture. While the exact shape of a confirmed edit is calculated the window goes on: Esc stops it, another value replaces it, another command runs after it and the status line says that it waits; Undo takes back the last thing that waits, and stops it once nothing does.
 
 ### Keyboard
 `Space` select · `L` line · `R` rect · `P` push/pull · `M` move · `T` measure · `O` orbit · `H` pan · `Ctrl+A` select all · `Esc` cancel/deselect · `Delete`/`Backspace` delete selection · `Ctrl+Z` / `Ctrl+Y`.
@@ -207,7 +207,7 @@ All of these are placeholders for localization resource keys (ADR 0001: no hard-
 - **Rectangle** — "Click the first corner, then the opposite one. Or type “3000;2000” + Enter for an exact rectangle."
 - **Push / Pull** — "Hover a face and drag. Top face edits the definition height — every occurrence follows. Side face edits the profile edge. Type an exact distance + Enter."
 - **Move** — "Drag a solid on its base plane. Hold Ctrl to make a copy — copies stay occurrences of the same definition, and a copied group is a new group."
-- **Measure** — "Click two points to place a dimension. Snaps to endpoints and midpoints."
+- **Measure** — "Click two points to read their distance. Drag from an edge or a corner to leave a construction guide."
 - **Orbit** — "Drag to orbit. Wheel to zoom, Shift+drag to pan."
 - **Pan** — "Drag to pan the view."
 

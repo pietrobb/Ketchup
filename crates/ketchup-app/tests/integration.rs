@@ -34,6 +34,7 @@ mod gravity_support_panel;
 mod group_copy_ui;
 mod group_shapes_ui;
 mod guide_pick_ui;
+mod guide_tool_ui;
 mod guides_ui;
 mod harness;
 mod headless_shell;

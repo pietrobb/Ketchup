@@ -1060,6 +1060,7 @@ impl KetchupApp {
                 self.digest = self.catalog.text(says);
                 false
             }
+            ActiveTool::Measure => self.apply_typed_guide(),
             _ if self.places_dimension_line() => self.apply_typed_dimension_line(),
             _ => {
                 self.digest = self.catalog.text("digest-nothing-to-apply");
