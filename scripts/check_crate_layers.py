@@ -118,7 +118,7 @@ LONG_FUNCTIONS = {
     "crates/ketchup-application/src/validation.rs::assistant_validation_context_base": 594,
     "crates/ketchup-model/src/document/digest_v3.rs::feature_kind": 601,
     "crates/ketchup-model/src/document/product_validation.rs::validate_features": 606,
-    "crates/ketchup-model/src/document/proposal_analysis.rs::authoritative_dependencies": 712,
+    "crates/ketchup-model/src/document/proposal_analysis.rs::authoritative_dependencies": 705,
     "crates/ketchup-model/src/exact_brep_graph/compiler.rs::compile_node": 474,
     "crates/ketchup-model/src/persistence/legacy.rs::read_product": 1333,
     "crates/ketchup-model/src/shared_change.rs::commit_occurrence_fork_change": 543,

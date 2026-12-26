@@ -596,6 +596,11 @@ fn add_structure_command_dependencies(
         CanonicalCommand::SetGuides { .. } => {
             dependencies.insert(AuthoritativeDependency::Guides);
         }
+        CanonicalCommand::SetCollectionOccurrences { id, occurrence_ids } => {
+            dependencies.insert(AuthoritativeDependency::Collection(*id));
+            dependencies
+                .extend((occurrence_ids.iter().cloned()).map(AuthoritativeDependency::Occurrence));
+        }
         CanonicalCommand::SetAnnotations { annotations } => {
             dependencies.insert(AuthoritativeDependency::Annotations);
             dependencies.extend(
@@ -1468,7 +1473,8 @@ pub(super) fn authoritative_dependencies(
             | CanonicalCommand::UpsertUnderlay(_)
             | CanonicalCommand::DeleteUnderlay { .. }
             | CanonicalCommand::SetAnnotations { .. }
-            | CanonicalCommand::SetGuides { .. } => {
+            | CanonicalCommand::SetGuides { .. }
+            | CanonicalCommand::SetCollectionOccurrences { .. } => {
                 add_structure_command_dependencies(snapshot, command, &mut dependencies);
             }
             CanonicalCommand::CloneDefinitionAndRepoint(plan) => {
@@ -1677,15 +1683,6 @@ pub(super) fn authoritative_dependencies(
             CanonicalCommand::CreateCollection { id, .. }
             | CanonicalCommand::DeleteCollection { id } => {
                 dependencies.insert(AuthoritativeDependency::Collection(*id));
-            }
-            CanonicalCommand::SetCollectionOccurrences { id, occurrence_ids } => {
-                dependencies.insert(AuthoritativeDependency::Collection(*id));
-                dependencies.extend(
-                    occurrence_ids
-                        .iter()
-                        .cloned()
-                        .map(AuthoritativeDependency::Occurrence),
-                );
             }
         }
     }
