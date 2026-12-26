@@ -145,8 +145,10 @@ fn perf_hovering_within_budget(mut harness: Harness<'_, KetchupApp>) {
     let press = button(&mut harness, centre, true);
     perf_frames_within_budget("select", &[press]);
     perf_release_within_budget("select", button(&mut harness, centre, false));
+    // Among guides this near each other the click picks one of them.
+    let app = harness.state();
     assert!(
-        !harness.state().selection.occurrences.is_empty(),
+        !app.selection.occurrences.is_empty() || app.picked_guide().is_some(),
         "the click selected no part of the house"
     );
 }

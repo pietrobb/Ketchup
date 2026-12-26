@@ -344,25 +344,6 @@ fn anywhere_along_an_edge_a_guide_runs_on_the_point_is_the_parts() {
     }
 }
 
-/// The point behind `front`, seen at the same place on screen, whose y is `y`.
-fn behind(shell: &Shell, front: Vec3, y: f64) -> Vec3 {
-    let target = at(shell, front);
-    let seen = |x: f64, z: f64| {
-        let at = shell.app().viewport_position(v(x, y, z)).unwrap();
-        [f64::from(at.x - target.x), f64::from(at.y - target.y)]
-    };
-    let (mut x, mut z) = (front.x, front.z);
-    for _ in 0..20 {
-        let [here, right, up] = [seen(x, z), seen(x + 10.0, z), seen(x, z + 10.0)];
-        let [a, c] = [0, 1].map(|i| (right[i] - here[i]) / 10.0);
-        let [b, d] = [0, 1].map(|i| (up[i] - here[i]) / 10.0);
-        let determinant = a * d - b * c;
-        x -= (here[0] * d - here[1] * b) / determinant;
-        z -= (here[1] * a - here[0] * c) / determinant;
-    }
-    v(x, y, z)
-}
-
 /// A shape begun on a face is on it, and a part is grabbed by its face, though the dashes of
 /// a guide behind the part cross there.
 #[test]
@@ -381,10 +362,13 @@ fn a_guide_behind_the_face_pressed_does_not_take_the_first_point() {
             };
             let (shell, id) = scene(&[]);
             let mut shell = seen(shell);
-            let hidden = behind(&shell, front, 200.0);
             let near = at(&shell, front);
+            let hidden = (shell.app())
+                .measurement_point_at_screen(near, shell.viewport_rect(), -400.0)
+                .unwrap();
+            assert!(hidden.y > 60.0, "{hidden:?} is behind the part");
             if guided {
-                let back = [along_x(200.0, hidden.z), along(hidden, Vec3::Z)];
+                let back = [along_x(hidden.y, hidden.z), along(hidden, Vec3::Z)];
                 shell = seen(with_guides(scene(&[]).0, &back));
                 assert!(at(&shell, front).distance(near) < 0.01, "the same view");
                 assert!(at(&shell, hidden).distance(near) < 0.1, "crosses there");

@@ -359,3 +359,22 @@ fn a_finished_measurement_stays_as_clicked_while_a_field_is_typed_into() {
     assert_eq!(shell.app().undo_step_count(), undo);
     assert_eq!(shell.app().measured_points(), Some((from, to)));
 }
+
+/// Enter on the reading as it is, taken aslant from the edge, leaves the guide through the
+/// point it was read at.
+#[test]
+fn a_reading_confirmed_as_it_is_leaves_the_guide_through_the_point_read() {
+    let mut shell = measuring();
+    click(&mut shell, ON_EDGE);
+    point_at(&mut shell, v(70.0, 26.0, 40.0));
+    let undo = shell.app().undo_step_count() + 1;
+    let field = shell.catalog().text("value-label-distance");
+    shell.focus_text_input(&field);
+    shell.press_key(Key::Enter);
+    idle(&mut shell);
+    let [Guide::Line { through_mm, .. }] = guides(&shell)[..] else {
+        panic!("one guide: {}", shell.app().action_digest());
+    };
+    assert!((through_mm[1] - 26.0).abs() < 0.5, "{through_mm:?}");
+    assert_eq!(shell.app().undo_step_count(), undo);
+}

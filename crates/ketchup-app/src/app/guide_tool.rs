@@ -286,7 +286,7 @@ impl KetchupApp {
         if !(measure.dragging || measure.typing) {
             return None;
         }
-        let (way, distance) = self.guide_way()?.ok()?;
+        let (way, distance) = GuideWay::to(measure.from?, self.measure_anchor()?, measure.cursor?)?;
         let typed = (measure.typing)
             .then(|| parse_distance_mm(&self.value_box.input, self.window.decimal))
             .flatten();
