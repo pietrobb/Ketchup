@@ -790,6 +790,39 @@ impl KetchupApp {
         self.apply_selection_visibility_source_plan(plan)
     }
 
+    /// The corners of the box around `part` along its own axes, where it stands.
+    pub(crate) fn own_box_corners(
+        &self,
+        snapshot: &Snapshot,
+        part: &ketchup_interaction::projection::ProjectedOccurrence,
+    ) -> Option<[Vec3; 8]> {
+        let [minimum, maximum] =
+            self.definition_local_bounds(snapshot, part.body.definition_id, part.local_box, true)?;
+        let size = maximum - minimum;
+        Some(
+            box_corners(size.x, size.y, size.z).map(|corner| {
+                transform_model_point(part.canonical_world_transform, corner + minimum)
+            }),
+        )
+    }
+
+    /// [`Self::own_box_corners`] of every selected part in view.
+    pub(crate) fn selected_box_corners(&self) -> Vec<[Vec3; 8]> {
+        let selected = self.selected_instance_paths();
+        let snapshot = self.document.current();
+        self.refresh_interaction_projection_cache(&snapshot);
+        let cache = self.hover.projection_cache.borrow();
+        (cache.iter())
+            .flat_map(|cache| cache.canonical.occurrences())
+            .filter(|part| {
+                part.visible
+                    && (selected.contains(&part.instance_path)
+                        || self.selection.contains(&part.instance_path))
+            })
+            .filter_map(|part| self.own_box_corners(&snapshot, part))
+            .collect()
+    }
+
     pub(crate) fn selected_active_boxes(&self) -> Vec<RenderBox> {
         let selected = self.selected_instance_paths();
         self.active_boxes()

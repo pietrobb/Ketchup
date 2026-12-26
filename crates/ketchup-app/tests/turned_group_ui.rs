@@ -282,3 +282,26 @@ fn a_board_of_a_group_is_mirrored_across_the_clicked_face_or_away_from_it() {
         }
     }
 }
+
+/// The dashed box shows the copy of a turned board as it will stand, not a larger box around it.
+#[test]
+fn the_mirror_preview_of_a_turned_board_is_turned_with_it() {
+    let (_directory, mut shell, [board, ..]) = grouped(turn(30.0), Transform::identity());
+    select(&mut shell, &[board]);
+    shell.press_key(Key::I);
+    let top = top_of(&shell, board);
+    shell.move_pointer(top);
+    let [preview] = shell.app().mirror_preview_corners()[..] else {
+        panic!("one box: {}", shell.app().action_digest())
+    };
+    for x in [0.0, 20.0] {
+        for y in [0.0, 60.0] {
+            for z in [40.0, 80.0] {
+                let corner = turn(30.0).transform_point([x, y, z]).into();
+                let nearest = preview.map(|point| (point - corner).length());
+                let nearest = nearest.into_iter().fold(f64::INFINITY, f64::min);
+                assert!(nearest < 1e-6, "{corner:?} is not in {preview:?}");
+            }
+        }
+    }
+}

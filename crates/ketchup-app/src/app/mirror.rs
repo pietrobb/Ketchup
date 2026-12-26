@@ -59,7 +59,7 @@ impl KetchupApp {
         })
     }
 
-    /// Corners of the selected parts' boxes as they land after mirroring; empty
+    /// Corners of the selected parts' own boxes, turned as the parts are, as they land after mirroring; empty
     /// while there is no face under the pointer or nothing to mirror.
     #[must_use]
     pub fn mirror_preview_corners(&self) -> Vec<[Vec3; 8]> {
@@ -72,18 +72,8 @@ impl KetchupApp {
         else {
             return Vec::new();
         };
-        self.selected_active_boxes()
-            .into_iter()
-            .map(|item| {
-                box_corners(item.size_mm.x, item.size_mm.y, item.size_mm.z).map(|corner| {
-                    let [x, y, z] = mirror.transform_point([
-                        item.origin_mm.x + corner.x,
-                        item.origin_mm.y + corner.y,
-                        item.origin_mm.z + corner.z,
-                    ]);
-                    Vec3::new(x, y, z)
-                })
-            })
+        (self.selected_box_corners().into_iter())
+            .map(|corners| corners.map(|corner| mirror.transform_point(corner.to_array()).into()))
             .collect()
     }
 

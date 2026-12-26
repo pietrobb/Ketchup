@@ -2043,18 +2043,7 @@ impl KetchupApp {
             .occurrences()
             .iter()
             .filter(|occurrence| occurrence.visible && applies(&occurrence.instance_path))
-            .filter_map(|occurrence| {
-                let [minimum, maximum] = self.definition_local_bounds(
-                    &snapshot,
-                    occurrence.body.definition_id,
-                    occurrence.local_box,
-                    true,
-                )?;
-                let size = maximum - minimum;
-                Some(box_corners(size.x, size.y, size.z).map(|corner| {
-                    transform_model_point(occurrence.canonical_world_transform, corner + minimum)
-                }))
-            })
+            .filter_map(|occurrence| self.own_box_corners(&snapshot, occurrence))
             .flatten()
             .collect::<Vec<_>>();
         bounds_of(corners.into_iter())
