@@ -28,6 +28,7 @@ mod face_workflow_ui;
 mod feature_history_ui;
 mod feature_history_ui_verifier;
 mod file_workflow;
+mod finish_live_ui;
 mod garden_studio_source_parity;
 mod gravity_support_panel;
 mod group_copy_ui;

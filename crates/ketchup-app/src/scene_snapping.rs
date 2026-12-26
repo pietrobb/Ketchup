@@ -1140,9 +1140,7 @@ impl KetchupApp {
         }
     }
 
-    /// World-space polylines of the selected topological edges. A hole mouth
-    /// split into several open arcs is returned whole: every edge sharing the
-    /// selected edge's circle centre on the same instance is included.
+    /// World-space polylines of the selected topological edges.
     pub(super) fn selected_topological_edge_paths(&self) -> Vec<Vec<Vec3>> {
         let selected: Vec<_> = self
             .selection
@@ -1151,6 +1149,13 @@ impl KetchupApp {
             .map(|(selection, _)| selection)
             .filter(|selection| matches!(selection.element, ElementId::TopologicalEdge { .. }))
             .collect();
+        self.topological_edge_paths(&selected)
+    }
+
+    /// World-space polylines of `selected` topological edges. A hole mouth
+    /// split into several open arcs is returned whole: every edge sharing the
+    /// selected edge's circle centre on the same instance is included.
+    pub(super) fn topological_edge_paths(&self, selected: &[&SelectionId]) -> Vec<Vec<Vec3>> {
         if selected.is_empty() {
             return Vec::new();
         }
@@ -1174,7 +1179,7 @@ impl KetchupApp {
         // Collected once: asking the snap points for every edge of a large
         // scene took seconds.
         let mut concentric = BTreeSet::<&SelectionId>::new();
-        for layer in &layers {
+        for layer in layers.iter().filter(|_| !centers.is_empty()) {
             for (candidate, kind, center) in &layer.geometry.points {
                 let center = layer.at(*center);
                 if *kind == SnapKind::Center
@@ -1408,7 +1413,8 @@ impl KetchupApp {
         tolerances_px: [f32; N],
         frame: Option<WorkplaneFrame>,
     ) -> Option<Vec<SnapCandidate>> {
-        if !self.face_workflow.snaps_enabled() {
+        // Fillet and Chamfer find the edge they take here, whether points snap or not.
+        if !self.face_workflow.snaps_enabled() && !self.picks_solid_edges() {
             return None;
         }
         let tolerance_px = tolerances_px.into_iter().fold(0.0_f32, f32::max);

@@ -113,8 +113,9 @@ impl KetchupApp {
                 .unwrap_or("command-unavailable-pick-outline"),
             AppCommand::Sweep => "digest-sweep-invalid-inputs",
             AppCommand::Loft => "digest-loft-invalid-inputs",
-            AppCommand::Shell => "command-unavailable-pick-face",
-            AppCommand::Fillet | AppCommand::Chamfer => "command-unavailable-pick-edges",
+            AppCommand::Shell | AppCommand::Fillet | AppCommand::Chamfer => {
+                "command-unavailable-no-solid"
+            }
             AppCommand::SolidSubtract
             | AppCommand::SolidTrim
             | AppCommand::SolidUnion

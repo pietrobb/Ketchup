@@ -1152,9 +1152,14 @@ impl KetchupApp {
         self.face_workflow.set_xray_preview(false);
         if self.feature_history_preview_pending() || self.feature_history_exact_running() {
             self.cancel_feature_history_preview();
+        } else if self.drop_finish_picks() {
+            self.digest = self.catalog.text("digest-cancelled");
         } else if matches!(
             self.active_tool,
             ActiveTool::Helix
+                | ActiveTool::Shell
+                | ActiveTool::Fillet
+                | ActiveTool::Chamfer
                 | ActiveTool::PlanarOffset
                 | ActiveTool::Hole
                 | ActiveTool::Draft

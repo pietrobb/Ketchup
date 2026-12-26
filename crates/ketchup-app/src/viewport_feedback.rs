@@ -1,8 +1,8 @@
 use super::*;
 use ketchup_model::tolerance::APPROXIMATION;
 
-const HOVER_FILL: Color32 = Color32::from_rgba_premultiplied(24, 94, 120, 120);
-const HOVERED_OUTLINE: Color32 = Color32::from_rgb(76, 156, 216);
+pub(super) const HOVER_FILL: Color32 = Color32::from_rgba_premultiplied(24, 94, 120, 120);
+pub(super) const HOVERED_OUTLINE: Color32 = Color32::from_rgb(76, 156, 216);
 const SELECTED_FILL: Color32 = Color32::from_rgba_premultiplied(128, 66, 18, 140);
 
 impl KetchupApp {
@@ -206,10 +206,12 @@ impl KetchupApp {
 
     /// The hovered target as the viewport paints it. Measure and the camera
     /// tools act on points or the view, not on the face under the pointer, so
-    /// filling that face would only flicker from face to face while aiming.
+    /// filling that face would only flicker from face to face while aiming. Fillet and
+    /// Chamfer take an edge.
     pub(crate) fn painted_hover_target(&self) -> Option<&SelectionId> {
         self.hover.target.as_ref().filter(|_| {
             self.hover.object.is_none()
+                && !self.picks_solid_edges()
                 && !matches!(
                     self.active_tool,
                     ActiveTool::Measure
@@ -280,7 +282,7 @@ impl KetchupApp {
                 if hovered != hovered_pass {
                     continue;
                 }
-                let selected = self.selection.primary.as_ref() == Some(&face.selection);
+                let selected = self.selection.paints(&face.selection);
                 let fill = if face.out_of_context && !self.selection.edit_context.is_empty() {
                     Color32::from_rgba_unmultiplied(190, 195, 205, 95)
                 } else if hovered && choosing_hidden_target {

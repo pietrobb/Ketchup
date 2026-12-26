@@ -1431,38 +1431,7 @@ impl KetchupApp {
             self.hover.presses = [self.hover.presses[1].take(), pressed];
             self.hover.press_points = [self.hover.press_points[1].take(), Some(pointer)];
             let additive = ui.input(|input| input.modifiers.shift);
-            let target = self
-                .hover
-                .snap
-                .as_ref()
-                .filter(|_| self.hover.overlap_index == 0)
-                .filter(|snap| {
-                    matches!(
-                        snap.reference.element,
-                        ElementId::Edge(_) | ElementId::EdgeMidpoint(_)
-                    ) || (matches!(snap.reference.element, ElementId::TopologicalEdge { .. })
-                        && matches!(
-                            snap.kind,
-                            SnapKind::Edge | SnapKind::Midpoint | SnapKind::Center
-                        )
-                        && self
-                            .project(snap.position_mm, response.rect)
-                            .distance(pointer)
-                            <= 3.0
-                        && (snap.kind != SnapKind::Center
-                            || self.hover.target.as_ref().is_some_and(|hit| {
-                                hit.instance_path == snap.reference.instance_path
-                            })))
-                        || (matches!(snap.reference.element, ElementId::Snap { .. })
-                            && self.hover.target.as_ref().is_none_or(|hit| {
-                                hit.instance_path != snap.reference.instance_path
-                            }))
-                        // A line of an underlay where no part is under the pointer.
-                        || (matches!(snap.reference.element, ElementId::Underlay { .. })
-                            && self.hover.target.is_none())
-                })
-                .map(|snap| snap.reference.clone())
-                .or_else(|| self.hover.target.clone());
+            let target = self.clicked_by_select(pointer, response.rect);
             self.press_with_select(target, pointer, response.rect, additive);
             self.press_underlay_grip(grip);
         } else if matches!(
@@ -1479,6 +1448,8 @@ impl KetchupApp {
             self.select_solid_tool_occurrence(selection, keep_tool);
         } else if self.active_tool == ActiveTool::PushPull {
             self.press_push_pull(ui, pointer, response.rect);
+        } else if self.finish_kind().is_some() {
+            self.press_finish_tool(pointer, response.rect);
         } else if self.active_tool == ActiveTool::Move {
             if let Some(mut anchor) = self.take_move_session(Some(ToolSessionPhase::Anchor)) {
                 if !self.move_preview_is_current(&anchor) {
@@ -2447,9 +2418,9 @@ impl KetchupApp {
                 edges.extend_from_slice(&projected);
             }
             let draft_colors = self.draft_face_colors(&package);
-            let painted = [self.painted_hover_target(), self.selection.primary.as_ref()]
-                .into_iter()
-                .flatten()
+            let painted = (self.painted_hover_target().into_iter())
+                .chain(self.selection.primary.iter())
+                .chain(self.selection.topological.iter().map(|(picked, _)| picked))
                 .filter(|target| {
                     target.definition_id == occurrence.body.definition_id
                         && target.instance_path == occurrence.instance_path
@@ -2457,7 +2428,7 @@ impl KetchupApp {
                 .map(|target| &target.element)
                 .collect::<Vec<_>>();
             // Without a fill or a dimmed context only the hovered and the
-            // primary-selected element can be painted.
+            // selected elements can be painted.
             for triangle_index in overlay.triangles(
                 needs_cpu_fill || (out_of_context && !self.selection.edit_context.is_empty()),
                 &painted,
@@ -2473,18 +2444,14 @@ impl KetchupApp {
                             && hovered.element == element
                     });
                 // An overlay-only face is painted by `paint_face_feedback` only
-                // when hovered, primary-selected or dimmed out of context;
+                // when hovered, selected or dimmed out of context;
                 // clipping every other triangle of a hovered 18k-face part cost
                 // ~9 ms per hover frame.
                 if !needs_cpu_fill
                     && !hovered
                     && (previewed
                         || !(out_of_context && !self.selection.edit_context.is_empty())
-                            && !self.selection.primary.as_ref().is_some_and(|primary| {
-                                primary.definition_id == occurrence.body.definition_id
-                                    && primary.instance_path == occurrence.instance_path
-                                    && primary.element == element
-                            }))
+                            && !painted.contains(&&element))
                 {
                     continue;
                 }
@@ -2785,6 +2752,7 @@ impl KetchupApp {
         self.paint_face_feedback(painter, faces.iter().chain(&feedback_faces));
         self.paint_hovered_object(painter, response.rect);
         self.paint_hovered_edge(painter, &edges);
+        self.paint_hovered_finish_pick(painter, response.rect);
         self.paint_projected_selection(painter, &edges);
         self.paint_selected_topological_edges(painter, response.rect);
         self.paint_picked_space(painter, response.rect);

@@ -103,6 +103,8 @@ pub(crate) struct SolidToolInputs {
     pub(crate) target: Option<SelectionId>,
     pub(crate) revolve: Option<RevolveToolState>,
     pub(crate) loft_input_sections: Option<(DefinitionId, Vec<LoftSection>)>,
+    /// The value Fillet, Chamfer or Shell offers for what is picked next.
+    pub(crate) finish_offer: String,
     pub(crate) pocket_editor_feature: Option<FeatureId>,
     pub(crate) pocket_depth_input: String,
     /// The depth the input was loaded from; the input differs only after typing.

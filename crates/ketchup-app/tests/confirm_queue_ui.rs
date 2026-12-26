@@ -492,7 +492,7 @@ fn a_name_typed_meanwhile_goes_to_the_dialog_asked_for_before_it() {
         .collect::<Vec<_>>();
     assert_eq!(names, ["Noha 2"], "{}", held.shell.app().action_digest());
     assert!(!held.shell.app().rename_occurrence_visible());
-    assert_eq!(held.tool(), Held::hint_of(AppCommand::Select));
+    assert_eq!(held.tool(), "hint-fillet");
     assert_volumes(&held.volumes(), &[BOX_MM3 - FILLET_5_MM3], "the edit");
 }
 

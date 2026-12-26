@@ -320,6 +320,9 @@ impl KetchupApp {
             ActiveTool::PlanarOffset => {
                 self.refresh_planar_offset_preview();
             }
+            ActiveTool::Revolve => {
+                self.refresh_revolve_preview();
+            }
             ActiveTool::Shell | ActiveTool::Fillet | ActiveTool::Chamfer
                 if parse_distance_mm(&self.value_box.input, self.window.decimal)
                     .is_some_and(|amount_mm| amount_mm > 0.0) =>

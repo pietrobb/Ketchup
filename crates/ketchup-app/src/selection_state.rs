@@ -69,6 +69,13 @@ impl SelectionState {
         self.clicked = None;
     }
 
+    /// Whether the face `target` names is drawn as selected.
+    pub(crate) fn paints(&self, target: &SelectionId) -> bool {
+        (self.primary.iter())
+            .chain(self.topological.iter().map(|(picked, _)| picked))
+            .any(|picked| picked == target)
+    }
+
     /// The one group selected, when nothing else is.
     pub(crate) fn single_group(&self) -> Option<GroupId> {
         let alone = self.groups.len() == 1 && self.occurrences == self.group_parts;

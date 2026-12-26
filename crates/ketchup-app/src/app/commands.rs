@@ -1,5 +1,6 @@
 //! Command dispatch, command search, value input, parameter editor and validator panel.
 
+use super::tool_snaps::is_flat_shape;
 use crate::*;
 
 impl KetchupApp {
@@ -118,12 +119,9 @@ impl KetchupApp {
                 AppCommand::Sweep => self.sweep_preview_candidate().is_some(),
                 AppCommand::Loft => self.loft_preview_candidate().is_some(),
                 AppCommand::Revolve => self.selected_revolve_profile().is_some(),
-                AppCommand::Shell => self
-                    .selected_general_finish_target(TopologicalElementKind::Face)
-                    .is_some(),
-                AppCommand::Fillet | AppCommand::Chamfer => self
-                    .selected_general_finish_target(TopologicalElementKind::Edge)
-                    .is_some(),
+                AppCommand::Shell | AppCommand::Fillet | AppCommand::Chamfer => (snapshot
+                    .occurrences())
+                .any(|part| !is_flat_shape(&snapshot, part.definition_id())),
                 AppCommand::SolidSubtract
                 | AppCommand::SolidTrim
                 | AppCommand::SolidUnion
@@ -307,13 +305,8 @@ impl KetchupApp {
                 self.refresh_loft_preview();
             } else if tool == ActiveTool::Revolve {
                 self.begin_revolve_tool();
-            } else if matches!(
-                tool,
-                ActiveTool::Shell | ActiveTool::Fillet | ActiveTool::Chamfer
-            ) {
-                let thickness = if tool == ActiveTool::Shell { "2" } else { "1" };
-                self.value_box.input = thickness.to_owned();
-                self.refresh_general_finish_preview();
+            } else if self.finish_kind().is_some() {
+                self.begin_finish_tool();
             } else if self.draws_shape() {
                 if self.arm_sketch_tool(tool) {
                     return;
@@ -635,6 +628,7 @@ impl KetchupApp {
         }
         self.clear_ephemeral_edit_state();
         self.cancel_rectangle_sketch();
+        self.drop_finish_picks();
         self.digest = self.catalog.text("digest-cancelled");
         // Neither has anything to go on with.
         if matches!(

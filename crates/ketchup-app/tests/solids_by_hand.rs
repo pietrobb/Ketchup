@@ -270,7 +270,7 @@ fn assert_span(bounds: Bounds, axis: usize, span: [f64; 2], what: &str) {
 
 /// Whether the hint card shows the whole of what the status line says; the
 /// status line itself has other fields painted over its end.
-fn hint_card_shows(shell: &Shell, status: &str) -> bool {
+pub(crate) fn hint_card_shows(shell: &Shell, status: &str) -> bool {
     shell.paints_text(status)
 }
 

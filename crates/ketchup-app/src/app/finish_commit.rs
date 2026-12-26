@@ -109,9 +109,7 @@ impl KetchupApp {
             }
         }
         self.clear_ephemeral_edit_state();
-        self.active_tool = ActiveTool::Select;
-        self.value_box.input.clear();
-        self.status_key = "status-ready";
+        self.finish_again();
         self.digest = self.catalog.format(
             "digest-general-finish-committed",
             &BTreeMap::from([(

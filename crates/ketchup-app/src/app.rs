@@ -70,6 +70,7 @@ mod fea_review;
 pub(crate) mod file_activity;
 mod file_menu;
 mod finish_commit;
+mod finish_pick;
 pub(crate) mod flat_face;
 pub(crate) mod frame_bounds;
 mod grouping;

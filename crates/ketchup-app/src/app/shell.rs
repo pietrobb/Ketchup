@@ -126,6 +126,7 @@ impl KetchupApp {
                 target: None,
                 revolve: None,
                 loft_input_sections: None,
+                finish_offer: String::new(),
                 pocket_editor_feature: None,
                 pocket_depth_input: String::new(),
                 pocket_depth_source: String::new(),

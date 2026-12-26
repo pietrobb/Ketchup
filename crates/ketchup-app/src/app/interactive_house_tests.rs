@@ -166,13 +166,14 @@ fn perf_house_rotating_a_box_beside_the_house_stays_interactive() {
 fn perf_house_filleting_a_box_edge_beside_the_house_stays_interactive() {
     let _turn = one_at_a_time();
     let mut harness = house_with_box();
-    tool(&mut harness, AppCommand::Select);
     let revision = harness.state().document_revision();
-    let edge = Vec3::new(START.x, centre().y, TOP);
-    perf_timed_click(&mut harness, edge, "edge select");
     let started = Instant::now();
     tool(&mut harness, AppCommand::Fillet);
     perf_release_within_budget("Fillet start", started.elapsed());
+    let edge = Vec3::new(START.x, centre().y, TOP);
+    perf_timed_click(&mut harness, edge, "edge pick");
+    let (_, frames) = sweep(&mut harness, edge, Vec3::new(START.x, END.y, TOP));
+    perf_frames_within_budget("next edge", &frames);
     assert!(
         harness
             .state()
@@ -185,8 +186,9 @@ fn perf_house_filleting_a_box_edge_beside_the_house_stays_interactive() {
     harness.state_mut().value_box.input = "20".to_owned();
     // What Enter in the focused value box does.
     let started = Instant::now();
+    let applied = harness.state_mut().apply_value_input();
     assert!(
-        harness.state_mut().apply_value_input(),
+        applied || harness.state().confirmation_running(),
         "{}",
         harness.state().digest
     );

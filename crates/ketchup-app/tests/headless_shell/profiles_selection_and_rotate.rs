@@ -1476,6 +1476,7 @@ fn imported_exact_finishes_and_face_push_pull_recompute_through_headless_ui() {
         1.0,
     ));
     assert_eq!(shell.app().canonical_digest(), imported_digest);
+    shell.click_command(AppCommand::Select);
     assert!(
         shell
             .app_mut()

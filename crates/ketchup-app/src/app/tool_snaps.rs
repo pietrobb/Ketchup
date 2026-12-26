@@ -34,6 +34,42 @@ pub(crate) fn is_flat_shape(snapshot: &Snapshot, definition_id: DefinitionId) ->
 }
 
 impl KetchupApp {
+    /// What a click of Select takes at `pointer`: an edge or a point where it is close enough
+    /// to be meant, otherwise the face under the pointer.
+    pub(crate) fn clicked_by_select(&self, pointer: Pos2, rect: Rect) -> Option<SelectionId> {
+        self.hover
+            .snap
+            .as_ref()
+            .filter(|_| self.hover.overlap_index == 0)
+            .filter(|snap| {
+                matches!(
+                        snap.reference.element,
+                        ElementId::Edge(_) | ElementId::EdgeMidpoint(_)
+                    ) || (matches!(snap.reference.element, ElementId::TopologicalEdge { .. })
+                        && matches!(
+                            snap.kind,
+                            SnapKind::Edge | SnapKind::Midpoint | SnapKind::Center
+                        )
+                        && self
+                            .project(snap.position_mm, rect)
+                            .distance(pointer)
+                            <= 3.0
+                        && (snap.kind != SnapKind::Center
+                            || self.hover.target.as_ref().is_some_and(|hit| {
+                                hit.instance_path == snap.reference.instance_path
+                            })))
+                        || (matches!(snap.reference.element, ElementId::Snap { .. })
+                            && self.hover.target.as_ref().is_none_or(|hit| {
+                                hit.instance_path != snap.reference.instance_path
+                            }))
+                        // A line of an underlay where no part is under the pointer.
+                        || (matches!(snap.reference.element, ElementId::Underlay { .. })
+                            && self.hover.target.is_none())
+            })
+            .map(|snap| snap.reference.clone())
+            .or_else(|| self.hover.target.clone())
+    }
+
     /// The marked point Move grabs. Where parts share it, it is that of a selected one, so
     /// the corner of a neighbour does not take the selection away (R1223og-MV-2).
     pub(crate) fn grabbed_snap(&self, pointer: Pos2, rect: Rect) -> Option<SnapResult> {
@@ -168,6 +204,12 @@ impl KetchupApp {
                 dot(point - hit.point, hit.normal).abs() <= DEFAULT_LINEAR_TOLERANCE_MM
                     && (kind == SnapKind::Center || self.is_drawn_only(reference))
             }),
+            // The faces of Shell are pointed at, not snapped to.
+            ActiveTool::Shell => false,
+            ActiveTool::Fillet | ActiveTool::Chamfer => {
+                kind == SnapKind::Edge
+                    && matches!(reference.element, ElementId::TopologicalEdge { .. })
+            }
             _ => true,
         }
     }
