@@ -1059,6 +1059,7 @@ const OPTIONAL_FIELDS: &[&str] = &[
     "document.rs: contact_joints",
     "document.rs: floor_z_mm",
     "document.rs: grounded_instances",
+    "document.rs: guides", // Format 139.
     "document.rs: hole_threads",
     "document.rs: modeled_threads",
     "document.rs: saved_views",
@@ -1377,6 +1378,38 @@ fn a_dimension_set_off_upright_needs_format_135_and_reopens_as_saved() {
             document.current().canonical_digest()
         );
     }
+}
+
+/// A Kečup that writes 138 does not know guides, so a document with them saves as 139 and
+/// reopens as saved. Once they are deleted it is the document, and the format, it was before.
+#[test]
+fn guides_need_format_139_until_they_are_deleted() {
+    use ketchup_model::guide::Guide;
+    let guides = vec![
+        Guide::line([0.0, 600.0, 18.0], [3.0, 0.0, 4.0]).unwrap(),
+        Guide::Point {
+            at_mm: [300.0, 0.25, -7.0],
+        },
+    ];
+    let (mut document, container) = opened(SAVED_105, 105, DIGEST_105);
+    let path = std::env::temp_dir().join(format!("ketchup-guides-{}.ketchup", std::process::id()));
+    let mut saved_as = |guides: &[Guide], format: u16| {
+        document
+            .apply_batch(&CommandBatch::new(vec![CanonicalCommand::SetGuides {
+                guides: guides.to_vec(),
+            }]))
+            .unwrap();
+        let saved =
+            persistence::save_document_store_current_snapshot(&document, &container).unwrap();
+        std::fs::write(&path, &saved).unwrap();
+        let digest = document.current().canonical_digest();
+        let (reopened, _) = opened(path.to_str().unwrap(), format, &digest);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(reopened.current().guides(), guides);
+        digest
+    };
+    saved_as(&guides, 139);
+    assert_eq!(saved_as(&[], 105), DIGEST_105);
 }
 
 /// A Kečup that writes 137 would drop the parts a dimension follows, so such a document saves

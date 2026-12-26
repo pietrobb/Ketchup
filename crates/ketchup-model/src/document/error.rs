@@ -196,6 +196,11 @@ pub enum CanonicalError {
         name: String,
         problem: crate::annotation::AnnotationProblem,
     },
+    /// The guide at this place in the document's list, from 0.
+    InvalidGuide {
+        index: usize,
+        problem: crate::guide::GuideProblem,
+    },
     InvalidClassificationDimension(ClassificationDimensionId),
     ClassificationDimensionNotFound(ClassificationDimensionId),
     ClassificationCategoryNotFound(ClassificationDimensionId, ClassificationCategoryId),
@@ -424,6 +429,7 @@ impl CanonicalError {
             Self::UnderlayPlacementOutOfRange(..) => "canonical.underlay_placement_out_of_range",
             Self::InvalidUnderlay(..) => "canonical.invalid_underlay",
             Self::InvalidAnnotation { .. } => "canonical.invalid_annotation",
+            Self::InvalidGuide { .. } => "canonical.invalid_guide",
             Self::InvalidClassificationDimension(..) => {
                 "canonical.invalid_classification_dimension"
             }
@@ -857,6 +863,9 @@ impl fmt::Display for CanonicalError {
             Self::InvalidUnderlay(id) => invalid_underlay(formatter, *id),
             Self::InvalidAnnotation { name, problem } => {
                 write!(formatter, "annotation {name:?} {problem}")
+            }
+            Self::InvalidGuide { index, problem } => {
+                write!(formatter, "guide {} {problem}", index + 1)
             }
             Self::InvalidClassificationDimension(id) => {
                 write!(formatter, "classification dimension {} is invalid", id.0)

@@ -31,6 +31,7 @@ mod format_golden;
 mod free_workplane;
 mod generic_sketch_pocket;
 mod group_conversion;
+mod guides;
 mod human_confirmation;
 mod import_contract;
 mod joint_format_migration;

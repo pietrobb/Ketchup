@@ -130,6 +130,10 @@ pub enum CanonicalCommand {
     SetAnnotations {
         annotations: Vec<crate::annotation::Annotation>,
     },
+    /// Replace every construction guide. They are no parts.
+    SetGuides {
+        guides: Vec<crate::guide::Guide>,
+    },
     UpsertClassificationDimension {
         id: ClassificationDimensionId,
         name: String,
@@ -605,8 +609,8 @@ impl CanonicalCommand {
     }
 
     /// Whether the command changes only how the model is viewed: tag or occurrence
-    /// visibility, saved views, underlays and annotations. A batch of such commands keeps the
-    /// document's program.
+    /// visibility, saved views, underlays, annotations and guides. A batch of such commands
+    /// keeps the document's program.
     #[must_use]
     pub const fn is_view_only(&self) -> bool {
         matches!(
@@ -618,6 +622,7 @@ impl CanonicalCommand {
                 | Self::UpsertUnderlay(_)
                 | Self::DeleteUnderlay { .. }
                 | Self::SetAnnotations { .. }
+                | Self::SetGuides { .. }
         )
     }
 
@@ -667,6 +672,7 @@ pub enum AuthoritativeDependency {
     SavedView(SavedViewId),
     Underlay(UnderlayId),
     Annotations,
+    Guides,
     ClassificationDimension(ClassificationDimensionId),
     OccurrenceClassification(OccurrenceId, ClassificationDimensionId),
     Collection(CollectionId),

@@ -163,6 +163,37 @@ fn a_dimension_drawn_by_hand_keeps_the_program_and_outlives_its_next_apply() {
     assert_eq!(session.snapshot().annotations(), [by_hand]);
 }
 
+/// Guides are the user's: they leave a document its program, and the program applied again,
+/// with other sizes, leaves the guides (R1223og-SN-G2).
+#[test]
+fn guides_keep_the_program_and_outlive_its_next_apply() {
+    use ketchup_model::guide::Guide;
+    let mut session = DocumentSession::default();
+    let without = apply(&mut session, PARTS);
+    let guides = vec![
+        Guide::line([0.0, 600.0, 0.0], [1.0, 0.0, 0.0]).unwrap(),
+        Guide::Point { at_mm: [0.0; 3] },
+    ];
+    let proposal = session
+        .plan_commands(CommandBatch::new(vec![CanonicalCommand::SetGuides {
+            guides: guides.clone(),
+        }]))
+        .unwrap();
+    session.apply_proposal(&proposal).unwrap();
+    assert!(session.rule_program().is_some(), "guides keep the program");
+    // The guides are in none of what the program reports of its parts.
+    let with = apply(&mut session, PARTS);
+    for key in ["bom", "issues", "relations"] {
+        assert_eq!(with[key], without[key], "{key}");
+    }
+    apply(
+        &mut session,
+        &PARTS.replace("(300, 300, 20)", "(400, 300, 20)"),
+    );
+    assert!(session.rule_program().is_some());
+    assert_eq!(session.snapshot().guides(), guides);
+}
+
 #[test]
 fn an_annotation_that_cannot_be_drawn_names_its_line() {
     let mut session = DocumentSession::default();

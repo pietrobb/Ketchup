@@ -76,6 +76,7 @@ impl BatchEdit {
             | CanonicalCommand::UpsertUnderlay(..)
             | CanonicalCommand::DeleteUnderlay { .. }
             | CanonicalCommand::SetAnnotations { .. }
+            | CanonicalCommand::SetGuides { .. }
             | CanonicalCommand::SetTagVisibility { .. }
             | CanonicalCommand::SetTagName { .. }
             | CanonicalCommand::UpsertClassificationDimension { .. }

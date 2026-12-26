@@ -49,6 +49,7 @@ const KEPT: &[&str] = &[
     "tags",
     "saved_views",
     "underlays",
+    "guides",
     "classification_dimensions",
     "collections",
     "import_receipts",

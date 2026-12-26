@@ -571,6 +571,9 @@ fn validate_document_entries(
     if recheck(|before, after| Arc::ptr_eq(&before.annotations, &after.annotations)) {
         super::saved_view_commands::validate_annotations(product, &product.annotations)?;
     }
+    if recheck(|before, after| Arc::ptr_eq(&before.guides, &after.guides)) {
+        super::saved_view_commands::validate_guides(&product.guides)?;
+    }
     if recheck(|before, after| same_entries(&before.collections, &after.collections)) {
         for (id, collection) in &product.collections {
             if *id != collection.id {

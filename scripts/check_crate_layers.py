@@ -71,7 +71,7 @@ OVERSIZED = {}
 # modules, and an entry is lowered whenever its module shrinks (review UI-7).
 FROZEN_MODULES = {
     "crates/ketchup-app/src/lib.rs": 1767,
-    "crates/ketchup-model/src/document.rs": 314,
+    "crates/ketchup-model/src/document.rs": 313,
     # They kept growing past 3 000 lines (review 2026-11-07 P3).
     "crates/ketchup-manufacturing/src/fabrication.rs": 4131,
     "crates/ketchup-model/src/import/dxf.rs": 4337,

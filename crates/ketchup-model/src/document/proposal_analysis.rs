@@ -267,6 +267,9 @@ pub(super) fn authoritative_writes(
             CanonicalCommand::SetAnnotations { .. } => {
                 writes.insert(AuthoritativeDependency::Annotations);
             }
+            CanonicalCommand::SetGuides { .. } => {
+                writes.insert(AuthoritativeDependency::Guides);
+            }
             CanonicalCommand::UpsertClassificationDimension { id, .. } => {
                 writes.insert(AuthoritativeDependency::ClassificationDimension(*id));
             }
@@ -589,6 +592,9 @@ fn add_structure_command_dependencies(
         }
         CanonicalCommand::DeleteUnderlay { id } => {
             dependencies.insert(AuthoritativeDependency::Underlay(*id));
+        }
+        CanonicalCommand::SetGuides { .. } => {
+            dependencies.insert(AuthoritativeDependency::Guides);
         }
         CanonicalCommand::SetAnnotations { annotations } => {
             dependencies.insert(AuthoritativeDependency::Annotations);
@@ -1461,7 +1467,8 @@ pub(super) fn authoritative_dependencies(
             | CanonicalCommand::DeleteSavedView { .. }
             | CanonicalCommand::UpsertUnderlay(_)
             | CanonicalCommand::DeleteUnderlay { .. }
-            | CanonicalCommand::SetAnnotations { .. } => {
+            | CanonicalCommand::SetAnnotations { .. }
+            | CanonicalCommand::SetGuides { .. } => {
                 add_structure_command_dependencies(snapshot, command, &mut dependencies);
             }
             CanonicalCommand::CloneDefinitionAndRepoint(plan) => {

@@ -24,6 +24,7 @@ pub mod exact_product;
 pub mod exact_validation;
 pub mod feature_history;
 pub mod graph;
+pub mod guide;
 pub mod import;
 pub mod mechanical_contract;
 pub mod mechanical_coupling;

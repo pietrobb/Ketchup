@@ -100,6 +100,7 @@ impl StableDigest {
             D::SavedView(id) => self.value(&product.saved_views.get(id)),
             D::Underlay(id) => self.value(&product.underlays.get(id)),
             D::Annotations => self.value(&product.annotations),
+            D::Guides => self.value(&product.guides),
             D::ClassificationDimension(id) => {
                 self.value(&product.classification_dimensions.get(id));
             }

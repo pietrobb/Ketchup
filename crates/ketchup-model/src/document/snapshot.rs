@@ -475,6 +475,13 @@ impl Snapshot {
         &self.product.annotations
     }
 
+    /// The construction guides, in the order they were set. Only the window that shows
+    /// them reads them, and a summary counts them: they are in nothing made of the model.
+    #[must_use]
+    pub fn guides(&self) -> &[crate::guide::Guide] {
+        &self.product.guides
+    }
+
     pub(crate) fn annotations_shared(&self) -> &Arc<Vec<crate::annotation::Annotation>> {
         &self.product.annotations
     }
