@@ -1,6 +1,7 @@
-//! Sweep paths: tangent-continuous chains of lines, circular arcs and cubic
-//! Bezier curves in a part's frame, and where a profile swept along one
-//! reaches.
+//! Sweep paths: chains of lines, circular arcs and cubic Bezier curves in a
+//! part's frame, and where a profile swept along one reaches. A chain is
+//! tangent-continuous; given a fixed `up`, a flat one square to it may also
+//! turn sharply where two lines meet, and the profile is mitred there.
 //!
 //! The profile's `(u, v)` plane sits at the path start, square to the start
 //! tangent `t`: `u = t × z` (or `t × y` when the path starts along ±z) and
@@ -18,7 +19,9 @@ use crate::model::{ProgramPathArc, ProgramPathSegment, ProgramProfileSegment};
 use ketchup_geometry::linalg::{
     CubicBezier, add, circumcenter, cross, dot, length, normalize_within, scale, sub,
 };
-use ketchup_model::tolerance::{APPROXIMATION, ROUNDING};
+use ketchup_model::document::SpatialPathSegment;
+use ketchup_model::mitred_path::{MitreRefusal, Reach, SweepPath, SweepPathRefusal};
+use ketchup_model::tolerance::{APPROXIMATION, DEFAULT_LINEAR_TOLERANCE_MM, ROUNDING};
 use ketchup_tolerance::limits;
 use std::f64::consts::TAU;
 
@@ -64,6 +67,28 @@ impl ProgramPathSegment {
             end_mm,
             arc: None,
             bezier: Some([control_1, control_2]),
+        }
+    }
+
+    /// The piece as documents hold it.
+    #[must_use]
+    pub fn spatial(&self) -> SpatialPathSegment {
+        let (start_mm, end_mm) = (self.start_mm, self.end_mm);
+        match (self.arc, self.bezier) {
+            (None, None) => SpatialPathSegment::Line { start_mm, end_mm },
+            (None, Some([control_1_mm, control_2_mm])) => SpatialPathSegment::CubicBezier {
+                start_mm,
+                control_1_mm,
+                control_2_mm,
+                end_mm,
+            },
+            (Some(arc), _) => SpatialPathSegment::CircularArc {
+                start_mm,
+                end_mm,
+                center_mm: arc.center_mm,
+                normal: arc.normal,
+                clockwise: false,
+            },
         }
     }
 
@@ -163,10 +188,19 @@ pub enum PathError {
         end: Vec3,
         next_start: Vec3,
     },
-    /// Segments `segment` and `segment + 1` meet at a corner.
+    /// The path turns sharply at `at` after segment `segment`, and there is no
+    /// `up` to mitre it; `up` is one that would do.
     Corner {
         segment: usize,
         degrees: f64,
+        at: Vec3,
+        up: Option<Vec3>,
+    },
+    /// The profile cannot be mitred at the corner `at` with the given `up`, or
+    /// without one no `up` could mitre it.
+    Mitre {
+        refusal: MitreRefusal,
+        up: Option<Vec3>,
         at: Vec3,
     },
     /// A fixed sweep `up` runs along the 1-based `segment` at `at`.
@@ -222,11 +256,47 @@ impl std::fmt::Display for PathError {
                 segment,
                 degrees,
                 at,
-            } => write!(
-                f,
-                "path segments {segment} and {} meet at a {degrees:.6}° corner at {at:?}; a sweep path must be smooth: give the points with bend=<radius>, or make the arc tangent",
-                segment + 1
-            ),
+                up,
+            } => {
+                write!(
+                    f,
+                    "the path turns by {degrees:.6}° at a corner {at:?} after segment {segment}; a sweep path must be smooth: give the points with bend=<radius>, or make the arc tangent"
+                )?;
+                match up {
+                    Some(up) => write!(f, ", or mitre the corner with up={up:?}"),
+                    None => Ok(()),
+                }
+            }
+            Self::Mitre { refusal, up, at } => match refusal {
+                MitreRefusal::Curve { degrees, .. } => write!(
+                    f,
+                    "the path turns by {degrees:.6}° at {at:?} beside an arc or a curve and must be smooth there; only a corner between two straight segments is mitred: make the arc or curve tangent"
+                ),
+                MitreRefusal::Turn { degrees, .. } => write!(
+                    f,
+                    "the path turns by {degrees:.6}° at {at:?}; a corner is mitred up to {}°: turn less, or round it with bend=<radius>",
+                    limits::MITRE_TURN_DEGREES
+                ),
+                MitreRefusal::NotFlat { degrees, .. } => {
+                    write!(
+                        f,
+                        "the path turns by {degrees:.6}° at {at:?}, but is not flat"
+                    )?;
+                    if let Some(up) = up {
+                        write!(f, " and square to up={up:?}")?;
+                    }
+                    f.write_str("; a corner is mitred only in a flat path: pass up= square to it, or round the corners with bend=<radius>")
+                }
+                MitreRefusal::Short {
+                    piece,
+                    length_mm,
+                    needed_mm,
+                } => write!(
+                    f,
+                    "the straight run of the path from segment {} at {at:?} is {length_mm:.3} mm long, but the mitred corners beside it take {needed_mm:.3} mm from the inner side of the profile: make the run longer, the profile narrower, or put it farther to the outside",
+                    piece + 1
+                ),
+            },
             Self::UpAlongPath { segment, up, at } => write!(
                 f,
                 "path segment {segment} runs along up {up:?} at {at:?}; up must stay off the path direction"
@@ -314,7 +384,7 @@ impl std::fmt::Display for PolylineError {
             Self::TooFewPoints => f.write_str("a path needs at least two distinct points"),
             Self::SharpCorners { corners } => write!(
                 f,
-                "the path turns at {corners} corner(s), but a sweep path must be smooth; pass bend=<radius> to round them"
+                "the path turns at {corners} corner(s), but a sweep path must be smooth; pass bend=<radius> to round them, or for a flat path up=<the direction square to it> to mitre them"
             ),
             Self::Reverses { point, at } => write!(
                 f,
@@ -336,31 +406,75 @@ impl std::fmt::Display for PolylineError {
 
 impl std::error::Error for PolylineError {}
 
-/// A polyline through `points`, every inner corner rounded by a tangent arc
-/// of radius `bend_mm` (0 keeps corners, which the sweep then rejects).
-pub fn polyline(points: &[Vec3], bend_mm: f64) -> Result<Vec<ProgramPathSegment>, PolylineError> {
+/// Joins the end of a path to its start when they lie within `touch_mm`.
+pub fn close(path: &mut [ProgramPathSegment], touch_mm: f64) {
+    if let [first, .., last] = path
+        && length(sub(last.end_mm, first.start_mm)) <= touch_mm
+    {
+        last.end_mm = first.start_mm;
+    }
+}
+
+/// A polyline through `points`, each corner rounded by a tangent arc of
+/// radius `bend`, or without one left to be mitred when `mitred`.
+///
+/// # Errors
+/// When a corner has to be rounded and cannot be.
+pub fn polyline(
+    points: &[Vec3],
+    bend: Option<f64>,
+    mitred: bool,
+) -> Result<Vec<ProgramPathSegment>, PolylineError> {
     let mut points = points.to_vec();
     points.dedup_by(|next, previous| length(sub(*next, *previous)) <= KERNEL_EPSILON);
     if points.len() < 2 {
         return Err(PolylineError::TooFewPoints);
     }
     let direction = |from: Vec3, to: Vec3| unit(sub(to, from)).expect("deduplicated points");
+    let turns = |[before, at, after]: [Vec3; 3]| {
+        let (a, b) = (direction(before, at), direction(at, after));
+        length(cross(a, b)) > KERNEL_EPSILON || dot(a, b) <= 0.0
+    };
     // Drop inner points that do not turn the path.
     let mut index = 1;
     while index + 1 < points.len() {
-        let (a, b) = (
-            direction(points[index - 1], points[index]),
-            direction(points[index], points[index + 1]),
-        );
-        if length(cross(a, b)) <= KERNEL_EPSILON && dot(a, b) > 0.0 {
-            points.remove(index);
-        } else {
+        if turns([points[index - 1], points[index], points[index + 1]]) {
             index += 1;
+        } else {
+            points.remove(index);
         }
     }
-    let corners = points.len() - 2;
-    if corners > 0 && bend_mm <= 0.0 {
-        return Err(PolylineError::SharpCorners { corners });
+    let last = points.len() - 1;
+    let closed = last > 1 && length(sub(points[last], points[0])) <= KERNEL_EPSILON;
+    if closed {
+        points[last] = points[0];
+    }
+    let closing_corner = closed && turns([points[last - 1], points[0], points[1]]);
+    let corners = last - 1 + usize::from(closing_corner);
+    let Some(bend_mm) = bend else {
+        if corners > 0 && !mitred {
+            return Err(PolylineError::SharpCorners { corners });
+        }
+        return Ok((points.windows(2))
+            .map(|ends| ProgramPathSegment::line(ends[0], ends[1]))
+            .collect());
+    };
+    // The profile stands the same all along the first side, so a path that
+    // closes at a corner begins between the roundings of that side and rounds
+    // the closing corner too.
+    if closing_corner {
+        let round = |[before, at, after]: [Vec3; 3]| {
+            let (a, b) = (direction(before, at), direction(at, after));
+            length(cross(a, b)) / (1.0 + dot(a, b)).max(f64::EPSILON)
+        };
+        let [first, second] = [points[0], points[1]];
+        let shares = [
+            round([points[last - 1], first, second]),
+            round([first, second, points[2]]),
+        ];
+        let share = shares[0] / (shares[0] + shares[1]);
+        points[0] = add(first, scale(sub(second, first), share));
+        points.push(points[0]);
     }
     // Tangent length taken from each side of every inner corner.
     let trims = (1..points.len() - 1)
@@ -422,15 +536,21 @@ pub fn polyline(points: &[Vec3], bend_mm: f64) -> Result<Vec<ProgramPathSegment>
             cursor = arc_end;
         }
     }
+    close(&mut segments, KERNEL_EPSILON);
     Ok(segments)
 }
 
-/// Checks a path the exact kernel will accept: connected, at most 64
-/// non-degenerate pieces, tangent-continuous joins.
+/// Checks a path the exact kernel will sweep `profile` along: connected, at
+/// most 64 non-degenerate pieces, tangent-continuous joins, or corners that
+/// can be mitred with the fixed `up` (unit), which never runs along the path.
 ///
 /// # Errors
 /// The first rule the path breaks.
-pub fn validate(path: &[ProgramPathSegment]) -> Result<(), PathError> {
+pub fn validate(
+    path: &[ProgramPathSegment],
+    profile: &[ProgramProfileSegment],
+    up: Option<Vec3>,
+) -> Result<(), PathError> {
     if !(1..=limits::PATH_SEGMENTS).contains(&path.len()) {
         return Err(PathError::SegmentCount { count: path.len() });
     }
@@ -447,19 +567,68 @@ pub fn validate(path: &[ProgramPathSegment]) -> Result<(), PathError> {
                 next_start: pair[1].start_mm,
             });
         }
-        let (out, into) = (
-            pair[0].end_tangent().expect("validated"),
-            pair[1].start_tangent().expect("validated"),
-        );
-        if dot(out, into) < 1.0 - KERNEL_EPSILON || length(cross(out, into)) > KERNEL_EPSILON {
-            return Err(PathError::Corner {
-                segment: index + 1,
-                degrees: length(cross(out, into)).atan2(dot(out, into)).to_degrees(),
-                at: pair[0].end_mm,
-            });
+    }
+    if let Some(up) = up {
+        validate_up(path, up)?;
+    }
+    validate_corners(path, profile, up)
+}
+
+fn validate_corners(
+    path: &[ProgramPathSegment],
+    profile: &[ProgramProfileSegment],
+    up: Option<Vec3>,
+) -> Result<(), PathError> {
+    let segments = (path.iter())
+        .map(ProgramPathSegment::spatial)
+        .collect::<Vec<_>>();
+    let mitre = |refusal| {
+        let at = match refusal {
+            MitreRefusal::Short { piece, .. } => path[piece].start_mm,
+            MitreRefusal::Curve { piece, .. }
+            | MitreRefusal::Turn { piece, .. }
+            | MitreRefusal::NotFlat { piece, .. } => path[piece].end_mm,
+        };
+        PathError::Mitre { refusal, up, at }
+    };
+    match SweepPath::swept(&segments, up, DEFAULT_LINEAR_TOLERANCE_MM) {
+        Ok(swept) => swept.check_section(section_reach(profile)).map_err(mitre),
+        Err(SweepPathRefusal::Unmitred { piece, degrees, up }) => Err(PathError::Corner {
+            segment: piece + 1,
+            degrees,
+            at: path[piece].end_mm,
+            up,
+        }),
+        Err(SweepPathRefusal::Mitre(refusal)) => Err(mitre(refusal)),
+        // The document says what else a path must not do.
+        Err(SweepPathRefusal::NoPath) => Ok(()),
+    }
+}
+
+/// How far a profile reaches to the right of its path.
+fn section_reach(profile: &[ProgramProfileSegment]) -> Reach {
+    let mut reach = Reach::default();
+    for segment in profile {
+        match (segment.arc, segment.bezier) {
+            (Some(arc), _) => reach.include_arc(
+                segment.start_mm,
+                segment.end_mm,
+                arc.center_mm,
+                arc.clockwise,
+            ),
+            (None, Some([first, second])) => reach.include_curve(&CubicBezier::new([
+                segment.start_mm,
+                first,
+                second,
+                segment.end_mm,
+            ])),
+            (None, None) => {
+                reach.include(segment.start_mm);
+                reach.include(segment.end_mm);
+            }
         }
     }
-    Ok(())
+    reach
 }
 
 /// Samples per path piece at which a fixed `up` must stay off the tangent.
@@ -569,8 +738,8 @@ fn maximize(f: impl Fn(f64) -> f64, samples: usize) -> f64 {
 }
 
 /// The largest `direction · p` over the body a closed profile sweeps along
-/// `path`. With a fixed `up` the frame follows the tangent alone, so every
-/// piece is sampled and refined. Without, along a line the frame is fixed,
+/// `path`. With a fixed `up` the frame follows the tangent alone, so the ends
+/// of a line decide and every other piece is sampled and refined. Without, along a line the frame is fixed,
 /// so the ends decide; along an arc every point turns about the arc axis,
 /// and along a curve the frame is carried sample by sample; the largest
 /// value over either is found by sampling and a golden-section refinement.
@@ -588,9 +757,38 @@ pub fn sweep_support(
             .fold(f64::NEG_INFINITY, f64::max)
     };
     if let Some(up) = up {
+        let count = path.len();
+        let closed = path[0].start_mm == path[count - 1].end_mm;
+        // Along a straight piece the profile is the same, so its ends decide:
+        // there it is cut square, or at a corner on the plane of the mitre.
+        let cut = |before: Option<usize>, after: Option<usize>| {
+            let ways = [
+                before.and_then(|piece| path[piece].end_tangent()),
+                after.and_then(|piece| path[piece].start_tangent()),
+            ];
+            let across = |way: Vec3| up_frame(way, up).0;
+            match ways {
+                [Some(a), Some(b)] => scale(add(across(a), across(b)), 1.0 / (1.0 + dot(a, b))),
+                [a, b] => a.or(b).map_or(up, across),
+            }
+        };
         return path
             .iter()
-            .map(|segment| {
+            .enumerate()
+            .map(|(index, segment)| {
+                if segment.arc.is_none() && segment.bezier.is_none() {
+                    let before = index.checked_sub(1).or(closed.then_some(count - 1));
+                    let after = Some(index + 1)
+                        .filter(|next| *next < count)
+                        .or(closed.then_some(0));
+                    let ends = [
+                        (segment.start_mm, cut(before, Some(index))),
+                        (segment.end_mm, cut(Some(index), after)),
+                    ];
+                    return (ends.into_iter())
+                        .map(|(point, u)| dot(direction, point) + profile_support(u, up, direction))
+                        .fold(f64::NEG_INFINITY, f64::max);
+                }
                 maximize(
                     |s| {
                         let (point, tangent) = segment.point_and_tangent(s);

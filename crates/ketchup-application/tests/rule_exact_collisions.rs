@@ -122,6 +122,19 @@ fn a_curved_rail_swept_around_a_bend_leaves_the_outer_corner_empty() {
 }
 
 #[test]
+fn a_rail_mitred_at_a_corner_fills_the_tip_of_the_mitre() {
+    // The rail's outer faces meet at (615, -15).
+    let rail = "rail = sweep(\"rail\", profile = [(-15, 0), (15, 0), (15, 20), (-15, 20)], \
+                path = [(0, 0, 0), (600, 0, 0), (600, 400, 0)], up = (0, 0, 1))\n";
+    let block = |x: f64, y: f64| format!("{rail}c = box(\"c\", (8, 8, 10), at = ({x}, {y}, 5))\n");
+    let (hit, summary) = exact_kinds(&block(606.0, -14.0));
+    assert_eq!(hit, ["collision"], "{summary}");
+    let (clear, summary) = exact_kinds(&block(576.0, 16.0));
+    assert!(clear.is_empty(), "{clear:?} {summary}");
+    assert_eq!(summary["cleared"], 1, "{summary}");
+}
+
+#[test]
 fn a_tapered_loft_leg_narrows_towards_its_top() {
     // 40 mm square at the floor, 24 mm square (inset 8) at 700 mm: 600 mm up
     // the side is inset 6.86 mm, 50 mm up only 0.57 mm.

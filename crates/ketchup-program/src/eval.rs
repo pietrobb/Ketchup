@@ -15,11 +15,10 @@ use crate::frame::{self, Mat3};
 use crate::model::{
     Hole, Joint, Param, Part, Pocket, ProgramArc, ProgramBoolean, ProgramBooleanKind, ProgramCut,
     ProgramEdgeFillet, ProgramEdgeFinishKind, ProgramFaceOffset, ProgramLoftSection, ProgramMirror,
-    ProgramModel, ProgramOperation, ProgramPartBody, ProgramPathSegment, ProgramProfileSegment,
-    ProgramShell, profile_bounds,
+    ProgramModel, ProgramOperation, ProgramPartBody, ProgramProfileSegment, ProgramShell,
+    profile_bounds,
 };
 use ketchup_geometry::helix::Helix;
-use ketchup_geometry::linalg::normalize_within;
 use ketchup_model::tolerance::{APPROXIMATION, CONTACT_FIT_MM, MAX_COORDINATE_MM};
 use ketchup_tolerance::limits;
 use serde::{Deserialize, Serialize};
@@ -27,7 +26,7 @@ use starlark::environment::{FrozenModule, Globals, GlobalsBuilder, LibraryExtens
 use starlark::eval::Evaluator;
 use starlark::starlark_module;
 use starlark::syntax::{AstModule, Dialect};
-use starlark::values::dict::{AllocDict, DictRef};
+use starlark::values::dict::DictRef;
 use starlark::values::float::UnpackFloat;
 use starlark::values::none::NoneType;
 use starlark::values::structs::AllocStruct;
@@ -1309,138 +1308,6 @@ fn pulled_distance(by: &PushPullBy, part: &Part, face: &str) -> anyhow::Result<O
     Ok(distance)
 }
 
-/// A sweep path: 3D points (a polyline whose corners `bend` rounds), or
-/// segments `[start, end]` and `[start, end, curve]` with the curve an arc
-/// `{"through": p}` or `{"center": c, "normal": n}` (counter-clockwise
-/// about `n`), or a cubic Bezier `{"controls": [c1, c2]}` (what `helix()`
-/// returns).
-fn sweep_path<'v>(
-    value: Value<'v>,
-    bend: Option<f64>,
-    heap: &'v Heap,
-) -> anyhow::Result<Vec<ProgramPathSegment>> {
-    const FORMS: &str = "path must be a list of 3D points, or of segments [start, end] / [start, end, {\"through\": p}] / [start, end, {\"center\": c, \"normal\": n}] / [start, end, {\"controls\": [c1, c2]}]";
-    let entries = items(value, heap, "path")?;
-    let is_point = |entry: &Value<'v>| {
-        entry
-            .iterate(heap)
-            .ok()
-            .and_then(|mut fields| fields.next())
-            .is_some_and(|first| UnpackFloat::unpack_value(first).ok().flatten().is_some())
-    };
-    let path = if entries.iter().all(is_point) {
-        let points = entries
-            .into_iter()
-            .map(|point| numbers::<3>(point, heap, "path point"))
-            .collect::<anyhow::Result<Vec<_>>>()?;
-        crate::path::polyline(&points, bend.unwrap_or(0.0))?
-    } else {
-        if bend.is_some() {
-            anyhow::bail!("bend rounds the corners of a point path; segments give their arcs");
-        }
-        let mut previous_end: Option<[f64; 3]> = None;
-        entries
-            .into_iter()
-            .enumerate()
-            .map(|(index, entry)| {
-                let what = format!("path segment {}", index + 1);
-                let fields = items(entry, heap, &what)?;
-                let (start, end, arc) = match fields.as_slice() {
-                    [start, end] => (*start, *end, None),
-                    [start, end, arc] => (*start, *end, Some(*arc)),
-                    _ => anyhow::bail!("{FORMS}"),
-                };
-                let mut start_mm = numbers::<3>(start, heap, &what)?;
-                // Endpoints typed twice may differ in the last digits.
-                if let Some(previous) = previous_end
-                    && (0..3).all(|axis| (previous[axis] - start_mm[axis]).abs() <= CONTACT_FIT_MM)
-                {
-                    start_mm = previous;
-                }
-                let end_mm = numbers::<3>(end, heap, &what)?;
-                previous_end = Some(end_mm);
-                let bezier = arc
-                    .and_then(|curve| bezier_controls::<3>(curve, heap).transpose())
-                    .transpose()
-                    .map_err(|error| anyhow::anyhow!("{what}: {error}"))?;
-                let arc = arc
-                    .filter(|_| bezier.is_none())
-                    .map(|arc| {
-                        let dict =
-                            DictRef::from_value(arc).ok_or_else(|| anyhow::anyhow!("{FORMS}"))?;
-                        let point = |key: &str| {
-                            dict.get_str(key)
-                                .map(|value| numbers::<3>(value, heap, &format!("arc {key}")))
-                                .transpose()
-                        };
-                        if dict.keys().any(|key| {
-                            !matches!(key.unpack_str(), Some("through" | "center" | "normal"))
-                        }) {
-                            anyhow::bail!("{FORMS}");
-                        }
-                        match (point("through")?, point("center")?, point("normal")?) {
-                            (Some(through), None, None) => {
-                                crate::path::arc_through(start_mm, end_mm, through)
-                            }
-                            (None, Some(center), Some(normal)) => {
-                                crate::path::arc_about(start_mm, end_mm, center, normal)
-                            }
-                            _ => return Err(anyhow::anyhow!("{FORMS}")),
-                        }
-                        .map_err(anyhow::Error::new)
-                    })
-                    .transpose()
-                    .map_err(|error| anyhow::anyhow!("{what}: {error}"))?;
-                Ok(ProgramPathSegment {
-                    start_mm,
-                    end_mm,
-                    arc,
-                    bezier,
-                })
-            })
-            .collect::<anyhow::Result<Vec<_>>>()?
-    };
-    crate::path::validate(&path)?;
-    Ok(path)
-}
-
-/// A sweep's fixed `up`, normalised, checked to stay off the path direction.
-fn sweep_up(path: &[ProgramPathSegment], up: [f64; 3]) -> anyhow::Result<[f64; 3]> {
-    let up = normalize_within(up, CONTACT_FIT_MM)
-        .ok_or_else(|| anyhow::anyhow!("up must be a non-zero direction"))?;
-    crate::path::validate_up(path, up)?;
-    Ok(up)
-}
-
-/// `helix` as path segments `[start, end, {"controls": [c1, c2]}]`.
-fn helix_path<'v>(helix: &Helix, heap: &'v Heap) -> anyhow::Result<Value<'v>> {
-    if helix.radius_mm <= CONTACT_FIT_MM || helix.pitch_mm <= CONTACT_FIT_MM || helix.turns <= 0.0 {
-        anyhow::bail!("helix radius, pitch and turns must be positive");
-    }
-    let pieces = Helix::quarter_turns(helix.turns);
-    if pieces > limits::PATH_SEGMENTS {
-        anyhow::bail!(
-            "a helix of {} turns needs {pieces} quarter turns; a path has at most {}",
-            helix.turns,
-            limits::PATH_SEGMENTS
-        );
-    }
-    let curves = helix
-        .cubic_beziers()
-        .ok_or_else(|| anyhow::anyhow!("helix axis must be a non-zero direction"))?;
-    let point = |value: [f64; 3]| heap.alloc((value[0], value[1], value[2]));
-    Ok(heap.alloc(
-        curves
-            .into_iter()
-            .map(|curve| {
-                let [start, first, second, end] = curve.points;
-                let controls = AllocDict([("controls", heap.alloc((point(first), point(second))))]);
-                heap.alloc((point(start), point(end), heap.alloc(controls)))
-            })
-            .collect::<Vec<_>>(),
-    ))
-}
-
 /// Loft sections `[(profile, z), ...]` at strictly increasing heights.
 fn loft_sections<'v>(value: Value<'v>, heap: &'v Heap) -> anyhow::Result<Vec<ProgramLoftSection>> {
     let entries = items(value, heap, "sections")?;
@@ -1640,7 +1507,7 @@ fn path_builtins(builder: &mut GlobalsBuilder) {
         helix_path(&helix, heap)
     }
 
-    /// Carries a closed profile along a smooth path of lines and arcs. The
+    /// Carries a closed profile along a path of lines and arcs. The
     /// profile's (u, v) plane stands square to the path at its start; going
     /// horizontally, u points right of the direction of travel and v up.
     /// `up=(x, y, z)` instead keeps v on that direction and u on
@@ -1667,10 +1534,9 @@ fn path_builtins(builder: &mut GlobalsBuilder) {
         if bend.is_some_and(|bend| bend <= CONTACT_FIT_MM) {
             anyhow::bail!("bend must be a positive radius");
         }
-        let path = sweep_path(path, bend, heap)?;
-        let up = given(up)
-            .map(|up| sweep_up(&path, numbers::<3>(up, heap, "up")?))
-            .transpose()?;
+        let up = given(up).map(|up| sweep_up(up, heap)).transpose()?;
+        let path = sweep_path(path, bend, up, heap)?;
+        crate::path::validate(&path, &segments, up)?;
         let at_mm = given(at).map_or(Ok([0.0; 3]), |at| numbers::<3>(at, heap, "at"))?;
         let look = Look::read(material, color, attributes, tags, grounded, heap)?;
         let state = state(eval)?;
@@ -1731,7 +1597,9 @@ mod imported;
 mod joints;
 mod machining;
 mod params;
+mod sweep_path;
 pub use params::{WHOLE_ONLY, is_whole_override, number_text, range_text};
+use sweep_path::{helix_path, sweep_path, sweep_up};
 mod support;
 
 /// Booleans between parts and tool bodies.

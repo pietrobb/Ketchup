@@ -556,11 +556,11 @@ def distribute(parts, a, b, face = None):
 # fillet/chamfer/cut/push_pull do not apply to them; shell() hollows a lofted
 # part open at "start" and/or "end".
 #   sweep(name, profile=, path=, bend=None, up=None, at=, tool=)
-#     carries a closed profile along a smooth path in the part's frame. path
-#     is 3D points [(x, y, z), ...] whose corners bend=r rounds with tangent
-#     arcs (a corner without bend is refused), or segments [start, end] and
-#     [start, end, {"through": (x, y, z)}] / [start, end, {"center": c,
-#     "normal": n}] (counter-clockwise about n) that must join tangentially.
+#     carries a closed profile along a path in the part's frame. path is 3D
+#     points [(x, y, z), ...] whose corners bend=r rounds with tangent arcs,
+#     or segments [start, end] and [start, end, {"through": (x, y, z)}] /
+#     [start, end, {"center": c, "normal": n}] (counter-clockwise about n)
+#     that join tangentially. A path that ends where it starts is a ring.
 #     The profile (u, v) stands square to the path at its start: going
 #     horizontally, u points right of the direction of travel and v up (+z);
 #     starting up along +z, u is -x and v is +y. The profile is carried
@@ -571,7 +571,13 @@ def distribute(parts, a, b, face = None):
 #     (as in profiles) along which the profile is carried without twist.
 #     up=(x, y, z) instead holds v on that direction and u on tangent x up
 #     all along (the path must never run along up): the profile plane keeps
-#     up in it, so it does not twist about up.
+#     up in it, so it does not twist about up. A flat path square to up may
+#     also turn sharply where two straight segments meet, by up to 150
+#     degrees: without bend the profile is mitred there, like a moulding
+#     round a table top. A side must be longer than what its mitres take from
+#     the inner side of the profile:
+#     sweep("moulding", profile=[(0, 0), (20, 0), (0, 15)], up=(0, 0, 1),
+#           path=[(0, 0, 0), (400, 0, 0), (400, 300, 0), (0, 300, 0), (0, 0, 0)])
 #   helix(radius=, pitch=, turns=, at=(0, 0, 0), axis=(0, 0, 1),
 #         start_angle=0, left=False)  -> a sweep path: the helix around the
 #     axis through `at`, starting `start_angle` degrees from local +x (for
