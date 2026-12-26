@@ -2,8 +2,8 @@
 //! those of parts turned against the drawing reach over their neighbours, which were then
 //! cut instead of the part the shape lies on.
 
-use super::{covers, loop_bounds, loop_polygon, within_loop};
-use ketchup_geometry::linalg::{cross, dot, sub};
+use super::{Arc2, CURVE_CHORDS, covers, loop_bounds, loop_polygon, within_loop};
+use ketchup_geometry::linalg::{cross, dot, sub, sub2};
 use ketchup_model::document::{ProfileSegment, Transform};
 use ketchup_model::exact_product::ExactBodyPackage;
 use ketchup_model::tolerance::{APPROXIMATION, ROUNDING};
@@ -15,6 +15,8 @@ pub(super) struct FlatShape {
     high: [f64; 2],
     /// A tessellated face lies in the drawing's plane within this distance.
     plane_mm: f64,
+    /// At most this much lies between its arcs and curves and their chords in the polygon.
+    chords_mm2: f64,
 }
 
 impl FlatShape {
@@ -26,6 +28,7 @@ impl FlatShape {
             low,
             high,
             plane_mm,
+            chords_mm2: segments.iter().map(beside_chords).sum(),
         })
     }
 
@@ -144,7 +147,22 @@ impl FlatArea {
             let stays = kept.shared(part);
             shared = [0, 1].map(|side| shared[side] - stays[side]);
         }
-        shared.map(|area| self.outer.if_covered(area))
+        // A round part that fills what stays reaches past the chords of that.
+        let slivers = (self.kept.iter()).map(|kept| kept.chords_mm2).sum::<f64>();
+        shared.map(|area| {
+            if area > slivers {
+                self.outer.if_covered(area)
+            } else {
+                0.0
+            }
+        })
+    }
+
+    /// Whether hardly any of it lies beside the faces it shares `shared_mm2` with.
+    pub(super) fn is_filled_by(&self, shared_mm2: f64) -> bool {
+        let area = |shape: &FlatShape| signed_area(&shape.polygon).abs();
+        let kept = self.kept.iter().map(area).sum::<f64>();
+        shared_mm2 >= (1.0 - LEFT_BESIDE) * (area(&self.outer) - kept)
     }
 
     /// Whether a push by `distance` takes all of `part` with it: an outline around a whole part
@@ -161,6 +179,47 @@ impl FlatArea {
             PushedPart::Box { corners, .. } => corners.iter().all(|corner| taken(*corner)),
         };
         whole && (self.kept.iter()).all(|kept| kept.shared(part) == [0.0; 2])
+    }
+}
+
+/// How much of an outline may lie beside the parts it is drawn on, as a share of it. The mesh of
+/// a round face leaves 2 % of it out.
+const LEFT_BESIDE: f64 = 0.03;
+
+/// The most that lies between a piece of an outline and its chords.
+fn beside_chords(segment: &ProfileSegment) -> f64 {
+    match segment {
+        ProfileSegment::Line { .. } | ProfileSegment::Spline { .. } => 0.0,
+        ProfileSegment::CircularArc {
+            start_mm,
+            end_mm,
+            center_mm,
+            clockwise,
+        } => {
+            let arc = Arc2::new(*start_mm, *end_mm, *center_mm, *clockwise);
+            let step = arc.sweep.abs() / f64::from(arc.chords());
+            arc.radius.powi(2) / 2.0 * (step - step.sin()) * f64::from(arc.chords())
+        }
+        ProfileSegment::CubicBezier {
+            start_mm,
+            control_1_mm,
+            control_2_mm,
+            end_mm,
+        } => {
+            // A curve is at most an eighth of its second derivative off its chord.
+            let legs = [
+                [start_mm, control_1_mm],
+                [control_1_mm, control_2_mm],
+                [control_2_mm, end_mm],
+            ];
+            let legs = legs.map(|[from, to]| sub2(*to, *from));
+            let reach = |[x, y]: [f64; 2]| x.hypot(y);
+            let bend = (legs.windows(2))
+                .map(|pair| 6.0 * reach(sub2(pair[1], pair[0])))
+                .fold(0.0, f64::max);
+            let length = legs.into_iter().map(reach).sum::<f64>();
+            length * bend / 8.0 / f64::from(CURVE_CHORDS).powi(2)
+        }
     }
 }
 

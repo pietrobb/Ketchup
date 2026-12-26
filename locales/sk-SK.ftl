@@ -262,6 +262,7 @@ error-part-outside-context = Tento diel je mimo otvorenej skupiny alebo komponen
 error-preview-stale = Model sa zmenil; spustite náhľad znova
 error-drawn-shape-spline = Z obrysu uloženého ako jeden spline, ako ho majú staršie súbory, sa nedá urobiť teleso; nakresli ho znova nástrojom Spline
 error-drawn-shape-tool-length = Nástroj s dĺžkou { $length } nemožno vytvoriť
+error-drawn-shape-whole-part = Týmto by celkom zmizlo: { $parts }. Na to diel vymažte, inak tlačte menej hlboko alebo nakreslite menší obrys
 error-drawn-shape-not-buildable = Nakreslený tvar zatiaľ nemožno vyrezať do dielu { $part }
 error-drawn-shape-program-fails = Program sa nedá vyhodnotiť: { $reason }
 error-drawn-shape-part-outside-context = Tvar leží na diele { $part }, ktorý je mimo otvorenej skupiny. Opustite skupinu klávesom Esc a potom tvar zatlačte

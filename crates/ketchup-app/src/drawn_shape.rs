@@ -14,11 +14,13 @@ use super::*;
 use crate::app::exact_candidate::ExactCandidate;
 use crate::app::new_outline::ShapeRefusal;
 use crate::app::profile_extrusion::placed_direction;
+use crate::planar_push_pull::{face_ordinal, planar_face};
 use crate::program_evaluation::Lookup;
 use crate::program_transform::PlannedProgramEdit;
 use area::{AreaBorder, DividedFace, PushedArea};
 use ketchup_geometry::linalg::{dot, point_segment_distance2};
 use ketchup_model::document::{Occurrence, RuleProgramSource, TipReplacementProposalError};
+use ketchup_model::exact_face_outline::{FaceOutlineRefusal, face_outline};
 use ketchup_model::exact_product::ExactBodyPackage;
 use ketchup_model::mitred_path::SweepPath;
 use ketchup_model::path_chain::PlaneAxes;
@@ -27,13 +29,15 @@ use ketchup_model::tolerance::{APPROXIMATION, PICK_MATCH_MM, ROUNDING};
 use ketchup_program::source_edit::{
     append_lines, number_literal, point_literal, quote, written, written_point,
 };
-use overlap::{FlatShape, PushedPart};
+use overlap::{FlatArea, FlatShape, PushedPart};
+use program_outline::{program_outlines, program_profile};
 pub(crate) use ring_mark::HoveredRing;
 use tool_bodies::PartEdit;
 
 mod area;
 mod flat_loop;
 mod overlap;
+mod program_outline;
 mod ring_mark;
 mod tool_bodies;
 
@@ -170,47 +174,6 @@ impl DrawnShapePreview {
     }
 }
 
-/// The outline as a program writes it: a point list for a polygon, named segments when it
-/// holds arcs or cubics; `None` when it holds a spline, which a program profile cannot express.
-fn program_profile(segments: &[ProfileSegment]) -> Option<String> {
-    let pair = |[u, v]: [f64; 2]| format!("[{}, {}]", coordinate(u), coordinate(v));
-    if (segments.iter()).all(|segment| matches!(segment, ProfileSegment::Line { .. })) {
-        let points = segments.iter().map(|segment| pair(segment.start_mm()));
-        return Some(format!("[{}]", points.collect::<Vec<_>>().join(", ")));
-    }
-    let items = segments.iter().enumerate().map(|(index, segment)| {
-        let name = quote(&format!("edge{}", index + 1));
-        let ends = format!("{}, {}", pair(segment.start_mm()), pair(segment.end_mm()));
-        Some(match segment {
-            ProfileSegment::Line { .. } => format!("[{name}, {ends}]"),
-            ProfileSegment::CircularArc {
-                center_mm: [u, v],
-                clockwise,
-                ..
-            } => format!(
-                "[{name}, {ends}, {{\"center\": ({}, {}), \"clockwise\": {}}}]",
-                coordinate(*u),
-                coordinate(*v),
-                if *clockwise { "True" } else { "False" }
-            ),
-            ProfileSegment::CubicBezier {
-                control_1_mm,
-                control_2_mm,
-                ..
-            } => format!(
-                "[{name}, {ends}, {{\"controls\": [{}, {}]}}]",
-                pair(*control_1_mm),
-                pair(*control_2_mm)
-            ),
-            ProfileSegment::Spline { .. } => return None,
-        })
-    });
-    Some(format!(
-        "[{}]",
-        items.collect::<Option<Vec<_>>>()?.join(", ")
-    ))
-}
-
 /// What a Push/Pull asked for on a shape or a face comes to.
 enum DrawnShapePlan {
     Edit(Box<DrawnShapeEdit>),
@@ -234,6 +197,31 @@ struct Host {
     target: FeatureId,
     /// Other parts the shape lies on.
     left_uncut: Vec<String>,
+}
+
+/// The parts a push would take away whole. One an outline was drawn well around stays as it is;
+/// one it is drawn on to its edges is meant.
+#[derive(Default)]
+struct WholeParts {
+    names: Vec<String>,
+    /// How much of the area lies on them.
+    shared_mm2: f64,
+}
+
+impl WholeParts {
+    fn add(&mut self, name: &str, shared_mm2: f64) {
+        self.names.push(name.to_owned());
+        self.shared_mm2 += shared_mm2;
+    }
+
+    /// Why a push of `area` that cuts no other part is none.
+    fn refusal(&self, area: &FlatArea) -> Option<DrawnShapeRefusal> {
+        (!self.names.is_empty() && area.is_filled_by(self.shared_mm2)).then(|| {
+            DrawnShapeRefusal::WholePart {
+                parts: self.names.join(", "),
+            }
+        })
+    }
 }
 
 /// The features that show what a line of a program will make. Without them the program is asked
@@ -343,18 +331,49 @@ impl ProgramSide {
             against: self.outwards < 0.0,
         }
     }
-}
 
-/// The border of `area` and what stays inside it, as a program writes them in the plane of
-/// `axes`.
-fn program_outlines(area: &PushedArea, axes: &PlaneAxes) -> Option<(String, Vec<String>)> {
-    let outlines = area.outlines(&Transform::identity())?;
-    let written = |pieces: &Vec<SpatialPathSegment>| {
-        let flat = pieces.iter().map(|piece| axes.flattened(piece));
-        program_profile(&flat.collect::<Vec<_>>())
-    };
-    let kept = outlines.holes.iter().map(written).collect::<Option<_>>()?;
-    Some((written(&outlines.outer)?, kept))
+    /// The lines and arcs the faces of `solid` in its plane end at, in its axes; without the
+    /// solid those of its box. `None` when they are not known.
+    fn borders(
+        &self,
+        solid: Option<(&ExactBodyPackage, &SceneOccurrence)>,
+    ) -> Option<Vec<ProfileSegment>> {
+        let Some((body, item)) = solid else {
+            let [width, height] = self.size;
+            let corners = [[0.0, 0.0], [width, 0.0], self.size, [0.0, height]];
+            let sides = (corners.iter().zip(corners.iter().cycle().skip(1))).map(|(from, to)| {
+                ProfileSegment::Line {
+                    start_mm: *from,
+                    end_mm: *to,
+                }
+            });
+            return Some(sides.collect());
+        };
+        let normal = cross(self.axes.x_axis.into(), self.axes.y_axis.into());
+        let origin = Vec3::from(self.axes.origin_mm);
+        let mut borders = Vec::new();
+        for reference in body.topological_references() {
+            let lies_here = planar_face(body, reference, item.transform).is_some_and(|face| {
+                dot(face.normal, normal).abs() >= 1.0 - APPROXIMATION
+                    && dot(face.origin - origin, normal).abs() <= PICK_MATCH_MM
+            });
+            if !lies_here {
+                continue;
+            }
+            let outline = match face_outline(body, face_ordinal(body, reference)?) {
+                Ok(outline) => outline,
+                Err(
+                    FaceOutlineRefusal::NotPlanar
+                    | FaceOutlineRefusal::NotEvaluated
+                    | FaceOutlineRefusal::CurvedEdge { .. },
+                ) => return None,
+            };
+            let outline = outline.placed(&item.transform)?;
+            let pieces = outline.outer.iter().chain(outline.holes.iter().flatten());
+            borders.extend(pieces.map(|piece| self.axes.flattened(piece)));
+        }
+        Some(borders)
+    }
 }
 
 /// The first of "`prefix` 1", "`prefix` 2" and so on that is not `taken`.
@@ -367,14 +386,6 @@ fn free_name(prefix: &str, taken: impl Fn(&str) -> bool) -> String {
         }
         index += 1;
     }
-}
-
-/// A coordinate with the six decimals that are easier to read, or with every digit where those
-/// would leave a skin between an outline and the edge of the face it runs along.
-fn coordinate(value: f64) -> String {
-    let tidy = written(value);
-    let is_close = (tidy - value).abs() <= DEFAULT_LINEAR_TOLERANCE_MM;
-    number_literal(if is_close { tidy } else { value })
 }
 
 /// `value` rounded to a micrometre, without trailing zeros.
@@ -449,10 +460,64 @@ pub(crate) fn consumed(
         .collect()
 }
 
+/// How many chords a whole circle is drawn with to tell what lies in it, and a free curve.
+const CIRCLE_CHORDS: u32 = 1024;
+const CURVE_CHORDS: u32 = 64;
+
+/// An arc of a drawn loop by where it starts and how far it turns, anticlockwise as positive.
+struct Arc2 {
+    center: [f64; 2],
+    radius: f64,
+    from: f64,
+    sweep: f64,
+}
+
+impl Arc2 {
+    fn new(start: [f64; 2], end: [f64; 2], center: [f64; 2], clockwise: bool) -> Self {
+        use std::f64::consts::TAU;
+        let angle = |[x, y]: [f64; 2]| (y - center[1]).atan2(x - center[0]);
+        let from = angle(start);
+        let ccw = (angle(end) - from).rem_euclid(TAU);
+        // An arc ending where it starts is the whole circle.
+        let full = ccw < APPROXIMATION || TAU - ccw < APPROXIMATION;
+        let sweep = match (full, clockwise) {
+            (true, false) => TAU,
+            (true, true) => -TAU,
+            (false, false) => ccw,
+            (false, true) => ccw - TAU,
+        };
+        Self {
+            center,
+            radius: (start[0] - center[0]).hypot(start[1] - center[1]),
+            from,
+            sweep,
+        }
+    }
+
+    /// How many chords it is drawn with, at least one.
+    fn chords(&self) -> u32 {
+        let turn = self.sweep.abs() / std::f64::consts::TAU;
+        (1..=CIRCLE_CHORDS)
+            .find(|chords| f64::from(*chords) >= turn * f64::from(CIRCLE_CHORDS))
+            .unwrap_or(CIRCLE_CHORDS)
+    }
+
+    /// Where its chords start.
+    fn corners(&self) -> impl Iterator<Item = [f64; 2]> {
+        let chords = self.chords();
+        (0..chords).map(move |chord| {
+            let at = self.from + self.sweep * f64::from(chord) / f64::from(chords);
+            [
+                self.center[0] + self.radius * at.cos(),
+                self.center[1] + self.radius * at.sin(),
+            ]
+        })
+    }
+}
+
 /// The drawn loop as a polygon in its own plane, fine enough to tell which
 /// side of it a point lies on; `None` for a spline.
 fn loop_polygon(segments: &[ProfileSegment]) -> Option<Vec<[f64; 2]>> {
-    use std::f64::consts::TAU;
     let mut polygon = Vec::new();
     for segment in segments {
         match segment {
@@ -463,37 +528,15 @@ fn loop_polygon(segments: &[ProfileSegment]) -> Option<Vec<[f64; 2]>> {
                 center_mm,
                 clockwise,
             } => {
-                let angle = |p: [f64; 2]| (p[1] - center_mm[1]).atan2(p[0] - center_mm[0]);
-                let radius = (start_mm[0] - center_mm[0]).hypot(start_mm[1] - center_mm[1]);
-                let from = angle(*start_mm);
-                let ccw = (angle(*end_mm) - from).rem_euclid(TAU);
-                // An arc ending where it starts is the whole circle.
-                let full = ccw < APPROXIMATION || TAU - ccw < APPROXIMATION;
-                let sweep = match (full, *clockwise) {
-                    (true, false) => TAU,
-                    (true, true) => -TAU,
-                    (false, false) => ccw,
-                    (false, true) => ccw - TAU,
-                };
-                // At most 1024 chords for the whole circle, at least one.
-                let steps = (1..=1024_u32)
-                    .find(|steps| f64::from(*steps) >= sweep.abs() / TAU * 1024.0)
-                    .unwrap_or(1024);
-                polygon.extend((0..steps).map(|step| {
-                    let at = from + sweep * f64::from(step) / f64::from(steps);
-                    [
-                        center_mm[0] + radius * at.cos(),
-                        center_mm[1] + radius * at.sin(),
-                    ]
-                }));
+                polygon.extend(Arc2::new(*start_mm, *end_mm, *center_mm, *clockwise).corners());
             }
             ProfileSegment::CubicBezier {
                 start_mm,
                 control_1_mm,
                 control_2_mm,
                 end_mm,
-            } => polygon.extend((0..64).map(|step| {
-                let t = f64::from(step) / 64.0;
+            } => polygon.extend((0..CURVE_CHORDS).map(|step| {
+                let t = f64::from(step) / f64::from(CURVE_CHORDS);
                 let s = 1.0 - t;
                 let weights = [s * s * s, 3.0 * s * s * t, 3.0 * s * t * t, t * t * t];
                 let points = [start_mm, control_1_mm, control_2_mm, end_mm];
@@ -549,17 +592,23 @@ fn within_loop(polygon: &[[f64; 2]], p: [f64; 2], tolerance: f64) -> bool {
     inside
 }
 
+/// The corners of the drawn outline `outline`, curves in steps, and where it stands; `None` when
+/// it is no outline of known corners.
+fn placed_polygon(
+    snapshot: &Snapshot,
+    outline: &SelectionId,
+) -> Option<(Vec<[f64; 2]>, Transform)> {
+    let polygon = loop_polygon(&drawn_loop(snapshot, outline.definition_id)?)?;
+    let placed = snapshot.resolve_instance_path(&outline.instance_path);
+    placed.ok().map(|part| (polygon, part.world_transform))
+}
+
 /// Whether `point` of the model is inside the drawn outline `outline`; one that is no outline
 /// of known corners is taken to hold it.
 pub(crate) fn outline_holds(snapshot: &Snapshot, outline: &SelectionId, point: Vec3) -> bool {
-    let polygon = drawn_loop(snapshot, outline.definition_id)
-        .and_then(|segments| loop_polygon(&segments))
-        .filter(|polygon| polygon.len() >= 3);
-    let placed = snapshot.resolve_instance_path(&outline.instance_path);
-    let to_drawing = placed
-        .ok()
-        .and_then(|part| inverse_of(part.world_transform));
-    polygon.zip(to_drawing).is_none_or(|(polygon, to_drawing)| {
+    let placed = placed_polygon(snapshot, outline)
+        .and_then(|(polygon, world)| Some((polygon, inverse_of(world)?)));
+    placed.is_none_or(|(polygon, to_drawing)| {
         let [x, y, _] = to_drawing.transform_point(point.into());
         within_loop(&polygon, [x, y], PICK_MATCH_MM)
     })
@@ -647,7 +696,7 @@ pub(crate) fn sweep_line(
     group: Option<GroupId>,
     placement: &SweepPlacement,
 ) -> Option<(RuleProgramSource, String)> {
-    let profile = program_profile(&placement.profile)?;
+    let profile = program_profile(&placement.profile, Some(&[]))?;
     let origin = placement.path.first()?.start_mm();
     // Seen from its start. Six decimals are easier to read; where they would break the
     // touch of an arc and a line, which the kernel takes exactly, every digit is kept.
@@ -745,7 +794,7 @@ fn free_shape_program_edit(
         x_axis: x.into(),
         y_axis: cross(z, x).into(),
     };
-    let (profile, openings) = program_outlines(area, &axes).ok_or_else(stretched)?;
+    let (profile, openings) = program_outlines(area, &axes, Some(&[])).ok_or_else(stretched)?;
     // The part rises from the drawing along its normal, or sinks below it.
     let amount_mm = distance_mm.abs();
     let base = origin + z * distance_mm.min(0.0);
@@ -814,6 +863,8 @@ pub(crate) enum DrawnShapeRefusal {
     ProgramFails(String),
     /// The shape lies only on a part outside the opened group.
     PartOutsideContext { part: String },
+    /// The push would take the parts away with everything the outline is drawn on.
+    WholePart { parts: String },
     /// The part is placed with a different scale along different axes, or skewed.
     PartStretched { part: String },
     /// Two outlines inside the area cross each other.
@@ -846,6 +897,10 @@ impl DrawnShapeRefusal {
             Self::PartOutsideContext { part } => catalog.refusal_with(
                 "error-drawn-shape-part-outside-context",
                 &BTreeMap::from([("part", part.clone())]),
+            ),
+            Self::WholePart { parts } => catalog.refusal_with(
+                "error-drawn-shape-whole-part",
+                &BTreeMap::from([("parts", parts.clone())]),
             ),
             Self::PartStretched { part } => catalog.refusal_with(
                 "error-drawn-shape-part-stretched",
@@ -1092,6 +1147,7 @@ impl KetchupApp {
         let scene = program_scene(snapshot);
         let rendered = self.exact.topology_results.render_by_definition(snapshot);
         let mut outside = None;
+        let mut whole = WholeParts::default();
         let mut candidates = Vec::new();
         for part in &evaluated.model.parts {
             let placed = scene.get(&part.name);
@@ -1115,7 +1171,11 @@ impl KetchupApp {
                     None => side.box_of(part, &to_drawing),
                 };
                 let area_mm2 = area.shared_with(&pushed)[usize::from(side.outwards < 0.0)];
-                if area_mm2 <= 0.0 || area.takes_all_of(&pushed, distance_mm / scale) {
+                if area_mm2 <= 0.0 {
+                    continue;
+                }
+                if area.takes_all_of(&pushed, distance_mm / scale) {
+                    whole.add(&part.name, area_mm2);
                     continue;
                 }
                 if placed.is_none_or(|item| reach.holds(&item.instance_path)) {
@@ -1129,13 +1189,17 @@ impl KetchupApp {
         // part it lies on. Of several parts it is the one with most of the shape.
         let into = |side: &ProgramSide| distance_mm * side.outwards < 0.0;
         let pushes = candidates.iter().any(|(side, _)| into(side));
+        if let Some(refusal) = whole.refusal(&area).filter(|_| !pushes) {
+            return Err(refusal);
+        }
         candidates.retain(|(side, _)| into(side) || !pushes);
         match (most_covered(candidates, |(_, area_mm2)| *area_mm2), outside) {
             (Some(((side, _), others)), _) => Ok(Some((
                 side,
                 (others.into_iter())
-                    .filter(|_| pushes)
                     .map(|(other, _)| other.part)
+                    .chain(whole.names)
+                    .filter(|_| pushes)
                     .collect(),
             ))),
             (None, Some(part)) => Err(DrawnShapeRefusal::PartOutsideContext { part }),
@@ -1153,9 +1217,17 @@ impl KetchupApp {
         (side, left_uncut): (ProgramSide, Vec<String>),
         distance_mm: f64,
     ) -> Result<DrawnShapeEdit, DrawnShapeRefusal> {
+        let host = program_scene(snapshot).remove(&side.part);
+        let evaluated = host.and_then(|item| {
+            let results = &self.exact.topology_results;
+            Some((results.get_render(snapshot, item.definition_id)?, item))
+        });
+        let borders = side.borders((evaluated.as_ref()).map(|(body, item)| (&***body, item)));
         let (profile, kept) =
-            program_outlines(area, &side.axes).ok_or_else(|| DrawnShapeRefusal::PartStretched {
-                part: side.part.clone(),
+            program_outlines(area, &side.axes, borders.as_deref()).ok_or_else(|| {
+                DrawnShapeRefusal::PartStretched {
+                    part: side.part.clone(),
+                }
             })?;
         let into = distance_mm * side.outwards < 0.0;
         let kind = match (into, area.is_ring()) {
@@ -1187,19 +1259,14 @@ impl KetchupApp {
         );
         append_lines(&mut program.source, &line);
         // Before the part is evaluated there is nothing to show the edit on.
-        let host = program_scene(snapshot).remove(&side.part);
-        let shown = match host.and_then(|item| {
-            let results = &self.exact.topology_results;
-            let body = results.get_render(snapshot, item.definition_id)?;
-            Some((body.producer_feature_id(), item))
-        }) {
-            Some((target, item)) => {
+        let shown = match evaluated {
+            Some((body, item)) => {
                 let operation = if into {
                     BooleanOperation::Cut
                 } else {
                     BooleanOperation::Union
                 };
-                let host = (&item, target);
+                let host = (&item, body.producer_feature_id());
                 shown_or_logged(self.moved_area(snapshot, area, host, distance_mm, operation))
             }
             None => None,
@@ -1274,6 +1341,7 @@ impl KetchupApp {
         // Hosts with a face in the drawing plane that the area is pushed into, with how much
         // of it lies there.
         let mut hosts = Vec::new();
+        let mut whole = WholeParts::default();
         // That face looks against the push: along the drawing's normal or against it.
         let facing = -distance_mm.signum();
         let reach = self.push_pull_reach(snapshot);
@@ -1315,7 +1383,12 @@ impl KetchupApp {
             };
             let pushed = PushedPart::Solid(package, to_drawing.compose(host.transform));
             let area_mm2 = area.shared_with(&pushed)[usize::from(facing < 0.0)];
-            if area_mm2 > 0.0 && !area.takes_all_of(&pushed, drawn_distance) {
+            if area_mm2 <= 0.0 {
+                continue;
+            }
+            if area.takes_all_of(&pushed, drawn_distance) {
+                whole.add(&host.occurrence_name, area_mm2);
+            } else {
                 hosts.push((host, area_mm2, package.producer_feature_id()));
             }
         }
@@ -1327,6 +1400,9 @@ impl KetchupApp {
             .into_iter()
             .partition(|(host, ..)| reach.holds(&host.instance_path));
         let Some(((part, _, target), others)) = most_covered(inside, |(_, area, _)| *area) else {
+            if let Some(refusal) = whole.refusal(&area).filter(|_| !pending) {
+                return Err(refusal);
+            }
             return match outside.first() {
                 _ if pending => Err(DrawnShapeRefusal::ExactPending),
                 Some((host, ..)) => Err(DrawnShapeRefusal::PartOutsideContext {
@@ -1347,6 +1423,7 @@ impl KetchupApp {
             target,
             left_uncut: (others.into_iter())
                 .map(|(other, ..)| other.occurrence_name)
+                .chain(whole.names)
                 .collect(),
         }))
     }

@@ -262,6 +262,7 @@ error-part-outside-context = This part is outside the opened group or component.
 error-preview-stale = The model changed; start the preview again
 error-drawn-shape-spline = An outline stored as one spline, as older files have it, cannot be made solid; draw it again with the Spline tool
 error-drawn-shape-tool-length = Cannot make a tool { $length } long
+error-drawn-shape-whole-part = This would take { $parts } away whole. Delete the part for that, or push less deep or draw a smaller outline
 error-drawn-shape-not-buildable = The drawn shape cannot be cut into part { $part } yet
 error-drawn-shape-program-fails = The program does not evaluate: { $reason }
 error-drawn-shape-part-outside-context = The shape lies on part { $part }, which is outside the opened group. Leave the group with Esc, then push the shape

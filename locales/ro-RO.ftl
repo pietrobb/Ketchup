@@ -262,6 +262,7 @@ error-part-outside-context = Această piesă este în afara grupului sau compone
 error-preview-stale = Modelul s-a modificat; porniți din nou previzualizarea
 error-drawn-shape-spline = Dintr-un contur salvat ca un singur spline, ca în fișierele mai vechi, nu se poate face un solid; desenați-l din nou cu instrumentul Spline
 error-drawn-shape-tool-length = Nu se poate crea o unealtă lungă de { $length }
+error-drawn-shape-whole-part = Aceasta ar elimina complet { $parts }. Pentru asta ștergeți piesa, sau împingeți mai puțin adânc ori desenați un contur mai mic
 error-drawn-shape-not-buildable = Forma desenată nu poate fi încă tăiată în piesa { $part }
 error-drawn-shape-program-fails = Programul nu poate fi evaluat: { $reason }
 error-drawn-shape-part-outside-context = Forma se află pe piesa { $part }, care este în afara grupului deschis. Ieșiți din grup cu Esc, apoi împingeți forma

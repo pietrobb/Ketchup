@@ -831,3 +831,189 @@ fn a_groove_is_made_of_plain_features() {
         .count();
     assert_eq!(cuts, 2, "the island from the tool, the tool from the part");
 }
+
+fn volumes_of(shell: &Shell) -> Vec<f64> {
+    let mut volumes = (solids(shell).unwrap().iter())
+        .map(|made| made.0)
+        .collect::<Vec<_>>();
+    volumes.sort_by(f64::total_cmp);
+    volumes
+}
+
+#[track_caller]
+fn assert_volumes(shell: &Shell, mut expected: Vec<f64>, what: &str) {
+    let what = format!("{what}: {}", shell.app().action_digest());
+    let made = volumes_of(shell);
+    expected.sort_by(f64::total_cmp);
+    assert_eq!(made.len(), expected.len(), "{what}: {made:?}");
+    for (made, expected) in made.iter().zip(expected) {
+        assert_close(*made, expected, 1e-5, &what);
+    }
+}
+
+/// The mesh of a round part has other chords than the circle drawn round its foot. What lies
+/// between the two is none of the area, however large the part is.
+#[test]
+fn round_a_round_part_a_collar_rises() {
+    for made_by in ["hand", "program"] {
+        for radius in [30.0, 50.0, 400.0] {
+            let mut shell = if made_by == "hand" {
+                let mut shell = empty();
+                solid(&mut shell, Transform::identity(), circle(radius));
+                shell
+            } else {
+                let half = |from: f64| {
+                    let turn = "{\"center\": (0, 0), \"clockwise\": False}";
+                    format!("[\"half{from}\", [{from}, 0], [{}, 0], {turn}]", -from)
+                };
+                let source = format!(
+                    "extrude(\"post\", profile=[{}, {}], distance=20)\n",
+                    half(radius),
+                    half(-radius)
+                );
+                program_document(&source, 1)
+            };
+            for outline in [radius, radius + 20.0] {
+                draw(&mut shell, Transform::identity(), circle(outline), true);
+            }
+            shell.click_menu_command("menu-view", AppCommand::ZoomFit);
+            idle(&mut shell);
+            push(&mut shell, v(0.0, -radius - 10.0, 0.0), "10");
+            let collar = 10.0 * PI * ((radius + 20.0).powi(2) - radius.powi(2));
+            let post = 20.0 * PI * radius.powi(2);
+            assert_volumes(&shell, vec![collar, post], &format!("{made_by} {radius}"));
+            assert!(made_by == "hand" || program_owns_the_document(&shell));
+        }
+    }
+}
+
+/// The groove round a flush inlay is in the plate alone, so no part is said to be left uncut.
+#[test]
+fn round_a_flush_inlay_only_the_plate_is_milled() {
+    for radius in [37.0, 45.0] {
+        let mut shell = empty();
+        let plate = rectangle([-100.0; 2], [100.0; 2]);
+        solid(&mut shell, Transform::identity(), plate);
+        let top = moved(0.0, 0.0, 20.0);
+        draw(&mut shell, top, circle(radius), true);
+        shell.click_menu_command("menu-view", AppCommand::ZoomFit);
+        idle(&mut shell);
+        push(&mut shell, v(0.0, 0.0, 20.0), "-20");
+        solid(&mut shell, Transform::identity(), circle(radius));
+        for outline in [radius, radius + 3.0] {
+            draw(&mut shell, top, circle(outline), true);
+        }
+        idle(&mut shell);
+        push(&mut shell, v(0.0, -radius - 1.5, 20.0), "-5");
+        let said = shell.app().action_digest().to_owned();
+        let inlay = 20.0 * PI * radius.powi(2);
+        let groove = 5.0 * PI * ((radius + 3.0).powi(2) - radius.powi(2));
+        assert_volumes(&shell, vec![800_000.0 - inlay - groove, inlay], &said);
+        let committed = shell.catalog().format(
+            "digest-drawn-shape-groove-committed",
+            &std::collections::BTreeMap::from([
+                ("amount", "5".to_owned()),
+                ("part", "Drawn 1".to_owned()),
+            ]),
+        );
+        assert_eq!(said, committed, "{radius}");
+    }
+}
+
+/// Pushed through all it lies on, an outline would leave a part of no material or, as it once
+/// did, a second one in the same place.
+#[test]
+fn an_outline_over_a_whole_part_does_not_go_through_it() {
+    for made_by in ["hand", "program"] {
+        for depth in ["-20", "-25"] {
+            let (mut shell, part) = if made_by == "hand" {
+                (boxed(), "Box 1")
+            } else {
+                (program_box(), "part")
+            };
+            let cover = rectangle([0.0, 0.0], [100.0, 60.0]);
+            draw(&mut shell, on_top(0.0, 0.0), cover, true);
+            idle(&mut shell);
+            let part = (shell.app().document_snapshot().occurrences().next())
+                .map_or_else(|| part.to_owned(), |part| part.name().to_owned());
+            let before = shell.app().canonical_digest();
+            push(&mut shell, v(50.0, 30.0, 20.0), depth);
+            let parts = std::collections::BTreeMap::from([("parts", part)]);
+            let refused = (shell.catalog()).format("error-drawn-shape-whole-part", &parts);
+            let said = shell.app().action_digest();
+            assert!(said.contains(&refused), "{made_by} {depth}: {said}");
+            assert_eq!(shell.app().canonical_digest(), before, "{made_by} {depth}");
+            // Less deep it takes a layer off.
+            shell.press_key(Key::Escape);
+            push(&mut shell, v(50.0, 30.0, 20.0), "-5");
+            assert_volumes(&shell, vec![90_000.0], made_by);
+        }
+    }
+}
+
+/// Of three strips side by side the outline covers the middle one whole: that stays, and the
+/// status line says so.
+#[test]
+fn a_part_covered_whole_beside_the_one_cut_is_named() {
+    let program = "box(\"a\", (30, 60, 20))\nbox(\"b\", (30, 60, 20), at=(30, 0, 0))\n\
+                   box(\"c\", (30, 60, 20), at=(60, 0, 0))\n";
+    let mut shell = program_document(program, 3);
+    let across = rectangle([20.0, 0.0], [65.0, 60.0]);
+    draw(&mut shell, on_top(0.0, 0.0), across, true);
+    shell.click_menu_command("menu-view", AppCommand::ZoomFit);
+    idle(&mut shell);
+    push(&mut shell, v(45.0, 30.0, 20.0), "-20");
+    assert_volumes(&shell, vec![24_000.0, 36_000.0, 36_000.0], "three strips");
+    let parts = std::collections::BTreeMap::from([("parts", "c, b".to_owned())]);
+    let uncut = (shell.catalog()).format("digest-drawn-shape-left-uncut", &parts);
+    let said = shell.app().action_digest();
+    assert!(said.ends_with(&uncut), "{said}");
+    assert!(program_owns_the_document(&shell));
+}
+
+/// A point clicked in the window is as exact as a pixel; its other digits only make the program
+/// hard to read.
+#[test]
+fn clicked_outlines_are_written_with_six_decimals() {
+    for (tool, distance) in [(Key::R, "-5"), (Key::R, "5"), (Key::C, "-5"), (Key::C, "5")] {
+        let mut shell = program_box();
+        let program = program_source(&shell).to_owned();
+        shell.press_key(tool);
+        click(&mut shell, v(31.37, 22.71, 20.0));
+        click(&mut shell, v(47.93, 34.19, 20.0));
+        idle(&mut shell);
+        push(&mut shell, v(33.0, 24.0, 20.0), distance);
+        let what = format!("{tool:?} {distance}: {}", shell.app().action_digest());
+        assert!(program_owns_the_document(&shell), "{what}");
+        let line = (program_source(&shell).strip_prefix(&program))
+            .unwrap_or_else(|| panic!("{what}"))
+            .to_owned();
+        assert!(line.contains('.'), "{what}: {line}");
+        let decimals = (line.split(|c: char| !c.is_ascii_digit() && c != '.'))
+            .filter_map(|number| Some(number.split_once('.')?.1.len()))
+            .max();
+        assert!(decimals.is_some_and(|most| most <= 6), "{what}: {line}");
+    }
+}
+
+/// A strip that crosses the area with no corner and no middle of a side in it divides it as
+/// little as one that ends in it.
+#[test]
+fn an_outline_right_across_the_area_is_named() {
+    let strip = || rectangle([-70.0, -5.0], [355.0, 5.0]);
+    for (with_inner, key, volume) in [
+        (true, "digest-ring-reaches-outline", 5.0 * 3200.0),
+        (false, "digest-ring-reaches-edge", 5.0 * 6000.0),
+    ] {
+        let mut shell = boxed();
+        if with_inner {
+            draw(&mut shell, on_top(50.0, 30.0), inner(), true);
+        }
+        draw(&mut shell, on_top(50.0, 30.0), strip(), true);
+        idle(&mut shell);
+        push(&mut shell, v(50.0, 40.0, 20.0), "-5");
+        let said = shell.app().action_digest().to_owned();
+        assert_volumes(&shell, vec![BOX_MM3 - volume], key);
+        assert!(said.contains(&shell.catalog().text(key)), "{said}");
+    }
+}

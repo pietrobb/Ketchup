@@ -318,9 +318,13 @@ fn a_shape_around_a_whole_part_pulled_through_it_becomes_a_part_of_its_own() {
             "{distance}"
         );
     }
-    // The shape drawn exactly on the bottom's edges takes all of the part too.
+    // The shape drawn exactly on the bottom's edges lies on nothing else: a part of its own
+    // would stand in the same place.
     let edges = ground(&mut app, rectangle([0.0, 0.0], [100.0, 60.0]));
-    assert!(app.drawn_shape_edit(&edges, 40.0).is_none());
+    assert!(matches!(
+        app.drawn_shape_edit(&edges, 40.0),
+        Some(Err(DrawnShapeRefusal::WholePart { .. }))
+    ));
     // Left inside the next one, these would stay out of what it makes.
     let drawn = [&around, &edges].map(|outline| CanonicalCommand::DeleteOccurrence {
         id: outline.instance_path.root_occurrence(),

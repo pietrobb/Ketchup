@@ -312,7 +312,7 @@ impl KetchupApp {
             match border.relation(&flat) {
                 Relation::Holds => {}
                 Relation::Meets => {
-                    inside.reaches_border |= border.is_entered_by(&flat);
+                    inside.reaches_border |= border.is_entered_by(&flat) || border.crosses(&flat);
                     continue;
                 }
                 Relation::LiesIn | Relation::Apart => continue,

@@ -262,6 +262,7 @@ error-part-outside-context = Dieses Teil liegt außerhalb der geöffneten Gruppe
 error-preview-stale = Das Modell hat sich geändert; starten Sie die Vorschau erneut
 error-drawn-shape-spline = Aus einem Umriss, der wie in älteren Dateien als ein einziger Spline gespeichert ist, lässt sich kein Körper machen; zeichnen Sie ihn mit dem Werkzeug Spline neu
 error-drawn-shape-tool-length = Ein Werkzeug der Länge { $length } kann nicht erstellt werden
+error-drawn-shape-whole-part = Das würde { $parts } ganz wegnehmen. Löschen Sie dafür das Teil, oder drücken Sie weniger tief oder zeichnen Sie einen kleineren Umriss
 error-drawn-shape-not-buildable = Die gezeichnete Form kann noch nicht in Teil { $part } geschnitten werden
 error-drawn-shape-program-fails = Das Programm lässt sich nicht auswerten: { $reason }
 error-drawn-shape-part-outside-context = Die Form liegt auf dem Teil { $part }, das außerhalb der geöffneten Gruppe liegt. Verlassen Sie die Gruppe mit Esc und drücken Sie dann die Form
