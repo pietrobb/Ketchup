@@ -409,6 +409,45 @@ fn a_hover_frame_snaps_to_a_part_once_its_list_comes_without_a_pointer_move() {
     );
 }
 
+/// An evaluation that ends while the pointer rests between the radius that takes a corner and
+/// the one that lets it go: the corner was lost for the frame without parts and so for good
+/// (CI of 2026-12-25).
+#[test]
+fn a_held_corner_outlasts_the_frame_that_gathers_the_parts_anew() {
+    let mut app = KetchupApp::new();
+    install(&mut app, &[(INITIAL_BOX_DEFINITION, FeatureId(2))]);
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(Vec2::new(1600.0, 1000.0))
+        .build_state(|context, app: &mut KetchupApp| app.ui(context), app);
+    harness.step();
+    harness.state().hover.snap_parts.settled();
+    let corner = harness
+        .state()
+        .viewport_position(Vec3::new(0.0, 0.0, 20.0))
+        .expect("the corner is on screen");
+    let point_at = |harness: &mut egui_kittest::Harness<'_, KetchupApp>, right: f32| {
+        let pointer = egui::Event::PointerMoved(corner + Vec2::new(right, 0.0));
+        harness.input_mut().events.push(pointer);
+        harness.step();
+        let snap = harness.state().hover.snap.as_ref();
+        snap.map(|snap| (snap.kind, snap.reference.clone()))
+    };
+    let held = point_at(&mut harness, 7.0);
+    assert_eq!(held.as_ref().unwrap().0, SnapKind::Endpoint);
+
+    for right in [10.0, 14.0] {
+        *harness.state().hover.projection_cache.borrow_mut() = None;
+        let blocked = harness.state().hover.snap_parts.block_asks();
+        let without_parts = point_at(&mut harness, right);
+        blocked.wait();
+        harness.state().hover.snap_parts.settled();
+        let with_parts = point_at(&mut harness, right);
+        let within = right < 12.0;
+        assert_eq!(without_parts == held, within, "{right}: {without_parts:?}");
+        assert_eq!(with_parts == held, within, "{right}: {with_parts:?}");
+    }
+}
+
 /// A hover frame whose part list has come but whose part another thread
 /// still builds snaps to no part and asks for another frame; once the build
 /// ends, that frame snaps to the part with the pointer where it was.
