@@ -1,4 +1,4 @@
-//! Drawing tools and profiles, previews of feature tools (revolve, sweep, loft, offset, finish, cut).
+//! Drawing tools and profiles, previews of feature tools (revolve, offset, finish, cut).
 
 use super::edge_drawing::EdgeWords;
 use super::flat_face::ShapePlane;

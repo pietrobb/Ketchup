@@ -15,6 +15,7 @@ pub mod mass;
 pub mod mitre;
 pub mod prismatic;
 pub mod reference;
+pub mod self_overlap;
 pub mod sketch;
 pub mod slot;
 pub mod tapping;

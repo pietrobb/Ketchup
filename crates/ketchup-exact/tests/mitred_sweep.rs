@@ -6,10 +6,10 @@ use ketchup_exact::{
 };
 use std::f64::consts::PI;
 
-type Point = [f64; 3];
-const UP: Option<Point> = Some([0.0, 0.0, 1.0]);
+pub(crate) type Point = [f64; 3];
+pub(crate) const UP: Option<Point> = Some([0.0, 0.0, 1.0]);
 
-fn outline(points: &[[f64; 2]]) -> Vec<PlanarProfileSegment> {
+pub(crate) fn outline(points: &[[f64; 2]]) -> Vec<PlanarProfileSegment> {
     (points.iter().zip(points.iter().cycle().skip(1)))
         .map(|(start, end)| PlanarProfileSegment::Line {
             start_mm: *start,
@@ -34,7 +34,7 @@ fn angle(at: f64) -> (Vec<PlanarProfileSegment>, f64, f64) {
     (profile, area, at + (160.0 * 10.0 + 176.0 * 4.0) / area)
 }
 
-fn lines(points: &[Point]) -> Vec<SpatialProfileSegment> {
+pub(crate) fn lines(points: &[Point]) -> Vec<SpatialProfileSegment> {
     (points.windows(2))
         .map(|ends| SpatialProfileSegment::Line {
             start_mm: ends[0],
@@ -43,7 +43,7 @@ fn lines(points: &[Point]) -> Vec<SpatialProfileSegment> {
         .collect()
 }
 
-fn flat(points: &[[f64; 2]]) -> Vec<SpatialProfileSegment> {
+pub(crate) fn flat(points: &[[f64; 2]]) -> Vec<SpatialProfileSegment> {
     lines(
         &points
             .iter()
@@ -52,7 +52,7 @@ fn flat(points: &[[f64; 2]]) -> Vec<SpatialProfileSegment> {
     )
 }
 
-fn arc(start: [f64; 2], end: [f64; 2], center: [f64; 2]) -> SpatialProfileSegment {
+pub(crate) fn arc(start: [f64; 2], end: [f64; 2], center: [f64; 2]) -> SpatialProfileSegment {
     let [start_mm, end_mm, center_mm] = [start, end, center].map(|[x, y]| [x, y, 0.0]);
     SpatialProfileSegment::CircularArc {
         start_mm,
@@ -63,7 +63,7 @@ fn arc(start: [f64; 2], end: [f64; 2], center: [f64; 2]) -> SpatialProfileSegmen
     }
 }
 
-fn sweep(
+pub(crate) fn sweep(
     profile: &[PlanarProfileSegment],
     path: &[SpatialProfileSegment],
     up: Option<Point>,

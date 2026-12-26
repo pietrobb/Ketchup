@@ -574,8 +574,9 @@ fn a_path_of_the_wrong_kind_is_refused_with_its_reason() {
     assert_eq!(shell.app().canonical_digest(), before);
 }
 
-/// The worker refuses a bend narrower than the outline and a path that crosses itself; the
-/// picks wait for another path.
+/// A bend narrower than the outline and a path that comes back into itself are not taken: a
+/// kernel would make both, and count what lies in itself twice. A path that crosses itself
+/// is found by the worker; the picks wait for another one.
 #[test]
 fn a_solid_that_would_run_into_itself_is_not_made_and_says_why() {
     let bend = vec![
@@ -583,34 +584,97 @@ fn a_solid_that_would_run_into_itself_is_not_made_and_says_why() {
         arc([50.0, 0.0], [53.0, 3.0], [50.0, 3.0]),
         line([53.0, 3.0], [53.0, 80.0]),
     ];
+    // Half a turn and back so near that the legs lie 5 mm in each other.
+    let hook = vec![
+        line([0.0, 0.0], [120.0, 0.0]),
+        arc([120.0, 0.0], [120.0, 60.0], [120.0, 30.0]),
+        arc([120.0, 60.0], [97.5, 49.843_134_832_984_43], [120.0, 30.0]),
+        ProfileSegment::CircularArc {
+            start_mm: [97.5, 49.843_134_832_984_43],
+            end_mm: [75.0, 39.686_269_665_968_86],
+            center_mm: [75.0, 69.686_269_665_968_86],
+            clockwise: true,
+        },
+    ];
     let crossing = vec![
         line([0.0, 0.0], [160.0, 0.0]),
         line([160.0, 0.0], [160.0, -80.0]),
         line([160.0, -80.0], [80.0, -80.0]),
         line([80.0, -80.0], [80.0, 80.0]),
     ];
-    for (path, at) in [(bend, v(53.0, 40.0, 0.0)), (crossing, v(120.0, -80.0, 0.0))] {
-        let mut shell = empty();
-        let section = rectangle([-10.0, -10.0], [10.0, 10.0]);
-        draw(&mut shell, across_x([0.0; 3]), section, true);
-        draw(&mut shell, Transform::identity(), path, false);
-        sweep(&mut shell);
-        let before = (
-            shell.app().canonical_digest(),
-            shell.app().undo_step_count(),
-        );
-        click(&mut shell, v(0.0, 3.0, 6.0));
-        click(&mut shell, at);
-        shell.press_key(Key::Enter);
-        idle(&mut shell);
-        assert_refused(&shell, "error-exact-sweep", &[]);
-        assert_picks(&shell, Some(1));
-        let after = (
-            shell.app().canonical_digest(),
-            shell.app().undo_step_count(),
-        );
-        assert_eq!(after, before);
+    let tight = [("radius", "3"), ("reach", "10")];
+    for (path, at, wide, key, arguments, picks) in [
+        (
+            bend.clone(),
+            v(53.0, 40.0, 0.0),
+            10.0,
+            "error-sweep-bend-tight",
+            &tight[..],
+            0,
+        ),
+        (
+            hook,
+            v(60.0, 0.0, 0.0),
+            25.0,
+            "error-sweep-comes-back",
+            &[],
+            0,
+        ),
+        (
+            crossing,
+            v(120.0, -80.0, 0.0),
+            10.0,
+            "error-exact-sweep",
+            &[],
+            1,
+        ),
+    ] {
+        for section in [rectangle([-wide, -10.0], [wide, 10.0]), circle(wide)] {
+            let mut shell = empty();
+            draw(&mut shell, across_x([0.0; 3]), section, true);
+            draw(&mut shell, Transform::identity(), path.clone(), false);
+            sweep(&mut shell);
+            let before = (
+                shell.app().canonical_digest(),
+                shell.app().undo_step_count(),
+            );
+            click(&mut shell, v(0.0, 3.0, 6.0));
+            click(&mut shell, at);
+            if picks > 0 {
+                shell.press_key(Key::Enter);
+                idle(&mut shell);
+            }
+            assert_refused(&shell, key, arguments);
+            assert_picks(&shell, Some(picks));
+            let after = (
+                shell.app().canonical_digest(),
+                shell.app().undo_step_count(),
+            );
+            assert_eq!(after, before);
+        }
     }
+}
+
+/// An edge that makes the path longer than a document can hold is not taken: what is shown and
+/// made is the path without it.
+#[test]
+fn an_edge_too_much_leaves_the_path_as_it_was() {
+    let mut shell = empty();
+    let (short, long) = (50_000.0, 960_000.0);
+    let slab = rectangle([0.0; 2], [short, long]);
+    solid(&mut shell, Transform::identity(), slab);
+    let outline = rectangle([-10_000.0, 0.0], [0.0, 10_000.0]);
+    draw(&mut shell, across_x([0.0, 0.0, 20.0]), outline, true);
+    sweep(&mut shell);
+    click(&mut shell, v(0.0, -5_000.0, 5_000.0));
+    assert_picks(&shell, Some(0));
+    click(&mut shell, v(short / 2.0, 0.0, 20.0));
+    assert_picks(&shell, Some(1));
+    shows(&mut shell, 1.0e8 * short);
+    click(&mut shell, v(short, long / 2.0, 20.0));
+    assert_refused(&shell, "error-exact-sweep", &[]);
+    assert_picks(&shell, Some(1));
+    makes(&mut shell, 1.0e8 * short);
 }
 
 #[test]

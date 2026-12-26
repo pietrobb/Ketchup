@@ -4,9 +4,9 @@
 //! pieces, so such a sweep has an exact volume and never twists. Everything else about a
 //! path (that its pieces connect, and are lines, arcs or curves in order) is checked by
 //! whoever owns the path.
-use crate::linalg::{CubicBezier, cross, dot, length, normalize, sub};
+use crate::linalg::{CubicBezier, cross, dot, dot2, length, normalize, sub};
 use ketchup_tolerance::{ACCUMULATED_ROUNDING, ROUNDING, limits};
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::TAU;
 use std::fmt;
 
 type Point = [f64; 3];
@@ -34,20 +34,40 @@ pub struct Corner {
     pub turn: f64,
 }
 
-/// How far a section reaches along `direction × up`, to the right of its path as seen
-/// against `up`: the smallest and the largest first coordinate of its outline.
+/// How far a section reaches in one direction of its plane: the smallest and the largest
+/// coordinate of its outline along it. The first axis of a section, which [`Reach::default`]
+/// measures, is `direction × up`: to the right of its path as seen against `up`.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Reach([f64; 2]);
+pub struct Reach {
+    toward: [f64; 2],
+    ends: [f64; 2],
+}
 
 impl Default for Reach {
     fn default() -> Self {
-        Self([f64::INFINITY, f64::NEG_INFINITY])
+        Self::toward([1.0, 0.0])
     }
 }
 
 impl Reach {
-    pub fn include(&mut self, [across, _]: [f64; 2]) {
-        self.0 = [self.0[0].min(across), self.0[1].max(across)];
+    /// The reach in the unit direction `toward`, of nothing yet.
+    #[must_use]
+    pub const fn toward(toward: [f64; 2]) -> Self {
+        Self {
+            toward,
+            ends: [f64::INFINITY, f64::NEG_INFINITY],
+        }
+    }
+
+    /// The largest coordinate in the direction asked for.
+    #[must_use]
+    pub const fn most(self) -> f64 {
+        self.ends[1]
+    }
+
+    pub fn include(&mut self, point: [f64; 2]) {
+        let across = dot2(point, self.toward);
+        self.ends = [self.ends[0].min(across), self.ends[1].max(across)];
     }
 
     pub fn include_arc(
@@ -63,9 +83,10 @@ impl Reach {
         let along =
             |from: f64, to: f64| if clockwise { from - to } else { to - from }.rem_euclid(TAU);
         let radius = (start[0] - center[0]).hypot(start[1] - center[1]);
-        for (at, side) in [(0.0, radius), (PI, -radius)] {
-            if along(angle(start), at) < along(angle(start), angle(end)) {
-                self.include([center[0] + side, center[1]]);
+        let [x, y] = self.toward;
+        for side in [[x, y], [-x, -y]] {
+            if along(angle(start), side[1].atan2(side[0])) < along(angle(start), angle(end)) {
+                self.include([center[0] + radius * side[0], center[1] + radius * side[1]]);
             }
         }
     }
@@ -73,8 +94,9 @@ impl Reach {
     pub fn include_curve(&mut self, curve: &CubicBezier<2>) {
         self.include(curve.eval(0.0));
         self.include(curve.eval(1.0));
-        // Where it runs neither to the left nor to the right.
-        let [_, b, c, d] = curve.power_coefficients(0);
+        // Where it runs square to the direction asked for.
+        let [x, y] = [0, 1].map(|axis| curve.power_coefficients(axis));
+        let [_, b, c, d] = std::array::from_fn(|power| dot2([x[power], y[power]], self.toward));
         let root = (c * c - 3.0 * d * b).sqrt();
         for t in [
             (-c - root) / (3.0 * d),
@@ -220,7 +242,7 @@ pub fn check_lengths(
     pieces: &[MitrePiece],
     closed: bool,
     corners: &[Corner],
-    Reach(reach): Reach,
+    reach: Reach,
 ) -> Result<(), MitreRefusal> {
     let count = pieces.len();
     let turn_after = |piece: usize| {
@@ -255,7 +277,7 @@ pub fn check_lengths(
             .flatten()
             .map(|turn| (turn * 0.5).tan())
             .sum::<f64>();
-        let needed_mm = (reach.map(|reach| -reach * slope).into_iter()).fold(0.0, f64::max)
+        let needed_mm = (reach.ends.map(|reach| -reach * slope).into_iter()).fold(0.0, f64::max)
             + limits::MIN_LENGTH_MM;
         if needed_mm > limits::MIN_LENGTH_MM && length_mm < needed_mm {
             return Err(MitreRefusal::Short {
@@ -301,6 +323,12 @@ mod tests {
                 }
             })
             .collect()
+    }
+
+    fn reach(ends: [f64; 2]) -> Reach {
+        let mut reach = Reach::default();
+        ends.into_iter().for_each(|end| reach.include([end, 0.0]));
+        reach
     }
 
     fn flat(points: &[[f64; 2]]) -> Vec<MitrePiece> {
@@ -377,14 +405,14 @@ mod tests {
             let ring = ring(start);
             let bends = corners(&ring, true, Some(UP)).unwrap();
             assert_eq!(
-                check_lengths(&ring, true, &bends, Reach([-149.0, 500.0])),
+                check_lengths(&ring, true, &bends, reach([-149.0, 500.0])),
                 Ok(())
             );
             let Err(MitreRefusal::Short {
                 piece,
                 length_mm,
                 needed_mm,
-            }) = check_lengths(&ring, true, &bends, Reach([-151.0, 0.0]))
+            }) = check_lengths(&ring, true, &bends, reach([-151.0, 0.0]))
             else {
                 panic!("151 mm on each side of 300 mm");
             };
@@ -395,10 +423,10 @@ mod tests {
         let step = flat(&[[0.0, 0.0], [100.0, 0.0], [100.0, 5.0], [200.0, 5.0]]);
         let bends = corners(&step, false, Some(UP)).unwrap();
         assert_eq!(
-            check_lengths(&step, false, &bends, Reach([-50.0, 50.0])),
+            check_lengths(&step, false, &bends, reach([-50.0, 50.0])),
             Ok(())
         );
-        assert!(check_lengths(&step, false, &bends, Reach([-101.0, 0.0])).is_err());
+        assert!(check_lengths(&step, false, &bends, reach([-101.0, 0.0])).is_err());
     }
 
     #[test]
@@ -406,15 +434,25 @@ mod tests {
         let mut quarter = Reach::default();
         // From the top to the left about [10, 0]: never farther right than its centre.
         quarter.include_arc([10.0, 5.0], [5.0, 0.0], [10.0, 0.0], false);
-        assert_eq!(quarter, Reach([5.0, 10.0]));
+        assert_eq!(quarter, reach([5.0, 10.0]));
         quarter.include_arc([10.0, 5.0], [5.0, 0.0], [10.0, 0.0], true);
-        assert_eq!(quarter, Reach([5.0, 15.0]));
+        assert_eq!(quarter, reach([5.0, 15.0]));
         for across in [40.0, -40.0] {
             let mut curve = Reach::default();
             let points = [[0.0, 0.0], [across, 0.0], [across, 10.0], [0.0, 10.0]];
             curve.include_curve(&CubicBezier::new(points));
             let bulge = across * 0.75;
-            assert_eq!(curve, Reach([bulge.min(0.0), bulge.max(0.0)]));
+            assert_eq!(curve, reach([bulge.min(0.0), bulge.max(0.0)]));
+            // Turned by a quarter it reaches as far as it is high.
+            let mut upward = Reach::toward([0.0, 1.0]);
+            upward.include_curve(&CubicBezier::new(points));
+            assert_eq!(upward.most(), 10.0);
         }
+        let mut slanted = Reach::toward([0.6, 0.8]);
+        slanted.include_arc([10.0, 0.0], [0.0, 10.0], [0.0, 0.0], false);
+        assert!((slanted.most() - 10.0).abs() < 1.0e-12);
+        let mut other_way = Reach::toward([0.6, 0.8]);
+        other_way.include_arc([10.0, 0.0], [0.0, 10.0], [0.0, 0.0], true);
+        assert!((other_way.most() - 8.0).abs() < 1.0e-12);
     }
 }

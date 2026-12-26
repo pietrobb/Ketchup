@@ -8,6 +8,7 @@ use ketchup_interaction::exact_projection::{
     SnapshotBoundTopologicalSelection, TopologicalPickError,
 };
 use ketchup_model::exact_face_outline::{FaceOutlineRefusal, edge_pieces, face_outline};
+use ketchup_model::mitred_path::SelfOverlap;
 use ketchup_model::path_chain::{
     ChainRefusal, PathChain, drawn_piece, order_chain, placed, unbranched_chain,
 };
@@ -133,6 +134,20 @@ impl SweepRefusal {
                     ("needed", format_height(*needed_mm)),
                 ]),
             ),
+            Self::Placement(SweepPlacementRefusal::RunsIntoItself(SelfOverlap::TightBend {
+                radius_mm,
+                reach_mm,
+                ..
+            })) => catalog.refusal_with(
+                "error-sweep-bend-tight",
+                &BTreeMap::from([
+                    ("radius", format_height(*radius_mm)),
+                    ("reach", format_height(*reach_mm)),
+                ]),
+            ),
+            Self::Placement(SweepPlacementRefusal::RunsIntoItself(SelfOverlap::Legs {
+                ..
+            })) => catalog.refusal("error-sweep-comes-back"),
             Self::Placement(SweepPlacementRefusal::TooLong { pieces }) => catalog.refusal_with(
                 "error-sweep-path-too-long",
                 &BTreeMap::from([

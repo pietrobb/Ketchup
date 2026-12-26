@@ -234,12 +234,15 @@ impl KetchupApp {
         };
         match place_section(&pick.section, &chain) {
             Ok(placement) => {
-                pick.path = path;
                 let part = pick.section_of.root_occurrence();
-                match self.plan_sweep(part, placement, chain.length_mm()) {
-                    Ok(preview) => self.tool_preview.open(preview),
+                let preview = match self.plan_sweep(part, placement, chain.length_mm()) {
+                    Ok(preview) => preview,
                     Err(refusal) => return self.report_exact_refusal(&refusal),
+                };
+                if let Some(pick) = &mut self.gesture.sweep {
+                    pick.path = path;
                 }
+                self.tool_preview.open(preview);
                 self.ask_for_the_next_sweep_pick();
                 self.preview_changed();
                 self.report_previewed_solid();
@@ -498,6 +501,10 @@ impl KetchupApp {
         self.exact.live.follow(snapshot.revision_id());
         if !path.is_empty() {
             self.show_sweep_along(path);
+        }
+        if (self.gesture.sweep.as_ref()).is_some_and(|pick| pick.path.is_empty()) {
+            self.tool_preview.close::<SweepPreview>();
+            self.exact.live.clear();
         }
         // What the change says of itself stays in the status line.
         self.digest = said;

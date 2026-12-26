@@ -6,6 +6,8 @@ use crate::tolerance::{MAX_COORDINATE_MM, ROUNDING, limits};
 use ketchup_geometry::linalg::{CubicBezier, cross, distance, dot, normalize, scale, sub};
 pub use ketchup_geometry::mitre::{Corner, MitreRefusal, Reach};
 use ketchup_geometry::mitre::{MitrePiece, check_lengths, corners, goes_on};
+use ketchup_geometry::self_overlap::self_overlap;
+pub use ketchup_geometry::self_overlap::{SectionPiece, SelfOverlap, reach_across};
 use std::f64::consts::{PI, TAU};
 use std::fmt;
 
@@ -158,6 +160,17 @@ impl SweepPath {
     pub fn check_section(&self, reach: Reach) -> Result<(), MitreRefusal> {
         check_lengths(&self.pieces, self.closed, &self.corners, reach)
     }
+
+    /// Where the solid `section` makes along the path would lie in itself. What the runs
+    /// between sharp corners do to each other is left to the exact worker.
+    #[must_use]
+    pub fn self_overlap(
+        &self,
+        up: Option<[f64; 3]>,
+        section: &[SectionPiece],
+    ) -> Option<SelfOverlap> {
+        self_overlap(&self.pieces, up, section)
+    }
 }
 
 /// Whether `segments` are one path without a sharp corner.
@@ -166,40 +179,38 @@ pub fn is_valid_spatial_sweep_path(segments: &[SpatialPathSegment], tolerance_mm
     SweepPath::swept(segments, None, tolerance_mm).is_ok()
 }
 
-/// How far a section of lines, arcs and cubics reaches to the right of the path it is swept
-/// along; a spline counts with the points it goes through.
+/// The lines and curves of a section; a spline counts with the points it goes through.
 #[must_use]
-pub fn profile_reach(profile: &[ProfileSegment]) -> Reach {
-    let mut reach = Reach::default();
-    for piece in profile {
-        match *piece {
-            ProfileSegment::CircularArc {
-                start_mm,
-                end_mm,
-                center_mm,
-                clockwise,
-            } => reach.include_arc(start_mm, end_mm, center_mm, clockwise),
-            ProfileSegment::CubicBezier {
-                start_mm,
-                control_1_mm,
-                control_2_mm,
-                end_mm,
-            } => reach.include_curve(&CubicBezier::new([
-                start_mm,
-                control_1_mm,
-                control_2_mm,
-                end_mm,
-            ])),
-            ProfileSegment::Line { start_mm, end_mm } => {
-                reach.include(start_mm);
-                reach.include(end_mm);
-            }
-            ProfileSegment::Spline { ref points_mm } => {
-                points_mm.iter().for_each(|point| reach.include(*point));
-            }
-        }
-    }
-    reach
+pub fn section_pieces(profile: &[ProfileSegment]) -> Vec<SectionPiece> {
+    let piece = |segment: &ProfileSegment| match *segment {
+        ProfileSegment::CircularArc {
+            start_mm,
+            end_mm,
+            center_mm,
+            clockwise,
+        } => vec![SectionPiece::Arc {
+            start: start_mm,
+            end: end_mm,
+            center: center_mm,
+            clockwise,
+        }],
+        ProfileSegment::CubicBezier {
+            start_mm,
+            control_1_mm,
+            control_2_mm,
+            end_mm,
+        } => vec![SectionPiece::Curve(CubicBezier::new([
+            start_mm,
+            control_1_mm,
+            control_2_mm,
+            end_mm,
+        ]))],
+        ProfileSegment::Line { start_mm, end_mm } => vec![SectionPiece::Line([start_mm, end_mm])],
+        ProfileSegment::Spline { ref points_mm } => (points_mm.windows(2))
+            .map(|ends| SectionPiece::Line([ends[0], ends[1]]))
+            .collect(),
+    };
+    profile.iter().flat_map(piece).collect()
 }
 
 /// `direction` or its opposite, whichever has its largest coordinate positive.

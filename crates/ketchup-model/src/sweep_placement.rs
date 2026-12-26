@@ -2,7 +2,9 @@
 //! or the place of the path it is square to, and its outline in the coordinates a sweep reads
 //! it in.
 use crate::document::{ProfileSegment, SpatialPathSegment};
-use crate::mitred_path::{MitreRefusal, SweepPath, SweepPathRefusal, profile_reach, toward_up};
+use crate::mitred_path::{
+    MitreRefusal, SelfOverlap, SweepPath, SweepPathRefusal, reach_across, section_pieces, toward_up,
+};
 use crate::path_chain::{PathChain, PlaneAxes, directions_of, length_of, middle_of, split_at};
 use crate::tolerance::{
     ACCUMULATED_ROUNDING, APPROXIMATION, DEFAULT_LINEAR_TOLERANCE_MM, ROUNDING, limits,
@@ -49,6 +51,9 @@ pub enum SweepPlacementRefusal {
         length_mm: f64,
         needed_mm: f64,
     },
+    /// The solid would lie in itself: a bend is tighter than the section, or a later part of
+    /// the path comes back into an earlier one.
+    RunsIntoItself(SelfOverlap),
     /// A piece of the path is neither a line nor an arc.
     CurvedPath,
     TooLong {
@@ -56,12 +61,12 @@ pub enum SweepPlacementRefusal {
     },
 }
 
-/// Stands `section` on the path: at the nearer end square to it of an open one, at the
-/// nearest place square to it of a closed one. It keeps its place across the path, and is
+/// Stands `section` on the path: at the end square to it that it was drawn beside of an open
+/// one, on the side square to it that it was drawn beside of a closed one. It keeps its place across the path, and is
 /// mitred at the sharp corners of a flat one.
 ///
 /// # Errors
-/// When the path is not square to the section or cannot be mitred.
+/// When the path is not square to the section, cannot be mitred or is too tight for it.
 pub fn place_section(
     section: &SweepSection,
     chain: &PathChain,
@@ -94,12 +99,13 @@ pub fn place_section(
     let profile = (section.outline.iter())
         .map(|piece| frame.flattened(piece))
         .collect::<Vec<_>>();
-    refuse_unmitred(&path, up, &profile)?;
+    refuse_what_no_sweep_makes(&path, up, &profile)?;
     Ok(SweepPlacement { profile, path, up })
 }
 
-/// Checks that `profile` can be mitred at each sharp corner of the path.
-fn refuse_unmitred(
+/// Checks that `profile` can be mitred at each sharp corner of the path and does not run into
+/// itself.
+fn refuse_what_no_sweep_makes(
     path: &[SpatialPathSegment],
     up: Option<Point>,
     profile: &[ProfileSegment],
@@ -122,7 +128,13 @@ fn refuse_unmitred(
         },
     };
     match SweepPath::swept(path, up, DEFAULT_LINEAR_TOLERANCE_MM) {
-        Ok(swept) => swept.check_section(profile_reach(profile)).map_err(refused),
+        Ok(swept) => {
+            let section = section_pieces(profile);
+            (swept.check_section(reach_across(&section))).map_err(refused)?;
+            (swept.self_overlap(up, &section)).map_or(Ok(()), |overlap| {
+                Err(SweepPlacementRefusal::RunsIntoItself(overlap))
+            })
+        }
         Err(SweepPathRefusal::Unmitred { piece, degrees, .. }) => Err(corner(piece, degrees)),
         Err(SweepPathRefusal::Mitre(refusal)) => Err(refused(refusal)),
         // The document says what else a path must not do.
@@ -161,32 +173,95 @@ impl SquareTo {
     }
 }
 
-/// An open path from its end nearest to `section` that is square to it.
+/// A place on a path a section may start at, reached with `start`.
+struct StartingPlace<T> {
+    /// How far the section is from the side or end of the path it would start on.
+    beside_mm: f64,
+    /// How far it is from the place itself, which it is moved to.
+    away_mm: f64,
+    start: T,
+}
+
+/// The place on the side nearest to the section, however far along that side: the section
+/// moves along the path anyway, but keeps its distance from it all the way round.
+fn nearest<T>(places: Vec<StartingPlace<T>>) -> Option<T> {
+    let nearest = (places.iter())
+        .map(|place| place.beside_mm)
+        .fold(f64::INFINITY, f64::min);
+    (places.into_iter())
+        .filter(|place| place.beside_mm <= nearest + limits::MIN_LENGTH_MM)
+        .min_by(|a, b| a.away_mm.total_cmp(&b.away_mm))
+        .map(|place| place.start)
+}
+
+/// How far `point` is from a line or an arc.
+fn distance_to(piece: &SpatialPathSegment, point: Point) -> f64 {
+    let to_ends = distance(piece.start_mm(), point).min(distance(piece.end_mm(), point));
+    match *piece {
+        SpatialPathSegment::Line { start_mm, end_mm } => {
+            let along = sub(end_mm, start_mm);
+            let share = dot(sub(point, start_mm), along) / dot(along, along);
+            distance(add(start_mm, scale(along, share.clamp(0.0, 1.0))), point)
+        }
+        SpatialPathSegment::CircularArc {
+            start_mm,
+            center_mm,
+            normal,
+            ..
+        } => {
+            let out = sub(point, center_mm);
+            let in_plane = sub(out, scale(normal, dot(out, normal)));
+            normalize(in_plane)
+                .map(|out| add(center_mm, scale(out, distance(start_mm, center_mm))))
+                .filter(|nearest| is_on_arc(piece, *nearest))
+                .map_or(to_ends, |nearest| distance(nearest, point))
+        }
+        SpatialPathSegment::CubicBezier { .. } => to_ends,
+    }
+}
+
+/// An open path from the end square to `section` that it was drawn beside, or the nearer one.
 fn start_at_end(chain: &PathChain, section: &SquareTo) -> Option<Vec<SpatialPathSegment>> {
-    [chain.clone(), chain.reversed()]
+    let places = [chain.clone(), chain.reversed()]
         .into_iter()
         .filter_map(|chain| {
             let first = chain.pieces.first()?;
             let [direction, _] = directions_of(first)?;
-            let away = distance(first.start_mm(), section.middle);
-            section.is_along(direction).then_some((away, chain.pieces))
+            // A straight end may be drawn in several lines.
+            let ahead = (chain.pieces.iter().skip(1)).take_while(|piece| {
+                matches!(first, SpatialPathSegment::Line { .. })
+                    && matches!(piece, SpatialPathSegment::Line { .. })
+                    && directions_of(piece)
+                        .is_some_and(|[next, _]| length(cross(direction, next)) <= APPROXIMATION)
+            });
+            let beside_mm = (ahead.chain([first]))
+                .map(|piece| distance_to(piece, section.middle))
+                .fold(f64::INFINITY, f64::min);
+            let away_mm = distance(first.start_mm(), section.middle);
+            section.is_along(direction).then_some(StartingPlace {
+                beside_mm,
+                away_mm,
+                start: chain.pieces,
+            })
         })
-        .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, pieces)| pieces)
+        .collect();
+    nearest(places)
 }
 
-/// A closed path from the place nearest to `section` that is square to it.
+/// A closed path from the place square to `section` on the side it was drawn beside.
 fn start_within(chain: &PathChain, section: &SquareTo) -> Option<Vec<SpatialPathSegment>> {
-    let (_, index, start) = chain
-        .pieces
-        .iter()
-        .enumerate()
+    let places = (chain.pieces.iter().enumerate())
         .flat_map(|(index, piece)| {
-            places_square_to(piece, section)
-                .into_iter()
-                .map(move |place| (distance(place, section.middle), index, place))
+            let beside_mm = distance_to(piece, section.middle);
+            let places = places_square_to(piece, section).into_iter();
+            places.map(move |place| StartingPlace {
+                beside_mm,
+                away_mm: distance(place, section.middle),
+                start: (index, place),
+            })
         })
-        .min_by(|a, b| a.0.total_cmp(&b.0))?;
+        .collect();
+    let (index, start) = nearest(places)?;
     let mut pieces = chain.pieces.clone();
     pieces.rotate_left(index);
     let first = pieces.first()?;
@@ -495,20 +570,85 @@ mod tests {
         assert_stands(&away, &section([200.0, 95.0, 0.0], Y, normal));
     }
 
+    fn polygon(corners: &[[f64; 2]]) -> PathChain {
+        let sides = (corners.iter().zip(corners.iter().cycle().skip(1)))
+            .map(|([a, b], [c, d])| line([*a, *b, 0.0], [*c, *d, 0.0]))
+            .collect::<Vec<_>>();
+        order_chain(&sides, 0.001).unwrap()
+    }
+
+    #[test]
+    fn a_section_at_the_end_of_a_side_goes_along_that_side_and_not_a_parallel_one() {
+        // A table top with its front side at y = 0 and a part set back to y = 200, and one in
+        // the shape of an L. The section stands in the plane of a corner of the front side.
+        let notched = [
+            [1000.0, 0.0],
+            [4000.0, 0.0],
+            [4000.0, 900.0],
+            [0.0, 900.0],
+            [0.0, 200.0],
+            [1000.0, 200.0],
+        ];
+        let angled = [
+            [0.0, 0.0],
+            [4000.0, 0.0],
+            [4000.0, 700.0],
+            [1000.0, 700.0],
+            [1000.0, 1000.0],
+            [0.0, 1000.0],
+        ];
+        for (outline, x) in [(notched, 1000.0), (angled, 0.0)] {
+            let drawn = section([x, -14.0, 0.0], Y, [1.0, 0.0, 0.0]);
+            let placement = place_section(&drawn, &polygon(&outline)).unwrap();
+            let [start, y, _] = placement.path[0].start_mm();
+            assert_eq!(y, 0.0);
+            assert_stands(
+                &placement,
+                &section([start, -14.0, 0.0], Y, [1.0, 0.0, 0.0]),
+            );
+        }
+    }
+
+    #[test]
+    fn a_section_across_the_first_line_of_a_path_starts_there_however_near_the_other_end_is() {
+        let at = |x: f64, y: f64| [x, y, 0.0];
+        let steps = [
+            line(at(0.0, 0.0), at(1000.0, 0.0)),
+            line(at(1000.0, 0.0), at(1000.0, 500.0)),
+            line(at(1000.0, 500.0), at(1200.0, 500.0)),
+        ];
+        let path = order_chain(&steps, 0.001).unwrap();
+        let drawn = section([900.0, -4.0, 0.0], Y, [1.0, 0.0, 0.0]);
+        let placement = place_section(&drawn, &path).unwrap();
+        assert_eq!(placement.path[0].start_mm(), [0.0; 3]);
+        assert_stands(&placement, &section([0.0, -4.0, 0.0], Y, [1.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn a_section_that_would_run_into_itself_is_refused() {
+        let along = [1.0, 0.0, 0.0];
+        let tight = [
+            line([0.0; 3], [300.0, 0.0, 0.0]),
+            arc([300.0, 0.0, 0.0], [305.0, 5.0, 0.0], [300.0, 5.0, 0.0]),
+        ];
+        let tight = order_chain(&tight, 0.001).unwrap();
+        // It reaches from 2 to 12 mm to the inner side of the bend.
+        let inside = section([0.0, 2.0, 0.0], Y, along);
+        let Err(SweepPlacementRefusal::RunsIntoItself(SelfOverlap::TightBend {
+            radius_mm,
+            reach_mm,
+            ..
+        })) = place_section(&inside, &tight)
+        else {
+            panic!("the bend is tighter than the section");
+        };
+        assert!((radius_mm - 5.0).abs() < 1.0e-9 && (reach_mm - 12.0).abs() < 1.0e-9);
+        assert!(place_section(&section([0.0, -12.0, 0.0], Y, along), &tight).is_ok());
+    }
+
     #[test]
     fn a_section_goes_round_a_rectangle_and_is_mitred_at_its_corners() {
-        let at = |x: f64, y: f64| [x, y, 0.0];
-        let ring = |width: f64| {
-            let corners = [
-                at(0.0, 0.0),
-                at(width, 0.0),
-                at(width, 300.0),
-                at(0.0, 300.0),
-            ];
-            let sides: [_; 4] =
-                std::array::from_fn(|side| line(corners[side], corners[(side + 1) % 4]));
-            order_chain(&sides, 0.001).unwrap()
-        };
+        let ring = |width: f64| polygon(&[[0.0, 0.0], [width, 0.0], [width, 300.0], [0.0, 300.0]]);
         let along = [1.0, 0.0, 0.0];
         for across in [-15.0, 5.0] {
             let drawn = section([30.0, across, 0.0], Y, along);

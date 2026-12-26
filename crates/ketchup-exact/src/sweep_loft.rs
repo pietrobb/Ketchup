@@ -212,10 +212,8 @@ impl ExactBackend {
             for (name, coordinate) in [("up_x", up[0]), ("up_y", up[1]), ("up_z", up[2])] {
                 validate_coordinate(coordinate, name, operation, &input)?;
             }
-            validate_mitred_sweep_path(path, profile, up, operation, &input)?;
-        } else {
-            validate_spatial_sweep_path(path, operation, &input)?;
         }
+        validate_section_path(path, profile, up, operation, &input)?;
         let output = collect_output(
             ffi::sweep_spatial_profile_native(
                 &native_planar_segments(profile),

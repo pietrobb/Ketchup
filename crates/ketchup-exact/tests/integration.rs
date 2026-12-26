@@ -13,6 +13,7 @@ mod network_surface;
 mod pair_query;
 mod surface_blend;
 mod surface_control_points;
+mod sweep_into_itself;
 mod thread_groove;
 
 #[path = "../../ketchup-model/tests/support/integration_support.rs"]

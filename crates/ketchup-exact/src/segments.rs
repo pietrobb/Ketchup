@@ -1,6 +1,7 @@
 use super::*;
 use ketchup_geometry::linalg::{CubicBezier, cross, dot};
 use ketchup_geometry::mitre::{self, MitrePiece, Reach, goes_on};
+use ketchup_geometry::self_overlap::{SectionPiece, reach_across, self_overlap};
 use ketchup_tolerance::limits;
 
 pub(super) fn planar_segment_endpoints(segment: &PlanarProfileSegment) -> ([f64; 2], [f64; 2]) {
@@ -677,35 +678,33 @@ fn spatial_sweep_path_joint_self_intersects(
         )
 }
 
-/// How far a section reaches to the right of its path.
-fn section_reach(section: &[PlanarProfileSegment]) -> Reach {
-    let mut reach = Reach::default();
-    for segment in section {
-        match *segment {
-            PlanarProfileSegment::Line { start_mm, end_mm } => {
-                reach.include(start_mm);
-                reach.include(end_mm);
-            }
-            PlanarProfileSegment::CircularArc {
-                start_mm,
-                end_mm,
-                center_mm,
-                clockwise,
-            } => reach.include_arc(start_mm, end_mm, center_mm, clockwise),
-            PlanarProfileSegment::CubicBezier {
-                start_mm,
-                control_1_mm,
-                control_2_mm,
-                end_mm,
-            } => reach.include_curve(&CubicBezier::new([
-                start_mm,
-                control_1_mm,
-                control_2_mm,
-                end_mm,
-            ])),
-        }
+/// A piece of the outline of a section.
+fn section_piece(segment: &PlanarProfileSegment) -> SectionPiece {
+    match *segment {
+        PlanarProfileSegment::Line { start_mm, end_mm } => SectionPiece::Line([start_mm, end_mm]),
+        PlanarProfileSegment::CircularArc {
+            start_mm,
+            end_mm,
+            center_mm,
+            clockwise,
+        } => SectionPiece::Arc {
+            start: start_mm,
+            end: end_mm,
+            center: center_mm,
+            clockwise,
+        },
+        PlanarProfileSegment::CubicBezier {
+            start_mm,
+            control_1_mm,
+            control_2_mm,
+            end_mm,
+        } => SectionPiece::Curve(CubicBezier::new([
+            start_mm,
+            control_1_mm,
+            control_2_mm,
+            end_mm,
+        ])),
     }
-    reach
 }
 
 /// What a corner of a path depends on in one of its pieces.
@@ -751,17 +750,29 @@ pub(super) fn validate_spatial_sweep_path(
     validate_spatial_path(segments, None, operation, input)
 }
 
-/// Checks a path `section` is swept along with its height on `up`: two lines of it may meet
-/// at a corner that can be mitred.
-pub(super) fn validate_mitred_sweep_path(
+/// Checks a path `section` is swept along: the solid does not run into itself, and with the
+/// height of the section on `up` two lines may meet at a corner that can be mitred.
+pub(super) fn validate_section_path(
     segments: &[SpatialProfileSegment],
     section: &[PlanarProfileSegment],
-    up: [f64; 3],
+    up: Option<[f64; 3]>,
     operation: &'static str,
     input: &str,
 ) -> Result<(), GeometryError> {
-    let mitred = Some((up, section_reach(section)));
-    validate_spatial_path(segments, mitred, operation, input).map(|_| ())
+    let section = section.iter().map(section_piece).collect::<Vec<_>>();
+    let mitred = up.map(|up| (up, reach_across(&section)));
+    let metrics = validate_spatial_path(segments, mitred, operation, input)?;
+    let pieces = (segments.iter().zip(&metrics))
+        .map(|(segment, metric)| mitre_piece(segment, metric))
+        .collect::<Vec<_>>();
+    self_overlap(&pieces, up, &section).map_or(Ok(()), |overlap| {
+        Err(parameter_error(
+            GeometryErrorCode::InvalidProfile,
+            operation,
+            input,
+            format!("Spatial Sweep refused: {overlap}"),
+        ))
+    })
 }
 
 fn validate_spatial_path(
