@@ -1,4 +1,5 @@
 use super::*;
+use crate::mitred_path::{SweepPath, SweepPathRefusal};
 use ketchup_tolerance::MAX_COORDINATE_MM;
 
 pub(super) fn rotate_planar_geometry(
@@ -387,10 +388,19 @@ pub(super) fn spatial_path(
     segments: &[SpatialPathSegment],
     tolerance_mm: f64,
 ) -> Result<ExactBRepSpatialPath, ExactBRepGraphError> {
+    section_path(source_feature_id, segments, None, tolerance_mm)
+}
+
+/// The path of a sweep; see [`swept_path`].
+pub(super) fn section_path(
+    source_feature_id: FeatureId,
+    segments: &[SpatialPathSegment],
+    up: Option<[f64; 3]>,
+    tolerance_mm: f64,
+) -> Result<ExactBRepSpatialPath, ExactBRepGraphError> {
     let path = spatial_path_bits(source_feature_id, segments);
-    valid_spatial_path(&path, tolerance_mm)
-        .then_some(path)
-        .ok_or(ExactBRepGraphError::InvalidParameter)
+    swept_path(&path, up, tolerance_mm)?;
+    Ok(path)
 }
 
 /// The closed loop of a boundary surface; see
@@ -451,8 +461,20 @@ fn spatial_path_bits(
 }
 
 pub(super) fn valid_spatial_path(path: &ExactBRepSpatialPath, tolerance_mm: f64) -> bool {
-    path.source_feature_id != 0
-        && crate::document::is_valid_spatial_sweep_path(&model_segments(path), tolerance_mm)
+    swept_path(path, None, tolerance_mm).is_ok()
+}
+
+/// The path a section kept upright to `up` is swept along.
+pub(super) fn swept_path(
+    path: &ExactBRepSpatialPath,
+    up: Option<[f64; 3]>,
+    tolerance_mm: f64,
+) -> Result<SweepPath, ExactBRepGraphError> {
+    let unswept = |refusal: SweepPathRefusal| ExactBRepGraphError::UnsweptPath(refusal.to_string());
+    if path.source_feature_id == 0 {
+        return Err(ExactBRepGraphError::InvalidParameter);
+    }
+    SweepPath::swept(&model_segments(path), up, tolerance_mm).map_err(unswept)
 }
 
 pub(super) fn valid_boundary_path(path: &ExactBRepSpatialPath, tolerance_mm: f64) -> bool {

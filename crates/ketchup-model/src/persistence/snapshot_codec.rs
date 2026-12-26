@@ -59,7 +59,9 @@
 //! window it was saved in (`SavedCamera::viewport`, R1223og-SE-5); 138 a dimension on the model
 //! that follows the parts it measures (`AnnotationMark::Dimension::anchors`, R1223og-SN-2),
 //! which an older reader would save again without; 139 construction guides
-//! (`ProductModel::guides`, R1223og-SN-G2). Older files have no generated ownership and need no
+//! (`ProductModel::guides`, R1223og-SN-G2); 140 a sweep path that turns sharply
+//! ([`crate::mitred_path`], R1223og-PP-G2), which adds no field but which every older reader
+//! takes for damaged. Older files have no generated ownership and need no
 //! conversion; they retain their original encoding and canonical digest. An older
 //! file has none, so it reads
 //! without a conversion, and a document without them is still written as 103 when
@@ -72,12 +74,12 @@
 
 use super::sheet_metal_v1::{SheetMetalV1, bend_path, flange_path};
 use super::{MAGIC, PayloadError, PayloadSection, PersistenceError};
-use crate::document::{FeatureId, ProductModel, Snapshot};
+use crate::document::{FeatureId, ProductModel, Snapshot, is_valid_spatial_sweep_path};
 use crate::underlay::drawn::{AddedObject, DrawnShape};
 use std::collections::BTreeMap;
 
 /// The newest format number written after the magic.
-pub(super) const SNAPSHOT_FORMAT: u16 = 139;
+pub(super) const SNAPSHOT_FORMAT: u16 = 140;
 
 /// The oldest format this version writes. A snapshot is written in the oldest format
 /// that holds it ([`format_of`]), so Kečup 0.2.0, which reads 103, opens a document
@@ -86,7 +88,8 @@ pub(super) const SNAPSHOT_FORMAT: u16 = 139;
 /// 103 document with a `program.json`, for damage (review 2026-11-01 DOC-100).
 pub(super) const OLDEST_WRITTEN_FORMAT: u16 = 103;
 
-/// 139 with construction guides, which a Kečup that writes 138 would refuse, else
+/// 140 with a sweep path that turns sharply, which a Kečup that writes 139 would take for damaged,
+/// else 139 with construction guides, which a Kečup that writes 138 would refuse, else
 /// 138 with a dimension on the model that follows the parts it measures, which a Kečup that writes
 /// 137 would save again as one that stays where it was drawn, else
 /// 137 with a saved view that knows its window, which a Kečup that writes 136 would show moved
@@ -221,8 +224,14 @@ fn format_of(product: &ProductModel) -> u16 {
             }
         )
     };
-    if !product.guides.is_empty() {
+    let turns_sharply = |feature: &crate::document::FeatureKind| {
+        matches!(feature, crate::document::FeatureKind::SpatialPath { segments }
+            if !is_valid_spatial_sweep_path(segments, product.tolerance.linear_mm()))
+    };
+    if (product.features.values()).any(|feature| turns_sharply(feature.kind())) {
         SNAPSHOT_FORMAT
+    } else if !product.guides.is_empty() {
+        139
     } else if (product.annotations.iter()).any(|annotation| annotation.anchors().is_some()) {
         138
     } else if (product.saved_views.values()).any(|view| view.camera.viewport.is_some()) {

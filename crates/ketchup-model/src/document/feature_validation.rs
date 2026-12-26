@@ -1,4 +1,5 @@
 use super::*;
+use crate::mitred_path::SweepPath;
 use ketchup_geometry::linalg::normalize_within;
 use ketchup_tolerance::limits;
 pub(super) mod feature_input;
@@ -840,7 +841,8 @@ pub(super) fn validate_feature_kind(
             Ok(())
         }
         FeatureKind::SpatialPath { segments } => {
-            if !is_valid_spatial_sweep_path(segments, tolerance_mm) {
+            // A sweep that keeps its section upright to the path takes sharp corners too.
+            if SweepPath::new(segments, None, tolerance_mm).is_err() {
                 return Err(CanonicalError::InvalidSweep);
             }
             Ok(())
@@ -1828,7 +1830,7 @@ impl<'a> ValidatedSweepPath<'a> {
                 Some(Self(ValidatedSweepPathKind::Planar(segments)))
             }
             FeatureKind::SpatialPath { segments }
-                if is_valid_spatial_sweep_path(segments, tolerance_mm) =>
+                if SweepPath::new(segments, None, tolerance_mm).is_ok() =>
             {
                 Some(Self(ValidatedSweepPathKind::Spatial(segments)))
             }
@@ -1859,27 +1861,11 @@ impl<'a> ValidatedSweepInputs<'a> {
         self.path
     }
 
-    #[must_use]
-    pub fn from_snapshot(
-        snapshot: &Snapshot,
-        profile_kind: &'a FeatureKind,
-        path_kind: &'a FeatureKind,
-    ) -> Option<Self> {
-        Self::with_workplane_frames(snapshot.tolerance(), profile_kind, path_kind, |workplane| {
-            snapshot.feature(workplane).and_then(|feature| {
-                if let FeatureKind::Workplane(spec) = feature.kind() {
-                    Some(spec.frame)
-                } else {
-                    None
-                }
-            })
-        })
-    }
-
+    /// The outline and the path of a sweep, which keeps the outline upright to `up`.
     pub(super) fn with_workplane_frames(
         tolerance: TolerancePolicy,
-        profile_kind: &'a FeatureKind,
-        path_kind: &'a FeatureKind,
+        [profile_kind, path_kind]: [&'a FeatureKind; 2],
+        up: Option<[f64; 3]>,
         frame: impl FnMut(FeatureId) -> Option<WorkplaneFrame>,
     ) -> Option<Self> {
         let profile = ValidatedSweepProfile::from_feature_kind(profile_kind, tolerance)?;
@@ -1900,7 +1886,7 @@ impl<'a> ValidatedSweepInputs<'a> {
                 false
             }
             (_, ValidatedSweepPathKind::Spatial(path)) => {
-                spatial_sweep_bounds_are_valid(profile_kind, path, tolerance.linear_mm())
+                spatial_sweep_bounds_are_valid(profile_kind, path, up, tolerance.linear_mm())
             }
             _ => true,
         };
@@ -2173,139 +2159,7 @@ pub fn are_valid_network_curves(curves: &[SpatialPathSegment], tolerance_mm: f64
         })
 }
 
-pub fn is_valid_spatial_sweep_path(segments: &[SpatialPathSegment], tolerance_mm: f64) -> bool {
-    use ketchup_geometry::linalg::{cross, dot, length, normalize_within as unit, sub};
-    fn arc_angle(segment: &SpatialPathSegment, tolerance_mm: f64) -> Option<f64> {
-        let SpatialPathSegment::CircularArc {
-            start_mm,
-            end_mm,
-            center_mm,
-            normal,
-            clockwise,
-        } = segment
-        else {
-            return None;
-        };
-        let normal = unit(*normal, tolerance_mm)?;
-        let start_radius = sub(*start_mm, *center_mm);
-        let end_radius = sub(*end_mm, *center_mm);
-        let signed =
-            dot(normal, cross(start_radius, end_radius)).atan2(dot(start_radius, end_radius));
-        Some(if *clockwise {
-            (-signed).rem_euclid(std::f64::consts::TAU)
-        } else {
-            signed.rem_euclid(std::f64::consts::TAU)
-        })
-    }
-    fn join_is_separated(
-        left: &SpatialPathSegment,
-        right: &SpatialPathSegment,
-        tangent: [f64; 3],
-        tolerance_mm: f64,
-    ) -> bool {
-        let join = left.end_mm();
-        let projection = |point: [f64; 3]| dot(sub(point, join), tangent);
-        let left_is_behind = match left {
-            SpatialPathSegment::Line { start_mm, .. } => {
-                projection(*start_mm) < -PROFILE_EPSILON_MM
-            }
-            SpatialPathSegment::CircularArc { .. } => arc_angle(left, tolerance_mm)
-                .is_some_and(|angle| angle < std::f64::consts::PI - PROFILE_EPSILON_MM),
-            SpatialPathSegment::CubicBezier {
-                start_mm,
-                control_1_mm,
-                control_2_mm,
-                ..
-            } => [*start_mm, *control_1_mm, *control_2_mm]
-                .into_iter()
-                .all(|point| projection(point) < -PROFILE_EPSILON_MM),
-        };
-        let right_is_ahead = match right {
-            SpatialPathSegment::Line { end_mm, .. } => projection(*end_mm) > PROFILE_EPSILON_MM,
-            SpatialPathSegment::CircularArc { .. } => arc_angle(right, tolerance_mm)
-                .is_some_and(|angle| angle < std::f64::consts::PI - PROFILE_EPSILON_MM),
-            SpatialPathSegment::CubicBezier {
-                control_1_mm,
-                control_2_mm,
-                end_mm,
-                ..
-            } => [*control_1_mm, *control_2_mm, *end_mm]
-                .into_iter()
-                .all(|point| projection(point) > PROFILE_EPSILON_MM),
-        };
-        left_is_behind && right_is_ahead
-    }
-    let (Some((first, last)), true) = (
-        segments.first().zip(segments.last()),
-        segments.len() <= limits::PATH_SEGMENTS,
-    ) else {
-        return false;
-    };
-    let Some(metrics) = segments
-        .iter()
-        .map(|segment| spatial_segment_metrics(segment, tolerance_mm))
-        .collect::<Option<Vec<_>>>()
-    else {
-        return false;
-    };
-    let total_length = metrics.iter().map(|metric| metric.0).sum::<f64>();
-    if !(limits::MIN_LENGTH_MM..=MAX_COORDINATE_MM).contains(&total_length) {
-        return false;
-    }
-    let closed = first.start_mm() == last.end_mm();
-    if segments
-        .windows(2)
-        .zip(metrics.windows(2))
-        .any(|(segments, metrics)| {
-            if segments[0].end_mm() != segments[1].start_mm() {
-                return true;
-            }
-            if let (
-                SpatialPathSegment::CircularArc {
-                    start_mm,
-                    center_mm: left_center,
-                    ..
-                },
-                SpatialPathSegment::CircularArc {
-                    center_mm: right_center,
-                    ..
-                },
-            ) = (&segments[0], &segments[1])
-                && left_center == right_center
-            {
-                let radius = length(sub(*start_mm, *left_center));
-                if metrics[0].0 + metrics[1].0
-                    >= std::f64::consts::TAU * radius - PROFILE_EPSILON_MM
-                {
-                    return true;
-                }
-            }
-            let outgoing = metrics[0].2;
-            let incoming = metrics[1].1;
-            !join_is_separated(&segments[0], &segments[1], outgoing, tolerance_mm)
-                || dot(outgoing, incoming) < 1.0 - ROUNDING
-                || length(cross(outgoing, incoming)) > ROUNDING
-        })
-    {
-        return false;
-    }
-    if let (true, Some((first_metric, last_metric))) = (closed, metrics.first().zip(metrics.last()))
-    {
-        let outgoing = last_metric.2;
-        let incoming = first_metric.1;
-        if !join_is_separated(last, first, outgoing, tolerance_mm)
-            || dot(outgoing, incoming) < 1.0 - ROUNDING
-            || length(cross(outgoing, incoming)) > ROUNDING
-        {
-            return false;
-        }
-    }
-    // World-axis AABB overlap is only a broad-phase candidate, not proof that two
-    // spatial curves intersect. Arbitrarily oriented helices routinely overlap in
-    // all three projected intervals while remaining disjoint. The exact worker
-    // performs the authoritative edge-to-edge distance test before any sweep.
-    true
-}
+pub use crate::mitred_path::is_valid_spatial_sweep_path;
 
 pub(super) fn is_valid_segment_profile(segments: &[ProfileSegment], closed: bool) -> bool {
     if segments.is_empty() || segments.len() > MAX_PROFILE_POINTS {

@@ -7,6 +7,7 @@ mod crmath;
 mod face_measurement;
 mod finish_census;
 mod loft_rail;
+mod mitred_sweep;
 mod naming;
 mod network_surface;
 mod pair_query;

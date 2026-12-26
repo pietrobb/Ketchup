@@ -803,7 +803,11 @@ fn validate_loft_paths(
             field,
             continuity,
             path_feature.definition_id == feature.definition_id
-                && matches!(path_feature.kind, FeatureKind::SpatialPath { .. })
+                && matches!(
+                    &path_feature.kind,
+                    FeatureKind::SpatialPath { segments }
+                        if is_valid_spatial_sweep_path(segments, product.tolerance.linear_mm())
+                )
                 && path_precedes_loft,
         )
         .map_err(|error| error.of_feature(feature.id))?;
@@ -974,7 +978,7 @@ fn validate_features(
                     return Err(CanonicalError::InvalidPlanarOffset);
                 }
             }
-            FeatureKind::Sweep { profile, path, .. } => {
+            FeatureKind::Sweep { profile, path, up } => {
                 let profile_source = product
                     .features
                     .get(&profile)
@@ -985,8 +989,8 @@ fn validate_features(
                     .ok_or(CanonicalError::FeatureNotFound(path))?;
                 let valid_inputs = ValidatedSweepInputs::with_workplane_frames(
                     product.tolerance,
-                    &profile_source.kind,
-                    &path_source.kind,
+                    [&profile_source.kind, &path_source.kind],
+                    up,
                     |workplane| {
                         product.features.get(&workplane).and_then(|feature| {
                             if let FeatureKind::Workplane(spec) = &feature.kind {
@@ -1036,7 +1040,7 @@ fn validate_features(
                     &path_source.kind,
                     FeatureKind::SpatialPath { segments }
                         if is_valid_spatial_sweep_path(segments, product.tolerance.linear_mm())
-                            && spatial_sweep_bounds_are_valid(&profile_source.kind, segments, product.tolerance.linear_mm())
+                            && spatial_sweep_bounds_are_valid(&profile_source.kind, segments, None, product.tolerance.linear_mm())
                 );
                 let feature_position = definition
                     .feature_ids

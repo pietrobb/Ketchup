@@ -1617,6 +1617,8 @@ pub enum ExactBRepGraphError {
     InvalidDependencyGraph,
     DependencyGraph(Box<CanonicalError>),
     InvalidParameter,
+    /// A section cannot be swept along the path, and why.
+    UnsweptPath(String),
     InvalidTopologySelector,
     InvalidTopologyReference(TopologicalReferenceError),
     UnresolvedExtent,
@@ -1667,6 +1669,12 @@ impl fmt::Display for ExactBRepGraphError {
                 formatter.write_str("canonical feature dependency graph is invalid")
             }
             Self::InvalidParameter => formatter.write_str("exact B-Rep graph parameter is invalid"),
+            Self::UnsweptPath(reason) => {
+                write!(
+                    formatter,
+                    "exact B-Rep graph sweep path is invalid: {reason}"
+                )
+            }
             Self::InvalidTopologySelector => {
                 formatter.write_str("exact B-Rep graph topology selector is invalid")
             }

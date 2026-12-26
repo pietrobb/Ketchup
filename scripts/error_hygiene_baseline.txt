@@ -11,7 +11,7 @@ crates/ketchup-app/src/app/document.rs let_else_error 1
 crates/ketchup-app/src/app/document.rs or_default 2
 crates/ketchup-app/src/app/document.rs unreachable 2
 crates/ketchup-app/src/app/draft.rs dropped_error 1
-crates/ketchup-app/src/app/drawing.rs dropped_error 11
+crates/ketchup-app/src/app/drawing.rs dropped_error 3
 crates/ketchup-app/src/app/drawing_export_activity.rs let_else_error 1
 crates/ketchup-app/src/app/exact.rs dropped_error 2
 crates/ketchup-app/src/app/exact.rs or_default 1
@@ -49,7 +49,6 @@ crates/ketchup-app/src/app/viewport.rs let_else_error 1
 crates/ketchup-app/src/assembly_ui.rs dropped_error 1
 crates/ketchup-app/src/assembly_ui.rs let_else_error 2
 crates/ketchup-app/src/dialogs.rs dropped_error 2
-crates/ketchup-app/src/drawn_shape.rs let_else_error 1
 crates/ketchup-app/src/drawn_shape.rs stringified_variant 1
 crates/ketchup-app/src/export_bundle.rs formatted_cause 1
 crates/ketchup-app/src/feature_history_ui.rs dropped_error 3

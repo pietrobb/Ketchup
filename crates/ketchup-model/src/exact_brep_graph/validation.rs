@@ -664,7 +664,7 @@ pub(super) fn valid_operation_profiles(
                         ExactBRepPlanarGeometry::Boundary { closed: true, .. }
                             | ExactBRepPlanarGeometry::Circle { .. }
                             | ExactBRepPlanarGeometry::Region { .. }
-                    ) && spatial_sweep_bounds(profile, path, tolerance_mm).is_ok()
+                    ) && spatial_sweep_bounds(profile, path, up, tolerance_mm).is_ok()
                 })
         }
         _ => true,
@@ -1076,7 +1076,10 @@ pub(super) fn valid_operation(
             valid_boundary_surface(boundary, inner.as_ref(), tolerance_mm)
         }
         ExactBRepOperation::Sweep { profile, path } => profile != path,
-        ExactBRepOperation::SpatialSweep { path, .. } => valid_spatial_path(path, tolerance_mm),
+        // Where its section is known, `spatial_sweep_bounds` checks the corners of the path too.
+        ExactBRepOperation::SpatialSweep { path, up_bits, .. } => {
+            swept_path(path, up_bits.map(|up| up.map(f64::from_bits)), tolerance_mm).is_ok()
+        }
         ExactBRepOperation::Loft {
             sections,
             guide,

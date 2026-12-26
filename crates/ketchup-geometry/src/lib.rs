@@ -12,6 +12,7 @@ pub mod helix;
 pub mod id;
 pub mod linalg;
 pub mod mass;
+pub mod mitre;
 pub mod prismatic;
 pub mod reference;
 pub mod sketch;

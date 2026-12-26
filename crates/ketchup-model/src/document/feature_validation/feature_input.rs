@@ -117,7 +117,8 @@ const fn check(
     }
 }
 
-const EARLIER_PATH: &str = "it must be a spatial path of the same part, placed before this loft";
+const EARLIER_PATH: &str =
+    "it must be a spatial path of the same part without sharp corners, placed before this loft";
 const TANGENT_AT_MOST: &str =
     "a loft along a guide curve is at most tangent-continuous; drop the guide or choose tangent";
 

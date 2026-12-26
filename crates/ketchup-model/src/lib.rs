@@ -32,6 +32,7 @@ pub mod mechanical_coupling;
 pub mod mechanism_catalogue;
 pub mod mesh_recognition;
 mod mesh_topology;
+pub mod mitred_path;
 pub mod path_chain;
 pub mod persistence;
 pub mod pin_joint;

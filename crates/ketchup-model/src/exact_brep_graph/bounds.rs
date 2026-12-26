@@ -1,5 +1,6 @@
 use super::*;
-use ketchup_geometry::linalg::{CubicBezier, Vec3, dot, sub};
+use crate::mitred_path::Reach;
+use ketchup_geometry::linalg::{CubicBezier, Vec3, dot, normalize_within, sub};
 use ketchup_tolerance::MAX_COORDINATE_MM;
 use ketchup_tolerance::limits;
 
@@ -227,9 +228,17 @@ pub(super) fn operation_bounds(
             tolerance_mm,
         )
         .map(Some),
-        ExactBRepOperation::SpatialSweep { profile, path, .. } => {
-            spatial_sweep_bounds(&profiles[profile.0 as usize], path, tolerance_mm).map(Some)
-        }
+        ExactBRepOperation::SpatialSweep {
+            profile,
+            path,
+            up_bits,
+        } => spatial_sweep_bounds(
+            &profiles[profile.0 as usize],
+            path,
+            up_bits.map(|up| up.map(f64::from_bits)),
+            tolerance_mm,
+        )
+        .map(Some),
         ExactBRepOperation::Revolve {
             profile,
             axis_start_bits,
@@ -1013,17 +1022,28 @@ pub(super) fn sweep_profile_bounds(
 pub(super) fn spatial_sweep_bounds(
     profile: &ExactBRepProfile,
     path: &ExactBRepSpatialPath,
+    up: Option<[f64; 3]>,
     tolerance_mm: f64,
 ) -> Result<[[f64; 3]; 2], ExactBRepGraphError> {
-    if profile.frame_bits != identity_frame() || !valid_spatial_path(path, tolerance_mm) {
+    if profile.frame_bits != identity_frame() {
         return Err(ExactBRepGraphError::InvalidParameter);
     }
+    let swept = swept_path(path, up, tolerance_mm)?;
+    swept
+        .check_section(section_reach(&profile.geometry))
+        .map_err(|refusal| ExactBRepGraphError::UnsweptPath(refusal.to_string()))?;
     let [[min_u, min_v], [max_u, max_v]] = planar_geometry_bounds(&profile.geometry)?;
     let section_radius = min_u
         .abs()
         .max(max_u.abs())
         .hypot(min_v.abs().max(max_v.abs()));
-    let bounds = spatial_path_hull(path, section_radius);
+    // A mitre reaches past the section by as much as its cut is longer than the section.
+    let bounds = (swept.sharp_corners())
+        .map(|(at, turn)| {
+            let reach = section_radius / (turn * 0.5).cos();
+            [-reach, reach].map(|reach| at.map(|coordinate| coordinate + reach))
+        })
+        .fold(spatial_path_hull(path, section_radius), bounds_union);
     valid_bounds(bounds)
         .then_some(bounds)
         .ok_or(ExactBRepGraphError::InvalidParameter)
@@ -1119,11 +1139,13 @@ pub(crate) fn sweep_profile_is_valid(profile: &FeatureKind, tolerance_mm: f64) -
 pub(crate) fn spatial_sweep_bounds_are_valid(
     profile: &FeatureKind,
     segments: &[SpatialPathSegment],
+    up: Option<[f64; 3]>,
     tolerance_mm: f64,
 ) -> bool {
+    let up = up.and_then(|up| normalize_within(up, ROUNDING));
     let (Ok(geometry), Ok(path)) = (
         sweep_profile_geometry(profile, tolerance_mm),
-        spatial_path(FeatureId(1), segments, tolerance_mm),
+        section_path(FeatureId(1), segments, up, tolerance_mm),
     ) else {
         return false;
     };
@@ -1137,9 +1159,68 @@ pub(crate) fn spatial_sweep_bounds_are_valid(
             geometry,
         },
         &path,
+        up,
         tolerance_mm,
     )
     .is_ok()
+}
+
+/// How far the outline of a section reaches to the right of its path.
+fn section_reach(geometry: &ExactBRepPlanarGeometry) -> Reach {
+    let mut reach = Reach::default();
+    match geometry {
+        ExactBRepPlanarGeometry::Boundary { segments, .. } => {
+            for segment in segments {
+                match segment {
+                    ExactBRepPlanarSegment::Line {
+                        start_bits,
+                        end_bits,
+                    } => {
+                        reach.include(start_bits.map(f64::from_bits));
+                        reach.include(end_bits.map(f64::from_bits));
+                    }
+                    ExactBRepPlanarSegment::CircularArc {
+                        start_bits,
+                        end_bits,
+                        center_bits,
+                        clockwise,
+                    } => {
+                        let [start, end, center] = [start_bits, end_bits, center_bits]
+                            .map(|bits| bits.map(f64::from_bits));
+                        reach.include_arc(start, end, center, *clockwise);
+                    }
+                    ExactBRepPlanarSegment::CubicBezier {
+                        start_bits,
+                        control_1_bits,
+                        control_2_bits,
+                        end_bits,
+                    } => reach.include_curve(&CubicBezier::new(
+                        [start_bits, control_1_bits, control_2_bits, end_bits]
+                            .map(|bits| bits.map(f64::from_bits)),
+                    )),
+                }
+            }
+        }
+        ExactBRepPlanarGeometry::Circle {
+            center_bits,
+            radius_bits,
+        } => {
+            let [across, height] = center_bits.map(f64::from_bits);
+            let radius = f64::from_bits(*radius_bits);
+            for side in [-radius, radius] {
+                reach.include([across + side, height]);
+            }
+        }
+        ExactBRepPlanarGeometry::Spline { control_point_bits } => {
+            for point in control_point_bits {
+                reach.include(point.map(f64::from_bits));
+            }
+        }
+        ExactBRepPlanarGeometry::Region { outer, .. } => {
+            return section_reach(&loop_geometry(outer));
+        }
+    }
+    reach
 }
 
 /// Whether `point` lies inside `geometry` (even-odd rule over its loops).
