@@ -13,6 +13,7 @@ use std::ops::Range;
 
 mod compare;
 mod dimension;
+mod dimension_style;
 mod draw_order;
 mod drawn;
 mod encode;
@@ -196,7 +197,8 @@ fn frame_of(
 }
 
 /// The id of the first object each edit of `edits.added` adds after the drawing's own
-/// `objects`, as read: a copy of an object takes as many ids as it is with all it placed.
+/// `objects`, as read: a copy of an object takes as many ids as it is with all it placed,
+/// one of a dimension drawn anew a single one.
 fn added_ids(objects: &[UnderlayObject], edits: &UnderlayEdits) -> Vec<u32> {
     let mut tree = vec![1_u32; objects.len()];
     for (index, object) in objects.iter().enumerate().rev() {
@@ -216,6 +218,7 @@ fn added_ids(objects: &[UnderlayObject], edits: &UnderlayEdits) -> Vec<u32> {
             let first = id;
             id = id.saturating_add(
                 edit.copy_of()
+                    .filter(|_| !matches!(edit, AddedObject::Redimensioned { .. }))
                     .and_then(|of| usize::try_from(of).ok())
                     .and_then(|of| tree.get(of).copied())
                     .unwrap_or(1),
@@ -613,6 +616,10 @@ struct Drawing<'a> {
     /// The names of those with an oblique angle (50), upper case.
     slanted_text_styles: BTreeSet<String>,
     text_style_table: Option<(usize, Option<Vec<u8>>)>,
+    /// Whether the APPID table names ACAD, and the pair `ENDTAB` closing that table, with
+    /// its handle.
+    names_acad: bool,
+    application_table: Option<(usize, Option<Vec<u8>>)>,
     /// The pair `ENDSEC` closing the TABLES section.
     tables_end: Option<usize>,
     /// The pair `SECTION` of the BLOCKS or ENTITIES section, whichever comes first.
@@ -667,11 +674,13 @@ struct GroupMap<'a> {
 }
 
 /// What mapped dimensions add besides their own entity: their drawn blocks, and the
-/// records of those blocks.
+/// records of those blocks; with the handles of the text styles written for them.
 struct NewBlocks {
     blocks: Vec<u8>,
     records: Vec<u8>,
     next_dimension: u64,
+    /// By their names.
+    text_styles: BTreeMap<&'static str, u64>,
 }
 
 /// The entities the edits add: those drawn under the drawing's own, with their handles, and
@@ -740,6 +749,8 @@ impl<'a> Drawing<'a> {
             text_styles: BTreeSet::new(),
             slanted_text_styles: BTreeSet::new(),
             text_style_table: None,
+            names_acad: false,
+            application_table: None,
             tables_end: None,
             body_start: None,
         };
@@ -796,6 +807,9 @@ impl<'a> Drawing<'a> {
                         }
                         ("TABLES", "ENDTAB") if table.0 == "STYLE" => {
                             drawing.text_style_table = Some((index, table.1.take()));
+                        }
+                        ("TABLES", "ENDTAB") if table.0 == "APPID" => {
+                            drawing.application_table = Some((index, table.1.take()));
                         }
                         ("TABLES", "ENDSEC") => drawing.tables_end = Some(index),
                         _ => {}
@@ -857,6 +871,9 @@ impl<'a> Drawing<'a> {
                     if angle.is_some_and(|angle| angle != 0.0) {
                         drawing.slanted_text_styles.insert(text_style.clone());
                     }
+                }
+                2 if section == "TABLES" && record == "APPID" => {
+                    drawing.names_acad |= name(pair).as_bytes() == dimension_style::ACAD;
                 }
                 2 if section == "TABLES" && record == "LAYER" => {
                     if let Some(name) = decode(value(pair)) {
@@ -1180,10 +1197,15 @@ impl<'a> Drawing<'a> {
             }
         }
         let mut handles = self.next_handle;
+        let (styles, text_styles) = match self.text_styles_written(edits, &mut handles) {
+            Some((edit, written)) => (Some(edit), written),
+            None => (None, BTreeMap::new()),
+        };
         let mut blocks = NewBlocks {
             blocks: Vec::new(),
             records: Vec::new(),
             next_dimension: self.next_dimension_block,
+            text_styles,
         };
         let moved = edits
             .moved_objects
@@ -1268,8 +1290,8 @@ impl<'a> Drawing<'a> {
             .collect::<Vec<_>>();
         self.groups_written(&groups, &mut handles, &mut objects_edits);
         let linetypes = self.linetypes_written(edits, &mut handles);
-        let styles = self.text_styles_written(edits, &mut handles);
-        objects_edits.extend(self.tables_written([linetypes, styles]));
+        let application = self.application_written(edits, &mut handles);
+        objects_edits.extend(self.tables_written([linetypes, styles, application]));
         Ok(self.spliced(handles, objects_edits, &removed, replaced, added, blocks))
     }
 

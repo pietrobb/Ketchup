@@ -1,5 +1,7 @@
 use ketchup_assistant::sidecar::{AssistantRejectionDiagnostic, AssistantRejectionPhase};
 use ketchup_model::document::{CanonicalError, FeatureInputError};
+use ketchup_rejection::Rejection;
+use std::error::Error as _;
 
 pub type AssistantRejection = Box<AssistantRejectionDiagnostic>;
 pub type AssistantPlanningResult<T> = Result<T, AssistantRejection>;
@@ -66,9 +68,31 @@ pub fn assistant_canonical_rejection(
         operation,
         target,
         error.to_string(),
-        "Revise the target or operation so the reported canonical invariant remains valid.",
+        match &error {
+            CanonicalError::PartHeld(held) => held.holder.fix_hint(),
+            _ => {
+                "Revise the target or operation so the reported canonical invariant remains valid."
+            }
+        },
         retryable,
     )
+}
+
+/// A plan another module of the application refused, as the planner's own refusal.
+pub(crate) fn assistant_refusal(refusal: &Rejection, operation: &str) -> AssistantRejection {
+    let diagnostic = assistant_rejection(
+        AssistantRejectionPhase::ProposalPlanning,
+        refusal.code(),
+        operation,
+        refusal.target_name(),
+        refusal.reason_text(),
+        refusal.fix_hint_text(),
+        true,
+    );
+    match refusal.source() {
+        Some(cause) => diagnostic.caused_by(cause),
+        None => diagnostic,
+    }
 }
 
 /// A refused feature input: the target is the field of `entity` (the feature,

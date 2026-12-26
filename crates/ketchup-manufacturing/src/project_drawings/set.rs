@@ -38,7 +38,7 @@ use super::section_marks::{lettered, section_marks};
 use super::shop::{PlannedShop, ShopDrawings, ShopSummary, plan_shop};
 use super::situation::{self, SituationCross, SituationSheet, SituationSummary, UnderlayImage};
 use super::visible::{VisibleLine, visible_lines};
-use super::{Annotation, AnnotationCounts, PlanAnnotations};
+use super::{Annotation, AnnotationCounts, FollowedAnnotations, PlanAnnotations};
 use super::{
     DrawingSolid, DrawnView, HowDrawn, PlacedView, ProjectDrawingError, ProjectView, SheetViews,
     Storey, ViewFrame, ViewSummary, annotation_bounds, bounds, choose_layout_scale, draw_view,
@@ -110,7 +110,7 @@ pub struct DrawingSetOptions {
     pub scale: Option<u32>,
     /// The annotations; each plan draws those of its storey (from its floor
     /// up to the next storey's floor; the lowest plan also those below it).
-    pub annotations: Vec<Annotation>,
+    pub annotations: FollowedAnnotations,
     /// The lines of the shown underlays lying flat, in world millimetres:
     /// each plan draws those of its storey (parted like the annotations, by
     /// their lower end) thin and grey beneath the model, cut at what the plan
@@ -369,11 +369,7 @@ impl DrawingSet {
     pub fn annotations(&self) -> AnnotationCounts {
         let mut total = AnnotationCounts::default();
         for counts in self.sheets.iter().map(|sheet| &sheet.annotations) {
-            total.texts += counts.texts;
-            total.dimensions += counts.dimensions;
-            total.leaders += counts.leaders;
-            total.lines += counts.lines;
-            total.outside_plan += counts.outside_plan;
+            total.add(counts);
         }
         total
     }
@@ -1238,12 +1234,8 @@ fn plan_sheets(
             .plans
             .get(index + 1)
             .map_or(f64::INFINITY, |upper| parting(plan, upper));
-        let annotations = options
-            .annotations
-            .iter()
-            .filter(|annotation| (below..above).contains(&lowest(annotation)))
-            .cloned()
-            .collect::<Vec<_>>();
+        let annotations =
+            (options.annotations).only(|annotation| (below..above).contains(&lowest(annotation)));
         if !annotations.is_empty() {
             drawn.annotate(PlanAnnotations::project(
                 &frame,

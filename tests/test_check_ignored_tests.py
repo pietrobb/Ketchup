@@ -19,6 +19,7 @@ jobs:
           --ignored perf_
           --skip perf_needs_a_document
           --skip frames::tests::perf_on_a_real_gpu
+          --skip export_a_private_sample
       - name: houses
         run: cargo test --locked --release -p beta -- --ignored houses:: large_house
       # - run: cargo test -p alpha -- --ignored forgotten
@@ -60,6 +61,14 @@ fn perf_on_a_real_gpu() {}
 fn gpu_named_by_no_step() {}
 
 #[test]
+#[ignore = "needs a source document outside the repository"]
+fn export_a_private_sample() {}
+
+#[test]
+#[ignore = "needs a source document outside the repository"]
+fn sample_named_by_no_step() {}
+
+#[test]
 #[cfg_attr(windows, ignore = "measurement: run on demand")]
 fn ignored_on_windows() {}
 
@@ -97,6 +106,9 @@ def test_an_ignored_test_no_step_runs_is_reported(tmp_path):
         # and an ignore under cfg_attr is an ignore.
         "alpha frames::tests::gpu_named_by_no_step: ignored as needing a hardware GPU, but no CI step that runs "
         "ignored tests of alpha skips it by name; --skip it there or run it in a CI step",
+        # R1223og-CI-1: so does a source document the repository does not hold.
+        "alpha frames::tests::sample_named_by_no_step: ignored as needing a source document outside the repository, "
+        "but no CI step that runs ignored tests of alpha skips it by name; --skip it there or run it in a CI step",
         "alpha frames::tests::ignored_on_windows: ignored, but no CI step runs it; add it to a nightly step or delete it",
         "beta other::whole: ignored, but no CI step runs it; add it to a nightly step or delete it",
     ]

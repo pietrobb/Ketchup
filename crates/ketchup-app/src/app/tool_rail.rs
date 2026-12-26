@@ -80,11 +80,11 @@ impl KetchupApp {
             );
             self.paint_rail_button(ui, &response, AppCommand::Delete, enabled, false);
             name_widget(&response, enabled, &self.command_label(AppCommand::Delete));
-            if response
-                .on_hover_text(self.catalog.text("tooltip-delete"))
-                .on_disabled_hover_text(self.catalog.text("tooltip-delete-unavailable"))
-                .clicked()
-            {
+            let tooltip = self.catalog.text("tooltip-delete");
+            if !enabled {
+                let why = self.unavailable_tooltip(&tooltip, AppCommand::Delete);
+                response.on_disabled_hover_text(why);
+            } else if response.on_hover_text(tooltip).clicked() {
                 self.dispatch_command(AppCommand::Delete);
             }
         });
@@ -110,11 +110,10 @@ impl KetchupApp {
             ("tool", label.clone()),
             ("shortcut", keymap::shortcut_text(&self.catalog, spec.id)),
         ]);
-        if response
-            .on_hover_text(self.catalog.format("tool-tooltip", &arguments))
-            .on_disabled_hover_text(self.catalog.format("tool-tooltip-unavailable", &arguments))
-            .clicked()
-        {
+        let tooltip = self.catalog.format("tool-tooltip", &arguments);
+        if !enabled {
+            response.on_disabled_hover_text(self.unavailable_tooltip(&tooltip, id));
+        } else if response.on_hover_text(tooltip).clicked() {
             self.dispatch_command(id);
         }
     }

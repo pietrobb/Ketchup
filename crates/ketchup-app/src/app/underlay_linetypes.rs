@@ -8,6 +8,7 @@
 //! document from then on ([`super::style_library`]).
 
 use super::underlay_edit::{FindRegions, UnderlayEditError};
+use super::view_context_menu::submenu;
 use crate::length_input::DecimalSeparator;
 use crate::*;
 use ketchup_model::underlay::linetypes::{
@@ -30,7 +31,7 @@ pub(crate) struct PendingLinetype {
 impl KetchupApp {
     /// The Linetype submenu of the right-click menu for objects picked in a drawing.
     pub(super) fn context_menu_linetype_rows(&mut self, ui: &mut egui::Ui) {
-        ui.menu_button(self.catalog.text("context-linetype"), |ui| {
+        submenu(ui, self.catalog.text("context-linetype"), |ui| {
             // The menu is only shown for objects picked in a drawing.
             let choices = match self.picked_underlay_objects() {
                 Some((underlay, _)) => self.offered_linetypes(underlay),
@@ -38,11 +39,12 @@ impl KetchupApp {
             };
             for (name, definition) in choices {
                 if ui.button(self.linetype_label(&name)).clicked() {
-                    self.give_picked_underlay_linetype(&GivenLinetype {
+                    let given = GivenLinetype {
                         name: Some(name),
                         definition,
                         scale: None,
-                    });
+                    };
+                    self.choice_in_turn(move |app| app.give_picked_underlay_linetype(&given));
                     ui.close();
                 }
             }
@@ -306,13 +308,14 @@ impl KetchupApp {
             return;
         }
         if let Some(given) = chosen {
-            // A linetype of a .LIN file or made here is kept for every document.
-            let kept = given.name.clone().zip(given.definition.clone());
-            if self.give_picked_underlay_linetype(&given)
-                && let Some((name, linetype)) = kept
-            {
-                self.keep_linetype_in_library(&name, &linetype);
-            }
+            self.choice_in_turn(move |app| {
+                // A linetype of a .LIN file or made here is kept for every document.
+                if app.give_picked_underlay_linetype(&given)
+                    && let (Some(name), Some(linetype)) = (&given.name, &given.definition)
+                {
+                    app.keep_linetype_in_library(name, linetype);
+                }
+            });
         }
         if let Some(name) = forget {
             self.forget_library_linetype(&name);

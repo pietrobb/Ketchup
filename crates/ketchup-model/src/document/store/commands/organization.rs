@@ -1,4 +1,4 @@
-//! Tags, saved views, underlays, annotations, classification, collections and import
+//! Tags, saved views, underlays, annotations, guides, classification, collections and import
 //! receipts.
 use super::*;
 
@@ -49,6 +49,10 @@ pub(super) fn apply(
         CanonicalCommand::SetAnnotations { annotations } => {
             validate_annotations(&edit.product, annotations)?;
             edit.product.annotations = Arc::new(annotations.clone());
+        }
+        CanonicalCommand::SetGuides { guides } => {
+            validate_guides(guides)?;
+            edit.product.guides = Arc::new(guides.clone());
         }
         CanonicalCommand::SetTagVisibility { id, visible } => {
             let existing = edit

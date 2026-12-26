@@ -482,6 +482,8 @@ fn annotations() -> Vec<Annotation> {
                 to_mm: [1944.4, 0.0, 5.0],
                 offset_mm: -800.0,
                 height_mm: 2.5,
+                across: None,
+                anchors: None,
             },
         ),
         annotation(
@@ -1045,6 +1047,8 @@ fn a_drawing_standing_as_a_view_is_saved_as_format_106() {
 /// with 108; a drawn fill is a new shape, not a field, and came with 109; an underlay's
 /// `code_page` with 110.
 const OPTIONAL_FIELDS: &[&str] = &[
+    "annotation.rs: across",                   // Format 135.
+    "annotation.rs: anchors",                  // Format 138.
     "assembly_spring.rs: catalogue_reference", // Format 134, with the spring.
     "cam.rs: point_angle_deg",                 // Format 120.
     // CncPart is a generated DXF export, not part of the saved ProductModel.
@@ -1055,6 +1059,7 @@ const OPTIONAL_FIELDS: &[&str] = &[
     "document.rs: contact_joints",
     "document.rs: floor_z_mm",
     "document.rs: grounded_instances",
+    "document.rs: guides", // Format 139.
     "document.rs: hole_threads",
     "document.rs: modeled_threads",
     "document.rs: saved_views",
@@ -1073,7 +1078,8 @@ const OPTIONAL_FIELDS: &[&str] = &[
     "document/entities.rs: section",
     "document/entities.rs: source_placement", // Format 121.
     "document/entities.rs: up",
-    "document/entities.rs: weight", // Format 119.
+    "document/entities.rs: viewport", // Format 137.
+    "document/entities.rs: weight",   // Format 119.
     "document/revision.rs: variants",
     "drawing.rs: generated_hole_callout", // Format 113.
     "exact_brep_graph.rs: chamfer_edge_sides",
@@ -1110,6 +1116,7 @@ const OPTIONAL_FIELDS: &[&str] = &[
     "underlay/angular_dimension.rs: text_override", // Format 130.
     "underlay/dimension.rs: font",                  // Format 133.
     "underlay/dimension.rs: text_override",         // Format 130.
+    "underlay/dimension.rs: value",                 // Format 136.
     "underlay/edits.rs: added",
     "underlay/edits.rs: colored_objects",   // Format 129.
     "underlay/edits.rs: groups",            // Format 126.
@@ -1337,4 +1344,158 @@ fn a_boundary_surface_needs_format_115_and_reopens_as_saved() {
         reopened.canonical_digest(),
         document.current().canonical_digest()
     );
+}
+
+/// A Kečup that writes 134 would drop the way a dimension drawn in an elevation is set off,
+/// so such a document saves as 135 and reopens as saved; one without it stays 105.
+#[test]
+fn a_dimension_set_off_upright_needs_format_135_and_reopens_as_saved() {
+    for (across, format) in [(None, 105), (Some([0.0, 0.0, 1.0]), 135)] {
+        let mut document = DocumentStore::new();
+        let annotations = vec![Annotation {
+            name: "width".to_owned(),
+            tags: BTreeSet::new(),
+            mark: AnnotationMark::Dimension {
+                from_mm: [0.0; 3],
+                to_mm: [300.0, 0.0, 0.0],
+                offset_mm: 40.0,
+                height_mm: 2.5,
+                across,
+                anchors: None,
+            },
+        }];
+        document
+            .apply_batch(&CommandBatch::new(vec![CanonicalCommand::SetAnnotations {
+                annotations: annotations.clone(),
+            }]))
+            .unwrap();
+        let bytes = persistence::save(&document.current());
+        assert_eq!(u16::from_le_bytes([bytes[10], bytes[11]]), format);
+        let reopened = persistence::load(&bytes).unwrap().snapshot();
+        assert_eq!(reopened.annotations(), annotations);
+        assert_eq!(
+            reopened.canonical_digest(),
+            document.current().canonical_digest()
+        );
+    }
+}
+
+/// A Kečup that writes 138 does not know guides, so a document with them saves as 139 and
+/// reopens as saved. Once they are deleted it is the document, and the format, it was before.
+#[test]
+fn guides_need_format_139_until_they_are_deleted() {
+    use ketchup_model::guide::Guide;
+    let guides = vec![
+        Guide::line([0.0, 600.0, 18.0], [3.0, 0.0, 4.0]).unwrap(),
+        Guide::Point {
+            at_mm: [300.0, 0.25, -7.0],
+        },
+    ];
+    let (mut document, container) = opened(SAVED_105, 105, DIGEST_105);
+    let path = std::env::temp_dir().join(format!("ketchup-guides-{}.ketchup", std::process::id()));
+    let mut saved_as = |guides: &[Guide], format: u16| {
+        document
+            .apply_batch(&CommandBatch::new(vec![CanonicalCommand::SetGuides {
+                guides: guides.to_vec(),
+            }]))
+            .unwrap();
+        let saved =
+            persistence::save_document_store_current_snapshot(&document, &container).unwrap();
+        std::fs::write(&path, &saved).unwrap();
+        let digest = document.current().canonical_digest();
+        let (reopened, _) = opened(path.to_str().unwrap(), format, &digest);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(reopened.current().guides(), guides);
+        digest
+    };
+    saved_as(&guides, 139);
+    assert_eq!(saved_as(&[], 105), DIGEST_105);
+}
+
+/// A Kečup that writes 137 would drop the parts a dimension follows, so such a document saves
+/// as 138 and reopens as saved; one that follows nothing keeps the format it had.
+#[test]
+fn a_dimension_that_follows_a_part_needs_format_138_and_reopens_as_saved() {
+    use ketchup_model::annotation::anchor::{DimensionAnchors, Place, PointAnchor, Side};
+    use ketchup_model::document::{BodyId, InstancePath};
+    let corner = PointAnchor {
+        part: Some(InstancePath::root(OccurrenceId(1))),
+        part_name: "Board".to_owned(),
+        body: Some(BodyId(1)),
+        local_mm: [300.0, 0.0, 0.0],
+        sides: [Side::High, Side::Low, Side::Low],
+        place: Place::Corner,
+    };
+    let anchors = DimensionAnchors {
+        from: None,
+        to: Some(corner),
+    };
+    for (anchors, format) in [(None, 105), (Some(Box::new(anchors)), 138)] {
+        let mut document = DocumentStore::new();
+        let annotations = vec![Annotation {
+            name: "width".to_owned(),
+            tags: BTreeSet::new(),
+            mark: AnnotationMark::Dimension {
+                from_mm: [0.0; 3],
+                to_mm: [300.0, 0.0, 0.0],
+                offset_mm: 40.0,
+                height_mm: 2.5,
+                across: None,
+                anchors,
+            },
+        }];
+        document
+            .apply_batch(&CommandBatch::new(vec![CanonicalCommand::SetAnnotations {
+                annotations: annotations.clone(),
+            }]))
+            .unwrap();
+        let bytes = persistence::save(&document.current());
+        assert_eq!(u16::from_le_bytes([bytes[10], bytes[11]]), format);
+        let reopened = persistence::load(&bytes).unwrap().snapshot();
+        assert_eq!(reopened.annotations(), annotations);
+        assert_eq!(
+            reopened.canonical_digest(),
+            document.current().canonical_digest()
+        );
+    }
+}
+
+/// A Kečup that writes 136 would drop the window a view was saved in, and show the view moved
+/// off the model in another one, so such a document saves as 137 and reopens as saved; a view
+/// of an older file keeps the format it had.
+#[test]
+fn a_view_that_knows_its_window_needs_format_137_and_reopens_as_saved() {
+    use ketchup_model::document::{SavedCamera, SavedView, SavedViewId};
+    for (viewport, format) in [(None, 103), (Some([1200.0, 700.0]), 137)] {
+        let view = SavedView {
+            id: SavedViewId(1),
+            name: "Front".to_owned(),
+            camera: SavedCamera {
+                parallel: true,
+                yaw_rad: 0.0,
+                pitch_rad: -1.5,
+                target_z_mm: 10.0,
+                zoom: 2.0,
+                pan: [30.0, -40.0],
+                viewport,
+            },
+            style: BTreeSet::new(),
+            hidden_tags: BTreeSet::new(),
+            section: None,
+        };
+        let mut document = DocumentStore::new();
+        document
+            .apply_batch(&CommandBatch::new(vec![CanonicalCommand::UpsertSavedView(
+                view.clone(),
+            )]))
+            .unwrap();
+        let bytes = persistence::save(&document.current());
+        assert_eq!(u16::from_le_bytes([bytes[10], bytes[11]]), format);
+        let reopened = persistence::load(&bytes).unwrap().snapshot();
+        assert_eq!(reopened.saved_view(SavedViewId(1)), Some(&view));
+        assert_eq!(
+            reopened.canonical_digest(),
+            document.current().canonical_digest()
+        );
+    }
 }

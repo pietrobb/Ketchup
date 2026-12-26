@@ -52,7 +52,14 @@
 //! (`UnderlayEdits::text_font`, Peťo k44420) or a dimension's text given a font
 //! (`DimensionStyle::font`, Peťo #16414 bod 9); 134 a spring between two parts of an assembly
 //! (`ProductModel::assembly_springs`, mechanism check A1) or a one-sided contact with friction
-//! (`ProductModel::assembly_ground_contacts`, mechanism check A3). Older files have no generated ownership and need no
+//! (`ProductModel::assembly_ground_contacts`, mechanism check A3); 135 a dimension whose line is
+//! set off along a way of its own (`AnnotationMark::Dimension::across`, R1223og-SN-4); 136 a
+//! dimension of an underlay's drawing whose value is written as its drawing writes it, in metres or
+//! to another scale (`DimensionStyle::value`, R1223og-AN-5); 137 a saved view with the size of the
+//! window it was saved in (`SavedCamera::viewport`, R1223og-SE-5); 138 a dimension on the model
+//! that follows the parts it measures (`AnnotationMark::Dimension::anchors`, R1223og-SN-2),
+//! which an older reader would save again without; 139 construction guides
+//! (`ProductModel::guides`, R1223og-SN-G2). Older files have no generated ownership and need no
 //! conversion; they retain their original encoding and canonical digest. An older
 //! file has none, so it reads
 //! without a conversion, and a document without them is still written as 103 when
@@ -70,7 +77,7 @@ use crate::underlay::drawn::{AddedObject, DrawnShape};
 use std::collections::BTreeMap;
 
 /// The newest format number written after the magic.
-pub(super) const SNAPSHOT_FORMAT: u16 = 134;
+pub(super) const SNAPSHOT_FORMAT: u16 = 139;
 
 /// The oldest format this version writes. A snapshot is written in the oldest format
 /// that holds it ([`format_of`]), so Kečup 0.2.0, which reads 103, opens a document
@@ -79,6 +86,15 @@ pub(super) const SNAPSHOT_FORMAT: u16 = 134;
 /// 103 document with a `program.json`, for damage (review 2026-11-01 DOC-100).
 pub(super) const OLDEST_WRITTEN_FORMAT: u16 = 103;
 
+/// 139 with construction guides, which a Kečup that writes 138 would refuse, else
+/// 138 with a dimension on the model that follows the parts it measures, which a Kečup that writes
+/// 137 would save again as one that stays where it was drawn, else
+/// 137 with a saved view that knows its window, which a Kečup that writes 136 would show moved
+/// off the model in another window, else
+/// 136 with a dimension of an underlay's drawing whose value is written in its drawing's own form, which
+/// a Kečup that writes 135 would write in millimetres, or with one drawn in a drawing placed with a
+/// scale, which counts the model from 136 on and counted the lines before, else
+/// 135 with a dimension set off along a way of its own, which a Kečup that writes 134 would drop, else
 /// 134 with a spring between two parts or a ground contact, which a Kečup that writes 133 would drop, else
 /// 133 with every text of an underlay's drawing set in one font, or a dimension's text given
 /// a font, which a Kečup that writes 132 would drop, else 132 with a hatch of an underlay's drawing changed, which a Kečup that writes 131 would
@@ -180,23 +196,49 @@ fn format_of(product: &ProductModel) -> u16 {
             })
     };
     // A dimension whose text is given a font (bod 9) is 133 too.
-    let lettered = |edits: &crate::underlay::edits::UnderlayEdits| {
-        use crate::underlay::dimension::DimensionStyle;
-        let font = |style: &DimensionStyle| style.font != crate::underlay::retext::TextFont::AsRead;
-        (edits.redimensioned_objects.values()).any(|now| now.style().is_some_and(font))
+    use crate::underlay::dimension::DimensionStyle;
+    let lettered = |style: &DimensionStyle| style.font != crate::underlay::retext::TextFont::AsRead;
+    let valued = |style: &DimensionStyle| style.value != Default::default();
+    let styled = |edits: &crate::underlay::edits::UnderlayEdits,
+                  is: fn(&DimensionStyle) -> bool| {
+        (edits.redimensioned_objects.values()).any(|now| now.style().is_some_and(is))
             || (edits.added.iter()).any(|added| match added {
-                AddedObject::Dimension { dimension, .. } => font(&dimension.style),
-                AddedObject::Angular { dimension, .. } => font(&dimension.style),
-                AddedObject::Radial { dimension, .. } => font(&dimension.style),
-                AddedObject::Elevation { mark, .. } => font(&mark.style),
-                AddedObject::Redimensioned { dimension, .. } => dimension.style().is_some_and(font),
+                AddedObject::Dimension { dimension, .. } => is(&dimension.style),
+                AddedObject::Angular { dimension, .. } => is(&dimension.style),
+                AddedObject::Radial { dimension, .. } => is(&dimension.style),
+                AddedObject::Elevation { mark, .. } => is(&mark.style),
+                AddedObject::Redimensioned { dimension, .. } => dimension.style().is_some_and(is),
                 _ => false,
             })
     };
-    if !product.assembly_springs.is_empty() || !product.assembly_ground_contacts.is_empty() {
+    let set_off = |annotation: &crate::annotation::Annotation| {
+        use crate::annotation::AnnotationMark::Dimension;
+        matches!(
+            annotation.mark,
+            Dimension {
+                across: Some(_),
+                ..
+            }
+        )
+    };
+    if !product.guides.is_empty() {
         SNAPSHOT_FORMAT
+    } else if (product.annotations.iter()).any(|annotation| annotation.anchors().is_some()) {
+        138
+    } else if (product.saved_views.values()).any(|view| view.camera.viewport.is_some()) {
+        137
+    // An older reader draws a plain number in a drawing placed with a scale too, but takes
+    // it for one that counts the lines when it is placed anew.
     } else if (product.underlays.values())
-        .any(|underlay| underlay.edits.text_font.is_some() || lettered(&underlay.edits))
+        .any(|underlay| styled(&underlay.edits, valued) || underlay.has_numbers_to_scale())
+    {
+        136
+    } else if product.annotations.iter().any(set_off) {
+        135
+    } else if !product.assembly_springs.is_empty() || !product.assembly_ground_contacts.is_empty() {
+        134
+    } else if (product.underlays.values())
+        .any(|underlay| underlay.edits.text_font.is_some() || styled(&underlay.edits, lettered))
     {
         133
     } else if product

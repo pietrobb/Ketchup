@@ -6,7 +6,9 @@
 
 use crate::recent_files::user_settings::SettingsFile;
 use crate::*;
+use ketchup_model::underlay::Underlay;
 use ketchup_model::underlay::dimension::{DimensionMark, DimensionStyle, DimensionTextPlace};
+use ketchup_model::underlay::dimension_value::ValueFormat;
 use ketchup_model::underlay::leader::LeaderMark;
 
 const MARK: &str = "dimension-mark";
@@ -63,7 +65,8 @@ impl Default for DimensionSettings {
 
 impl DimensionSettings {
     /// The style of a dimension drawn into a drawing whose line one millimetre long spans
-    /// `line_mm` millimetres of the document, in the millimetres of its lines.
+    /// `line_mm` millimetres of the document, in the millimetres of its lines, showing the
+    /// length of the document.
     pub(crate) fn style(&self, line_mm: f64) -> DimensionStyle {
         let line_mm = if line_mm.is_finite() && line_mm > 0.0 {
             line_mm
@@ -75,6 +78,7 @@ impl DimensionSettings {
             mark: self.mark,
             text_height_mm: self.text_height_mm * per_paper_mm,
             text_place: self.text_place,
+            value: ValueFormat::default().scaled(line_mm),
             ..DimensionStyle::for_scale(per_paper_mm)
         }
     }
@@ -161,6 +165,17 @@ impl PendingDimensionStyle {
 }
 
 impl KetchupApp {
+    /// The style of a new dimension, of an angle or a length, of the drawing of `underlay`:
+    /// that of the Dimension style window, its number the true one of the model written as
+    /// the drawing's own dimensions write theirs.
+    pub(crate) fn new_dimension_style(&self, underlay: &Underlay, angle: bool) -> DimensionStyle {
+        let style = self.window.dimension.style(underlay.scale());
+        match self.cached_underlay_lines(underlay) {
+            Some(lines) => lines.new_dimension_style(angle, style),
+            None => style,
+        }
+    }
+
     /// Opens the Dimension style window on the style new dimensions are drawn in.
     pub(crate) fn open_dimension_style(&mut self) {
         let shown = |value: f64| match self.window.decimal {

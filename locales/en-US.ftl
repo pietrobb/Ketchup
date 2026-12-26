@@ -115,13 +115,13 @@ model-default-polygon = Polygon-{ $number }
 model-polygon-profile = Polygon
 model-default-ellipse = Ellipse-{ $number }
 model-ellipse-profile = Ellipse
+model-default-offset = Offset-{ $number }
 model-default-spline = Spline-{ $number }
 model-spline-curve = Spline
 model-default-arc = Arc-{ $number }
 model-arc-profile = Arc
 model-default-extrusion = Extrusion
 model-default-occurrence = { $name } #1
-model-copy-occurrence = { $name } #{ $number }
 tool-sketch = Rectangle solid
 field-sketch-height = Height (mm)
 action-rectangle-solid = Draw Rectangle
@@ -132,6 +132,7 @@ help-move = Move selected object by millimetres
 action-move = Move
 action-rotate-90 = Rotate 90°
 action-delete = Delete
+command-delete-guides = Delete guides
 tool-push-pull = Push/Pull
 help-push-pull = Select any face, then drag it or enter its exact extent.
 action-push-pull-preview = Change the selected face extent
@@ -167,7 +168,7 @@ status-object-copied = Shared occurrence copied
 status-object-rotated = Selected object rotated 90°
 status-object-scaled = Selected object scaled
 status-object-deleted = Selected object deleted
-status-measure-first-point = Click the first measured point · hold Ctrl over an edge to read its length
+status-measure-first-point = Click the first measured point · drag from an edge or a corner to leave a guide · hold Ctrl over an edge to read its length
 status-measure-second-point = Click the second measured point
 status-fit-underlay-first-line = Click the first point on a line of the underlay
 status-trim-boundaries = Pick cutting edges and press Enter or right-click. Enter with no picks uses all edges.
@@ -191,11 +192,11 @@ status-underlay-elevation-datum = Click a point of the ±0,000 level
 status-underlay-elevation-point = Click each level to mark; Esc ends
 status-underlay-leader-tip = Click the point the leader points at
 status-underlay-leader-next = Click each bend, the last where the text begins; type the text (| starts a new line) and press Enter
-status-underlay-quick-dimension-line = Click where the dimension line goes (above or below the objects: along X, beside them: along Y)
+status-underlay-quick-dimension-line = Click where the dimension line goes (above or below the objects: along X, beside them: along Y), or type its distance from the points
 status-underlay-dimension-next = Click the next point the chain of dimensions goes on to; Esc ends it
 status-underlay-dimension-second = Click the second point
-status-underlay-dimension-line = Click where the dimension line goes (above or below the points: horizontal, beside them: vertical)
-status-underlay-aligned-dimension-line = Click where the dimension line goes, beside the two points
+status-underlay-dimension-line = Click where the dimension line goes (above or below the points: horizontal, beside them: vertical), or type its distance from the points
+status-underlay-aligned-dimension-line = Click where the dimension line goes, beside the two points, or type its distance from the points
 status-underlay-hatch = Click inside a closed area of the drawing to hatch it
 status-underlay-offset-side = Click the side, or type the distance and click the side
 status-underlay-extrude = Type the height, then click inside a closed area of the drawing
@@ -210,7 +211,7 @@ status-sketch-created = Rectangle solid created
 status-line-start = Click the line start point
 status-line-end = Click the line end point or type the exact length
 status-line-created = Exact open line created
-status-line-closed = Closed line profile created
+status-line-closed = Outline closed
 status-circle-center = Click the circle centre
 status-circle-radius = Click a radius point or type the exact radius
 status-circle-created = Exact circle profile created
@@ -229,9 +230,9 @@ status-mirror-face = Click the face whose plane mirrors the selection, or type i
 status-hole-face = Type the hole (6, 6 10 or M8 12), then click the face where it goes
 status-draft-neutral = Select the faces to draft, type the angle, then click the neutral face
 status-arc-start = Click the arc start endpoint
-status-arc-end = Click the arc end endpoint
+status-arc-end = Click the arc end point or type its exact distance
 status-arc-bulge = Click the bulge point or type the exact bulge
-status-arc-created = Exact arc profile created
+status-arc-created = Arc drawn
 status-pocket-created = Pocket created
 status-revolve-axis-start = Click the first axis point in the selected profile plane
 status-revolve-axis-end = Click a distinct second axis point
@@ -249,13 +250,22 @@ status-solid-tool-tool = Click the tool solid; hold Ctrl to keep it
 status-solid-split-tool = Click the splitter solid; it is always preserved
 status-solid-tool-preview = Solid Tool preview — press Enter to commit or Esc to cancel
 status-exact-pending = Computing exact result…
+status-exact-calculating = Computing the exact shape… Esc cancels
 action-smart-push-pull-height = Change { $feature } height from { $from } mm to { $to } mm
 error-push-pull-selection-required = Select a face before using Smart Push/Pull
+error-push-pull-outside-context = This shape is outside the opened group or component. Leave it with Esc, then push or pull the shape
+error-push-pull-hidden = This part is hidden. Show it, then push or pull it
+error-push-pull-several-faces = Several faces are selected. Click the one face to push or pull
+error-push-pull-not-supported = Push/Pull cannot move this face. Click a flat face of a part or a closed drawn shape
+error-part-inside-component = This part is inside a component. Open the component with a double click, then work on the part
+error-part-outside-context = This part is outside the opened group or component. Leave it with Esc, then work on the part
 error-preview-stale = The model changed; start the preview again
-error-drawn-shape-curve = A drawn curve cannot be pushed into a program part yet; draw it with lines and arcs
+error-drawn-shape-spline = An outline stored as one spline, as older files have it, cannot be made solid; draw it again with the Spline tool
 error-drawn-shape-tool-length = Cannot make a tool { $length } long
 error-drawn-shape-not-buildable = The drawn shape cannot be cut into part { $part } yet
 error-drawn-shape-program-fails = The program does not evaluate: { $reason }
+error-drawn-shape-part-outside-context = The shape lies on part { $part }, which is outside the opened group. Leave the group with Esc, then push the shape
+error-drawn-shape-part-stretched = Part { $part } stands in a group that is stretched more along one axis than along another, so the shape cannot be cut into it. Give the group the same scale along every axis first
 part-authoring-title = PARAMETRIC PART AUTHORING
 part-authoring-plate-dimensions = Plate length, width, height (mm)
 part-authoring-pocket-dimensions = Pocket width, depth (mm)
@@ -648,6 +658,8 @@ document-untitled = Untitled.ketchup
 document-title-clean = { $name }
 document-title-dirty = { $name } *
 unit-mm = mm
+unit-degree = °
+unit-factor = ×
 theme-light = Light
 theme-graphite = Graphite
 theme-paper = Paper
@@ -671,6 +683,7 @@ view-zoom-in = Zoom in
 view-zoom-out = Zoom out
 view-grid = Grid
 view-axes = Axes
+view-guides = Guides
 view-white-background = White background
 view-background-brightness = Background lighter / darker
 view-thin-black-edges = Thin black edges (1 px)
@@ -707,14 +720,19 @@ selection-source-hint = Show these lines in the program
 selection-size-w = W
 selection-size-d = D
 selection-size-h = H
+selection-card-empty = Nothing is selected. Click a part in the view or in the list.
 selection-measures-title = Selection
 selection-measures-parts = Selected parts: { $count }
 selection-measures-size = Size X × Y × Z: { $size } mm
 selection-measures-own-size = Own size (turned part): { $size } mm
 selection-measures-world-box = Bounding box X × Y × Z: { $size } mm
-selection-measures-position = Lowest corner: X { $x }, Y { $y }, Z { $z } mm
+selection-position-title = Lowest corner (mm)
+selection-position-hint = The lowest corner of the box around the selection. Type a coordinate and press Enter to move everything selected there; Esc keeps it.
+selection-position-axis = Lowest corner { $axis }
 selection-measures-volume = Volume: { $litres } dm³ ({ $cubic } m³)
 selection-measures-volume-pending = Volume: being computed…
+selection-measures-volume-none = Volume: none, a line or an outline is no solid
+selection-measures-volume-mesh = Volume: not measured, the part is a mesh
 selection-measures-volume-refused = Volume: not measured, the placement of occurrence { $occurrence } scales or shears the part; placements may only move and rotate
 selection-mass = Mass: { $kg } kg
 selection-mass-partial = Mass (incomplete, { $counted } of { $total } parts): { $kg } kg
@@ -723,6 +741,13 @@ selection-mass-unknown = Mass: cannot be determined
 selection-mass-centre = Centre of mass: X { $x }, Y { $y }, Z { $z } mm
 selection-mass-inertia = Principal moments of inertia: { $moments } kg·m²
 selection-mass-missing = Without mass: { $name } – { $reason }
+selection-mass-hidden = the part is hidden; show it to weigh it
+selection-mass-no-solid = its solid is not computed yet
+selection-mass-imported = an imported solid is not weighed
+selection-mass-mesh = a mesh is not weighed
+selection-mass-not-closed = its body is not closed
+selection-mass-no-material = the part has no material
+selection-mass-no-density = the density of its material is not known
 selection-mass-more-missing = …and { $count ->
         [one] { $count } more part
        *[other] { $count } more parts
@@ -753,6 +778,7 @@ view-projection-parallel = Parallel
 menu-file = File
 menu-edit = Edit
 menu-view = View
+menu-display = Display
 menu-draw = Draw
 menu-tools = Tools
 menu-model = Model
@@ -773,6 +799,12 @@ plugins-published = The plugin changed the model in one Undo step.
 plugins-unchanged = The plugin finished without changing the model.
 command-search = Command search
 command-search-placeholder = Search commands…
+search-words-push-pull = extrude, pull, push, thicken
+search-words-delete = erase, eraser, remove
+search-words-guides = guide, construction line, helper line, tape
+search-words-measure = tape, ruler, distance, length
+search-words-ungroup = ungroup, take apart, break up
+search-words-section = section, cut, clip, slice
 command-search-empty = No matching command
 command-unavailable-nothing-to-undo = Not available now: there is nothing to undo.
 command-unavailable-nothing-to-redo = Not available now: there is nothing to redo.
@@ -782,9 +814,43 @@ command-unavailable-zoom-limit = Not available now: the zoom is at its limit.
 command-unavailable-nothing-hidden = Not available now: nothing is hidden.
 command-unavailable-already-shaded = Not available now: the view is already shaded.
 command-unavailable-nothing-unused = Not available now: nothing is unused.
-command-unavailable-two-solids = Not available now: select two solids first.
-command-unavailable-selection = Not available now: select what the command works on first.
-command-unavailable-open-group = Not available inside an opened group: leave it with Esc first.
+command-unavailable-no-guides = Not available now: the document has no guides.
+command-unavailable-two-solids = Not available now: the model needs at least two exact solids.
+command-unavailable-pick-object = Not available now: select a part, a group or a component first.
+command-unavailable-pick-two-objects = Not available now: select at least two parts, groups or components first.
+command-unavailable-pick-one-object = Not available now: select one part, group or component first.
+command-unavailable-pick-one-part = Not available now: select one part first.
+command-unavailable-pick-same-parts = Not available now: select one part, or several copies of the same part, first.
+command-unavailable-pick-mesh = Not available now: select one part imported as a mesh first.
+command-unavailable-no-solid = Not available now: the model has no solid yet.
+command-unavailable-pick-outline = Not available now: select one closed outline drawn with the drawing tools first.
+command-unavailable-pick-hidden = Not available now: select a hidden part in the list “Groups and components” first.
+command-unavailable-pick-drawing = Not available now: click the drawing you mean first.
+command-unavailable-pick-drawing-objects = Not available now: pick objects of a drawing with at least two points to measure between first.
+command-unavailable-draw-dimension = Not available now: draw a dimension into the drawing first, or pick one there.
+command-unavailable-no-drawing = Not available now: the document has no drawing to work in.
+command-unavailable-no-other-copy = Not available now: no other copy of the selected part is shown.
+command-unavailable-no-other-component = Not available now: the document has no other component to put in its place.
+command-unavailable-no-layer = Not available now: the document has no layer yet; add one in the Layers list first.
+command-unavailable-grounded = Not available now: the selected part is grounded already.
+command-unavailable-not-grounded = Not available now: the selected part is not grounded.
+command-unavailable-already-hidden = Not available now: the selected parts are hidden already.
+command-unavailable-no-other-visible = Not available now: no other part is shown.
+command-unavailable-nothing-here = Not available now: there is nothing to select here.
+command-unavailable-all-selected = Not available now: everything here is selected already.
+command-unavailable-nothing-selected = Not available now: nothing is selected.
+command-unavailable-nothing-refused = Not available now: no change to a drawing was refused.
+command-unavailable-mesh-converting = Not available now: a mesh is being converted; finish or cancel that first.
+command-unavailable-not-an-outline = Not available now: this works on one closed outline drawn with the drawing tools, not on a part.
+command-unavailable-open-outline = Not available now: the selected outline is open; draw it so that it ends where it starts.
+command-unavailable-spline-outline = Not available now: the selected outline is stored as one spline, as older files have it; draw it again with the Spline tool.
+command-unavailable-sketch-outline = Not available now: the selected outline is stored as a sketch, as older files have it; draw it again with the drawing tools.
+command-unavailable-open-component = Not available inside an opened component: Move, Rotate, Delete and Colour work on its parts and change every copy. For anything else, leave it with Esc and work on the whole component.
+command-unavailable-group-parents = Not available now: the selected objects lie in different groups. Open the group that holds them and select there, or ungroup first.
+command-unavailable-group-logical = Not available now: “{ $part }” lies in the group “{ $group }”, which clicks in the view see through, and the other selected objects do not. Select only what lies in “{ $group }”, or select that group in the list “Groups and components” and ungroup it first.
+command-unavailable-explode = Not available now: select a group or a component. A single part has nothing to be exploded into.
+command-unavailable-distribute = Select at least three groups, components or parts.
+command-unavailable-align = Select exactly two groups, components or parts.
 menu-command = { $label }    { $shortcut }
 file-new = New model
 file-open = Open…
@@ -1173,6 +1239,7 @@ error-export-homag-mpr = HOMAG woodWOP MPR export to { $path } was blocked: { $r
 digest-exported-dxf = Exported current 2D profiles and their loss report to { $path }
 digest-exported-lost = Exported { $path }. The file does not make these; do them by hand: { $lost }
 digest-exported-dxf-omitted = Exported current 2D profiles to { $path } without the parts that do not lie parallel to XY: { $parts }. The drawing export projects them onto a sheet.
+digest-exported-lost-dimensions = These dimensions have ? instead of a value, because what they measured is no longer there: { $names }.
 digest-exported-step = Exported current exact model to { $path }
 digest-exported-iges = Exported current exact IGES model and loss report to { $path }
 digest-exported-stl = Exported current mesh model to { $path }
@@ -1212,9 +1279,10 @@ dialog-replace-component-definition = Replacement definition
 dialog-replace-component-confirm = Replace
 dialog-replace-component-cancel = Cancel
 digest-replaced-component = Replaced component with { $name }
-model-align-occurrences = Align occurrences…
-dialog-align-occurrences-title = Align occurrences
-dialog-align-occurrences-semantics = The primary occurrence moves; the other selected occurrence is the reference.
+model-align-occurrences = Align…
+dialog-align-occurrences-title = Align
+dialog-align-occurrences-semantics = { $moving } moves, { $reference } stays where it is.
+dialog-align-occurrences-swap = Move the other one
 dialog-align-occurrences-axis = Axis
 dialog-align-occurrences-axis-x = X axis
 dialog-align-occurrences-axis-y = Y axis
@@ -1226,10 +1294,10 @@ dialog-align-occurrences-maximum = Maximum
 dialog-align-occurrences-preview = Preview
 dialog-align-occurrences-confirm = Align
 dialog-align-occurrences-cancel = Cancel
-model-distribute-occurrences = Distribute occurrences…
-dialog-distribute-occurrences-title = Distribute occurrences
-dialog-distribute-occurrences-centers-semantics = The first and last occurrence centers stay fixed; centers between them are spaced evenly.
-dialog-distribute-occurrences-gaps-semantics = The first and last occurrence bounds stay fixed; bounds between them receive equal gaps.
+model-distribute-occurrences = Distribute…
+dialog-distribute-occurrences-title = Distribute
+dialog-distribute-occurrences-centers-semantics = The first and last object stay; the centers between them are spaced evenly.
+dialog-distribute-occurrences-gaps-semantics = The first and last object stay; the gaps between all of them become equal.
 dialog-distribute-occurrences-mode = Distribution
 dialog-distribute-occurrences-centers = Equal centers
 dialog-distribute-occurrences-equal-gaps = Equal gaps
@@ -1279,16 +1347,16 @@ dialog-circular-pattern-count = Total occurrences
 dialog-circular-pattern-preview = Preview
 dialog-circular-pattern-confirm = Create pattern
 dialog-circular-pattern-cancel = Cancel
-dialog-pattern-copy-limit = At most { $limit } new copies
-dialog-pattern-copy-limit-exceeded = { $copies } new copies exceed the limit of { $limit }
+dialog-pattern-copy-limit = At most { $limit } new parts
+dialog-pattern-copy-limit-exceeded = { $copies } new parts are more than the limit of { $limit } at once. Make fewer copies, or copy fewer parts
 model-ground-occurrence = Ground occurrence
 model-unground-occurrence = Unground occurrence
-model-rename-occurrence = Rename occurrence…
-dialog-rename-occurrence-title = Rename occurrence
-dialog-rename-occurrence-name = Occurrence name
+model-rename-occurrence = Rename…
+dialog-rename-occurrence-title = Rename
+dialog-rename-occurrence-name = Name
 dialog-rename-occurrence-confirm = Rename
 dialog-rename-occurrence-cancel = Cancel
-digest-renamed-occurrence = Renamed occurrence to { $name }
+digest-renamed-occurrence = Renamed to { $name }
 model-rename-definition = Rename definition…
 dialog-rename-definition-title = Rename definition
 dialog-rename-definition-name = Definition name
@@ -1565,6 +1633,7 @@ tool-text-into-underlay = Text into drawing
 tool-dimension-into-underlay = Dimension into drawing
 tool-aligned-dimension-into-underlay = Aligned dimension into drawing
 tool-continued-dimension-into-underlay = Continued dimension into drawing
+tool-baseline-dimension-into-underlay = Baseline dimension into drawing
 tool-angular-dimension-into-underlay = Angular dimension into drawing
 tool-radius-dimension-into-underlay = Radius dimension into drawing
 tool-diameter-dimension-into-underlay = Diameter dimension into drawing
@@ -1582,11 +1651,11 @@ key-delete = Del
 key-backspace = Backspace
 key-escape = Esc
 key-f1 = F1
+key-f2 = F2
 key-f8 = F8
 key-home = Home
 key-space = Space
 tool-tooltip = { $tool } — { $shortcut }
-tool-tooltip-unavailable = { $tool } — { $shortcut }. Not available now: select what the tool works on first.
 tool-icon-select = Select
 context-edit = Edit group / component
 context-create-group = Create group
@@ -1636,6 +1705,10 @@ dimension-card-text = Text instead of the value
 dimension-card-text-hint = Empty: the true length; <> stands for it
 dimension-card-place = Text on the dimension
 dimension-card-apply = Apply to the dimension
+dimension-card-first-loose = Its first point lies on nothing in the drawing: drag it onto what the dimension measures
+dimension-card-second-loose = Its second point lies on nothing in the drawing: drag it onto what the dimension measures
+dimension-card-both-loose = Both its points lie on nothing in the drawing: drag them onto what the dimension measures
+dimension-card-loose = What this dimension measured is no longer in the drawing: rings mark where
 digest-underlay-dimension-changed = The dimension has been changed; Undo puts it back
 hatch-card-title = Hatch
 hatch-card-pattern = Pattern
@@ -1730,19 +1803,18 @@ error-print-window = Printing the window to { $path } failed: { $reason }
 file-filter-linetypes = AutoCAD linetypes (*.lin)
 context-close-context = Close group / component
 tooltip-delete = Delete selection
-tooltip-delete-unavailable = Delete selection. Nothing deletable is selected.
 hint-select = Click to select an object. Drag left-to-right to select only whole objects inside the blue window; drag right-to-left and the green window also selects touched objects. Shift adds to the selection. Right-drag to pan, middle-drag to orbit, wheel to zoom.
 hint-select-flat = Click to select an object. Drag left-to-right to select only whole objects inside the blue window; drag right-to-left and the green window also selects touched objects. Shift adds to the selection. Right-drag to move the drawing, middle-drag to orbit, wheel to zoom.
-hint-line = Click the start and end points. Arrow keys lock the direction: → red X, ← green Y, ↑ blue Z, ↓ releases it. Type the exact length and press Enter; close a coplanar chain by clicking its first point.
-hint-rectangle = Click the first corner, then the opposite one. Or type “3000,2000” + Enter for an exact rectangle.
-hint-circle = Click the centre, then a radius point. Endpoints and existing circle centres snap; type a radius + Enter for an exact circle.
-hint-arc = Click start, end, then a bulge point. Endpoints, midpoints, circle centres and tangent points snap; type the exact bulge + Enter.
-hint-polygon = Type the number of sides + Enter, click the centre, then a corner (or drag from centre to corner). Points snap; type the exact radius + Enter.
-hint-ellipse = Click the centre, the end of one half-axis (or drag to it), then how far the other one reaches. Points snap; type each half-axis + Enter.
+hint-line = Click the start and end points. Arrow keys lock the direction: → red X, ← green Y, ↑ blue Z, ↓ releases it. Near an axis, or parallel or square to the edge you last pointed at, the line snaps to that direction; hold Shift to keep it. Type the exact length, a step such as 300;400, or a length and an angle such as 1000<45, and press Enter. A line that closes a loop with lines and arcs already drawn, in one plane, makes a face. Typed before the pointer moves away, a length corrects the line just clicked.
+hint-rectangle = Click the first corner, then the opposite one. Or type “3000;2000” + Enter for an exact rectangle. Typed right after drawing, a size corrects the shape.
+hint-circle = Click the centre, then a radius point. Endpoints and existing circle centres snap; type a radius + Enter for an exact circle. Typed right after drawing, a size corrects the shape.
+hint-arc = Click start, end, then a bulge point, or type the exact distance of the ends and the exact bulge + Enter. Endpoints, midpoints, circle centres and tangent points snap. An arc is an edge: close it with lines and other arcs in its plane to get a face. Line and Arc both continue a chain being drawn from its last point. Typed right after drawing, a size corrects the shape.
+hint-polygon = Type the number of sides + Enter, click the centre, then a corner (or drag from centre to corner). Points snap; type the exact radius + Enter. Typed right after drawing, a size corrects the shape. Esc, then a number, sets the sides of the next one.
+hint-ellipse = Click the centre, the end of one half-axis (or drag to it), then how far the other one reaches. Points snap; type each half-axis + Enter. Typed right after drawing, a size corrects the shape.
 hint-spline = Click the points the curve passes through (drag from the first one to place the second). Type a distance + Enter for the next point toward the pointer. Click the first point or press Enter to close it; Esc drops it.
 hint-mirror = Select parts, then click a face: mirrored copies land on its other side. Type an offset of the plane from the face + Enter. Esc cancels.
 hint-revolve = Select a closed profile, click two points for its in-plane axis, then type an exact angle from 0° through 360°.
-hint-planar-offset = Select a standalone closed profile. The pointer's distance from its outline is the offset (inside shrinks); click to commit, or type an exact signed distance + Enter. Esc cancels.
+hint-planar-offset = Select a standalone closed profile. The pointer's distance from its outline is the offset (inside shrinks); click to commit, or type an exact signed distance + Enter. Esc cancels. The selected profile stays.
 hint-helix = Create a smooth helix around any 3D axis with exact origin, direction, radius, pitch, turns, start angle and handedness; sweep a tooth or circle along it for an exact thread, spring or coil (Solid Union for an external thread, Solid Subtract for an internal groove).
 helix-panel-title = HELIX
 helix-panel-help = The axis direction may point anywhere in 3D. The yellow curve is a non-mutating live preview.
@@ -1776,9 +1848,9 @@ helix-circle-radius = Circle radius (mm)
 action-create-helix = Create Helix
 hint-sweep = Select a bounded rectangular profile with its straight open path, inspect the exact preview, then press Enter. Preview never changes the document.
 hint-loft = Select 2–16 bounded spline profiles in increasing elevation order, inspect the exact preview, then press Enter. Preview never changes the document.
-hint-shell = Select the stable top face, enter exact wall thickness, then press Enter. Preview never changes the document.
-hint-fillet = Select one edge or Shift-select more, enter the exact radius, then press Enter. The radius remains editable in Feature History.
-hint-chamfer = Select one edge or Shift-select more, enter the exact distance, then press Enter. The distance remains editable in Feature History.
+hint-shell = Click the faces to open; another click closes one again. Type the wall thickness and press Enter. The tool stays on for the next part; Space or Esc ends it.
+hint-fillet = Click the edges to round; another click takes one back. Type the radius and press Enter. The tool stays on for the next edges; Space or Esc ends it.
+hint-chamfer = Click the edges to bevel; another click takes one back. Type the distance and press Enter. The tool stays on for the next edges; Space or Esc ends it.
 hint-hole = Type the diameter (6 = through), diameter and depth (6 10) or a thread and its depth (M8 12, drilled with the library's tap drill), then click a flat face of a part. Each click drills one hole · 1 undo step. Esc cancels.
 hint-draft = Select the faces to draft (Shift adds more), type the angle in degrees (0.1 to 45, negative drafts outward), then click the neutral face that keeps its size. 1 undo step. Esc cancels.
 hint-solid-subtract = Click the target solid, then the cutting tool. Hold Ctrl on the tool click to keep it; Enter commits one undo step.
@@ -1786,11 +1858,11 @@ hint-solid-trim = Click the target solid, then the cutter. Trim subtracts the ov
 hint-solid-union = Click the target solid, then the solid to join. Hold Ctrl on the tool click to keep it; Enter commits one undo step.
 hint-solid-intersect = Click the target solid, then the overlapping solid. Hold Ctrl on the tool click to keep it; Enter commits the exact common volume in one undo step.
 hint-solid-split = Click the target solid, then a boundary-crossing splitter. The splitter is always preserved; Enter commits the exact partition in one undo step.
-hint-push-pull = To make a through hole, draw a closed profile on the box, activate Push/Pull, click inside the profile, then click the opposite face or one of its points or edges. Dragging also works; Tab cycles overlaps. Positive distance pushes outward and negative pulls inward. Confirm a typed millimetre value with Enter; Esc cancels.
-hint-move = Drag an object, or click it and then click its destination; dragging an opening's inner wall moves its profile without moving the host box. Ctrl toggles Move/Copy at any time. After a copy, type ×5 to repeat it five times along the same vector, or /5 to divide the span into five equal intervals. Arrow keys pin travel to X, Y or Z; Down releases and Shift moves freely. Type a distance along the axis or the shown way, or x;y;z for an exact vector; Ctrl+C and Ctrl+V also copy and paste the selection.
-hint-rotate = Select an object, then click the rotation centre, starting direction and final angle. The centre snaps to geometry and may lie outside the object. Arrow keys lock the axis: → X, ← Y, ↑ Z, ↓ releases. Angles snap to 15°; Shift is free; Ctrl toggles Rotate/Copy at any time. Type an angle and press Enter, or Esc to cancel.
+hint-push-pull = To make a through hole, draw a closed profile on the box, activate Push/Pull, click inside the profile, then click the opposite face or one of its points or edges. Dragging also works; Tab cycles overlaps. Positive distance pushes outward and negative pulls inward. A double click repeats the last distance on another face. Confirm a typed millimetre value with Enter; Esc cancels.
+hint-move = Drag an object, or click it and then click its destination; dragging an opening's inner wall moves its profile without moving the host box. Ctrl toggles Move/Copy at any time. After a copy, type ×5 to repeat it five times along the same vector, or /5 to divide the span into five equal intervals. Arrow keys pin travel to X, Y or Z; Down releases. Near an axis, or parallel or square to the edge you last pointed at, the move snaps to that direction; hold Shift to keep it, also when it snaps to a point. Type a distance along the axis or the shown way, or x;y;z for an exact vector; [x;y;z] puts the corner you took, or else the lowest corner of the selection, at that point; Ctrl+C and Ctrl+V also copy and paste the selection.
+hint-rotate = Select an object, then click the rotation centre, starting direction and final angle. The centre snaps to geometry and may lie outside the object. Arrow keys lock the axis: → X, ← Y, ↑ Z, ↓ releases. Angles snap to 15°, a marked point gives its exact angle; Shift is free; Ctrl toggles Rotate/Copy at any time. Type an angle, or a slope such as 3:12 or 35%, and press Enter; after a copy, ×5 repeats it five times and /5 divides the angle into five. Esc cancels.
 hint-scale = Drag a grip on the selection: a corner scales evenly, an edge along two axes, a face along one, each about the opposite grip; hold Ctrl to scale about the centre. Click a grip, move and click again, or drag elsewhere away from the centre. Type a factor, one per axis as x;y;z, or a length with a unit for one axis, and press Enter. Arrow keys constrain scaling: → X, ← Y, ↑ Z, ↓ uniform. A commit is one Undo step; Esc cancels without changing the document.
-hint-measure = Click the first point, then the second one. Arrow keys lock the measured direction: → red X, ← green Y, ↑ blue Z, ↓ releases it. The distance is a reading only — it never changes the model. Esc clears it.
+hint-measure = Click the first point, then the second one. Drag from an edge to leave a guide parallel to it, or from a corner to leave a guide point; type a distance to set it exactly, also right after letting go. Arrow keys lock the measured direction: → red X, ← green Y, ↑ blue Z, ↓ releases it. Near an axis, or parallel or square to the edge you last pointed at, the measurement snaps to that direction; hold Shift to keep it. Two clicks only read the distance and never change the model. Esc clears it.
 hint-fit-underlay = Click two points on the lines of an underlay, then the two model points they should land on. The underlay turns and moves, and scales only when that option is on in the Tools menu. One Undo step; Esc cancels.
 hint-trim-underlay-line = Pick cutting edges and press Enter, or press Enter for all edges. Click the red section to trim.
 hint-extend-underlay-line = Click a line of a drawing near an end: that end reaches on to the next line it meets
@@ -1808,6 +1880,7 @@ hint-text-into-underlay = Type the text, click where it starts, then click or ty
 hint-dimension-into-underlay = Click two points, then where the dimension line goes
 hint-aligned-dimension-into-underlay = Click two points, then where the dimension line goes; it measures their true distance
 hint-continued-dimension-into-underlay = Goes on from the dimension picked or last drawn: each click draws the next one on its line
+hint-baseline-dimension-into-underlay = Measures from the first point of the dimension picked or last drawn: each click draws one more, a step farther out
 hint-angular-dimension-into-underlay = Two lines, or the vertex and a point on each arm, then where the arc goes
 hint-radius-dimension-into-underlay = Click a circle or arc, then where the text goes: R and its radius
 hint-diameter-dimension-into-underlay = Click a circle or arc, then where the text goes: Ø and its diameter
@@ -1824,6 +1897,7 @@ digest-opened-document = Opened “{ $path }” — canonical identity restored
 digest-opened-recovery = Warning: opened recovery source “{ $source }” because “{ $requested }” is unavailable or corrupt. The recovered document is unsaved; use Save As to preserve it safely.
 digest-opened-work-recovery = Warning: restored the unsaved work of “{ $path }” from its checkpoint “{ $source }”. The restored document is unsaved; use Save As to keep it.
 digest-opened-underlay-reset = Warning: the underlay “{ $underlay }” in “{ $path }” held what this version no longer takes: { $reason }. Saving keeps it so.
+digest-opened-underlay-numbers = The dimensions drawn into “{ $underlay }” in “{ $path }” now show the size of the model ({ $count } changed). The drawing is placed with a scale, and older versions showed the size of its lines. Saving keeps it so.
 digest-opened-work-recovery-step-damaged = Warning: the last edits in the unsaved-work checkpoint of “{ $path }” could not be read ({ $reason }). The work up to the edit before them was restored.
 digest-opened-without-work-recovery = Opened “{ $path }” without work recovery, because its folder is read-only or its recovery lock cannot be taken there: unsaved work is not checkpointed, so save it to another folder with Save As to keep it.
 digest-opened-without-history = Warning: opened “{ $path }” without its Undo history ({ $reason }). The model is complete.
@@ -1863,6 +1937,26 @@ digest-selected-all = Selected { $count ->
         [one] { $count } occurrence
        *[other] { $count } occurrences
     }
+digest-window-left-drawing = { $count ->
+        [one] { $count } drawing object was left out
+       *[other] { $count } drawing objects were left out
+    }; turn on Draw into drawing to select them
+digest-window-left-parts = { $count ->
+        [one] { $count } part was left out
+       *[other] { $count } parts were left out
+    }; turn off Draw into drawing to select them
+digest-window-left-parts-group = { $count ->
+        [one] { $count } part was left out
+       *[other] { $count } parts were left out
+    }; close the open group of the drawing with Esc to select them
+digest-window-left-parts-brush = { $count ->
+        [one] { $count } part was left out
+       *[other] { $count } parts were left out
+    }; put the brush away with Esc to select them
+digest-window-left-other-kind = { $count ->
+        [one] { $count } object was left out
+       *[other] { $count } objects were left out
+    }; Shift adds parts to parts and drawing objects to drawing objects
 digest-inverted-selection = Inverted selection · { $count ->
         [one] { $count } occurrence
        *[other] { $count } occurrences
@@ -1871,8 +1965,17 @@ digest-selected-group = Selected group “{ $name }” · { $count ->
         [one] { $count } member
        *[other] { $count } members
     }
+digest-group-has-no-visible-part = Group “{ $name }” has no visible part, so it cannot be selected; show a part of it first
 digest-entered-group-context = Editing group · outside objects are isolated
 digest-entered-component-context = Editing component definition · shared occurrences follow
+digest-local-deleted = Deleted parts of the component: { $count } · copies of it that changed: { $copies } · 1 Undo step
+digest-local-colored = Coloured parts of the component: { $count } · copies of it that changed: { $copies } · 1 Undo step
+digest-local-colored-under-copy = Coloured parts of the component: { $count } · copies: { $copies }. This copy has a colour of its own that covers it; reset the colour of the whole component to see it
+digest-local-copies-follow = copies that changed: { $copies }
+digest-local-one-copy-follows = only this copy changed: the part had a place of its own in it
+digest-local-delete-would-empty = Not deleted: a component needs at least one part. Leave it with Esc and delete the whole component
+digest-open-part-does-not-move = Not moved: the shape of this part is open for editing. Leave it with Esc and move the whole part
+digest-arrange-no-place = Not moved: the new place cannot be set. The part lies in a group or component that is squeezed flat, or it would lie too far away
 digest-exited-edit-context = Exited one edit context
 digest-grouped = Grouped { $count ->
         [one] { $count } occurrence without moving it
@@ -1883,14 +1986,49 @@ digest-ungrouped = Exploded { $count ->
        *[other] { $count } items
     } without moving them · 1 undo step
 digest-made-component = Component “{ $name }” ready · { $count ->
-        [one] { $count } shared occurrence
-       *[other] { $count } shared occurrences
+        [one] { $count } part
+       *[other] { $count } parts
     }
+digest-exploded-component = Component “{ $name }” is a group now, its parts stand where they stood · parts: { $count } · 1 undo step
+digest-exploded-objects = Exploded: groups { $groups }, components { $components } · everything stands where it stood · 1 undo step
+component-refused-open-component = Not possible inside an opened component. Leave it with Esc first
+component-refused-open-group = This group is open. Leave it with Esc and select it
+component-refused-hidden = The parts are hidden. Show them first, so that you see what the component is made of
+component-refused-empty-group = The group has no parts. Put parts in it first
+component-refused-one-part = One part is not enough for a component. Select more parts, or a group
+component-refused-inside-component = “{ $part }” is a part of a component. Open that component, or explode it first
+component-refused-single-part = “{ $part }” is a single part, so there is nothing to explode it into
+component-refused-own-shape = Component “{ $part }” has a shape of its own besides its parts, and it would be lost. Open the component and delete that shape first
+component-held-collection = “{ $part }” is in the collection “{ $holder }”, which would lose it. Take it out of the collection first
+component-held-mate = Mate { $holder } holds “{ $part }” and would be lost. Delete the mate first and set it again afterwards
+component-held-assembly-joint = Motion joint { $holder } holds “{ $part }” and would be lost. Delete the joint first and set it again afterwards
+component-held-spring = Spring { $holder } is fixed to “{ $part }” and would be lost. Delete the spring first and set it again afterwards
+component-held-ground-contact = Ground contact { $holder } is on “{ $part }” and would be lost. Delete the contact first and set it again afterwards
+component-held-interface = Mechanical interface { $holder } is on “{ $part }” and would be lost. Delete the interface first and set it again afterwards
+component-held-pin-joint = Pin joint “{ $holder }” holds “{ $part }” and would be lost. Delete the pin joint first and set it again afterwards
+component-held-joint = Joint { $holder } holds “{ $part }” and would be lost. Delete the joint first and set it again afterwards
+component-held-contact-joint = The program declares the joint “{ $holder }” of “{ $part }”, which would be lost. Remove its joint() line from the program first and declare it again afterwards
+component-held-recipe = The assembly recipe places “{ $part }” and would no longer find it. Delete the recipe first and set it again afterwards
+component-held-clearance = Clearance volume { $holder } belongs to “{ $part }” and would be lost. Delete the volume first and set it again afterwards
+component-held-sheet = Drawing sheet “{ $holder }” shows “{ $part }” and would no longer find it. Delete the sheet first and draw it again afterwards
+component-held-code = “{ $part }” has the production code { $holder }, which would be lost. Clear the code first and assign it again afterwards
+component-held-grounded = “{ $part }” is grounded and the other parts are not. Ground all of them, or none, and try again
+component-held-category = “{ $part }” has the category { $holder } and the other parts do not, so it would be lost. Give all of them the same category, or clear it, and try again
 digest-made-unique = Made unique — new definition, other occurrences untouched · 1 undo step
 digest-undo = Undo — one command batch reverted
 digest-redo = Redo
+digest-view-place-undone = Undo — the view is back where it was on its sheet
+digest-view-place-redone = Redo — the view is placed on its sheet again
 digest-annotation-picked = Annotation { $name }: { $text }
 digest-annotation-line-picked = Drawn line { $name }
+digest-annotation-lost = Dimension { $name } no longer measures anything: { $why }. It read { $value } when it was drawn; delete it or draw it again.
+annotation-lost-part-deleted = part { $part } was deleted
+annotation-lost-point-gone = the point it measured on { $part } is no longer there
+annotation-lost-ambiguous = two points of { $part } could be the one it measured
+annotation-lost-points-meet = both of its points are now in one place
+digest-annotation-fixed = Annotation { $name }: { $text }. An end that is not on a part stays where it is.
+digest-annotation-deleted = Deleted annotation { $name } · 1 undo step
+digest-annotation-of-program = The program makes annotation { $name }, so it was not deleted. Remove it in the program.
 digest-deleted = Deleted { $count ->
         [one] { $count } occurrence
        *[other] { $count } occurrences
@@ -1902,16 +2040,26 @@ digest-purged-unused = Purged { $count ->
 digest-cancelled = Cancelled
 digest-exact-rectangle = Exact rectangle { $width } × { $depth } mm — Push/Pull it next
 digest-exact-line = Exact open line { $length } mm · 1 undo step
-digest-line-closed = Closed line profile with { $count ->
-        [one] { $count } segment
-       *[other] { $count } segments
+digest-line-closed = Closed outline with { $count ->
+        [one] { $count } edge
+       *[other] { $count } edges
     } — ready for Push/Pull · 1 undo step
+digest-edge-loop-crosses = { $edge } — no face: the edges it closes cross or touch between their ends. Draw them so that they meet only at their ends
+digest-edge-loop-not-flat = { $edge } — no face: the edges it closes do not lie in one plane. Draw them in one plane to get a face
+digest-edge-loop-too-many = { $edge } — no face: more than { $count } edges close here. Draw the outline with fewer
 digest-exact-circle = Exact circle R { $radius } mm — Push/Pull it next · 1 undo step
-digest-exact-arc = Exact arc with { $bulge } mm bulge — Push/Pull it next · 1 undo step
+digest-exact-arc = Exact arc with { $bulge } mm bulge — a line between its ends makes a face · 1 undo step
 digest-exact-polygon = Exact { $sides }-sided polygon R { $radius } mm — Push/Pull it next · 1 undo step
 digest-polygon-sides = Next polygon: { $sides } sides
 digest-polygon-invalid-sides = A polygon needs a whole number of sides from 3 to { $max }
 digest-sketch-invalid-length = Type a length greater than zero, such as 25, 2.5 cm or 600+2*18
+digest-offset-invalid = Type a length greater than zero such as 2500, a step along the axes such as 300;400, or a length and an angle such as 1000<45
+digest-shape-too-small = Nothing drawn: the point is at the same place as the one before it. Click farther away
+digest-shape-no-area = Nothing drawn: all points lie on one line, so the shape has no area. Click a point beside it
+digest-shape-crosses = The outline cannot be closed: it would cross itself. Press Esc and draw it again without a crossing
+digest-shape-not-flat = The outline cannot be closed: its points do not lie in one plane. Press Esc and draw it again with all points in one plane
+digest-shape-too-few-points = A closed shape needs at least { $count } points. Click more points before you close it
+digest-shape-too-many-edges = The outline cannot be closed: it has more than { $count } edges. Press Esc and draw it with fewer
 digest-rectangle-invalid-size = Type the width and depth as two lengths greater than zero, such as 80;60 or 8 cm x 6 cm
 digest-exact-ellipse = Exact ellipse { $radius_x } × { $radius_y } mm half-axes — Push/Pull it next · 1 undo step
 digest-exact-spline = Exact closed spline through { $count ->
@@ -1926,7 +2074,7 @@ digest-hole-created = Hole drilled · 1 undo step
 digest-hole-invalid-size = Type the hole as 6, 6 10 or M8 12
 digest-hole-face-required = Click a face of a part to drill it
 digest-draft-created = Faces drafted · 1 undo step
-digest-draft-invalid-angle = Type the draft angle in degrees
+digest-draft-invalid-angle = Type the draft angle in degrees, or a slope such as 5%
 digest-draft-faces-required = Select the faces to draft first
 digest-draft-neutral-required = Click the neutral face of the part
 digest-pocket-depth-edited = Pocket depth changed to { $depth } mm · 1 undo step
@@ -1935,7 +2083,10 @@ digest-revolve-committed = Revolve { $angle }° committed · 1 undo step
 digest-revolve-invalid-angle = Revolve angle must be greater than 0° and at most 360°
 digest-planar-offset-live = Planar Offset preview { $distance } mm · document unchanged
 digest-planar-offset-committed = Planar Offset { $distance } mm committed · 1 undo step
-digest-planar-offset-invalid-distance = Planar Offset distance must be non-zero and keep the profile from collapsing
+digest-planar-offset-zero = Type a distance other than zero, or move the pointer off the outline
+digest-planar-offset-stretched = The outline stands in a group that is stretched more along one axis than along another, so no single distance fits all round. Give the group the same scale along every axis first
+digest-planar-offset-collapses = Nothing is left of the outline at this distance; type a smaller distance
+digest-planar-offset-too-many = The outline has more than { $count } sides before or after the offset; draw it with fewer
 digest-helix-live = Helix preview · document unchanged
 digest-helix-axis-selection-required = Select one straight edge before using geometry as the helix axis
 digest-helix-axis-selected = Selected edge loaded as the exact 3D axis · document unchanged
@@ -1954,6 +2105,7 @@ digest-loft-live = Exact spline-profile Loft preview · document unchanged
 digest-loft-committed = Loft committed · 1 undo step
 digest-loft-invalid-inputs = Loft requires 2–16 bounded spline profiles in strictly increasing elevation order
 digest-general-finish-live = Exact feature preview { $amount } mm · document unchanged
+digest-general-finish-unchecked = The shape with { $amount } mm cannot be previewed; Enter applies it without an exact check
 digest-general-finish-committed = Exact feature { $amount } mm committed · 1 undo step
 digest-drawn-shape-pocket-live = Pocket { $amount } mm into part { $part } · Enter commits
 digest-drawn-shape-boss-live = Boss { $amount } mm out of part { $part } · Enter commits
@@ -1961,8 +2113,14 @@ digest-drawn-shape-pocket-committed = Pocket { $amount } mm in part { $part } co
 digest-drawn-shape-boss-committed = Boss { $amount } mm on part { $part } committed · 1 undo step
 digest-drawn-shape-part-live = New part { $part } { $amount } mm from the drawn shape · Enter commits
 digest-drawn-shape-part-committed = New part { $part } { $amount } mm committed · 1 undo step
+digest-drawn-shape-left-uncut = Not cut: { $parts }. Draw the shape on them again, or join the parts first
 model-drawn-shape-tool = Drawn shape tool
 digest-general-finish-invalid-amount = Shell thickness, fillet radius, or chamfer distance must be positive
+digest-finish-pick-edge = Click an edge of a part first
+digest-finish-pick-face = Click a face of a part first
+error-finish-other-part = These picks belong to one part. Press Enter to finish it, then pick on the other part
+error-finish-too-many = No more can be picked at once. Press Enter to finish these, then pick the rest
+error-finish-mesh = This part is a mesh and has no edges or faces to pick. Convert it to a solid first
 digest-pocket-invalid-depth = Pocket depth must be positive and smaller than the target height
 digest-parameter-applied = Evaluator node { $node } recomputed to { $value } mm · 1 undo step
 error-parameter-expression = Parameter expression was not applied: { $reason }
@@ -1971,6 +2129,7 @@ digest-solid-tool-target-selected = Target selected — click the tool solid; ho
 digest-solid-split-target-selected = Target selected — click the boundary-crossing splitter; it will be preserved
 digest-solid-tool-distinct = Target and tool must be different solids
 digest-solid-tool-invalid = These solids do not form a supported exact Solid Tool result
+digest-solid-tool-removes-nothing = The two bodies do not overlap, so nothing changes. Move the tool body into the target and try again
 digest-solid-tool-live = { $operation } preview — { $tool } · Enter commits 1 undo step
 digest-solid-subtract-committed = Subtract committed · tool consumed · 1 undo step
 digest-solid-subtract-kept-committed = Subtract committed · tool kept · 1 undo step
@@ -1984,17 +2143,26 @@ digest-push-pull-live = Push/Pull { $distance } — resulting height { $height }
         [one] { $count } occurrence follows
        *[other] { $count } occurrences follow
     }
+digest-push-pull-face-live = Push/Pull { $distance }
 digest-push-pull-profile-live = Smart Push/Pull { $distance } — resulting profile extent { $extent } mm
 digest-push-pull-committed-height = Committed — Push/Pull { $distance }; height { $height } mm · 1 undo step
 digest-push-pull-committed-profile = Committed — profile edge { $distance } · 1 undo step
 digest-exact-value-applied = Exact Push/Pull applied — { $value }
 digest-awaited-value-dropped = { $value } was not applied: the tool, selection or model changed while the exact result was being computed
+digest-awaited-edit-dropped = { $tool } was not carried out: the tool, selection or model changed while the exact result was being computed
+digest-waiting-dropped = what you clicked, typed or chose meanwhile was left out
+digest-close-waits = The window closes once the edit has been calculated; Esc stops the calculation
+digest-close-waits-its-turn = The window closes once what was asked for before it is done
+digest-waits-for-edit = This is done once the edit has been calculated; Esc stops the calculation
+digest-waits-its-turn = This is done once what was asked for before it is done
+digest-waiting-taken-back = What was asked for last was taken back; what came before it goes on
+digest-exact-calculation-cancelled = Calculation cancelled, nothing was changed; another value can be typed
 digest-push-pull-invalid-distance = Type a distance other than zero, such as 25 to pull, -10 to push or 2.5 cm
 digest-push-pull-not-possible = Push/Pull { $distance } is not possible: the face cannot move that far, for example through the whole part; nothing changed
 digest-move-live = Move { $distance } mm · { $vector }
 digest-copy-live = Copy { $distance } mm · { $vector } · shared definition
 digest-move-committed = Moved { $distance } mm · occurrence transform only · 1 undo step
-digest-copy-committed = Copied { $distance } mm · same definition, new occurrence · 1 undo step
+digest-copy-committed = Copied { $distance } mm · the copy shares its shape with the original · 1 undo step
 digest-copy-array-multiplied = Copy array — { $count ->
         [one] { $count } copy
        *[other] { $count } copies
@@ -2003,11 +2171,34 @@ digest-copy-array-divided = Copy array — span divided into { $count ->
         [one] { $count } equal interval
        *[other] { $count } equal intervals
     } · 1 undo step
+digest-turn-array-multiplied = Turned copies — { $count ->
+        [one] { $count } copy
+       *[other] { $count } copies
+    }, each { $angle }° on from the last · 1 undo step
+digest-turn-array-divided = Turned copies — { $angle }° divided into { $count ->
+        [one] { $count } equal angle
+       *[other] { $count } equal angles
+    } · 1 undo step
+digest-turn-array-left-out = { $count ->
+        [one] { $count } copy left out: it would lie in the original or in another copy
+       *[other] { $count } copies left out: they would lie in the original or in another copy
+    }
+digest-turn-array-in-original = Every copy would lie in the original. Type another angle or fewer copies
 digest-copy-array-invalid = Copy array count must be a whole number from 1 to { $limit }
-digest-copy-array-limit-exceeded = { $copies } new copies exceed the limit of { $limit }
-digest-copy-array-unavailable = Copy an object with Move first, then enter ×N or /N before changing the model or selection
-digest-align-live = Align preview — { $axis } { $mode } · occurrence transform only
-digest-align-committed = Aligned occurrence exactly · shared definition untouched · 1 undo step
+digest-copy-array-limit-exceeded = { $copies } new parts are more than the limit of { $limit } at once. Make fewer copies, or copy fewer parts
+copy-refused-hidden = Not copied: “{ $name }” is hidden. Show it first, then copy again
+copy-refused-empty-group = Group “{ $name }” has no part to copy. Put a part into it first, or select another group
+copy-refused-shape-gone = The copied shape of “{ $name }” is no longer in the document. Undo its removal, or copy the part again
+copy-refused-shape-changed = The shape of “{ $name }” changed since it was copied. Copy the part again to paste it as it is now
+copy-refused-flat-group = “{ $name }” lies in a group that is squeezed flat, so a copy has no place there. Move it out of that group first
+copy-refused-placement = A copy of “{ $name }” would lie outside the space the model can hold. Use a smaller distance
+copy-refused-no-number = The document has no number left for another part. Copy the parts into a new document
+copy-refused-too-many-objects = { $count } objects are selected and one edit takes at most { $limit }. Select fewer, or group them first
+copy-joints-left = the copies have none of the joints between the copied parts ({ $count }); set them again
+digest-copy-array-unavailable = Copy an object with Move or Rotate first (Ctrl), then type ×N or /N before changing the model or selection
+digest-align-live = Align preview — { $axis } { $mode }
+digest-align-committed = Aligned · 1 undo step
+digest-arrange-nothing-to-move = Nothing to move: the objects already stand so
 digest-distribute-live = Distribution preview — { $count ->
         [one] { $count } occurrence
        *[other] { $count } occurrences
@@ -2016,7 +2207,8 @@ digest-distribute-gaps-live = Distribution preview — { $count ->
         [one] { $count } occurrence
        *[other] { $count } occurrences
     } · { $spacing } mm equal gaps on { $axis }
-digest-distribute-committed = Distributed occurrences exactly · shared definitions untouched · 1 undo step
+digest-distribute-committed = Distributed evenly · 1 undo step
+digest-distribute-no-room = Not distributed: along this axis the objects overlap or stand in one place
 digest-linear-pattern-live = Linear pattern preview — { $count } total · { $spacing } mm on { $axis } · shared definition
 digest-linear-pattern-committed = Linear pattern committed exactly · shared definition untouched · 1 undo step
 digest-rectangular-pattern-live = Rectangular pattern preview — { $count } total · { $primary-spacing } mm on { $primary-axis } × { $secondary-spacing } mm on { $secondary-axis } · shared definition
@@ -2025,8 +2217,27 @@ digest-circular-pattern-live = Circular pattern preview — { $count } total · 
 digest-circular-pattern-committed = Circular pattern committed exactly · shared definition untouched · 1 undo step
 digest-move-anchor-set = Move anchor set — click the destination, or drag from the object
 digest-move-direction-missing = Point the direction of the move first, then type its distance — or type x;y;z
+digest-move-invalid = Type a distance such as 250, a step such as 100;0;50, or the point to go to such as [1000;0;2800]
+digest-move-already-there = It is already there: nothing to move
+digest-selection-position-invalid = { $value } is no coordinate, so nothing moved: { $reason }
 digest-push-pull-anchor-set = Push/Pull anchor set — move the pointer, then click to confirm
+digest-push-pull-nothing-to-repeat = A double click repeats the last Push/Pull, and there has been none yet: click once, then type or point the distance
 digest-push-pull-exact-failed = Push/Pull: the exact evaluation failed, document unchanged: { $reason }
+digest-exact-refused = Not applied: { $reason }
+error-exact-out-of-time = the exact calculation did not finish in time; type the value again, or another one, and press Enter
+error-exact-outline = the outline does not make a solid because it may cross itself; draw it without crossings
+error-exact-revolve = the outline cannot be turned around this axis; place the axis beside the outline or along its edge, not through it
+error-exact-offset = nothing may be left of the outline at this distance; type a smaller one
+error-exact-sweep = the outline cannot be swept along this path; a bend may be too tight for its width
+error-exact-loft = these outlines cannot be joined into a solid; draw them more alike and facing the same way
+error-exact-round = these edges cannot be rounded with this radius; type a smaller one or select other edges
+error-exact-round-largest = this radius does not fit the selected edges; the largest one that fits is { $largest } mm
+error-exact-chamfer = these edges cannot be chamfered by this distance; type a smaller one or select other edges
+error-exact-chamfer-largest = this distance does not fit the selected edges; the largest one that fits is { $largest } mm
+error-exact-shell = walls this thick do not fit into the part; type a smaller thickness
+error-exact-face = the face cannot be moved this far; type another distance
+error-exact-other = this shape cannot be built; type another value
+error-exact-no-result = the exact calculation gave no result; try again, and if it happens again, restart Kečup
 digest-move-start-missed = Move must start on an occurrence — the current selection was preserved
 digest-rotate-live = Rotate { $angle }° about { $axis } · occurrence transform only
 digest-rotate-copy-live = Rotate copy { $angle }° about { $axis } · shared definition
@@ -2037,7 +2248,7 @@ digest-rotate-arm-too-short = Rotate must start away from the centre of the obje
 digest-rotate-axis-locked = Rotation axis: { $axis }
 digest-move-axis-locked = Move axis: { $axis }
 digest-line-axis-locked = Line direction: { $axis }
-digest-rotate-invalid-angle = Type an angle in degrees between -360 and 360
+digest-rotate-invalid-angle = Type an angle in degrees between -360 and 360, or a slope such as 3:12 or 35%
 digest-scale-live = Scale preview { $axis } ×{ $factor } · release or click to commit
 digest-scale-committed = Scale { $axis } ×{ $factor } committed · 1 undo step
 digest-scale-axis-locked = Scale mode: { $axis }
@@ -2048,7 +2259,8 @@ digest-scale-length-needs-one-axis = A typed length sets one size: drag a face g
 digest-scale-invalid-factor = Type a scale factor greater than 0 and different from 1
 digest-scale-refused-placement = This part's saved placement already scales it; Scale works only on parts whose placement just moves and turns them
 digest-scale-refused-shared = The part shares its definition with other copies; Make Unique first, then scale it
-digest-scale-refused-assembly = An assembly cannot be scaled; scale its parts instead
+digest-scale-refused-shared-twice = Two of the chosen parts are copies of one shape, and scaling changes the shape. Choose only one of them; the others change with it
+digest-scale-refused-component = A component cannot be scaled as a whole; ungroup it with Ctrl+Shift+G and scale its parts
 digest-scale-refused-no-solid = Only parts with an exact solid can be scaled
 digest-scale-refused-thread = The part has a tapped hole or a modelled thread, and a scaled thread is no longer its standard size (M6 would not be M6); remove the thread or make it cosmetic first
 digest-scale-refused-sheet-metal = The part is sheet metal: its flat pattern and bend table come from its thickness, bends and radii, which a scale would not change; edit those instead
@@ -2056,24 +2268,42 @@ digest-scale-refused-shear = Along this axis the turned part would be sheared; s
 digest-drawing-copy = Drawing objects copied. Press Ctrl+V to paste.
 digest-drawing-copy-failed = These drawing objects could not be copied.
 digest-drawing-paste-place = Click to place the copy. Press Esc to cancel.
+digest-drawing-pasted = Pasted { $count ->
+        [one] { $count } object into the drawing
+       *[other] { $count } objects into the drawing
+    } · 1 undo step
 digest-clipboard-unsupported = Cannot transfer this selection. Check the object types, size and destination drawing.
 digest-clipboard-linetype = The drawing was not changed. Linetype { $name } is missing or has an incompatible definition.
+digest-clipboard-linetype-otherwise = The drawing was not changed. It now draws linetype { $name } in another pattern than the copied lines. Give the lines drawn in it another linetype, then paste again.
 digest-copied-to-clipboard = Copied { $count ->
-        [one] { $count } occurrence
-       *[other] { $count } occurrences
+        [one] { $count } part
+       *[other] { $count } parts
     } to the clipboard
 digest-cut-to-clipboard = Cut { $count ->
-        [one] { $count } occurrence
-       *[other] { $count } occurrences
+        [one] { $count } part
+       *[other] { $count } parts
     } to the clipboard · 1 undo step
-digest-pasted-from-clipboard = Pasted { $count ->
-        [one] { $count } shared occurrence
-       *[other] { $count } shared occurrences
+cut-lost = Paste will not bring back: { $what }
+cut-lost-joints = joints ({ $count })
+cut-lost-grounding = grounding ({ $count })
+cut-lost-categories = categories ({ $count })
+digest-pasted-parts = Pasted { $count ->
+        [one] { $count } part
+       *[other] { $count } parts
+    } · 1 undo step
+digest-pasted-copies = Pasted { $count ->
+        [one] { $count } copy of one shape
+       *[other] { $count } copies of one shape
     } · 1 undo step
 digest-clipboard-holds-other-content = The clipboard holds something copied elsewhere; nothing was pasted. Copy the parts again to paste them.
-digest-duplicated-selection = Duplicated { $count ->
-        [one] { $count } shared occurrence
-       *[other] { $count } shared occurrences
+digest-clipboard-other-document = These parts can be pasted only into the document they were copied from; nothing was pasted. To use them here, export that model to STEP and import the file.
+digest-duplicated-parts = Duplicated { $count ->
+        [one] { $count } part
+       *[other] { $count } parts
+    } · 1 undo step
+digest-duplicated-copies = Duplicated { $count ->
+        [one] { $count } copy of one shape
+       *[other] { $count } copies of one shape
     } · 1 undo step
 digest-exact-move-applied = Exact move applied — { $value }
 digest-nothing-to-apply = Nothing to apply the value to
@@ -2103,7 +2333,31 @@ digest-style-library-not-kept = The linetype is in the style library of this win
 digest-underlay-group-opened = Editing a group of { $count } objects: a click picks one of them, the rest of the drawing is faded; Esc or a double-click outside it closes it
 digest-underlay-group-closed = The group is closed: a click picks all of it again
 digest-underlay-objects-removed = { $count } objects taken out of the drawing
+digest-underlay-objects-cut = Cut { $count ->
+        [one] { $count } object
+       *[other] { $count } objects
+    } of the drawing to the clipboard · 1 undo step
+digest-underlay-objects-duplicated = Duplicated { $count ->
+        [one] { $count } object
+       *[other] { $count } objects
+    } of the drawing · 1 undo step
 digest-underlay-area-followed = { $name } follows the drawing and changed: { $now } (was { $was })
+digest-underlay-dimensions-followed = { $count ->
+        [one] { $count } dimension went along
+       *[other] { $count } dimensions went along
+    }
+digest-underlay-leaders-followed = { $count ->
+        [one] The tip of { $count } leader went along
+       *[other] The tips of { $count } leaders went along
+    }
+digest-underlay-dimensions-kept-as-read = { $count ->
+        [one] { $count } dimension of the file could not go along: it stays as the file has it, so check its number
+       *[other] { $count } dimensions of the file could not go along: they stay as the file has them, so check their numbers
+    }
+digest-underlay-dimensions-loose = { $count ->
+        [one] What { $count } dimension measured is gone: a ring marks where
+       *[other] What { $count } dimensions measured is gone: rings mark where
+    }
 digest-areas-unlinked = The pulled areas keep their outlines and no longer follow the drawing
 menu-unlink-pulled-areas = Unlink pulled areas from the drawing
 menu-assign-production-codes = Assign production codes
@@ -2117,6 +2371,7 @@ blank-drawing-name = Drawing
 digest-blank-drawing-added = The project had no drawing, so an empty one, Drawing, lying as a plan with layer 0, was made for it (one Undo step).
 digest-underlay-draw-on = Line, Rectangle, Circle and Arc now draw into the drawing, on layer { $layer }; Draw into drawing again ends it
 digest-underlay-draw-not-plan = The drawing tools draw into a drawing lying as a plan only, on the ground or raised; lay the drawing back as a plan to draw into it
+digest-underlay-draw-select = Select the drawing to draw into, then click again
 digest-underlay-draw-ended = The drawing being drawn into stands as a view or is gone, so drawing into it ended and nothing was drawn; the drawing tools draw into the model again
 digest-underlay-exported = The drawing with its changes was written to { $path }
 digest-underlay-exported-incomplete = The drawing with its changes was written to { $path } without { $count ->
@@ -2137,11 +2392,15 @@ digest-underlay-edit-not-discarded = The edit was not discarded: { $reason }
 digest-underlay-text-required = Type the text first, then click where it starts
 digest-underlay-draw-off = The drawing tools draw into the model again
 digest-underlay-drawn = { $kind } drawn into the drawing on layer { $layer }
+digest-underlay-layer-hidden = The tag “{ $tag }” is hidden: show it in Tags to see what is drawn
 digest-underlay-line-required = Click on a line of a drawing
+digest-underlay-offset-not-a-line = Offset takes one straight line: click a line of the drawing, or draw the parallel one with Line
 digest-underlay-line-trimmed = The line of the drawing is trimmed
 digest-underlay-line-extended = The line of the drawing is extended
 digest-underlay-line-end-moved = The end of the line of the drawing is moved
-digest-underlay-grip-taken = The grip is taken: click where to put it, or type a distance and Enter; Esc puts it back
+digest-underlay-arc-end-moved = The end of the arc of the drawing is moved
+digest-underlay-arc-end-too-far = No point of this arc’s circle is that far from its end; type a shorter distance
+digest-underlay-grip-taken = The grip is taken: click where to put it, or type a distance or a step such as 200;0 and Enter; Esc puts it back
 digest-underlay-corner-moved = The corner of the polyline of the drawing is moved
 digest-underlay-side-moved = The side of the polyline of the drawing is moved
 digest-underlay-dimension-edited = The dimension of the drawing is redrawn: { $value }
@@ -2152,8 +2411,12 @@ digest-underlay-leader-points-required = Click the point the leader points at an
 digest-underlay-leader-full = A leader has at most 32 points; type its text and press Enter
 digest-underlay-dimension-drawn = Dimension { $value } is in the drawing, on layer { $layer }
 digest-model-dimension-drawn = Dimension { $value } is on the model
+digest-model-dimension-drawn-fixed = Dimension { $value } is on the model. An end that is not on a part stays where it is.
+digest-model-dimension-wait = The part is still being computed, so it is not known what the dimension measures. Click the place of its line again in a moment
 model-dimension-name = Dimension { $number }
 digest-underlay-dimension-points-apart = A dimension needs two different points
+digest-underlay-dimension-line-distance = Type how far from the points the dimension line goes, such as 500, or -500 for the other side
+digest-underlay-dimension-line-side = Point to the side of the points the dimension line goes to, then type its distance
 digest-underlay-angular-line-required = Click a second line of the drawing
 digest-underlay-angular-none = No angle here: the lines are parallel, or an arm point lies on the vertex
 digest-underlay-radial-circle-required = Click a circle or arc of the drawing being drawn into
@@ -2213,6 +2476,26 @@ digest-grid-shown = Grid shown
 digest-grid-hidden = Grid hidden
 digest-axes-shown = Axes shown
 digest-axes-hidden = Axes hidden
+digest-guides-shown = Guides shown
+digest-guides-hidden = Guides hidden
+digest-guide-placed = Guide placed { $distance } mm away · 1 undo step
+digest-guide-point-placed = Guide point placed { $distance } mm away · 1 undo step
+digest-guide-already-there = A guide is already there.
+digest-guides-too-many = The document already has { $limit } guides. Remove some with Edit > Delete guides.
+digest-guide-too-far = The guide would lie outside the model. Type a distance that keeps it within ±{ $limit } mm of the origin.
+digest-guide-curved-edge = A guide runs along a straight edge and this one is curved. Drag from a straight edge, or from the centre for a guide point.
+digest-guide-no-distance = The guide would lie where it starts. Drag away from there, or type a distance other than 0.
+digest-guide-no-way = There is no direction yet. Move the pointer to the side the guide should go to, then type the distance.
+digest-guide-needs-start = There is nothing to set a distance from. Drag from an edge or a corner, then type the distance.
+digest-guide-invalid-distance = “{ $text }” is not a length. Type a number of millimetres, for example 600.
+digest-guide-picked = Guide picked · Delete removes it
+digest-guide-point-picked = Guide point picked · Delete removes it
+digest-guide-deleted = Guide deleted · 1 undo step
+digest-guide-point-deleted = Guide point deleted · 1 undo step
+digest-guides-deleted = Deleted { $count ->
+        [one] { $count } guide
+       *[other] { $count } guides
+    } · 1 undo step
 digest-white-background-shown = White background enabled
 digest-white-background-hidden = White background disabled
 digest-shadows-shown = Shadows enabled
@@ -2238,6 +2521,9 @@ program-detached-reason-other = it changed something the program does not descri
 program-detached-reason-emptied = it deleted every part the program makes, and a program cannot be empty
 program-detached-undo = Undo the edit and keep the program
 program-detached-keep = Keep the edit
+program-edit-refused = Nothing changed, because the program that makes this model cannot take this edit. Change the program itself, by hand or through the connected AI. The program says: { $cause }
+program-edge-unnamed = it has no name for an edge picked on “{ $part }”
+program-face-unnamed = it has no name for a face picked on “{ $part }”
 digest-language-changed = The interface is now in English
 digest-language-not-remembered = The interface is now in English, but the choice could not be saved for the next start: { $error }
 digest-btlx-options-not-remembered = The BTLx options are set for this window, but could not be saved for the next start: { $error }
@@ -2302,10 +2588,12 @@ viewport-context-unique = Unique component · { $count ->
 viewport-context-up = Up one level
 viewport-next-target = Next target
 viewport-snap-origin = Origin [0, 0, 0]
+hover-edge = { $name } · edge
 hover-face = { $name } · { $face } face
 hover-inference = { $name } · { $face } face · { $snap } · choice { $index }/{ $count }
 face-workflow-title = FACE WORKFLOW
 face-workflow-datum = Rectangle datum
+face-workflow-datum-auto = Automatic: the face pointed at, or the view
 face-workflow-datum-xy = XY
 face-workflow-datum-xz = XZ
 face-workflow-datum-yz = YZ
@@ -2315,7 +2603,8 @@ face-workflow-xray = X-ray pick-through { $index }/{ $count }
 face-workflow-overlap-hint = Target { $index }/{ $count } · Alt or Tab for next
 face-workflow-pick-through-hint = Press Alt to cycle through covered faces
 face-workflow-diagnostic = Diagnostic: { $message }
-digest-face-workflow-datum = Rectangle datum: { $datum }
+digest-face-workflow-datum = Drawing plane: { $datum }
+digest-plane-edge-on = No point can be placed there: the plane is seen from its edge. Turn the view
 digest-face-workflow-snaps-on = Face-workflow snapping enabled
 digest-face-workflow-snaps-off = Face-workflow snapping disabled
 snap-endpoint = endpoint snap
@@ -2329,7 +2618,7 @@ face-top = top
 face-bottom = bottom
 face-side = side
 value-label-dimensions = DIMENSIONS
-value-label-width-depth = WIDTH, DEPTH
+value-label-width-depth = WIDTH; DEPTH
 value-label-radius = RADIUS
 value-label-bulge = BULGE
 value-label-sides = SIDES
@@ -2345,10 +2634,14 @@ axis-name-free = free (blue Z)
 axis-name-plane = free (ground plane)
 axis-name-uniform = uniform
 axis-name-per-axis = per axis
+way-plane = along the face
+way-parallel = parallel to the edge
+way-square = square to the edge
+way-on-from-arc = on from the arc
 value-label-thickness = THICKNESS (MM)
 value-label-radius-distance = RADIUS / DISTANCE (MM)
 value-label-distance = DISTANCE (MM)
-value-placeholder = type exact value
+value-placeholder = exact value
 value-length-preview = = { $value } mm
 value-move-axis-preview = = { $value } mm ({ $direction })
 value-comma-not-decimal = A comma is no decimal separator here: write 12.5, and separate values with ; x or : (80;60)
@@ -2358,11 +2651,14 @@ outliner-group = ▸ { $name }    { $count ->
         [one] { $count } member
        *[other] { $count } members
     }
-outliner-object = { $visibility }  { $name }    { $dimensions } mm
-outliner-object-grouped = { $visibility }  { $name }    { $dimensions } mm    · Group { $group }
+outliner-object = { $name }    { $dimensions } mm
+outliner-object-grouped = { $name }    { $dimensions } mm    · Group { $group }
 outliner-component = { $name }    { $count }×    { $dimensions } mm
-outliner-instance = { $visibility }  { $name }
-outliner-instance-grouped = { $visibility }  { $name }    · Group { $group }
+outliner-instance = { $name }
+outliner-instance-grouped = { $name }    · Group { $group }
+outliner-hide-part = Hide { $name }
+outliner-show-part = Show { $name }
+digest-part-hidden-by-layer = { $name } is still hidden because layer “{ $layer }” is off; turn the layer on to see it
 visibility-shown = shown
 visibility-hidden = hidden
 tags-visibility = { $hidden } hidden of { $total ->
@@ -2535,8 +2831,10 @@ model-unhide-all = Unhide all
 status-tool = Tool: { $tool }
 status-selected = { $count } selected
 status-selected-hidden = { $count } of them hidden
-status-editing-group = editing group { $id }
-status-editing-component = editing component { $id }
+status-editing = editing { $path }
+hover-group = Group “{ $name }”
+hover-component = Component “{ $name }”
+hover-object-choice = { $name } · { $index }/{ $count }
 status-snap-on = snap on
 status-snap-off = snap off
 status-grid = grid { $step } mm
@@ -2742,6 +3040,7 @@ drawings-preview-again = Draw again
 drawings-preview-drag-hint = Drag a view to place it on its sheet; the document keeps the place for every later export.
 drawings-preview-place-off-area = { $view }: its place runs off the drawing area above the title block, so it stays in its row.
 drawings-preview-place-overlaps = { $view }: its place overlaps another view, so it stays in its row.
+drawings-preview-place-automatically = { $view }: place automatically
 window-sheet-preview = Sheet preview
 drawings-document-sheets = Drawing sheets of the document
 drawings-document-sheets-hint = Exact views with hidden edges on their own layer, written as DXF or as DWG (AutoCAD 2018).

@@ -3,6 +3,7 @@
 //! Comments never edit the model; parts are matched by the project identity
 //! and full occurrence paths only, never by names or similar geometry.
 
+use crate::app::object_pick::contexts_to_part;
 use crate::*;
 use ketchup_manufacturing::viewer_export::{DesktopView, received, view};
 use std::io::BufReader;
@@ -141,7 +142,7 @@ impl KetchupApp {
         entry: &ReceivedComment,
     ) -> CommentStatus {
         CommentStatus {
-            changed: entry.source.canonical_digest != snapshot.canonical_digest(),
+            changed: !received::is_unchanged(snapshot, &entry.source),
             missing: received::missing_parts(snapshot, &entry.comment).len(),
         }
     }
@@ -169,6 +170,7 @@ impl KetchupApp {
             target_z_mm: desktop.target_z_mm,
             zoom: desktop.points_per_mm * 420.0 / viewport[0].min(viewport[1]),
             pan: desktop.pan,
+            viewport: None,
         });
         let (wireframe, edges) = match entry.comment.view.style {
             view::DisplayStyle::Shaded => (false, false),
@@ -194,61 +196,28 @@ impl KetchupApp {
             .as_ref()
             .and_then(|path| received::model_path(&snapshot, path));
         drop(snapshot);
-        match selected {
-            Some(path) if self.open_contexts_to(&path) => self.select_from_outliner(path, false),
-            _ => {
-                self.clear_selection();
-            }
+        if !selected.is_some_and(|path| self.select_exact_part(path)) {
+            self.clear_selection();
         }
         self.viewer_prep.received.active = Some(index);
         true
     }
 
-    /// Open the groups and components around `target` so that it can be
-    /// selected, as the author would to pick a part inside a component. The
-    /// way there is found first: a part out of reach leaves the author where
-    /// they were, with their open import review (review 2026-11-01 VW-100).
-    pub(crate) fn open_contexts_to(&mut self, target: &InstancePath) -> bool {
-        if self.occurrence_in_active_context(target) {
-            return true;
-        }
-        let author = std::mem::take(&mut self.selection.edit_context);
-        let reached = self.contexts_from_the_model_to(target);
-        let Some(contexts) = reached else {
-            self.selection.edit_context = author;
+    /// Opens the groups and components around `target` and selects it, as the author would
+    /// to pick that very part. The way there is found first: a part out of reach leaves the
+    /// author where they were, with their open import review (review 2026-11-01 VW-100).
+    pub(crate) fn select_exact_part(&mut self, target: InstancePath) -> bool {
+        let snapshot = self.document.current();
+        let visible = (snapshot.scene_query().iter())
+            .any(|part| part.visible && part.instance_path == target);
+        let Some(contexts) = contexts_to_part(&snapshot, &target).filter(|_| visible) else {
             return false;
         };
-        if contexts == author {
-            return true;
+        if contexts != self.selection.edit_context {
+            self.open_contexts(contexts);
         }
-        self.selection.edit_context = author;
-        self.cancel_transform_session();
-        self.end_transform_correction();
-        self.selection.edit_context = contexts;
-        self.invalidate_pending_import_reviews();
-        self.selection.clear();
+        self.select_from_outliner(target, false);
         true
-    }
-
-    /// The contexts that hold `target` in reach, opened from the model one
-    /// level at a time. Only the context stack is changed, and it is left as
-    /// those contexts; None when `target` cannot be reached.
-    fn contexts_from_the_model_to(&mut self, target: &InstancePath) -> Option<Vec<EditContext>> {
-        // Each level is at most a group and a component.
-        for _ in 0..=2 * (target.steps().len() + 1) {
-            if self.occurrence_in_active_context(target) {
-                return Some(self.selection.edit_context.clone());
-            }
-            let outer = self
-                .active_scene_query()
-                .into_iter()
-                .map(|occurrence| occurrence.instance_path)
-                .filter(|path| path.is_prefix_of(target))
-                .max_by_key(|path| path.steps().len())?;
-            let context = self.context_entering(outer)?;
-            self.selection.edit_context.push(context);
-        }
-        None
     }
 
     /// Where the shown comment's arrows and text land in `rect`: arrows end at

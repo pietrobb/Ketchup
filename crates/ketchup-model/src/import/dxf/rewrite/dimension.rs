@@ -5,7 +5,8 @@
 //! and colour. An angular one is written as one by three points (type 5) with its vertex
 //! (15) and its value in radians, a radius (type 4) or diameter (type 3) one with the
 //! point of its circle (15) and its leader length (40), an elevation mark as a Y ordinate
-//! one (type 6) from its datum (10) to its tip (13) with its level as its text.
+//! one (type 6) from its datum (10) to its tip (13) with its level as its text. Each carries
+//! the style it is drawn in ([`super::dimension_style`]).
 
 use std::collections::BTreeSet;
 
@@ -181,10 +182,12 @@ impl Drawing<'_> {
         };
         self.push_pair(&mut out, 70, flags);
         if !text_override.is_empty() {
-            self.push_pair(&mut out, 1, &self.text(&text_override));
+            // Read as the letters of an MTEXT.
+            self.push_pair(&mut out, 1, &self.mtext(&text_override));
         }
-        if let Some(style) = style.or_else(|| self.dimension_style()) {
-            self.push_pair(&mut out, 3, &style);
+        let named = style.or_else(|| self.dimension_style());
+        if let Some(style) = &named {
+            self.push_pair(&mut out, 3, style);
         }
         match dimension {
             Measured::Linear(dimension) => {
@@ -226,6 +229,15 @@ impl Drawing<'_> {
                 point(&mut out, 14, mark.grip(ElevationGrip::Text));
             }
         }
+        let (style, angle) = match dimension {
+            Measured::Linear(dimension) => (&dimension.style, false),
+            Measured::Angular(dimension) => (&dimension.style, true),
+            Measured::Radial(dimension) => (&dimension.style, false),
+            Measured::Elevation(mark) => (&mark.style, false),
+        };
+        let named = named.as_deref();
+        let handles = &blocks.text_styles;
+        self.dimension_override(&mut out, style, (named, handles), angle, frame);
         Ok(out)
     }
 

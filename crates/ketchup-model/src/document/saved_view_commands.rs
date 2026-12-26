@@ -142,6 +142,14 @@ pub(super) fn validate_annotations(
     Ok(())
 }
 
+/// Checks that a document can hold these guides.
+pub(super) fn validate_guides(guides: &[crate::guide::Guide]) -> Result<(), CanonicalError> {
+    match crate::guide::first_problem(guides) {
+        Some((index, problem)) => Err(CanonicalError::InvalidGuide { index, problem }),
+        None => Ok(()),
+    }
+}
+
 fn ensure_tags_exist(product: &ProductModel, tags: &BTreeSet<TagId>) -> Result<(), CanonicalError> {
     match tags.iter().find(|tag| !product.tags.contains_key(tag)) {
         Some(missing) => Err(CanonicalError::TagNotFound(*missing)),

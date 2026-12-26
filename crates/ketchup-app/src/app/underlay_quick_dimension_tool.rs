@@ -24,7 +24,7 @@ impl KetchupApp {
         let lines = self.cached_underlay_lines(underlay)?;
         let index = ObjectIndex::with_tree(&lines, self.cached_object_tree(underlay, &lines));
         let points: Vec<[f64; 2]> = (picked.iter())
-            .flat_map(|object| dimensioned_points(&index, &underlay.edits, *object))
+            .flat_map(|object| dimensioned_points(&index, &lines, &underlay.edits, *object))
             .collect();
         (points.len() >= 2).then_some((id, points))
     }
@@ -66,7 +66,7 @@ impl KetchupApp {
 
     /// The chain the points measured give with its line through `point`, in the drawing
     /// drawn into; none when they are of another drawing or give no dimension.
-    fn underlay_quick_chain_through(
+    pub(crate) fn underlay_quick_chain_through(
         &self,
         point: Vec3,
     ) -> Option<(UnderlayDrawTarget, Vec<LinearDimension>)> {
@@ -77,7 +77,7 @@ impl KetchupApp {
         }
         let snapshot = self.document.current();
         let found = snapshot.underlay(target.underlay)?;
-        let style = self.window.dimension.style(found.scale());
+        let style = self.new_dimension_style(found, false);
         let chain = quick_dimensions(points, found.to_local([point.x, point.y]), style);
         (!chain.is_empty()).then_some((target, chain))
     }
@@ -108,14 +108,17 @@ impl KetchupApp {
             }
             Ok(changes) => {
                 let count = chain.len().to_string();
-                self.gesture.underlay_dimension_chain =
-                    chain.last().map(|last| (underlay, last.clone()));
+                if let Some(last) = chain.last() {
+                    self.go_on_from_dimension(underlay, last);
+                }
                 self.gesture.underlay_quick_points = None;
                 self.dispatch_command(AppCommand::Select);
+                let note = self.hidden_layer_note(underlay, &layer);
                 self.digest = self.catalog.format(
                     "digest-underlay-quick-dimension-drawn",
                     &BTreeMap::from([("count", count), ("values", values), ("layer", layer)]),
-                ) + &self.followed_note(&changes);
+                ) + &note
+                    + &self.followed_note(&changes);
                 true
             }
             Err(error) => {

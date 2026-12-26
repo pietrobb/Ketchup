@@ -348,6 +348,10 @@ impl Shell {
                 last_error = "a typed or dragged value still waits for evaluation".to_owned();
                 false
             }
+            Ok(_) if shell.app().confirmation_running() => {
+                last_error = "a confirmed edit still waits for its exact solid".to_owned();
+                false
+            }
             Ok(_) if shell.app().feature_history_exact_running() => {
                 last_error = format!(
                     "a history change is still being evaluated: {}",
@@ -548,6 +552,14 @@ impl Shell {
         self.run_idle();
     }
 
+    /// Click a text field with the pointer.
+    pub fn click_text_input(&mut self, label: &str) {
+        self.reveal_role_and_label(Role::TextInput, label);
+        let field = (self.harness).get_by_role_and_label(Role::TextInput, label);
+        let position = field.rect().center();
+        self.click_at(position);
+    }
+
     pub fn focus_text_input_once(&mut self, label: &str) {
         self.reveal_role_and_label(Role::TextInput, label);
         self.harness
@@ -605,6 +617,11 @@ impl Shell {
             .min_by(|left, right| left.rect().top().total_cmp(&right.rect().top()))
             .expect("the localized menu must exist")
             .rect()
+    }
+
+    /// Where the one visible node named `label` is painted.
+    pub fn label_rect(&self, label: &str) -> Rect {
+        self.harness.get_by_label(label).rect()
     }
 
     /// Bounding boxes of all visible nodes published to assistive technology.
@@ -668,7 +685,34 @@ impl Shell {
     /// The tool rail paints glyphs and the menus paint translated names; both
     /// resolve to the same accessible name, so this works for either.
     pub fn click_command(&mut self, command: AppCommand) {
+        let (open_menu, enabled) = self.press_command(command);
+        self.run_idle();
+        if let Some(menu) = open_menu
+            && !enabled
+            && egui::Popup::is_any_open(&self.harness.ctx)
+        {
+            // Disabled items do not dismiss menus. Close the menu explicitly
+            // before the next gesture, without sending Escape to the CAD tool.
+            self.click_at(menu.center());
+        }
+    }
+
+    /// As [`Self::click_command`], and the one frame that handles the click, even while a
+    /// confirmed edit is calculated.
+    pub fn click_command_once(&mut self, command: AppCommand) {
+        self.press_command(command);
+        self.harness.step();
+    }
+
+    /// Clicks the control of `command`; the menu it hangs from, if one was open, and
+    /// whether it was enabled.
+    fn press_command(&mut self, command: AppCommand) -> (Option<Rect>, bool) {
         self.gap();
+        let display = format!("{} ⏵", self.catalog().text("menu-display"));
+        let submenus = (self.harness).query_all_by_role_and_label(Role::Button, &display);
+        if submenus.count() > 0 && !self.offers(command) {
+            self.open_submenu_labelled(&display);
+        }
         let label = self.app().command_label(command);
         let open_menu = self.open_menu;
         let enabled = self.app().command_is_enabled(command);
@@ -689,7 +733,9 @@ impl Shell {
                 "several controls carry this accessible name — open the menu you mean first",
             );
             candidates.retain(|(rect, _)| rect.top() >= menu.bottom() - 1.0);
-            candidates.sort_by(|(a, _), (b, _)| a.top().total_cmp(&b.top()));
+            // The menu hangs from its button; the dock may hold a control as high up.
+            let aside = |rect: &Rect| (rect.left() - menu.left()).abs();
+            candidates.sort_by(|(a, _), (b, _)| aside(a).total_cmp(&aside(b)));
         }
         let node = &candidates
             .first()
@@ -702,15 +748,7 @@ impl Shell {
             node.click();
         }
         self.open_menu = None;
-        self.run_idle();
-        if let Some(menu) = open_menu
-            && !enabled
-            && egui::Popup::is_any_open(&self.harness.ctx)
-        {
-            // Disabled items do not dismiss menus. Close the menu explicitly
-            // before the next gesture, without sending Escape to the CAD tool.
-            self.click_at(menu.center());
-        }
+        (open_menu, enabled)
     }
 
     /// Activate a node through AccessKit rather than a synthetic pointer.
@@ -737,6 +775,31 @@ impl Shell {
         self.run_idle();
     }
 
+    /// The title bar's X: one frame with the close request. Whether the window lets
+    /// itself be closed.
+    pub fn close_window(&mut self) -> bool {
+        (self.harness.input_mut().viewports)
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .events
+            .push(egui::ViewportEvent::Close);
+        self.harness.step();
+        // No native window takes the event away here.
+        (self.harness.input_mut().viewports)
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .events
+            .clear();
+        !self.sends(&egui::ViewportCommand::CancelClose)
+    }
+
+    /// Whether the last frame sent `command` to the native window.
+    pub fn sends(&self, command: &egui::ViewportCommand) -> bool {
+        self.harness.output().viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .contains(command)
+    }
+
     /// Click a button and run the one frame that handles the click, so a test
     /// sees the background work it starts before that work can finish.
     pub fn click_button_label_once(&mut self, label: &str) {
@@ -760,6 +823,16 @@ impl Shell {
         // second frame paints it where its items take clicks.
         self.harness.step();
         self.harness.step();
+    }
+
+    /// Close the menu `key` if the item activated in it left it open, by its own button:
+    /// Escape would reach the active tool too, and a click elsewhere only closes the menu.
+    pub fn close_menu(&mut self, key: &str) {
+        if egui::Popup::is_any_open(&self.harness.ctx) {
+            self.open_menu(key);
+            self.open_menu = None;
+        }
+        assert!(!egui::Popup::is_any_open(&self.harness.ctx));
     }
 
     /// Open the menu of one row of the Layers list, by the tag's full name,
@@ -801,6 +874,13 @@ impl Shell {
     /// Open a submenu of the open menu by its accessible name, which ends in ⏵.
     pub fn open_submenu_labelled(&mut self, label: &str) {
         self.gap();
+        let rect = (self.harness)
+            .get_by_role_and_label(Role::Button, label)
+            .rect();
+        let window = self.harness.ctx.screen_rect();
+        if !window.contains_rect(rect) {
+            self.scroll_to_end_at(Pos2::new(rect.center().x, window.center().y));
+        }
         self.harness
             .get_by_role_and_label(Role::Button, label)
             .click();
@@ -836,16 +916,24 @@ impl Shell {
     /// spaces aside; for a control whose accessible name is longer than what
     /// it shows.
     pub fn paints_text(&self, text: &str) -> bool {
-        fn paints(shape: &egui::Shape, text: &str) -> bool {
+        self.paints_text_that(&|painted| painted.trim() == text)
+    }
+
+    pub fn paints_text_beginning(&self, text: &str) -> bool {
+        self.paints_text_that(&|painted| painted.starts_with(text))
+    }
+
+    fn paints_text_that(&self, fits: &dyn Fn(&str) -> bool) -> bool {
+        fn paints(shape: &egui::Shape, fits: &dyn Fn(&str) -> bool) -> bool {
             match shape {
-                egui::Shape::Text(shape) => shape.galley.text().trim() == text,
-                egui::Shape::Vec(shapes) => shapes.iter().any(|shape| paints(shape, text)),
+                egui::Shape::Text(shape) => fits(shape.galley.text()),
+                egui::Shape::Vec(shapes) => shapes.iter().any(|shape| paints(shape, fits)),
                 _ => false,
             }
         }
         self.output_shapes()
             .iter()
-            .any(|clipped| paints(&clipped.shape, text))
+            .any(|clipped| paints(&clipped.shape, fits))
     }
 
     /// Accessible names of the visible buttons, top to bottom: what an open
@@ -914,6 +1002,25 @@ impl Shell {
         self.run_idle();
     }
 
+    /// Where the outliner row or button whose accessible name is `label` is painted.
+    pub fn row_rect(&mut self, label: &str) -> Rect {
+        assert!(
+            self.reveal_role_and_label(Role::Button, label),
+            "no row {label}"
+        );
+        let row = self.harness.get_by_role_and_label(Role::Button, label);
+        row.rect()
+    }
+
+    /// Where every outliner row or button named `label` is painted, from the top.
+    pub fn row_rects(&mut self, label: &str) -> Vec<Rect> {
+        self.reveal_role_and_label(Role::Button, label);
+        self.harness
+            .get_all_by_role_and_label(Role::Button, label)
+            .map(|row| row.rect())
+            .collect()
+    }
+
     /// Double-click the outliner row whose accessible name is `label`.
     pub fn double_click_row(&mut self, label: &str) {
         self.reveal_role_and_label(Role::Button, label);
@@ -957,6 +1064,17 @@ impl Shell {
             delta: Vec2::new(0.0, delta_y),
             modifiers: Modifiers::NONE,
         });
+    }
+
+    /// Turn the wheel over `position` far enough to reach the end of what scrolls there. The
+    /// window glides there, so its clock runs meanwhile.
+    pub fn scroll_to_end_at(&mut self, position: Pos2) {
+        self.scroll_at(position, -10_000.0);
+        for _ in 0..60 {
+            self.advance(1.0 / 60.0);
+            self.harness.step();
+        }
+        self.run_idle();
     }
 
     /// Press, release, and settle a primary click at `position`.
@@ -1016,6 +1134,19 @@ impl Shell {
             self.advance(CLICK_STEP);
         }
         self.run_idle();
+    }
+
+    /// Draws the arc from `start` to `end` through `bulge` and the line that closes it.
+    pub fn draw_closed_arc(&mut self, start: Vec3, end: Vec3, bulge: Vec3) {
+        for (tool, points) in [
+            (AppCommand::Arc, &[start, end, bulge][..]),
+            (AppCommand::Line, &[start, end]),
+        ] {
+            self.click_command(tool);
+            for point in points {
+                self.click_at(self.app().viewport_position(*point).unwrap());
+            }
+        }
     }
 
     /// Press at `from` and reach `to` within the same frame, as a quick flick
@@ -1085,6 +1216,11 @@ impl Shell {
             self.step();
             observe(self.app());
         }
+        assert!(self.wait_until(|shell| {
+            shell.step();
+            observe(shell.app());
+            !shell.app().confirmation_running()
+        }));
     }
 
     /// Orbit the camera by holding the middle button and moving the pointer.
@@ -1139,6 +1275,12 @@ impl Shell {
 
     /// Send a key press and release with the given modifiers held.
     pub fn key(&mut self, key: Key, modifiers: Modifiers) {
+        self.key_once(key, modifiers);
+        self.finish_confirmation();
+    }
+
+    /// As [`Self::key`], even while a confirmed edit is calculated.
+    pub fn key_once(&mut self, key: Key, modifiers: Modifiers) {
         self.harness.input_mut().modifiers = modifiers;
         for pressed in [true, false] {
             self.event(egui::Event::Key {
@@ -1160,9 +1302,35 @@ impl Shell {
         self.run_idle();
     }
 
+    /// Evaluates the parts exactly and frames them with `margin` zoom steps of room around,
+    /// as the window of a user shows them: a click then picks a face of one part.
+    pub fn show_exact_parts(&mut self, margin: usize) {
+        self.app_mut()
+            .connect_exact_worker(env!("CARGO_BIN_EXE_ketchup-performance-exact-worker"))
+            .unwrap();
+        assert!(self.wait_until(|shell| {
+            shell.step();
+            shell.app().exact_render_body_count() > 0 && !shell.app().exact_evaluation_running()
+        }));
+        self.click_menu_command("menu-view", AppCommand::ZoomFit);
+        for _ in 0..margin {
+            self.key(Key::Minus, ctrl());
+        }
+    }
+
     /// Send the native event emitted by egui-winit for Ctrl+C.
     pub fn native_copy(&mut self) -> String {
-        self.event(egui::Event::Copy);
+        self.native_clipboard_text(egui::Event::Copy)
+    }
+
+    /// Send the native event emitted by egui-winit for Ctrl+X.
+    pub fn native_cut(&mut self) -> String {
+        self.native_clipboard_text(egui::Event::Cut)
+    }
+
+    /// What the window writes to the system clipboard for `event`.
+    fn native_clipboard_text(&mut self, event: egui::Event) -> String {
+        self.event(event);
         let text = self
             .harness
             .output()
@@ -1173,21 +1341,39 @@ impl Shell {
                 egui::OutputCommand::CopyText(text) => Some(text.clone()),
                 _ => None,
             })
-            .expect("Ctrl+C platform output");
+            .expect("platform clipboard output");
         self.run_idle();
         text
     }
 
     /// Ctrl+V while the system clipboard holds `text`.
     pub fn native_paste_text(&mut self, text: &str) {
-        self.event(egui::Event::Paste(text.to_owned()));
+        self.paste_once(text);
         self.run_idle();
+    }
+
+    /// The one frame that receives Ctrl+V of `text`.
+    pub fn paste_once(&mut self, text: &str) {
+        self.event(egui::Event::Paste(text.to_owned()));
     }
 
     /// Send a key press and release with no modifiers.
     pub fn press_key(&mut self, key: Key) {
+        self.press_key_once(key);
+        self.finish_confirmation();
+    }
+
+    /// Press a key and run one frame, even while a confirmed edit is calculated.
+    pub fn press_key_once(&mut self, key: Key) {
         self.harness.key_press(key);
         self.harness.step();
+    }
+
+    /// Frames until an edit just confirmed has its exact solid and is made or refused.
+    pub fn finish_confirmation(&mut self) {
+        if self.app().confirmation_running() {
+            self.run_idle();
+        }
     }
 
     /// Type text into whatever widget currently has keyboard focus.

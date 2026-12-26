@@ -1,17 +1,47 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use ketchup_application::transforms::world_edit_in_parent_space;
+use crate::app::object_pick::lies_in;
+use ketchup_application::transforms::{rotation_in_parent_space, world_edit_in_parent_space};
 use ketchup_model::document::{
-    CanonicalCommand, CommandBatch, DefinitionId, DocumentId, GroupId, InstancePath, OccurrenceId,
-    Snapshot, Transform,
+    CanonicalCommand, CommandBatch, DefinitionId, DocumentId, GroupId, InstancePath,
+    InstancePathStep, LocalOccurrenceKey, ResolvedInstance, Snapshot, Transform,
 };
 use ketchup_model::underlay::UnderlayId;
 use ketchup_model::underlay::placement::plan_underlay_edit;
 
+/// Groups as wholes, and the parts and components beside them. A path that is no root
+/// names a part of an open component.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct ObjectSet {
+    pub groups: BTreeSet<GroupId>,
+    pub occurrences: BTreeSet<InstancePath>,
+}
+
+impl ObjectSet {
+    /// `occurrences` with no group beside them.
+    pub(crate) fn loose(occurrences: BTreeSet<InstancePath>) -> Self {
+        Self {
+            groups: BTreeSet::new(),
+            occurrences,
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.groups.is_empty() && self.occurrences.is_empty()
+    }
+
+    /// Whether the part at `path` is one of these objects or lies in one.
+    pub(crate) fn holds(&self, snapshot: &Snapshot, path: &InstancePath) -> bool {
+        self.occurrences.contains(path)
+            || (!path.is_root() && path.prefixes().any(|path| self.occurrences.contains(&path)))
+            || (snapshot.occurrence(path.root_occurrence()))
+                .is_some_and(|part| lies_in(snapshot, &self.groups, part.parent()))
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum TransformTarget {
-    Occurrences(BTreeSet<InstancePath>),
-    Group(GroupId),
+    Objects(ObjectSet),
     /// The underlay's placement takes the edit, as a fit does ([`plan_underlay_edit`]).
     Underlay(UnderlayId),
 }
@@ -20,7 +50,7 @@ pub(crate) enum TransformTarget {
 pub(crate) struct TransformRequest {
     pub source_document_id: DocumentId,
     pub source_revision: u64,
-    pub primary_occurrence: OccurrenceId,
+    pub primary_path: InstancePath,
     pub primary_definition: DefinitionId,
     pub target: TransformTarget,
     pub world_edit: Transform,
@@ -35,97 +65,159 @@ pub(crate) struct TransformPlan {
 
 impl TransformRequest {
     pub(crate) fn matches_source(&self, snapshot: &Snapshot) -> bool {
-        if let TransformTarget::Underlay(id) = self.target {
-            return self.source_document_id == snapshot.document_id()
-                && self.source_revision == snapshot.revision_id()
-                && snapshot.underlay(id).is_some();
-        }
         self.source_document_id == snapshot.document_id()
             && self.source_revision == snapshot.revision_id()
-            && snapshot
-                .occurrence(self.primary_occurrence)
-                .is_some_and(|occurrence| occurrence.definition_id() == self.primary_definition)
             && match &self.target {
-                TransformTarget::Occurrences(paths) => {
-                    let primary_path = InstancePath::root(self.primary_occurrence);
-                    !paths.is_empty()
-                        && paths.contains(&primary_path)
-                        && paths.iter().all(|path| {
-                            path.is_root() && snapshot.occurrence(path.root_occurrence()).is_some()
-                        })
+                TransformTarget::Objects(objects) => {
+                    !objects.is_empty()
+                        && objects.holds(snapshot, &self.primary_path)
+                        && snapshot
+                            .resolve_instance_path(&self.primary_path)
+                            .is_ok_and(|part| part.definition_id == self.primary_definition)
+                        && objects
+                            .groups
+                            .iter()
+                            .all(|id| snapshot.group(*id).is_some())
+                        && objects
+                            .occurrences
+                            .iter()
+                            .all(|path| snapshot.resolve_instance_path(path).is_ok())
                 }
-                TransformTarget::Group(group_id) => snapshot.group(*group_id).is_some(),
-                TransformTarget::Underlay(_) => false,
+                TransformTarget::Underlay(id) => snapshot.underlay(*id).is_some(),
             }
     }
 }
 
+/// The command that places the part or component at `path` where `world_edit` takes it. A part
+/// of a component is moved in the component, for every copy of it; one that this copy places
+/// in its own way, as an opened door, is moved in this copy, where alone the edit shows.
+fn placed(
+    snapshot: &Snapshot,
+    path: &InstancePath,
+    world_edit: Transform,
+) -> Option<CanonicalCommand> {
+    if path.is_root() {
+        let occurrence = snapshot.occurrence(path.root_occurrence())?;
+        return Some(CanonicalCommand::SetOccurrenceTransform {
+            id: occurrence.id(),
+            transform: world_edit_in_parent_space(
+                snapshot,
+                occurrence.parent(),
+                occurrence.transform(),
+                world_edit,
+            )?,
+        });
+    }
+    let key = local_part(snapshot, path)?;
+    let local = snapshot.local_occurrence(key)?.transform();
+    let around = resolved(snapshot, path)?.parent_world_transform;
+    let mut poses = snapshot.instance_poses(path.root_occurrence());
+    if let Some((_, pose)) = poses.find(|(posed, _)| *posed == path) {
+        return Some(CanonicalCommand::SetInstancePose {
+            path: path.clone(),
+            transform: rotation_in_parent_space(world_edit, around, pose)?,
+        });
+    }
+    Some(CanonicalCommand::SetLocalOccurrenceTransform {
+        key,
+        transform: rotation_in_parent_space(world_edit, around, local)?,
+    })
+}
+
+/// Which copies of the open component a move of its parts changes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct MovedCopies {
+    pub every: bool,
+    /// The open one, for a part that stood elsewhere in it.
+    pub this: bool,
+}
+
+impl MovedCopies {
+    pub(crate) fn of(batch: &CommandBatch) -> Self {
+        let any = |made: fn(&CanonicalCommand) -> bool| batch.commands().iter().any(made);
+        Self {
+            every: any(|c| matches!(c, CanonicalCommand::SetLocalOccurrenceTransform { .. })),
+            this: any(|c| matches!(c, CanonicalCommand::SetInstancePose { .. })),
+        }
+    }
+}
+
+/// Where the part, component or group at `path` is and what it shows; `None` when the
+/// document no longer has it.
+pub(crate) fn resolved(snapshot: &Snapshot, path: &InstancePath) -> Option<ResolvedInstance> {
+    match snapshot.resolve_instance_path(path) {
+        Ok(instance) => Some(instance),
+        Err(error) => {
+            ketchup_rejection::log!("{path:?} is not in the document: {error}");
+            None
+        }
+    }
+}
+
+/// The part of a definition the path of a component's part names.
+pub(crate) fn local_part(snapshot: &Snapshot, path: &InstancePath) -> Option<LocalOccurrenceKey> {
+    let Some(InstancePathStep::Occurrence(local_id)) = path.steps().last() else {
+        return None;
+    };
+    let parent = path.prefixes().rev().nth(1)?;
+    Some(LocalOccurrenceKey {
+        definition_id: resolved(snapshot, &parent)?.definition_id,
+        local_id: *local_id,
+    })
+}
+
+/// What a move or turn does: its commands and where each part it takes is drawn.
+type Moved = (Vec<CanonicalCommand>, BTreeMap<InstancePath, Transform>);
+
+/// The commands that take `objects` where `world_edit` does, and where their parts stand
+/// then. `None` when one of them cannot be placed so.
+pub(crate) fn moved(
+    snapshot: &Snapshot,
+    objects: &ObjectSet,
+    world_edit: Transform,
+) -> Option<Moved> {
+    let mut commands = objects
+        .occurrences
+        .iter()
+        .map(|path| placed(snapshot, path, world_edit))
+        .collect::<Option<Vec<_>>>()?;
+    for id in &objects.groups {
+        let group = snapshot.group(*id)?;
+        commands.push(CanonicalCommand::SetGroupTransform {
+            id: *id,
+            transform: world_edit_in_parent_space(
+                snapshot,
+                group.parent(),
+                group.transform(),
+                world_edit,
+            )?,
+        });
+    }
+    let parts = snapshot
+        .scene_query()
+        .into_iter()
+        .filter(|part| objects.holds(snapshot, &part.instance_path))
+        .map(|part| (part.instance_path, world_edit.compose(part.transform)))
+        .collect();
+    Some((commands, parts))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread prepared a [`TransformPlan`], which reads the whole scene.
+    pub(crate) static PLANS_PREPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl TransformPlan {
     pub(crate) fn prepare(snapshot: &Snapshot, request: TransformRequest) -> Option<Self> {
+        #[cfg(test)]
+        PLANS_PREPARED.with(|plans| plans.set(plans.get() + 1));
         if !request.matches_source(snapshot) {
             return None;
         }
 
         let (commands, preview_overrides) = match &request.target {
-            TransformTarget::Occurrences(paths) => {
-                let scene = snapshot.scene_query();
-                let mut commands = Vec::with_capacity(paths.len());
-                let mut preview_overrides = BTreeMap::new();
-                for path in paths {
-                    let occurrence = snapshot.occurrence(path.root_occurrence())?;
-                    let transform = world_edit_in_parent_space(
-                        snapshot,
-                        occurrence.parent(),
-                        occurrence.transform(),
-                        request.world_edit,
-                    )?;
-                    commands.push(CanonicalCommand::SetOccurrenceTransform {
-                        id: occurrence.id(),
-                        transform,
-                    });
-                    let scene_occurrence = scene
-                        .iter()
-                        .find(|candidate| candidate.instance_path == *path)?;
-                    preview_overrides.insert(
-                        path.clone(),
-                        request.world_edit.compose(scene_occurrence.transform),
-                    );
-                }
-                (commands, preview_overrides)
-            }
-            TransformTarget::Group(group_id) => {
-                let group = snapshot.group(*group_id)?;
-                let transform = world_edit_in_parent_space(
-                    snapshot,
-                    group.parent(),
-                    group.transform(),
-                    request.world_edit,
-                )?;
-                let preview_overrides = snapshot
-                    .scene_query()
-                    .into_iter()
-                    .filter(|occurrence| {
-                        group_contains_occurrence(
-                            snapshot,
-                            *group_id,
-                            occurrence.instance_path.root_occurrence(),
-                        )
-                    })
-                    .map(|occurrence| {
-                        (
-                            occurrence.instance_path,
-                            request.world_edit.compose(occurrence.transform),
-                        )
-                    })
-                    .collect();
-                (
-                    vec![CanonicalCommand::SetGroupTransform {
-                        id: *group_id,
-                        transform,
-                    }],
-                    preview_overrides,
-                )
-            }
+            TransformTarget::Objects(objects) => moved(snapshot, objects, request.world_edit)?,
             TransformTarget::Underlay(id) => {
                 // A refused edit has no plan and no preview; the commit names why
                 // (`KetchupApp::underlay_edit_refused`).
@@ -177,21 +269,4 @@ impl TransformPlan {
     pub(crate) const fn world_edit(&self) -> Transform {
         self.world_edit
     }
-}
-
-fn group_contains_occurrence(
-    snapshot: &Snapshot,
-    group_id: GroupId,
-    occurrence_id: OccurrenceId,
-) -> bool {
-    let mut parent = snapshot
-        .occurrence(occurrence_id)
-        .and_then(|occurrence| occurrence.parent());
-    while let Some(candidate) = parent {
-        if candidate == group_id {
-            return true;
-        }
-        parent = snapshot.group(candidate).and_then(|group| group.parent());
-    }
-    false
 }

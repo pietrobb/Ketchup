@@ -94,6 +94,7 @@ impl Drawing<'_> {
             if let Some(text) = text_handle {
                 self.push_pair(&mut out, 340, &hex(text));
             }
+            self.leader_override(&mut out, leader, frame);
         } else {
             let path = DrawnShape::Polyline {
                 points_mm: leader.points_mm.clone(),

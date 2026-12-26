@@ -17,7 +17,7 @@ pub(super) enum FaceWorkflowDatum {
 }
 
 impl FaceWorkflowDatum {
-    const ALL: [Self; 3] = [Self::Xy, Self::Xz, Self::Yz];
+    const ALL: [Option<Self>; 4] = [None, Some(Self::Xy), Some(Self::Xz), Some(Self::Yz)];
 
     const fn label_key(self) -> &'static str {
         match self {
@@ -36,9 +36,17 @@ impl FaceWorkflowDatum {
     }
 }
 
+const fn datum_label_key(datum: Option<FaceWorkflowDatum>) -> &'static str {
+    match datum {
+        None => "face-workflow-datum-auto",
+        Some(datum) => datum.label_key(),
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct FaceWorkflowUiState {
-    datum: FaceWorkflowDatum,
+    /// The plane pinned to draw in; without one it follows the face pointed at and the view.
+    datum: Option<FaceWorkflowDatum>,
     snaps_enabled: bool,
     xray_preview: bool,
     alt_pick_through_held: bool,
@@ -48,7 +56,7 @@ pub(super) struct FaceWorkflowUiState {
 impl Default for FaceWorkflowUiState {
     fn default() -> Self {
         Self {
-            datum: FaceWorkflowDatum::Xy,
+            datum: None,
             snaps_enabled: true,
             xray_preview: false,
             alt_pick_through_held: false,
@@ -58,13 +66,14 @@ impl Default for FaceWorkflowUiState {
 }
 
 impl FaceWorkflowUiState {
-    pub(super) fn set_datum(&mut self, plane: PrincipalPlane) {
-        self.datum = match plane {
+    pub(super) fn set_datum(&mut self, plane: Option<PrincipalPlane>) {
+        self.datum = plane.map(|plane| match plane {
             PrincipalPlane::Xy => FaceWorkflowDatum::Xy,
             PrincipalPlane::Xz => FaceWorkflowDatum::Xz,
             PrincipalPlane::Yz => FaceWorkflowDatum::Yz,
-        };
+        });
     }
+
     pub(super) const fn snaps_enabled(&self) -> bool {
         self.snaps_enabled
     }
@@ -119,7 +128,8 @@ impl KetchupApp {
                 ui.label(datum_label);
                 ui.horizontal(|ui| {
                     for choice in FaceWorkflowDatum::ALL {
-                        ui.radio_value(&mut datum, choice, self.catalog.text(choice.label_key()));
+                        let label = self.catalog.text(datum_label_key(choice));
+                        ui.radio_value(&mut datum, choice, label);
                     }
                 });
                 ui.checkbox(&mut snaps_enabled, snap_label);
@@ -146,11 +156,7 @@ impl KetchupApp {
             });
 
         if datum != self.face_workflow.datum {
-            self.set_drawing_plane(datum.plane());
-            self.digest = self.catalog.format(
-                "digest-face-workflow-datum",
-                &BTreeMap::from([("datum", self.catalog.text(datum.label_key()))]),
-            );
+            self.in_turn(move |app| app.pin_drawing_plane(datum.map(FaceWorkflowDatum::plane)));
         }
         if snaps_enabled != self.face_workflow.snaps_enabled {
             self.face_workflow.snaps_enabled = snaps_enabled;
@@ -163,9 +169,19 @@ impl KetchupApp {
         }
     }
 
+    /// The plane pinned to draw in, or the ground.
     #[must_use]
     pub fn face_workflow_datum(&self) -> PrincipalPlane {
-        self.face_workflow.datum.plane()
+        self.pinned_drawing_plane().unwrap_or(PrincipalPlane::Xy)
+    }
+
+    /// The plane pinned to draw in, if any.
+    pub(super) fn pinned_drawing_plane(&self) -> Option<PrincipalPlane> {
+        self.face_workflow.datum.map(FaceWorkflowDatum::plane)
+    }
+
+    pub(super) fn drawing_plane_label(&self) -> &'static str {
+        datum_label_key(self.face_workflow.datum)
     }
 
     #[must_use]

@@ -29,10 +29,9 @@ mod tests {
                     "move-copy" => assert!(app.copy_selected(Vec3::new(100.0, 0.0, 0.0))),
                     "rotate-copy" => {
                         let selection = app.selected_move_reference().unwrap();
-                        let occurrence_paths = app.selected_instance_paths();
-                        assert!(app.rotate_copy_occurrences(
+                        assert!(app.copy_turned(
+                            &app.selected_objects(),
                             &selection,
-                            &occurrence_paths,
                             Vec3::ZERO,
                             Axis::Z,
                             90.0,
@@ -271,13 +270,16 @@ mod tests {
 #[derive(Clone)]
 struct ColorDraft {
     revision: u64,
-    selection: BTreeSet<OccurrenceId>,
+    selection: BTreeSet<InstancePath>,
     rgb: [u8; 3],
 }
 
 impl KetchupApp {
-    /// Set or reset all selected root objects in one canonical undo step.
+    /// Set or reset all selected objects in one canonical undo step.
     pub fn set_selected_occurrence_color(&mut self, color: Option<[u8; 3]>) -> bool {
+        if self.has_local_parts_selected() {
+            return self.apply_local_edit(LocalEdit::Color(color));
+        }
         let snapshot = self.document.current();
         let commands = self
             .selected_occurrence_ids()
@@ -295,16 +297,18 @@ impl KetchupApp {
     }
 
     pub(super) fn show_occurrence_color_editor(&mut self, ui: &mut egui::Ui) {
-        let selection = self.selected_occurrence_ids();
-        if selection.is_empty() {
+        let snapshot = self.document.current();
+        let selection = self.selected_instance_paths();
+        let mut colors = self.selected_local_colors();
+        colors.extend(
+            self.selected_occurrence_ids()
+                .iter()
+                .filter_map(|id| snapshot.occurrence(*id))
+                .map(|occurrence| occurrence.color()),
+        );
+        if colors.is_empty() {
             return;
         }
-        let snapshot = self.document.current();
-        let colors = selection
-            .iter()
-            .filter_map(|id| snapshot.occurrence(*id))
-            .map(|occurrence| occurrence.color())
-            .collect::<Vec<_>>();
         let first = colors.first().copied().flatten();
         let mixed = colors.windows(2).any(|pair| pair[0] != pair[1]);
         let id = ui.id().with("occurrence-color-draft");
@@ -338,7 +342,8 @@ impl KetchupApp {
                         .button(self.catalog.text("occurrence-color-apply"))
                         .clicked()
                     {
-                        self.set_selected_occurrence_color(Some(draft.rgb));
+                        let color = Some(draft.rgb);
+                        self.choice_in_turn(move |app| app.set_selected_occurrence_color(color));
                     }
                     if ui
                         .add_enabled(
@@ -347,7 +352,7 @@ impl KetchupApp {
                         )
                         .clicked()
                     {
-                        self.set_selected_occurrence_color(None);
+                        self.choice_in_turn(|app| app.set_selected_occurrence_color(None));
                     }
                 });
             });

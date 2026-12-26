@@ -120,6 +120,15 @@ impl KetchupApp {
         self.set_section(plane_at([0.0, 0.0, 1.0], middle_z));
     }
 
+    /// The command: opens the cut, or closes the open one.
+    pub(crate) fn toggle_section(&mut self) {
+        if self.section.is_some() {
+            self.set_section(None);
+        } else {
+            self.open_section();
+        }
+    }
+
     /// Whether a world point is on the side the section keeps; picks and snaps
     /// never reach what the cut hides.
     pub(crate) fn section_keeps(&self, point: Vec3) -> bool {
@@ -147,6 +156,35 @@ impl KetchupApp {
             };
         }
         Some(pick)
+    }
+
+    /// The part of a mesh in the world the section keeps; `None` when it hides all of it. A
+    /// mesh behind the cut that only touches its plane is hidden.
+    pub(crate) fn section_mesh(
+        &self,
+        vertices: Vec<Vec3>,
+        triangles: Vec<[usize; 3]>,
+    ) -> Option<(Vec<Vec3>, Vec<[usize; 3]>)> {
+        let Some(section) = &self.section else {
+            return Some((vertices, triangles));
+        };
+        let from_plane = |point: &Vec3| distance(section, *point);
+        if vertices.iter().all(|point| self.section_keeps(*point)) {
+            return Some((vertices, triangles));
+        }
+        if !(vertices.iter()).any(|point| from_plane(point) < -DEFAULT_LINEAR_TOLERANCE_MM) {
+            return None;
+        }
+        let (mut kept, mut kept_triangles) = (Vec::new(), Vec::new());
+        for triangle in triangles {
+            if let Some(polygon) = clip_polygon(section, &triangle.map(|index| vertices[index])) {
+                let first = kept.len();
+                kept_triangles
+                    .extend((1..polygon.len() - 1).map(|i| [first, first + i, first + i + 1]));
+                kept.extend(polygon);
+            }
+        }
+        Some((kept, kept_triangles))
     }
 
     /// Whether faces turned away from the camera are painted: only through an open cut.
@@ -214,11 +252,7 @@ impl KetchupApp {
         let mut open = self.section.is_some();
         let toggle = ui.checkbox(&mut open, self.catalog.text("section-open"));
         if toggle.changed() {
-            if open {
-                self.open_section();
-            } else {
-                self.set_section(None);
-            }
+            self.dispatch_command(AppCommand::Section);
         }
         let Some(section) = self.section else {
             return;

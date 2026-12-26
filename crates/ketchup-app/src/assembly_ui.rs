@@ -25,6 +25,7 @@ use ketchup_model::mechanical_coupling::{
 };
 use ketchup_model::tolerance::ROUNDING;
 
+mod actions;
 mod relation_rows;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -835,11 +836,7 @@ impl KetchupApp {
                 selected_occurrences,
                 editing,
             } => {
-                if self
-                    .selected_occurrence_ids()
-                    .into_iter()
-                    .collect::<Vec<_>>()
-                    != selected_occurrences.to_vec()
+                if self.assembly_kinematic_selection() != Some(*selected_occurrences)
                     || snapshot.occurrence(selected_occurrences[0]).is_none()
                     || snapshot.occurrence(selected_occurrences[1]).is_none()
                     || *editing != snapshot.assembly_joint(joint.id()).is_some()
@@ -955,11 +952,7 @@ impl KetchupApp {
                 selected_occurrences,
                 editing,
             } => {
-                if self
-                    .selected_occurrence_ids()
-                    .into_iter()
-                    .collect::<Vec<_>>()
-                    != selected_occurrences.to_vec()
+                if self.assembly_kinematic_selection() != Some(*selected_occurrences)
                     || *editing != snapshot.assembly_motion_study(study.id()).is_some()
                     || study
                         .drivers()
@@ -2282,7 +2275,7 @@ impl KetchupApp {
                 .button(self.catalog.text("assembly-cancel-preview"))
                 .clicked();
             if confirm {
-                self.confirm_assembly_preview();
+                self.in_turn(Self::confirm_assembly_preview);
             } else if cancel {
                 self.cancel_assembly_preview();
             }
@@ -2839,53 +2832,8 @@ impl KetchupApp {
         );
         ui.separator();
 
-        match action {
-            Some(AssemblyUiAction::Insert) => {
-                self.preview_insert_occurrence();
-            }
-            Some(AssemblyUiAction::CreateSelectionDrawing) => {
-                self.preview_selection_drawing();
-            }
-            Some(AssemblyUiAction::Ground(id, grounded)) => {
-                self.preview_ground_occurrence(id, grounded);
-            }
-            Some(AssemblyUiAction::SelectEndpointA(id)) => {
-                self.assembly_editor.endpoint_a = Some(id);
-                self.assembly_editor.reference_a = None;
-            }
-            Some(AssemblyUiAction::SelectEndpointB(id)) => {
-                self.assembly_editor.endpoint_b = Some(id);
-                self.assembly_editor.reference_b = None;
-            }
-            Some(AssemblyUiAction::EditMate(id)) => self.edit_assembly_mate(id),
-            Some(AssemblyUiAction::RemoveMate(id)) => {
-                self.preview_remove_assembly_mate(id);
-            }
-            Some(AssemblyUiAction::PreviewMate) => {
-                self.preview_editor_mate();
-            }
-            Some(AssemblyUiAction::PreviewPlacement) => {
-                self.preview_editor_placement();
-            }
-            Some(AssemblyUiAction::PreviewJoint) => {
-                self.preview_assembly_joint_from_selection();
-            }
-            Some(AssemblyUiAction::PreviewCoupling) => {
-                self.preview_assembly_coupling();
-            }
-            Some(AssemblyUiAction::EditCoupling(id)) => {
-                self.edit_assembly_coupling(id);
-            }
-            Some(AssemblyUiAction::PreviewDrag) => {
-                self.preview_assembly_drag();
-            }
-            Some(AssemblyUiAction::PreviewMotionStudy) => {
-                self.preview_assembly_motion_study_from_selection();
-            }
-            Some(AssemblyUiAction::Solve) => {
-                self.preview_assembly_solve();
-            }
-            None => {}
+        if let Some(action) = action {
+            self.do_assembly_action(action);
         }
     }
 

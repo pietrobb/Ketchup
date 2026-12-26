@@ -1,5 +1,6 @@
 //! Tags and classification: creating, renaming, deleting, assigning, selecting by and showing or hiding tags.
 
+use crate::app::dialog_keys::dialog_text_field;
 use crate::*;
 
 /// One row of the Layers list.
@@ -144,10 +145,7 @@ impl KetchupApp {
         {
             return false;
         }
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(plan.commands.clone()))
-            .is_err()
-        {
+        if !self.commit_batch(&CommandBatch::new(plan.commands.clone())) {
             return false;
         }
         self.modal.close::<PendingTagCreation>();
@@ -247,10 +245,7 @@ impl KetchupApp {
         if self.tag_deletion_plan(&plan.source).as_ref() != Some(&plan) {
             return false;
         }
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(plan.commands.clone()))
-            .is_err()
-        {
+        if !self.commit_batch(&CommandBatch::new(plan.commands.clone())) {
             return false;
         }
         let count = plan.source.occurrence_ids.len();
@@ -332,10 +327,7 @@ impl KetchupApp {
         if self.tag_clear_plan(&plan.source).as_ref() != Some(&plan) {
             return false;
         }
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(plan.commands.clone()))
-            .is_err()
-        {
+        if !self.commit_batch(&CommandBatch::new(plan.commands.clone())) {
             return false;
         }
         let count = plan.source.occurrence_ids.len();
@@ -431,10 +423,7 @@ impl KetchupApp {
         {
             return false;
         }
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(vec![plan.command.clone()]))
-            .is_err()
-        {
+        if !self.commit_batch(&CommandBatch::new(vec![plan.command.clone()])) {
             return false;
         }
         self.modal.close::<PendingTagRename>();
@@ -546,7 +535,7 @@ impl KetchupApp {
         };
         !paths.is_empty()
             && (self.selection.primary.is_some()
-                || self.selection.selected_group.is_some()
+                || !self.selection.groups.is_empty()
                 || self.selection.occurrences != paths)
     }
 
@@ -556,7 +545,7 @@ impl KetchupApp {
         };
         if paths.is_empty()
             || (self.selection.primary.is_none()
-                && self.selection.selected_group.is_none()
+                && self.selection.groups.is_empty()
                 && self.selection.occurrences == paths)
         {
             return false;
@@ -586,7 +575,7 @@ impl KetchupApp {
             .collect::<BTreeSet<_>>();
         (!paths.is_empty()
             && (self.selection.primary.is_some()
-                || self.selection.selected_group.is_some()
+                || !self.selection.groups.is_empty()
                 || self.selection.occurrences != paths))
             .then_some(paths)
     }
@@ -624,7 +613,7 @@ impl KetchupApp {
             .collect::<BTreeSet<_>>();
         (!paths.is_empty()
             && (self.selection.primary.is_some()
-                || self.selection.selected_group.is_some()
+                || !self.selection.groups.is_empty()
                 || self.selection.occurrences != paths))
             .then_some(paths)
     }
@@ -675,10 +664,7 @@ impl KetchupApp {
             return false;
         };
         let count = commands.len();
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(commands))
-            .is_err()
-        {
+        if !self.commit_batch(&CommandBatch::new(commands)) {
             return false;
         }
         self.digest = self.catalog.format(
@@ -693,10 +679,7 @@ impl KetchupApp {
             return false;
         };
         let count = commands.len();
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(commands))
-            .is_err()
-        {
+        if !self.commit_batch(&CommandBatch::new(commands)) {
             return false;
         }
         self.digest = self.catalog.format(
@@ -774,16 +757,13 @@ impl KetchupApp {
         else {
             return false;
         };
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(vec![
-                CanonicalCommand::UpsertClassificationDimension {
-                    id: dimension_id,
-                    name: name.to_owned(),
-                    categories: vec![(category_id, first_category_name.to_owned())],
-                },
-            ]))
-            .is_err()
-        {
+        if !self.commit_batch(&CommandBatch::new(vec![
+            CanonicalCommand::UpsertClassificationDimension {
+                id: dimension_id,
+                name: name.to_owned(),
+                categories: vec![(category_id, first_category_name.to_owned())],
+            },
+        ])) {
             return false;
         }
         self.classification.selected_dimension = Some(dimension_id);
@@ -833,16 +813,13 @@ impl KetchupApp {
             .map(|category| (category.id(), category.name().to_owned()))
             .collect::<Vec<_>>();
         categories.push((category_id, name.to_owned()));
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(vec![
-                CanonicalCommand::UpsertClassificationDimension {
-                    id: dimension_id,
-                    name: dimension_name.clone(),
-                    categories,
-                },
-            ]))
-            .is_err()
-        {
+        if !self.commit_batch(&CommandBatch::new(vec![
+            CanonicalCommand::UpsertClassificationDimension {
+                id: dimension_id,
+                name: dimension_name.clone(),
+                categories,
+            },
+        ])) {
             return false;
         }
         self.classification.category_name_input.clear();
@@ -890,10 +867,7 @@ impl KetchupApp {
             return false;
         }
         let count = commands.len();
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(commands))
-            .is_err()
-        {
+        if !self.commit_batch(&CommandBatch::new(commands)) {
             return false;
         }
         self.digest = self.catalog.format(
@@ -921,12 +895,9 @@ impl KetchupApp {
             return false;
         }
         let name = tag.name().to_owned();
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(vec![
-                CanonicalCommand::SetTagVisibility { id, visible },
-            ]))
-            .is_err()
-        {
+        if !self.commit_batch(&CommandBatch::new(vec![
+            CanonicalCommand::SetTagVisibility { id, visible },
+        ])) {
             return false;
         }
         self.digest = self.catalog.format(
@@ -969,10 +940,7 @@ impl KetchupApp {
             return false;
         };
         let count = commands.len();
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(commands))
-            .is_err()
-        {
+        if !self.commit_batch(&CommandBatch::new(commands)) {
             return false;
         }
         self.digest = self.catalog.format(
@@ -1014,10 +982,7 @@ impl KetchupApp {
             return false;
         };
         let count = commands.len();
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(commands))
-            .is_err()
-        {
+        if !self.commit_batch(&CommandBatch::new(commands)) {
             return false;
         }
         self.digest = self.catalog.format(
@@ -1052,10 +1017,7 @@ impl KetchupApp {
             return false;
         };
         let count = commands.len();
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(commands))
-            .is_err()
-        {
+        if !self.commit_batch(&CommandBatch::new(commands)) {
             return false;
         }
         self.digest = self.catalog.format(
@@ -1065,9 +1027,18 @@ impl KetchupApp {
         true
     }
 
+    /// The layers of the selected parts. Of a selected group these are the parts seen in it:
+    /// what is hidden there says nothing about the layers the user looks at.
     pub(crate) fn selected_tag_ids(&self) -> BTreeSet<TagId> {
+        let seen = self.selected_instance_paths();
+        let mut parts = self.selected_occurrence_ids();
+        parts.retain(|id| seen.contains(&InstancePath::root(*id)));
+        self.tags_of(parts)
+    }
+
+    fn tags_of(&self, parts: BTreeSet<OccurrenceId>) -> BTreeSet<TagId> {
         let snapshot = self.document.current();
-        self.selected_occurrence_ids()
+        parts
             .into_iter()
             .filter_map(|id| snapshot.occurrence(id))
             .flat_map(|occurrence| occurrence.tags().iter().copied())
@@ -1078,7 +1049,12 @@ impl KetchupApp {
         &self,
         visible: bool,
     ) -> Option<(usize, Vec<CanonicalCommand>)> {
-        let selected_tags = self.selected_tag_ids();
+        // To show the layers also reaches those that hide a part of a selected group.
+        let selected_tags = if visible {
+            self.tags_of(self.selected_occurrence_ids())
+        } else {
+            self.selected_tag_ids()
+        };
         if selected_tags.is_empty() {
             return None;
         }
@@ -1104,10 +1080,7 @@ impl KetchupApp {
             return false;
         };
         let count = commands.len();
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(commands))
-            .is_err()
-        {
+        if !self.commit_batch(&CommandBatch::new(commands)) {
             return false;
         }
         self.digest = self.catalog.format(
@@ -1129,10 +1102,7 @@ impl KetchupApp {
             return false;
         };
         let count = commands.len();
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(commands))
-            .is_err()
-        {
+        if !self.commit_batch(&CommandBatch::new(commands)) {
             return false;
         }
         self.digest = self.catalog.format(
@@ -1169,10 +1139,7 @@ impl KetchupApp {
             return false;
         };
         let count = commands.len();
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(commands))
-            .is_err()
-        {
+        if !self.commit_batch(&CommandBatch::new(commands)) {
             return false;
         }
         self.digest = self.catalog.format(
@@ -1201,7 +1168,7 @@ impl KetchupApp {
             .collect();
         (!paths.is_empty()
             && (self.selection.primary.is_some()
-                || self.selection.selected_group.is_some()
+                || !self.selection.groups.is_empty()
                 || self.selection.occurrences != paths))
             .then_some((selected_tags.len(), paths))
     }
@@ -1256,10 +1223,7 @@ impl KetchupApp {
             return false;
         };
         let count = commands.len();
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(commands))
-            .is_err()
-        {
+        if !self.commit_batch(&CommandBatch::new(commands)) {
             return false;
         }
         self.digest = self.catalog.format(
@@ -1276,7 +1240,7 @@ impl KetchupApp {
         let occurrence_paths = self.selected_instance_paths();
         let occurrence_count = occurrence_paths.len();
         let occurrence_ids = self.selected_occurrence_ids();
-        (occurrence_count > 0 && occurrence_count == occurrence_ids.len()).then_some(())?;
+        (!occurrence_ids.is_empty()).then_some(())?;
         let snapshot = self.document.current();
         let source_tags = occurrence_ids
             .iter()
@@ -1296,7 +1260,7 @@ impl KetchupApp {
             occurrence_paths,
             occurrence_count,
             source_primary: self.selection.primary.clone(),
-            source_selected_group: self.selection.selected_group,
+            source_groups: self.selection.groups.clone(),
             edit_context: self.selection.edit_context.clone(),
             source_tags,
             available_tags,
@@ -1321,18 +1285,28 @@ impl KetchupApp {
                 .collect::<Option<Vec<_>>>()?
                 .join(", ")
         };
-        let changed_occurrence_ids = source
+        // A layer that is off keeps some of the parts out of sight and the dialog does not
+        // name it: they stay on it, or they would appear by themselves.
+        let snapshot = self.document.current();
+        let kept_off = |tag: &&TagId| {
+            !source.initial_tags.contains(*tag)
+                && snapshot.tag(**tag).is_some_and(|tag| !tag.visible())
+        };
+        let target_tags = source
             .source_tags
             .iter()
-            .filter_map(|(id, tags)| (*tags != pending.target_tags).then_some(*id))
-            .collect::<BTreeSet<_>>();
-        let commands = changed_occurrence_ids
-            .iter()
-            .copied()
-            .map(|id| CanonicalCommand::SetOccurrenceTags {
-                id,
-                tags: pending.target_tags.clone(),
+            .map(|(id, tags)| {
+                (
+                    *id,
+                    &pending.target_tags | &tags.iter().filter(kept_off).copied().collect(),
+                )
             })
+            .filter(|(id, target)| source.source_tags[id] != *target)
+            .collect::<BTreeMap<_, _>>();
+        let changed_occurrence_ids = target_tags.keys().copied().collect();
+        let commands = target_tags
+            .into_iter()
+            .map(|(id, tags)| CanonicalCommand::SetOccurrenceTags { id, tags })
             .collect::<Vec<_>>();
         (!commands.is_empty()).then_some(TagAssignmentPlan {
             source,
@@ -1386,10 +1360,7 @@ impl KetchupApp {
             return false;
         }
         let count = plan.commands.len();
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(plan.commands))
-            .is_err()
-        {
+        if !self.commit_batch(&CommandBatch::new(plan.commands)) {
             return false;
         }
         self.modal.close::<PendingTagAssignment>();
@@ -1451,7 +1422,10 @@ impl KetchupApp {
         if create_clicked {
             let name = self.classification.dimension_name_input.clone();
             let category = self.classification.category_name_input.clone();
-            self.create_classification_dimension(&name, &category);
+            let asked = (name.clone(), category.clone());
+            self.once_in_turn(&asked, move |app| {
+                app.create_classification_dimension(&name, &category)
+            });
         }
 
         let rows = self.classification_rows();
@@ -1510,7 +1484,10 @@ impl KetchupApp {
         });
         if add_category_clicked {
             let category = self.classification.category_name_input.clone();
-            self.add_classification_category(selected, &category);
+            let asked = (selected, category.clone());
+            self.once_in_turn(&asked, move |app| {
+                app.add_classification_category(selected, &category)
+            });
         }
 
         let selected_occurrences = self.selected_occurrence_ids();
@@ -1553,7 +1530,9 @@ impl KetchupApp {
             assignment = Some(None);
         }
         if let Some(category_id) = assignment {
-            self.assign_selection_to_classification(selected, category_id);
+            self.choice_in_turn(move |app| {
+                app.assign_selection_to_classification(selected, category_id)
+            });
         }
     }
 
@@ -1584,13 +1563,10 @@ impl KetchupApp {
             .collapsible(false)
             .resizable(false)
             .show(context, |ui| {
-                let input_label = self.catalog.text("dialog-create-tag-name");
-                ui.label(&input_label);
-                let input = ui.add(egui::TextEdit::singleline(&mut name));
-                input.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, &input_label)
-                });
-                let can_create = self.tag_creation_plan(&pending.source, &name).is_some();
+                let label = self.catalog.text("dialog-create-tag-name");
+                let can_create =
+                    |name: &str| self.tag_creation_plan(&pending.source, name).is_some();
+                let entered = dialog_text_field(ui, &label, &mut name, true, can_create);
                 ui.separator();
                 ui.horizontal(|ui| {
                     let confirm_key = if pending.source.occurrence_ids.is_some() {
@@ -1598,12 +1574,9 @@ impl KetchupApp {
                     } else {
                         "dialog-create-tag-confirm"
                     };
-                    create = ui
-                        .add_enabled(
-                            can_create,
-                            egui::Button::new(self.catalog.text(confirm_key)),
-                        )
-                        .clicked();
+                    let confirm = egui::Button::new(self.catalog.text(confirm_key));
+                    let confirm = ui.add_enabled(can_create(&name), confirm);
+                    create = confirm.clicked() || (entered && confirm.enabled());
                     cancel = ui
                         .button(self.catalog.text("dialog-create-tag-cancel"))
                         .clicked();
@@ -1616,7 +1589,7 @@ impl KetchupApp {
             self.modal.close::<PendingTagCreation>();
             self.digest = self.catalog.text("digest-cancelled");
         } else if create {
-            self.confirm_tag_creation();
+            self.in_turn(Self::confirm_tag_creation);
         }
     }
 
@@ -1662,7 +1635,7 @@ impl KetchupApp {
             self.modal.close::<PendingTagDeletion>();
             self.digest = self.catalog.text("digest-cancelled");
         } else if delete {
-            self.confirm_tag_deletion();
+            self.in_turn(Self::confirm_tag_deletion);
         }
     }
 
@@ -1704,7 +1677,7 @@ impl KetchupApp {
         if cancel || !open {
             self.modal.close::<PendingTagClear>();
         } else if clear {
-            self.confirm_tag_clear();
+            self.in_turn(Self::confirm_tag_clear);
         }
     }
 
@@ -1726,21 +1699,14 @@ impl KetchupApp {
             .collapsible(false)
             .resizable(false)
             .show(context, |ui| {
-                let input_label = self.catalog.text("dialog-rename-tag-name");
-                ui.label(&input_label);
-                let input = ui.add(egui::TextEdit::singleline(&mut name));
-                input.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, &input_label)
-                });
-                let can_rename = self.tag_rename_plan(&pending.source, &name).is_some();
+                let label = self.catalog.text("dialog-rename-tag-name");
+                let can_rename = |name: &str| self.tag_rename_plan(&pending.source, name).is_some();
+                let entered = dialog_text_field(ui, &label, &mut name, true, can_rename);
                 ui.separator();
                 ui.horizontal(|ui| {
-                    rename = ui
-                        .add_enabled(
-                            can_rename,
-                            egui::Button::new(self.catalog.text("dialog-rename-tag-confirm")),
-                        )
-                        .clicked();
+                    let confirm = egui::Button::new(self.catalog.text("dialog-rename-tag-confirm"));
+                    let confirm = ui.add_enabled(can_rename(&name), confirm);
+                    rename = confirm.clicked() || (entered && confirm.enabled());
                     cancel = ui
                         .button(self.catalog.text("dialog-rename-tag-cancel"))
                         .clicked();
@@ -1753,7 +1719,7 @@ impl KetchupApp {
             self.modal.close::<PendingTagRename>();
             self.digest = self.catalog.text("digest-cancelled");
         } else if rename {
-            self.confirm_tag_rename();
+            self.in_turn(Self::confirm_tag_rename);
         }
     }
 
@@ -1827,7 +1793,7 @@ impl KetchupApp {
             self.modal.close::<PendingTagAssignment>();
             self.digest = self.catalog.text("digest-cancelled");
         } else if assign {
-            self.confirm_tag_assignment();
+            self.in_turn(Self::confirm_tag_assignment);
         }
     }
 }

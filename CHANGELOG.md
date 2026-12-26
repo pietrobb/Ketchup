@@ -5,7 +5,65 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 
 ## Unreleased
 
-- The web Ketchup Viewer distribution ZIP contains the static site, a sample kitchen, and instructions for hosting, sharing links, and embedding a model. It is not among the desktop downloads for 0.6.5.
+**Groups and components**
+
+- A click, Shift+click and the selection window take a whole group or component; a double-click opens one level, Esc leaves it. Groups can lie in groups. An Outliner row still picks one part of a closed group.
+- **Move**, **Rotate**, **Delete**, **Cut**, **Duplicate**, **Paste**, **Group**, **Ungroup**, **Align**, **Distribute**, colours, layers and hiding work on whole groups, on several objects at once and inside an opened group. In an opened component its parts can be moved, turned, scaled, coloured and deleted, and Ketchup says how many copies change.
+- Copying takes whole groups and components: **Move** and **Rotate** with Ctrl and the distance or angle, then `x3` or `/3`, **Duplicate**, Ctrl+C, Ctrl+X and Ctrl+V, **Mirror** and the three patterns. Copies are new groups, end up selected and take one Undo step.
+- Ctrl+C, Ctrl+X and Ctrl+V take any part within a document again, also drilled, round, imported and program-made ones. **Paste** gives what was copied also after the original was changed or deleted.
+- **Make component** also takes nested groups and parts of an opened group, and names the part in the way instead of dropping its joint, category or collection. **Ungroup** (Ctrl+Shift+G) takes a component apart into a group. **Purge unused** removes components nobody uses.
+- **Rename…** (F2) renames the selected part, component or group. **Unhide** brings back what the last **Hide** hid, and parts hidden on their own only when used again. The mass and material of a component are those of its parts.
+- In a document with a program, **Delete** and **Cut** of a part or group and **Mirror** are written into the program where it allows it; other copies by hand still let the program go, with a notice. The program language has `add_to_group(group, members)`. When a program cannot take an edit, Ketchup says in your language what to do.
+- AI clients and the Python SDK copy, pattern, mirror and delete whole groups with the selector `roots` and `group_ids`, and take components apart with `explode_component`.
+
+**Drawing and solids**
+
+- **Fillet**, **Chamfer** and **Shell** need nothing selected first: click the edges or faces and see the finished shape after each. After Enter the tool stays on. A program gets **Shell** as its own line and takes the edges and faces that cuts, rounds and walls left. Turning a large model stays fast while **Push/Pull** shows a moved face.
+- **Fillet**, **Chamfer** and **Shell** are built exactly before they are applied. A value that does not fit is refused with the reason and, for a fillet or chamfer, the largest size that fits; the part used to disappear. **Push/Pull** of a drawn shape and **Revolve** are checked in the same way. A cut of one solid by another that takes nothing away is refused. The window goes on meanwhile and Esc stops it; what you click, type or save in the meantime is done right after.
+- Imported solids take **Fillet**, **Chamfer** and **Hole** as soon as they are open.
+- The drawing tools draw on the flat face under the pointer, also a turned or sloped one: a side of a board, a rafter, a roof. A small square at the pointer shows the plane; the arrow keys still pin one. In the Front, Back, Left and Right views shapes, **Move** and **Rotate** work in the plane of the view.
+- Lines and arcs are edges that make a face as soon as they close, drawn in any order and direction, on any plane and also in a file opened again. **Arc** draws only the arc, without its chord. While drawing a chain, L and A change between a line and an arc.
+- A drawing tool stays chosen after Esc, and Ctrl+Z takes back the points clicked for a shape or a measurement before it undoes an edit. A shape that cannot be drawn says why: too small, on one line, crossing itself or not flat.
+- A size typed right after a circle, polygon, rectangle, ellipse or arc is drawn corrects it as often as you like. After a polygon the number is its radius; press Esc first to set the sides of the next one. A length typed before the pointer leaves the clicked end of a line corrects that line.
+- A rectangle drawn on the side of a part can be pushed in to make a slot, or pulled out. **Push/Pull** of an upright shape gives exactly the typed length, to either side. **Push/Pull** says why it does nothing and shows how far a face goes. A double click with it repeats the last distance on another face.
+- A drawn closed spline can be pushed and pulled. One saved by an older version has to be drawn again for that; Push/Pull says so.
+- **Offset** draws a new outline and leaves the selected one; the new one can be pushed and pulled, and a program stays in charge of its document. It takes circles, ellipses, splines, lines with arcs and upright outlines, and draws every outline where one falls apart or closes round a hole. **Revolve** takes upright outlines too.
+- A shape drawn on a part of a moved, turned, mirrored, scaled or nested group is cut where it is drawn. A shape drawn in an opened group belongs to it, and only parts of that group are cut. Hidden parts are no longer cut.
+- **Hole** and **Draft** on a part of a closed component say to open it; they changed every copy without a word.
+- With an axis locked, **Line**, **Move** and **Measure** stop level with a marked corner beside it, so a post can be as tall as another one. **Rotate** turns exactly to a marked point, **Hole** drills at a marked end or centre, and **Measure** takes the face pointed at.
+- Near an axis, or parallel or square to the edge last pointed at, **Line**, **Move** and **Measure** now run exactly along that direction without a key, and name it on screen. They stop level with the corner last pointed at; the first point of a shape and the second corner of a rectangle line up with it too. Shift holds the direction shown, also in **Move** at a snap point.
+- **Measure** dragged from an edge leaves a dashed guide, from a corner a guide point; type its distance. Every tool snaps to guides. **Edit > Delete guides** removes them, **View > Display > Guides** hides them. A document with guides needs this version or newer.
+- **Line**, **Spline** and the grips of a drawing take a typed step such as `300;400` or a length at an angle such as `1000<45`. Angles also take a slope, `3:12` or `35%`. In **Move**, `[1000;0;2800]` is the point to go to, and the position of the selection can be typed over in its card.
+- **Move** started at a corner the selected parts share with another part moves the selected ones. A grip of **Scale** stays under the pointer in perspective. The value box shows degrees, a factor or millimetres as the tool needs.
+- A dimension picked on the model can be deleted. **Dimension** places its line where the third click goes in a side view, and measures a part when its first point is on one. A dimension drawn on parts stays on the corners, edges and circles it measures when they are moved, turned, resized or joined by **Union**. Once what it measured is gone it shows ? instead of the old size, also in exported files, and says why. Points on a round edge lie exactly on it. A document with such a dimension, or one placed in a side view, needs this version or newer.
+
+**Window**
+
+- Esc closes the open menu or dialog first and keeps the selection; letters typed into a dialog or an open menu no longer start a tool. Beside an open review, such as CAM or strength, the tool keys and Ctrl+Z work over the model and Esc there leaves the review open. Name fields are ready to type in, and Enter confirms. Keys pressed right after Ctrl+S are no longer lost.
+- A selection window can start on a part, such as a floor. Drawn over a drawing and parts, it takes the parts. With **Draw into drawing** on it takes the drawing. It no longer takes parts the section hides.
+- The eye of an Outliner row shows or hides that part, and a hidden part can be selected there. If its layer is off, the status names the layer. A click on a part inside a closed component selects the component.
+- Every menu scrolls on a low screen, so its last item can be reached. What the view shows is switched under **View > Display**, also in the right-click menu, and the switches that are on are marked.
+- The command search (Ctrl+K) also finds commands by the words other programs use, such as extrude, erase, tape or ungroup, in every language. **View > Cut the model open** opens and closes the section.
+- A greyed-out command, tool or button says what to select or do first, such as which faces, edges or drawing it needs.
+- Orbit stops at the view from above and the view from below, so the model no longer turns upside down.
+- A scene, the view a file opens in and the Viewer show the whole frame that was saved, also in a window of another size. A file with such a scene needs this version of Kečup.
+- When a rounding, a chamfer, walls or another solid cannot be built, the status line says in your language what to change and which largest radius or chamfer fits. **Sweep** and **Loft** now check this too before they store anything.
+- The Outliner of a model with many parts no longer slows the window down.
+- The card of a selected line, outline or mesh no longer says that its volume is being computed.
+- Why a part has no mass is said in your language, and the Cancel button of the CAM, strength, heat, release and picture windows shows its name again.
+
+**DXF and DWG drawings**
+
+- A hatch keeps the scale, angle and lines it was read with, moves with its outline without being torn, and its lines no longer catch the pointer. A click inside picks the smaller of two hatches.
+- A dimension moved by a grip keeps its direction, unit and decimals. One with a text Ketchup would write differently is shown as it is and not offered for editing. **Match properties** no longer changes its number.
+- A new dimension in a scaled drawing shows the size of the model in the unit and decimals of the drawing, also after pasting. In older documents such dimensions change to the size of the model on opening, and Ketchup says how many. Type how far its line goes from the points. **Baseline dimension into drawing** measures from one point on lines a step apart. Dimensions with an unusual scale factor, such as 49.87, can be edited after an exported drawing is opened again. A document with such dimensions, or with one in another unit than whole millimetres, needs this version or newer.
+- Ctrl+A, Ctrl+X and Ctrl+D work on the objects of a drawing. What was copied from a drawing pastes as it was copied, also after the original was changed or deleted. After **Move** with Ctrl, `3x`, `/3` or another distance makes the copies again.
+- **Trim** shows its preview at once in large drawings, and **Trim** and **Extend** stop exactly at arcs, circles and lines in blocks. Arcs have grips for the ends, the radius and the centre.
+- Dimensions, elevation marks and notes go along with the lines, corners and circles they measure when those are moved, stretched, trimmed, turned or scaled; Undo takes both back at once. A dimension whose lines are gone has a ring at each loose end, which is not printed.
+- An elevation mark moved alone shows its new level. After a grip is dragged the status line says what was done, and with Ortho the grip goes where the preview shows it.
+- What is drawn goes on a layer that is shown, and the tools say at each step what to click next. A line typed off the plane of the drawing is refused.
+- A view placed on a drawing sheet returns by Ctrl+Z or **place automatically**, and Esc stops its drag.
+- The web Ketchup Viewer ZIP contains the static site, a sample kitchen, and instructions for hosting, sharing links and embedding a model.
 
 ## 0.6.7 — 2026-12-20
 

@@ -261,7 +261,8 @@ impl KetchupApp {
                         ("kind", "HATCH".to_owned()),
                         ("layer", target.layer.clone()),
                     ]),
-                ) + &self.followed_note(&changes);
+                ) + &self.hidden_layer_note(target.underlay, &target.layer)
+                    + &self.followed_note(&changes);
                 true
             }
             Err(error) => {

@@ -18,8 +18,7 @@ pub(super) fn proposal_candidate_snapshot(
     writes: &BTreeSet<AuthoritativeDependency>,
     goal: ProposalGoal,
 ) -> Result<(Snapshot, Vec<ProposalDiffEntry>, String), ProposalPrepareError> {
-    let mut candidate =
-        DocumentStore::from_product(snapshot.revision_id, snapshot.product.as_ref().clone())?;
+    let mut candidate = DocumentStore::from_snapshot(snapshot)?;
     let revision = candidate.apply_batch_with_origin(
         batch,
         RevisionOrigin::Principal(ProposalPrincipal::ManualClient),
@@ -44,8 +43,7 @@ pub(super) fn proposal_candidate_with_validation(
     goal: ProposalGoal,
     validate_drawing_sources: bool,
 ) -> Result<(Vec<ProposalDiffEntry>, String), ProposalPrepareError> {
-    let mut candidate =
-        DocumentStore::from_product(snapshot.revision_id, snapshot.product.as_ref().clone())?;
+    let mut candidate = DocumentStore::from_snapshot(snapshot)?;
     let revision = candidate.apply_batch_with_origin_and_validation(
         batch,
         RevisionOrigin::Principal(ProposalPrincipal::ManualClient),
@@ -71,8 +69,7 @@ pub(super) fn tip_replacement_candidate(
     writes: &BTreeSet<AuthoritativeDependency>,
     goal: ProposalGoal,
 ) -> Result<(Snapshot, Vec<ProposalDiffEntry>, String), ProposalPrepareError> {
-    let mut candidate =
-        DocumentStore::from_product(parent.revision_id, parent.product.as_ref().clone())?;
+    let mut candidate = DocumentStore::from_snapshot(parent)?;
     candidate.next_revision_id = corrected_revision;
     let revision = candidate.apply_batch(batch)?;
     let after = revision.snapshot();
@@ -267,6 +264,9 @@ pub(super) fn authoritative_writes(
             CanonicalCommand::SetAnnotations { .. } => {
                 writes.insert(AuthoritativeDependency::Annotations);
             }
+            CanonicalCommand::SetGuides { .. } => {
+                writes.insert(AuthoritativeDependency::Guides);
+            }
             CanonicalCommand::UpsertClassificationDimension { id, .. } => {
                 writes.insert(AuthoritativeDependency::ClassificationDimension(*id));
             }
@@ -373,6 +373,9 @@ pub(super) fn authoritative_writes(
                         AuthoritativeDependency::Occurrence(path.root_occurrence())
                     }),
                 );
+            }
+            CanonicalCommand::SetInstancePose { path, .. } => {
+                writes.insert(AuthoritativeDependency::Occurrence(path.root_occurrence()));
             }
             CanonicalCommand::SetOccurrenceGrounded { id, .. } => {
                 writes.insert(AuthoritativeDependency::GroundedOccurrence(*id));
@@ -482,6 +485,7 @@ pub(super) fn authoritative_writes(
             | CanonicalCommand::DeleteGroup { id }
             | CanonicalCommand::SetGroupTransform { id, .. }
             | CanonicalCommand::SetGroupParent { id, .. }
+            | CanonicalCommand::RenameGroup { id, .. }
             | CanonicalCommand::SetGroupLogical { id, .. } => {
                 writes.insert(AuthoritativeDependency::Group(*id));
             }
@@ -563,6 +567,7 @@ fn add_structure_command_dependencies(
             dependencies.insert(AuthoritativeDependency::GroupChildren(*id));
         }
         CanonicalCommand::SetGroupTransform { id, .. }
+        | CanonicalCommand::RenameGroup { id, .. }
         | CanonicalCommand::SetGroupLogical { id, .. } => {
             dependencies.insert(AuthoritativeDependency::Group(*id));
         }
@@ -584,6 +589,14 @@ fn add_structure_command_dependencies(
         }
         CanonicalCommand::DeleteUnderlay { id } => {
             dependencies.insert(AuthoritativeDependency::Underlay(*id));
+        }
+        CanonicalCommand::SetGuides { .. } => {
+            dependencies.insert(AuthoritativeDependency::Guides);
+        }
+        CanonicalCommand::SetCollectionOccurrences { id, occurrence_ids } => {
+            dependencies.insert(AuthoritativeDependency::Collection(*id));
+            dependencies
+                .extend((occurrence_ids.iter().cloned()).map(AuthoritativeDependency::Occurrence));
         }
         CanonicalCommand::SetAnnotations { annotations } => {
             dependencies.insert(AuthoritativeDependency::Annotations);
@@ -954,6 +967,19 @@ fn add_joint_motion_dependents(
     );
 }
 
+/// The evaluator nodes `expression` reads and what they read; none when it does not parse.
+fn add_expression_dependencies(
+    snapshot: &Snapshot,
+    expression: &str,
+    dependencies: &mut BTreeSet<AuthoritativeDependency>,
+) {
+    if let Ok(expression) = ExpressionAst::parse(expression) {
+        for dependency in expression.dependencies() {
+            add_evaluator_dependency_closure(snapshot, dependency, dependencies);
+        }
+    }
+}
+
 pub(super) fn authoritative_dependencies(
     snapshot: &Snapshot,
     batch: &CommandBatch,
@@ -1113,16 +1139,10 @@ pub(super) fn authoritative_dependencies(
                 instance_transforms,
                 ..
             } => {
-                dependencies.extend(
-                    transforms
-                        .iter()
-                        .map(|(id, _)| AuthoritativeDependency::Occurrence(*id)),
-                );
-                dependencies.extend(
-                    instance_transforms.iter().map(|(path, _)| {
-                        AuthoritativeDependency::Occurrence(path.root_occurrence())
-                    }),
-                );
+                let instances = instance_transforms.iter();
+                let moved = (transforms.iter().map(|(id, _)| *id))
+                    .chain(instances.map(|(path, _)| path.root_occurrence()));
+                dependencies.extend(moved.map(AuthoritativeDependency::Occurrence));
                 dependencies.extend(
                     snapshot
                         .grounded_occurrences()
@@ -1154,6 +1174,9 @@ pub(super) fn authoritative_dependencies(
                 dependencies.extend(snapshot.assembly_motion_couplings().map(|coupling| {
                     AuthoritativeDependency::AssemblyMotionCoupling(coupling.id())
                 }));
+            }
+            CanonicalCommand::SetInstancePose { path, .. } => {
+                dependencies.insert(AuthoritativeDependency::Occurrence(path.root_occurrence()));
             }
             CanonicalCommand::SetOccurrenceGrounded { id, .. } => {
                 support::add_grounding_dependencies(*id, &mut dependencies);
@@ -1440,12 +1463,15 @@ pub(super) fn authoritative_dependencies(
             | CanonicalCommand::DeleteGroup { .. }
             | CanonicalCommand::SetGroupTransform { .. }
             | CanonicalCommand::SetGroupParent { .. }
+            | CanonicalCommand::RenameGroup { .. }
             | CanonicalCommand::SetGroupLogical { .. }
             | CanonicalCommand::UpsertSavedView(_)
             | CanonicalCommand::DeleteSavedView { .. }
             | CanonicalCommand::UpsertUnderlay(_)
             | CanonicalCommand::DeleteUnderlay { .. }
-            | CanonicalCommand::SetAnnotations { .. } => {
+            | CanonicalCommand::SetAnnotations { .. }
+            | CanonicalCommand::SetGuides { .. }
+            | CanonicalCommand::SetCollectionOccurrences { .. } => {
                 add_structure_command_dependencies(snapshot, command, &mut dependencies);
             }
             CanonicalCommand::CloneDefinitionAndRepoint(plan) => {
@@ -1460,19 +1486,11 @@ pub(super) fn authoritative_dependencies(
             CanonicalCommand::CreateExpressionNode { id, expression, .. }
             | CanonicalCommand::CreateRuleNode { id, expression, .. } => {
                 dependencies.insert(AuthoritativeDependency::EvaluatorNode(*id));
-                if let Ok(expression) = ExpressionAst::parse(expression) {
-                    for dependency in expression.dependencies() {
-                        add_evaluator_dependency_closure(snapshot, dependency, &mut dependencies);
-                    }
-                }
+                add_expression_dependencies(snapshot, expression, &mut dependencies);
             }
             CanonicalCommand::SetNodeExpression { id, expression } => {
                 add_evaluator_dependency_closure(snapshot, *id, &mut dependencies);
-                if let Ok(expression) = ExpressionAst::parse(expression) {
-                    for dependency in expression.dependencies() {
-                        add_evaluator_dependency_closure(snapshot, dependency, &mut dependencies);
-                    }
-                }
+                add_expression_dependencies(snapshot, expression, &mut dependencies);
             }
             CanonicalCommand::SetRuleOutputs { id, .. } => {
                 add_evaluator_dependency_closure(snapshot, *id, &mut dependencies);
@@ -1662,15 +1680,6 @@ pub(super) fn authoritative_dependencies(
             CanonicalCommand::CreateCollection { id, .. }
             | CanonicalCommand::DeleteCollection { id } => {
                 dependencies.insert(AuthoritativeDependency::Collection(*id));
-            }
-            CanonicalCommand::SetCollectionOccurrences { id, occurrence_ids } => {
-                dependencies.insert(AuthoritativeDependency::Collection(*id));
-                dependencies.extend(
-                    occurrence_ids
-                        .iter()
-                        .cloned()
-                        .map(AuthoritativeDependency::Occurrence),
-                );
             }
         }
     }

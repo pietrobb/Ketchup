@@ -72,6 +72,7 @@ impl KetchupApp {
         let font_names = FONTS.map(|font| self.catalog.text(font_key(font)));
         let place_names = PLACES.map(|place| self.catalog.text(place_key(place)));
         let palette = self.palette();
+        self.show_loose_dimension_note(ui);
         let Some(draft) = self.dimension_draft() else {
             return;
         };
@@ -115,7 +116,7 @@ impl KetchupApp {
             let (underlay, object) = (draft.underlay, draft.object);
             let mut edit = draft.edit.clone();
             edit.text_override = edit.text_override.trim().to_owned();
-            self.redimension_underlay_object(underlay, object, edit);
+            self.in_turn(move |app| app.redimension_underlay_object(underlay, object, edit));
         }
     }
 

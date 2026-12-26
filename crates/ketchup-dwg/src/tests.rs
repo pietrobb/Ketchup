@@ -113,6 +113,46 @@ fn an_r12_sheet_written_as_dwg_keeps_its_line_and_its_text_with_the_escaped_char
     assert_eq!(text.insertion_point, Vector3::new(30.0, 60.0, 0.0));
 }
 
+/// R1223og-AN-12: the style a dimension is drawn in, kept with its entity as Kečup writes it,
+/// is in the DWG too, so AutoCAD draws the dimension the same after an edit.
+#[test]
+fn a_dimension_written_as_dwg_keeps_the_style_it_is_drawn_in() {
+    let style = [
+        (3, "1000", ""),
+        (40, "1040", "1"),
+        (140, "1040", "125"),
+        (144, "1040", "50"),
+        (278, "1070", "44"),
+        (342, "1005", "0"),
+    ];
+    let pairs = (style.iter())
+        .map(|(variable, code, value)| format!("1070\n{variable}\n{code}\n{value}\n"))
+        .collect::<String>();
+    let dxf = format!(
+        "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n\
+         0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nAPPID\n5\n9\n70\n1\n0\nAPPID\n5\n12\n\
+         100\nAcDbSymbolTableRecord\n100\nAcDbRegAppTableRecord\n2\nACAD\n70\n0\n\
+         0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n\
+         0\nDIMENSION\n5\n40\n100\nAcDbEntity\n8\n0\n100\nAcDbDimension\n10\n20\n20\n-10\n\
+         30\n0\n11\n10\n21\n-8\n31\n0\n70\n160\n3\nStandard\n42\n20\n\
+         100\nAcDbAlignedDimension\n13\n0\n23\n0\n33\n0\n14\n20\n24\n0\n34\n0\n50\n0\n\
+         100\nAcDbRotatedDimension\n1001\nACAD\n1000\nDSTYLE\n1002\n{{\n{pairs}1002\n}}\n\
+         0\nENDSEC\n0\nEOF\n"
+    );
+    let dwg = dxf_to_dwg(dxf.as_bytes()).expect("the dimension is written as DWG");
+    let read = dwg_to_dxf(&dwg, 64 * 1024 * 1024).expect("the DWG reads");
+    let read = String::from_utf8(read.dxf).unwrap();
+    let mut lines = read.lines().map(str::trim).skip_while(|l| *l != "DSTYLE");
+    assert_eq!((lines.next(), lines.nth(1)), (Some("DSTYLE"), Some("{")));
+    for (variable, code, value) in style {
+        assert_eq!(lines.nth(1), Some(variable.to_string().as_str()));
+        assert_eq!(lines.next(), Some(code), "{variable}");
+        let written = lines.next().unwrap();
+        let number = |text: &str| text.parse::<f64>().ok();
+        assert_eq!(number(written), number(value), "{variable}: {written}");
+    }
+}
+
 /// Review 2026-11-25 og DXF-1003: a drawing in millimetres that does not say it is metric
 /// (the R12 plan export has `$INSUNITS` 4 only) was written as DWG with `MEASUREMENT` 0, so
 /// line types and hatch patterns loaded later came from the inch `acad.lin` / `acad.pat`.

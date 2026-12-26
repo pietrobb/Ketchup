@@ -244,6 +244,43 @@ pub fn circumcenter<V: Vector3>(a: V, b: V, c: V) -> Option<V> {
     Some(V::from(a + offset))
 }
 
+/// The distance from `point` to the nearest point of a triangle, its inside, edges and
+/// corners included.
+#[must_use]
+pub fn point_triangle_distance<V: Vector3>(point: V, [a, b, c]: [V; 3]) -> f64 {
+    let (point, a, b, c): (Vec3, Vec3, Vec3, Vec3) = (point.into(), a.into(), b.into(), c.into());
+    let (ab, ac) = (b - a, c - a);
+    let ap = point - a;
+    let (d1, d2) = (ab.dot(ap), ac.dot(ap));
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return ap.length();
+    }
+    let bp = point - b;
+    let (d3, d4) = (ab.dot(bp), ac.dot(bp));
+    if d3 >= 0.0 && d4 <= d3 {
+        return bp.length();
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        return point.distance(a + ab * (d1 / (d1 - d3)));
+    }
+    let cp = point - c;
+    let (d5, d6) = (ab.dot(cp), ac.dot(cp));
+    if d6 >= 0.0 && d5 <= d6 {
+        return cp.length();
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        return point.distance(a + ac * (d2 / (d2 - d6)));
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && d4 - d3 >= 0.0 && d5 - d6 >= 0.0 {
+        return point.distance(b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6))));
+    }
+    let share = 1.0 / (va + vb + vc);
+    point.distance(a + ab * (vb * share) + ac * (vc * share))
+}
+
 /// The dot product of two plane vectors.
 #[must_use]
 pub fn dot2(left: [f64; 2], right: [f64; 2]) -> f64 {
@@ -706,6 +743,24 @@ mod tests {
 
     fn close(left: f64, right: f64) -> bool {
         (left - right).abs() <= 1.0e-9
+    }
+
+    #[test]
+    fn the_distance_to_a_triangle_is_to_its_nearest_corner_edge_or_inside() {
+        let triangle = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]];
+        for (point, expected) in [
+            ([-3.0, -4.0, 0.0], 5.0),
+            ([13.0, -4.0, 0.0], 5.0),
+            ([-4.0, 13.0, 0.0], 5.0),
+            ([5.0, -2.0, 0.0], 2.0),
+            ([-2.0, 5.0, 0.0], 2.0),
+            ([10.0, 10.0, 0.0], 50.0_f64.sqrt()),
+            ([2.0, 3.0, -7.0], 7.0),
+            ([5.0, 5.0, 0.0], 0.0),
+        ] {
+            let found = point_triangle_distance(point, triangle);
+            assert!(close(found, expected), "{point:?}: {found}");
+        }
     }
 
     fn close_affine(left: Affine3, right: Affine3) -> bool {

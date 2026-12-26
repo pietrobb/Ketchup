@@ -103,10 +103,38 @@ impl FileActivity {
     }
 }
 
+/// The commands that read or write a file on a worker, after the frame that says so.
+pub(crate) const fn runs_on_files(command: AppCommand) -> bool {
+    matches!(
+        command,
+        AppCommand::Open
+            | AppCommand::Save
+            | AppCommand::SaveAs
+            | AppCommand::ExportDrawingDxf
+            | AppCommand::ExportExactStep
+            | AppCommand::ExportExactIges
+            | AppCommand::ExportMeshStl
+            | AppCommand::ExportPrintThreeMf
+            | AppCommand::ExportBlenderGlb
+            | AppCommand::ExportSketchupDae
+            | AppCommand::ExportSketchupSkp
+            | AppCommand::ExportViewer
+            | AppCommand::ExportGeneralFabrication
+            | AppCommand::ExportWeldmentCutList
+            | AppCommand::ExportSheetMetalManufacturing
+            | AppCommand::ExportHomagMpr
+            | AppCommand::ExportHundeggerBtlx
+            | AppCommand::ExportWorkshopPackage
+            | AppCommand::ExportShaperOrigin
+    )
+}
+
 impl KetchupApp {
     /// Queue a startup document; the native window paints before disk I/O begins.
     pub fn queue_open_document_path(&mut self, path: &Path) {
-        if self.refuse_non_document(path) {
+        if self.wait_with(super::waiting_input::Waiting::Open(path.to_owned()))
+            || self.refuse_non_document(path)
+        {
             return;
         }
         let snapshot = self.document.current();
@@ -225,28 +253,7 @@ impl KetchupApp {
         let Some(context) = &self.file.activity.context else {
             return false;
         };
-        if !matches!(
-            command,
-            AppCommand::Open
-                | AppCommand::Save
-                | AppCommand::SaveAs
-                | AppCommand::ExportDrawingDxf
-                | AppCommand::ExportExactStep
-                | AppCommand::ExportExactIges
-                | AppCommand::ExportMeshStl
-                | AppCommand::ExportPrintThreeMf
-                | AppCommand::ExportBlenderGlb
-                | AppCommand::ExportSketchupDae
-                | AppCommand::ExportSketchupSkp
-                | AppCommand::ExportViewer
-                | AppCommand::ExportGeneralFabrication
-                | AppCommand::ExportWeldmentCutList
-                | AppCommand::ExportSheetMetalManufacturing
-                | AppCommand::ExportHomagMpr
-                | AppCommand::ExportHundeggerBtlx
-                | AppCommand::ExportWorkshopPackage
-                | AppCommand::ExportShaperOrigin
-        ) {
+        if !runs_on_files(command) {
             return false;
         }
         let snapshot = self.document.current();
@@ -350,6 +357,14 @@ impl KetchupApp {
         Some((fraction, text))
     }
 
+    /// The document is being saved, or will be in the next frame.
+    pub(crate) fn save_is_on_its_way(&self) -> bool {
+        let next = self.file.activity.pending.as_ref();
+        self.native_save_in_progress()
+            || next
+                .is_some_and(|next| matches!(next.command, AppCommand::Save | AppCommand::SaveAs))
+    }
+
     pub(crate) fn file_write_in_progress(&self) -> bool {
         self.native_save_is_writing() || self.viewer_export_is_writing()
     }
@@ -379,23 +394,26 @@ impl KetchupApp {
             return;
         };
         let estimate = self.drawing_read_estimate();
-        let response = egui::Modal::new(egui::Id::new("file-activity")).show(context, |ui| {
-            // The spinner keeps frames coming, so the finished worker is
-            // picked up without waiting for unrelated input.
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(label);
-            });
-            if let Some((fraction, text)) = estimate {
-                ui.add(egui::ProgressBar::new(fraction).desired_width(320.0));
-                ui.label(text);
-            }
-            ui.add_enabled(
-                !self.file_write_in_progress(),
-                egui::Button::new(self.catalog.text("action-cancel")),
-            )
-            .clicked()
-        });
+        let response = egui::Modal::new(egui::Id::new(super::dialog_keys::FILE_ACTIVITY)).show(
+            context,
+            |ui| {
+                // The spinner keeps frames coming, so the finished worker is
+                // picked up without waiting for unrelated input.
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(label);
+                });
+                if let Some((fraction, text)) = estimate {
+                    ui.add(egui::ProgressBar::new(fraction).desired_width(320.0));
+                    ui.label(text);
+                }
+                ui.add_enabled(
+                    !self.file_write_in_progress(),
+                    egui::Button::new(self.catalog.text("action-cancel")),
+                )
+                .clicked()
+            },
+        );
         if (response.inner || response.should_close()) && !self.file_write_in_progress() {
             self.file.activity.pending = None;
             self.file.activity.opening = None;

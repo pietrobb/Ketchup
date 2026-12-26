@@ -9,7 +9,7 @@ use ketchup_model::import::{
 use ketchup_model::persistence;
 use ketchup_model::underlay::drawn::DrawnShape;
 use ketchup_model::underlay::edits::{
-    UnderlayObjectError, plan_underlay_drawing, plan_underlay_edit_discard,
+    ObjectTransform, UnderlayObjectError, plan_underlay_drawing, plan_underlay_edit_discard,
     plan_underlay_object_transform,
 };
 use ketchup_model::underlay::retext::{
@@ -163,11 +163,10 @@ fn a_text_of_a_drawing_is_changed_in_one_undo_step_and_moves_with_its_change() {
     let batch = plan_underlay_object_transform(
         &document.current(),
         id,
-        &read,
         &drawn(&document),
         &[text],
         &scale,
-        false,
+        ObjectTransform::Move { known: &[] },
     )
     .unwrap();
     document.apply_batch(&batch).unwrap();
@@ -179,11 +178,10 @@ fn a_text_of_a_drawing_is_changed_in_one_undo_step_and_moves_with_its_change() {
     let batch = plan_underlay_object_transform(
         &document.current(),
         id,
-        &read,
         &drawn(&document),
         &[text],
         &turn,
-        true,
+        ObjectTransform::Copy { read: &read },
     )
     .unwrap();
     document.apply_batch(&batch).unwrap();

@@ -7,9 +7,10 @@
 //! ([`super::by_layer`]), or keeps the one it was read with where the lines do not keep
 //! the layers' (a blob before version 11).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use super::edits::{UnderlayEdits, UnderlayObjectError, top_level, with_edits};
+use super::object_query::ObjectIndex;
 use super::objects::UnderlayObject;
 use super::style::LineStyle;
 use super::{UnderlayId, UnderlayLines, UnderlayPlanError, index};
@@ -91,69 +92,66 @@ pub fn plan_underlay_lineweight(
     Ok(with_edits(underlay, edits))
 }
 
-/// Gives the copies about to be added of the top-level objects `copied` of `lines`, in
-/// that order and mapped by `map`, the lineweight, linetype, color, layer, text and hatch
-/// change given to what they copy: each copy takes the ids after the objects of `lines`, as many
-/// as its object is with all it placed.
-pub(super) fn carry_to_copies(
-    edits: &mut UnderlayEdits,
-    lines: &UnderlayLines,
-    copied: &BTreeSet<u32>,
-    map: &super::objects::Affine,
-) {
-    let objects = &lines.objects().objects;
-    let attribute_edited = (edits.retexted_objects.keys())
-        .filter_map(|id| objects.get(index(*id))?.parent)
-        .any(|parent| copied.contains(&parent));
-    if !attribute_edited
-        && !copied.iter().any(|id| {
-            edits.weighted_objects.contains_key(id)
-                || edits.linetyped_objects.contains_key(id)
-                || edits.colored_objects.contains_key(id)
-                || edits.layered_objects.contains_key(id)
-                || edits.retexted_objects.contains_key(id)
-                || edits.rehatched_objects.contains_key(id)
+/// How many objects a copy of each of the top-level objects `ids` of the lines of `index`,
+/// drawn with `edits`, is: it and all it placed.
+pub(super) fn copy_sizes(
+    edits: &UnderlayEdits,
+    index: &ObjectIndex<'_>,
+    ids: impl IntoIterator<Item = u32>,
+) -> Vec<(u32, u32)> {
+    (ids.into_iter())
+        .map(|id| {
+            // A dimension drawn anew is one object, whatever its block placed.
+            let size = if edits.redimensioned_objects.contains_key(&id) {
+                1
+            } else {
+                u32::try_from(index.below(id).len()).unwrap_or(u32::MAX)
+            };
+            (id, size)
         })
-    {
-        return;
-    }
-    let mut sizes = BTreeMap::<u32, u32>::new();
-    let mut tops = vec![u32::MAX; objects.len()];
-    for (at, object) in objects.iter().enumerate() {
-        let top = match object.parent {
-            Some(parent) => tops.get(index(parent)).copied().unwrap_or(u32::MAX),
-            None => u32::try_from(at).unwrap_or(u32::MAX),
-        };
-        tops[at] = top;
-        if copied.contains(&top) {
-            *sizes.entry(top).or_default() += 1;
-        }
-    }
-    let mut next = u32::try_from(objects.len()).unwrap_or(u32::MAX);
-    for id in copied {
-        if let Some(&weight) = edits.weighted_objects.get(id) {
+        .collect()
+}
+
+/// Gives in `edits` the copies about to be added of the top-level objects `copied` of
+/// `lines`, drawn with `from`, in that order and mapped by `map`, the lineweight, linetype,
+/// color, layer, text and hatch change given in `from` to what they copy: the copies take
+/// the ids from `next` on, each as many as [`copy_sizes`] says. Answers the id after them.
+pub(super) fn carry_to_copies(
+    from: &UnderlayEdits,
+    lines: &UnderlayLines,
+    copied: &[(u32, u32)],
+    map: &super::objects::Affine,
+    edits: &mut UnderlayEdits,
+    mut next: u32,
+) -> u32 {
+    let objects = &lines.objects().objects;
+    for (id, size) in copied {
+        if let Some(&weight) = from.weighted_objects.get(id) {
             edits.weighted_objects.insert(next, weight);
         }
-        if let Some(linetype) = edits.linetyped_objects.get(id).cloned() {
-            edits.linetyped_objects.insert(next, linetype);
+        if let Some(linetype) = from.linetyped_objects.get(id) {
+            edits.linetyped_objects.insert(next, linetype.clone());
         }
-        if let Some(&color) = edits.colored_objects.get(id) {
+        if let Some(&color) = from.colored_objects.get(id) {
             edits.colored_objects.insert(next, color);
         }
-        if let Some(layer) = edits.layered_objects.get(id).cloned() {
-            edits.layered_objects.insert(next, layer);
+        if let Some(layer) = from.layered_objects.get(id) {
+            edits.layered_objects.insert(next, layer.clone());
         }
-        if let Some(edit) = edits.retexted_objects.get(id) {
-            let edit = edit.transformed(map);
-            edits.retexted_objects.insert(next, edit);
+        if let Some(edit) = from.retexted_objects.get(id) {
+            edits.retexted_objects.insert(next, edit.transformed(map));
         }
-        if let Some(hatch) = edits.rehatched_objects.get(id) {
-            let hatch = hatch.transformed(map);
-            edits.rehatched_objects.insert(next, hatch);
+        if let Some(hatch) = from.rehatched_objects.get(id) {
+            edits.rehatched_objects.insert(next, hatch.transformed(map));
         }
-        super::retext::carry_attribute_edits(edits, objects, *id, map, Some(next));
-        next = next.saturating_add(sizes.get(id).copied().unwrap_or(1));
+        for (past, edit) in super::retext::attribute_edits(from, objects, *id, map) {
+            edits
+                .retexted_objects
+                .insert(next.saturating_add(past), edit);
+        }
+        next = next.saturating_add(*size);
     }
+    next
 }
 
 impl UnderlayLines {

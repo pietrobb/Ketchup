@@ -1,6 +1,5 @@
 //! Read-only provenance from the existing program model, not a second ownership store.
 use super::*;
-use ketchup_geometry::linalg::dot;
 use ketchup_program::model::{Hole, ProgramModel};
 
 use ketchup_model::tolerance::PICK_MATCH_MM as MATCH_MM;
@@ -60,30 +59,13 @@ fn connections(model: &ProgramModel, part: &Part, hole: &Hole) -> Vec<Value> {
 /// vertices lie on the bore radius; floor vertices lie in its end disk. Normal
 /// tests exclude the entry face and exterior cylindrical faces. Multiple matches
 /// remain visible instead of silently choosing an owner.
-pub(super) fn describe(
-    model: &ProgramModel,
-    part: &Part,
-    package: &ExactBodyPackage,
-    ordinal: u32,
-) -> Vec<Value> {
-    let Some(reference) = package.topological_reference(TopologicalElementKind::Face, ordinal)
-    else {
-        return Vec::new();
-    };
-    let Some((point, normal)) = face_sample(package, ordinal) else {
-        return Vec::new();
-    };
-    let vertices = package
-        .triangles()
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| package.topological_reference_for_triangle(*index) == Some(reference))
-        .flat_map(|(_, triangle)| {
-            triangle
-                .vertex_indices
-                .map(|index| package.vertices()[index as usize].position_mm)
-        })
-        .collect::<Vec<_>>();
+pub(super) fn describe(model: &ProgramModel, part: &Part, face: &FaceSample<'_>) -> Vec<Value> {
+    let FaceSample {
+        corners: vertices,
+        point,
+        normal,
+        ..
+    } = face;
     part.finished_holes()
         .filter_map(|(hole, (entry, inward))| {
             let coordinates = |p: [f64; 3]| {
@@ -92,9 +74,9 @@ pub(super) fn describe(
                 let radial: [f64; 3] = std::array::from_fn(|i| delta[i] - depth * inward[i]);
                 (depth, radial)
             };
-            let (_, radial) = coordinates(point);
-            let axial = dot(normal, inward);
-            let wall = axial.abs() < APPROXIMATION && dot(normal, radial) < 0.0;
+            let (_, radial) = coordinates(*point);
+            let axial = dot(*normal, inward);
+            let wall = axial.abs() < APPROXIMATION && dot(*normal, radial) < 0.0;
             let floor = axial < -1.0 + APPROXIMATION;
             let matches = !vertices.is_empty()
                 && (wall || floor)

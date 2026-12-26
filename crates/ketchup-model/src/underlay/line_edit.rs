@@ -3,17 +3,24 @@
 //! offset are copies of it: a line of the drawing keeps all it has but its ends (review
 //! 2026-10-29 CD-61). Each is one batch, so one Undo step.
 
+use super::arc_edit::plan_arc_end;
 use super::drawn::{AddedObject, DrawnShape, stretch, then};
-use super::edits::{UnderlayEdits, UnderlayObjectError, current_read, top_level, with_edits};
+use super::edits::{
+    IDENTITY, UnderlayEdits, UnderlayObjectError, current_read, top_level, with_edits,
+};
+use super::follow_dimensions::{Moved, follow_dimensions};
 use super::hatch_pattern::HatchPattern;
 use super::object_query::ObjectIndex;
 use super::objects::{ObjectDetail, UnderlayObject};
-use super::rehatch::follow_boundary;
+use super::rehatch::follow_boundaries;
+use super::trim::line_crossings;
+use super::weights::carry_to_copies;
 use super::{Underlay, UnderlayId, UnderlayLines, UnderlayPlanError};
 use crate::document::{CommandBatch, Snapshot};
 use crate::tolerance::ROUNDING;
 use ketchup_geometry::linalg::{cross2 as cross, dot2, sub2 as sub};
-use std::ops::Range;
+use std::borrow::Cow;
+use std::collections::BTreeSet;
 
 /// What becomes of a straight line of a drawing.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -30,7 +37,7 @@ pub enum LineEdit {
         side_mm: [f64; 2],
     },
     /// Its end nearer `end_mm` goes to `to_mm`, the other stays: the drag of an end grip
-    /// (Peťo 2026-12-08, bod 5).
+    /// (Peťo 2026-12-08, bod 5). An end of an arc turns about its centre toward `to_mm`.
     MoveEnd { end_mm: [f64; 2], to_mm: [f64; 2] },
     /// The corner of a polyline drawn in Kečup nearest `corner_mm` goes to `to_mm`, the
     /// others stay: the drag of a corner grip (bod 5).
@@ -56,7 +63,8 @@ const END: f64 = ROUNDING;
 /// One batch, so one Undo step, that trims, extends or offsets the straight line
 /// `object_id` of the drawing of underlay `id`, whose lines as drawn now are `lines`. A
 /// moved corner or side of a closed polyline takes the hatches it bounds along, those in a
-/// pattern of `known` or of their file.
+/// pattern of `known` or of their file, and any takes the dimensions that measure it
+/// ([`super::follow_dimensions`]).
 pub fn plan_underlay_line_edit(
     snapshot: &Snapshot,
     id: UnderlayId,
@@ -77,23 +85,14 @@ pub fn plan_underlay_line_edit(
     if let LineEdit::MoveCorner { .. } | LineEdit::MoveSide { .. } = edit {
         return move_corners(underlay, lines, &index, object, object_id, edit, known);
     }
-    let [a, b] = match index.own_polylines(object_id).as_slice() {
-        [[a, b]] => [*a, *b],
-        _ => return Err(UnderlayObjectError::NotALine(object_id)),
-    };
-    let mut edits = underlay.edits.clone();
-    // What the line is now: drawn, or a copy of a line of the drawing as read.
-    let current = match object.added_by {
-        Some(added_by) => edits
-            .added
-            .get(super::index(added_by))
-            .cloned()
-            .ok_or(UnderlayObjectError::NotFound(object_id))?,
-        None => current_read(&edits, object_id),
-    };
-    if current.copy_of().is_some() && !STRETCHED_KINDS.contains(&object.kind.name()) {
-        return Err(UnderlayObjectError::NotALine(object_id));
+    if let LineEdit::MoveEnd { end_mm, to_mm } = edit
+        && let Some(arc) = lines.arc(&underlay.edits, object_id)
+    {
+        return plan_arc_end(underlay, lines, &index, object_id, &arc, [end_mm, to_mm]);
     }
+    let mut edits = underlay.edits.clone();
+    let ([a, b], current) = straight_line(&edits, &index, object, object_id)
+        .ok_or(UnderlayObjectError::NotALine(object_id))?;
     // The line with the ends `ends`: a read one keeps all it has but its ends.
     let line = |ends: [[f64; 2]; 2]| match &current {
         AddedObject::Drawn { layer, .. } => Ok(AddedObject::Drawn {
@@ -126,11 +125,28 @@ pub fn plan_underlay_line_edit(
         Some(added_by) => edits.added[super::index(added_by)] = now,
         None => edits.place_read(object_id, &now),
     };
+    // A copy of the line `now` beside it has the look, the layer and all else it was given.
+    let add_copy = |edits: &mut UnderlayEdits, now: AddedObject| {
+        let next = u32::try_from(objects.len()).unwrap_or(u32::MAX);
+        let copied = [(object_id, 1)];
+        carry_to_copies(&underlay.edits, lines, &copied, &IDENTITY, edits, next);
+        edits.added.push(now);
+    };
     let at = |t: f64| [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+    // The dimensions of the line go along as its ends go to `now`.
+    let follow = |edits: &mut UnderlayEdits, now: [[f64; 2]; 2]| {
+        let moved = Moved::Corners {
+            before: &[a, b],
+            after: &now,
+            closed: false,
+        };
+        let ids = BTreeSet::from([object_id]);
+        follow_dimensions(edits, underlay, (lines, &index), &ids, &moved)
+    };
     match edit {
         LineEdit::Trim { pick_mm } => {
             let picked = along(a, b, pick_mm);
-            let crossings = crossings(lines, &cutters(snapshot, underlay, lines, object_id), a, b);
+            let crossings = line_crossings(snapshot, underlay, lines, &index, object_id, [a, b]);
             let before = crossings
                 .iter()
                 .copied()
@@ -154,10 +170,14 @@ pub fn plan_underlay_line_edit(
                 .ok_or(UnderlayObjectError::NoCrossing(object_id))?;
             let second = pieces.next().map(line).transpose()?;
             reshape(&mut edits, line(first)?);
-            edits.added.extend(second);
+            if let Some(second) = second {
+                add_copy(&mut edits, second);
+            } else {
+                follow(&mut edits, first)?;
+            }
         }
         LineEdit::Extend { pick_mm } => {
-            let crossings = crossings(lines, &cutters(snapshot, underlay, lines, object_id), a, b);
+            let crossings = line_crossings(snapshot, underlay, lines, &index, object_id, [a, b]);
             let from_end = along(a, b, pick_mm) >= 0.5;
             let reached = if from_end {
                 crossings
@@ -174,6 +194,7 @@ pub fn plan_underlay_line_edit(
             };
             let reached = reached.ok_or(UnderlayObjectError::NoCrossing(object_id))?;
             reshape(&mut edits, line(reached)?);
+            follow(&mut edits, reached)?;
         }
         LineEdit::Offset {
             distance_mm,
@@ -189,7 +210,7 @@ pub fn plan_underlay_line_edit(
             let sign = side.signum() * distance / length;
             let shift = [-(b[1] - a[1]) * sign, (b[0] - a[0]) * sign];
             let moved = |p: [f64; 2]| [p[0] + shift[0], p[1] + shift[1]];
-            edits.added.push(line([moved(a), moved(b)])?);
+            add_copy(&mut edits, line([moved(a), moved(b)])?);
         }
         LineEdit::MoveEnd { end_mm, to_mm } => {
             let distance = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]);
@@ -203,12 +224,45 @@ pub fn plan_underlay_line_edit(
                 return Err(UnderlayObjectError::InvalidDistance);
             }
             reshape(&mut edits, line(ends)?);
+            follow(&mut edits, ends)?;
         }
         LineEdit::MoveCorner { .. } | LineEdit::MoveSide { .. } => {
             return move_corners(underlay, lines, &index, object, object_id, edit, known);
         }
     }
     Ok(with_edits(underlay, edits))
+}
+
+/// The ends of the straight line `object`, of id `id`, as it is drawn now with `edits`, and
+/// what it is: drawn, or a copy of a line of the drawing as read. `None` for any other
+/// object.
+fn straight_line(
+    edits: &UnderlayEdits,
+    index: &ObjectIndex<'_>,
+    object: &UnderlayObject,
+    id: u32,
+) -> Option<([[f64; 2]; 2], AddedObject)> {
+    let [[a, b]] = index.own_polylines(id)[..] else {
+        return None;
+    };
+    let current = match object.added_by {
+        Some(added_by) => edits.added.get(super::index(added_by))?.clone(),
+        None => current_read(edits, id),
+    };
+    // Only a line: a dimension, mark or leader may draw a single one too.
+    let is_line = match &current {
+        AddedObject::Drawn { shape, .. } => matches!(shape, DrawnShape::Polyline { .. }),
+        _ => STRETCHED_KINDS.contains(&object.kind.name()),
+    };
+    is_line.then_some(([*a, *b], current))
+}
+
+/// Whether object `id` of `lines`, those of a drawing drawn with `edits`, is a straight line,
+/// which an edit of a line ([`plan_underlay_line_edit`]) takes.
+#[must_use]
+pub fn is_straight_line(lines: &UnderlayLines, edits: &UnderlayEdits, id: u32) -> bool {
+    top_level(&lines.objects().objects, id)
+        .is_ok_and(|object| straight_line(edits, &ObjectIndex::new(lines), object, id).is_some())
 }
 
 /// Moves a corner or a side of the polyline `object`, of id `object_id`: one drawn in
@@ -225,37 +279,34 @@ fn move_corners(
     known: &[HatchPattern],
 ) -> Result<CommandBatch, UnderlayObjectError> {
     let mut edits = underlay.edits.clone();
+    let not_one = || UnderlayObjectError::NotALine(object_id);
+    let (before, closed) = corners_of(&edits, index, object, object_id).ok_or_else(not_one)?;
+    let mut corners = before.clone();
+    move_points(&mut corners, closed, object_id, edit)?;
+    if closed {
+        let outline = (before.clone(), corners.clone());
+        follow_boundaries(&mut edits, lines, &[outline], &BTreeSet::new(), known, None);
+    }
+    let moved = Moved::Corners {
+        before: &before,
+        after: &corners,
+        closed,
+    };
+    let ids = BTreeSet::from([object_id]);
+    follow_dimensions(&mut edits, underlay, (lines, index), &ids, &moved)?;
     let added = object
         .added_by
         .and_then(|added_by| edits.added.get_mut(super::index(added_by)));
     if let Some(AddedObject::Drawn {
-        shape: DrawnShape::Polyline { points_mm, closed },
+        shape: DrawnShape::Polyline { points_mm, .. },
         ..
     }) = added
     {
-        let before = points_mm.clone();
-        move_points(points_mm, *closed, object_id, edit)?;
-        if *closed {
-            let after = points_mm.clone();
-            follow_boundary(&mut edits, lines, &before, &after, known);
-        }
+        *points_mm = corners;
         return Ok(with_edits(underlay, edits));
     }
-    // A polyline of the drawing: its corners are the points it draws, the first repeated
-    // at the end when it is closed.
-    let not_one = || UnderlayObjectError::NotALine(object_id);
-    if object.detail != ObjectDetail::Corners {
-        return Err(not_one());
-    }
-    let [run] = index.own_polylines(object_id)[..] else {
-        return Err(not_one());
-    };
-    let closed = run.len() >= 4 && run.first() == run.last();
-    let before = run[..run.len() - usize::from(closed)].to_vec();
-    let mut corners = before.clone();
-    move_points(&mut corners, closed, object_id, edit)?;
+    // One of the drawing repeats its first corner at its end when it is closed.
     if closed {
-        follow_boundary(&mut edits, lines, &before, &corners, known);
         corners.push(corners[0]);
     }
     let of = match object.added_by {
@@ -273,6 +324,46 @@ fn move_corners(
         None => edits.place_read(object_id, &now),
     }
     Ok(with_edits(underlay, edits))
+}
+
+/// The corners of the polyline `object`, of id `id`, as it is drawn now with `edits`, and
+/// whether it is closed: one drawn in Kečup, or one of the drawing whose points are its
+/// corners ([`ObjectDetail::Corners`]), read or copied. `None` for any other object.
+pub(super) fn corners_of(
+    edits: &UnderlayEdits,
+    index: &ObjectIndex<'_>,
+    object: &UnderlayObject,
+    id: u32,
+) -> Option<(Vec<[f64; 2]>, bool)> {
+    let added = (object.added_by).and_then(|added_by| edits.added.get(super::index(added_by)));
+    if let Some(AddedObject::Drawn { shape, .. }) = added {
+        return match shape {
+            DrawnShape::Polyline { points_mm, closed } => Some((points_mm.clone(), *closed)),
+            _ => None,
+        };
+    }
+    if object.detail != ObjectDetail::Corners {
+        return None;
+    }
+    // Its corners are the points it draws, the first repeated at the end when it is closed.
+    let run = joined(&index.own_polylines(id))?;
+    let closed = run.len() >= 4 && run.first() == run.last();
+    Some((run[..run.len() - usize::from(closed)].to_vec(), closed))
+}
+
+/// The points of the one line `runs` draw end to end: a polyline in a dashed linetype is
+/// drawn as a run for each side, as its pattern starts anew there. `None` where they part.
+pub(super) fn joined<'r>(runs: &[&'r [[f64; 2]]]) -> Option<Cow<'r, [[f64; 2]]>> {
+    let (first, rest) = runs.split_first()?;
+    let mut line = Cow::Borrowed(*first);
+    for run in rest {
+        let (start, on) = run.split_first()?;
+        if line.last() != Some(start) {
+            return None;
+        }
+        line.to_mut().extend_from_slice(on);
+    }
+    Some(line)
 }
 
 /// Moves the corner or side `edit` names of the polyline through `points_mm`, `closed`
@@ -339,15 +430,9 @@ fn along(a: [f64; 2], b: [f64; 2], point: [f64; 2]) -> f64 {
     dot2(sub(point, a), direction) / dot2(direction, direction)
 }
 
-/// For each layer of `lines`, `None` when the user hides it, else the runs of its points
-/// that cut nothing: those of `own`, and those of hatches, fills and dimensions and of what
-/// they place (review 2026-10-29 CD-65).
-fn cutters(
-    snapshot: &Snapshot,
-    underlay: &Underlay,
-    lines: &UnderlayLines,
-    own: u32,
-) -> Vec<Option<Vec<Range<usize>>>> {
+/// Which objects of `lines` cut nothing: hatches, fills and dimensions and what they place
+/// (review 2026-10-29 CD-65).
+pub(super) fn uncutting(lines: &UnderlayLines) -> Vec<bool> {
     let objects = &lines.objects().objects;
     let mut uncutting = vec![false; objects.len()];
     for (index, object) in objects.iter().enumerate() {
@@ -360,67 +445,5 @@ fn cutters(
             .is_some_and(|parent| uncutting[super::index(parent)]);
         uncutting[index] = annotation || placed_by_one;
     }
-    let mut cutters = (0..lines.layers().len())
-        .map(|layer| {
-            let shown = underlay
-                .layers
-                .get(layer)
-                .is_none_or(|layer| snapshot.tag(layer.tag).is_none_or(|tag| tag.visible()));
-            shown.then(Vec::new)
-        })
-        .collect::<Vec<_>>();
-    let own = super::index(own);
-    for (index, object) in objects.iter().enumerate() {
-        if !uncutting[index] && index != own {
-            continue;
-        }
-        for part in &object.parts {
-            if let Some(Some(skipped)) = cutters.get_mut(super::index(part.layer)) {
-                skipped.push(super::index(part.points.start)..super::index(part.points.end));
-            }
-        }
-    }
-    cutters
-}
-
-/// Where along the endless line through a and b (0 at a, 1 at b) a straight piece of the
-/// drawing's lines crosses or touches it, of the pieces `cutters` lets cut.
-fn crossings(
-    lines: &UnderlayLines,
-    cutters: &[Option<Vec<Range<usize>>>],
-    a: [f64; 2],
-    b: [f64; 2],
-) -> Vec<f64> {
-    let direction = sub(b, a);
-    let mut found = Vec::new();
-    for (layer, skipped) in lines.layers().iter().zip(cutters) {
-        let Some(skipped) = skipped else {
-            continue;
-        };
-        let points = layer.points_mm();
-        let mut start = 0;
-        for &end in layer.polyline_ends() {
-            for piece in start..end.saturating_sub(1) {
-                if skipped
-                    .iter()
-                    .any(|range| range.start <= piece && piece + 1 < range.end)
-                {
-                    continue;
-                }
-                let [c, d] = [points[piece], points[piece + 1]];
-                let span = sub(d, c);
-                let denominator = cross(direction, span);
-                if denominator.abs() <= f64::EPSILON * (direction[0].abs() + direction[1].abs()) {
-                    continue;
-                }
-                let to_c = sub(c, a);
-                let on_piece = cross(to_c, direction) / denominator;
-                if (-END..=1.0 + END).contains(&on_piece) {
-                    found.push(cross(to_c, span) / denominator);
-                }
-            }
-            start = end;
-        }
-    }
-    found
+    uncutting
 }

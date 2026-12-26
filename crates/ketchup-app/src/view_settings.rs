@@ -1,5 +1,6 @@
 //! How the viewport presents the model: independent on/off switches that
-//! change painting only, never the document or what can be picked.
+//! change painting only, never the document or what can be picked; only a hidden guide is
+//! not snapped to either.
 
 /// One presentation switch. `AppCommand::View(flag)` toggles it; its label
 /// is the command's `view-<name>` key and the toggle reports
@@ -10,6 +11,8 @@ pub enum ViewFlag {
     Grid,
     /// The three world axes through the origin.
     Axes,
+    /// The construction guides, which are snapped to while they are shown.
+    Guides,
     /// A clean white presentation background.
     WhiteBackground,
     /// Deterministic ground shadows of visible model bounds.
@@ -58,9 +61,10 @@ pub enum ViewFlag {
 
 impl ViewFlag {
     /// Every switch, in menu order.
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::Grid,
         Self::Axes,
+        Self::Guides,
         Self::WhiteBackground,
         Self::Shadows,
         Self::Fog,
@@ -97,10 +101,13 @@ pub struct ViewSettings {
 }
 
 impl Default for ViewSettings {
-    /// Grid, axes and edges on; everything else off.
+    /// Grid, axes, guides and edges on; everything else off.
     fn default() -> Self {
         Self {
-            on: ViewFlag::Grid.bit() | ViewFlag::Axes.bit() | ViewFlag::Edges.bit(),
+            on: ViewFlag::Grid.bit()
+                | ViewFlag::Axes.bit()
+                | ViewFlag::Guides.bit()
+                | ViewFlag::Edges.bit(),
         }
     }
 }
@@ -137,7 +144,15 @@ mod tests {
             .into_iter()
             .filter(|flag| view.contains(*flag))
             .collect();
-        assert_eq!(on, [ViewFlag::Grid, ViewFlag::Axes, ViewFlag::Edges]);
+        assert_eq!(
+            on,
+            [
+                ViewFlag::Grid,
+                ViewFlag::Axes,
+                ViewFlag::Guides,
+                ViewFlag::Edges
+            ]
+        );
         for flag in ViewFlag::ALL {
             let before = view;
             assert_eq!(view.toggle(flag), !before.contains(flag));

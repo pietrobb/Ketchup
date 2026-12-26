@@ -9,8 +9,7 @@ use crate::{
     CamSimulationWireCollision, CamSimulationWireEvidence, CamSimulationWireRequest,
     EXACT_VOLUME_MESH_WIRE_SCHEMA_V1, ExactVolumeMeshWireOptions,
     MAX_EXACT_BREP_GRAPH_IMPORTED_SOURCES, StepAssemblyManifest, StepXdeRejectedPart,
-    StepXdeWorkerEvidence, StepXdeWorkerNode, StepXdeWorkerPart, WorkerExactBRepGraphEdgeEvidence,
-    WorkerExactBRepGraphFaceEvidence, WorkerExactBRepGraphResult,
+    StepXdeWorkerEvidence, StepXdeWorkerNode, StepXdeWorkerPart, WorkerExactBRepGraphResult,
     WorkerExactVolumeBoundaryTriangle, WorkerExactVolumeMesh,
 };
 use ketchup_exact::naming::{NamedBoolean, NamedSegment, valid_name};
@@ -33,9 +32,7 @@ use ketchup_model::exact_brep_graph::{
     ExactBRepTopologySelector, ExactBRepWeldmentJointPolicy, ExactBRepWeldmentJointPrimary,
     exact_brep_planar_rectangle_bounds, exact_sheet_metal_shape,
 };
-use ketchup_model::exact_product::{
-    EXACT_BREP_GRAPH_EVALUATOR_V1, ExactConeFaceEvidence, ExactFaceRole,
-};
+use ketchup_model::exact_product::{EXACT_BREP_GRAPH_EVALUATOR_V1, ExactFaceRole};
 use ketchup_model::graph::{is_sha256_hex, sha256_hex};
 use ketchup_model::import::{MAX_STEP_MESH_TRIANGLES, StepImportMesh, StepMeshTriangle};
 use ketchup_model::sheet_metal::{SheetMetalError, SheetMetalShape};
@@ -51,6 +48,7 @@ use std::time::Duration;
 
 type WorkerResult = Result<WorkerReply, WorkerFailure>;
 
+mod body_evidence;
 mod cam_simulation;
 mod failure;
 mod graph_documents;
@@ -62,6 +60,7 @@ mod pair_query;
 mod source_document;
 mod surfaces;
 
+use body_evidence::{body_edges, body_faces, imported_mesh_response};
 use failure::{backend_failure, geometry_failure};
 use loft::exact_brep_loft_node;
 use source_document::{BuiltPart, SourceDocument, XdeFormat};
@@ -369,6 +368,8 @@ fn write_display_mesh(
         vertex_count: mesh.vertices_mm.len() as u32,
         triangle_count: mesh.triangles.len() as u32,
         sha256: sha256_hex(&encoded),
+        faces: Vec::new(),
+        edges: Vec::new(),
     }))
 }
 
@@ -440,102 +441,6 @@ fn exact_brep_graph_volume_mesh_response(
     }))
 }
 
-fn exact_brep_graph_face_evidence(output: &ExactOpOutput) -> Vec<WorkerExactBRepGraphFaceEvidence> {
-    let mut mappings = BTreeMap::<(String, String), BTreeSet<u32>>::new();
-    for history in &output.topology_history {
-        let (Some(semantic_role), Some(face_ordinal)) =
-            (history.semantic_role.as_ref(), history.output_face_ordinal)
-        else {
-            continue;
-        };
-        mappings
-            .entry((semantic_role.clone(), history.source_element_id.clone()))
-            .or_default()
-            .insert(face_ordinal);
-    }
-    let mut named = mappings
-        .into_iter()
-        .filter_map(|((role, source), ordinals)| {
-            (ordinals.len() == 1).then(|| (role, source, *ordinals.first().expect("one face")))
-        })
-        .collect::<Vec<_>>();
-    for face in &output.body.topology.faces {
-        if !named.iter().any(|(_, _, ordinal)| *ordinal == face.ordinal) {
-            named.push((String::new(), String::new(), face.ordinal));
-        }
-    }
-    named
-        .into_iter()
-        .filter_map(|(semantic_role, source_element_id, face_ordinal)| {
-            let face = output
-                .body
-                .topology
-                .faces
-                .iter()
-                .find(|face| face.ordinal == face_ordinal)?;
-            Some(WorkerExactBRepGraphFaceEvidence {
-                semantic_role,
-                source_element_id,
-                face_ordinal,
-                surface_kind: face.surface_kind.clone(),
-                geometric_fingerprint: face.geometric_fingerprint.clone(),
-                centroid_mm: [face.centroid_mm.x, face.centroid_mm.y, face.centroid_mm.z],
-                unit_normal: [face.normal.x, face.normal.y, face.normal.z],
-                axis_origin_mm: face
-                    .axis_origin_mm
-                    .map(|origin| [origin.x, origin.y, origin.z]),
-                unit_axis_direction: face
-                    .axis_direction
-                    .map(|direction| [direction.x, direction.y, direction.z]),
-                cone: face.cone.map(|cone| ExactConeFaceEvidence {
-                    unit_axis_direction: [
-                        cone.axis_direction.x,
-                        cone.axis_direction.y,
-                        cone.axis_direction.z,
-                    ],
-                    unit_normal: [cone.normal.x, cone.normal.y, cone.normal.z],
-                }),
-            })
-        })
-        .collect()
-}
-
-fn exact_brep_graph_edge_evidence(output: &ExactOpOutput) -> Vec<WorkerExactBRepGraphEdgeEvidence> {
-    output
-        .body
-        .topology
-        .edges
-        .iter()
-        .map(|edge| WorkerExactBRepGraphEdgeEvidence {
-            edge_ordinal: edge.ordinal,
-            curve_kind: edge.curve_kind.clone(),
-            length_mm: edge.length_mm,
-            centroid_mm: [edge.centroid_mm.x, edge.centroid_mm.y, edge.centroid_mm.z],
-            bounds_mm: [
-                [
-                    edge.bounds_mm.min.x,
-                    edge.bounds_mm.min.y,
-                    edge.bounds_mm.min.z,
-                ],
-                [
-                    edge.bounds_mm.max.x,
-                    edge.bounds_mm.max.y,
-                    edge.bounds_mm.max.z,
-                ],
-            ],
-            closed: edge.closed,
-            circle_radius_mm: edge.circle_radius_mm,
-            axis_origin_mm: edge
-                .axis_origin_mm
-                .map(|origin| [origin.x, origin.y, origin.z]),
-            unit_axis_direction: edge
-                .axis_direction
-                .map(|direction| [direction.x, direction.y, direction.z]),
-            adjacent_face_ordinals: edge.adjacent_face_ordinals.clone(),
-        })
-        .collect()
-}
-
 fn exact_brep_graph_response(backend: &ExactBackend, input: &GraphInput) -> WorkerResult {
     let output = evaluated_graph_input(backend, input)?;
     let graph = &input.graph;
@@ -580,8 +485,8 @@ fn exact_brep_graph_response(backend: &ExactBackend, input: &GraphInput) -> Work
         wire_count: Some(topology.wire_count),
         backend: output.backend_fingerprint.to_owned(),
         tolerance: output.tolerance_report.profile.to_owned(),
-        faces: exact_brep_graph_face_evidence(&output),
-        edges: exact_brep_graph_edge_evidence(&output),
+        faces: body_faces(&output),
+        edges: body_edges(&output),
     }))
 }
 
@@ -1319,7 +1224,7 @@ fn exact_brep_through_all_interval(
 }
 
 fn durable_face_ordinal(output: &ExactOpOutput, reference: &TopologicalElementRef) -> Option<u32> {
-    let matches = exact_brep_graph_face_evidence(output)
+    let matches = body_faces(output)
         .into_iter()
         .filter(|face| {
             face.semantic_role == reference.producer_element_id
@@ -1334,7 +1239,7 @@ fn durable_face_ordinal(output: &ExactOpOutput, reference: &TopologicalElementRe
 }
 
 fn durable_edge_ordinal(output: &ExactOpOutput, reference: &TopologicalElementRef) -> Option<u32> {
-    let face_evidence = exact_brep_graph_face_evidence(output);
+    let face_evidence = body_faces(output);
     let mut face_provenance = BTreeMap::<u32, Vec<(&str, &str)>>::new();
     for face in &face_evidence {
         face_provenance
@@ -2962,45 +2867,6 @@ fn m21_iges_part_inspection_response(
             Ok(import_part_reply(&source.sha256, &output, source_unit))
         }
     }
-}
-
-/// Tessellates an imported body; the receipt repeats its result fingerprint so the
-/// caller can only bind a mesh to the exact body it already committed to.
-fn imported_mesh_response(
-    backend: &ExactBackend,
-    source: &SourceFile,
-    output: &ExactOpOutput,
-    output_path: &Path,
-    label: &str,
-    operation: &'static str,
-) -> WorkerResult {
-    let bounds = output.body.topology.bounds_mm;
-    let diagonal = ((bounds.max.x - bounds.min.x).powi(2)
-        + (bounds.max.y - bounds.min.y).powi(2)
-        + (bounds.max.z - bounds.min.z).powi(2))
-    .sqrt();
-    if !diagonal.is_finite() || diagonal <= 0.0 {
-        return Err(backend_failure(
-            operation,
-            &format!("{label} part has no measurable extent to tessellate"),
-        ));
-    }
-    let deflection =
-        (diagonal * DISPLAY_MESH_RELATIVE_DEFLECTION).max(DISPLAY_MESH_MIN_DEFLECTION_MM);
-    let mesh = backend
-        .tessellate_body(
-            &output.body,
-            deflection,
-            STEP_MESH_ANGULAR_DEFLECTION,
-            MAX_STEP_MESH_TRIANGLES,
-        )
-        .map_err(|error| geometry_failure(&error))?;
-    write_display_mesh(
-        mesh,
-        output_path,
-        &step_import_result_fingerprint(&source.sha256, output),
-        operation,
-    )
 }
 
 /// Answers with the body an import request names: XDE part `part_index` of the

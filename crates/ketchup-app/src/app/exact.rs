@@ -1,5 +1,7 @@
 //! Exact worker connection, exact products and topology results, and solid tools.
 
+use super::new_outline::ShapeRefusal;
+use crate::length_input::{TypedOffset, parse_offset};
 use crate::*;
 use ketchup_application::evaluation::ExactEvaluationResult;
 
@@ -338,7 +340,7 @@ impl KetchupApp {
     }
 
     pub(crate) fn refresh_exact_products(&mut self, context: &egui::Context) {
-        self.poll_face_offset_evaluation(context);
+        self.poll_live_preview(context);
         self.carry_box_face_selection_to_exact();
         let snapshot = self.document.current();
         let source = ketchup_application::evaluation::exact_source(&snapshot);
@@ -467,6 +469,14 @@ impl KetchupApp {
         }
         self.exact.worker_path = Some(executable.as_ref().to_owned());
         self.exact.worker_attempted = true;
+    }
+
+    /// From now on no exact worker is there: what is shown is what is installed, and edits are
+    /// made unchecked.
+    #[cfg(feature = "testing")]
+    pub fn headless_forget_exact_worker(&mut self) {
+        self.headless_force_exact_worker_path("");
+        self.exact.worker_path = None;
     }
 
     #[cfg(feature = "testing")]
@@ -840,7 +850,7 @@ impl KetchupApp {
             source_revision: snapshot.revision_id(),
             source_digest: snapshot.canonical_digest(),
             source_primary: self.selection.primary.clone(),
-            source_selected_group: self.selection.selected_group,
+            source_groups: self.selection.groups.clone(),
             edit_context: self.selection.edit_context.clone(),
             operation,
             keep_tool,
@@ -917,67 +927,17 @@ impl KetchupApp {
             preview_box.profile_feature_id = *source.result_feature_ids.last()?;
             preview_box.extrusion_feature_id = None;
         }
-        if source.operation == BooleanOperation::Union {
-            let minimum = Vec3::new(
-                source
-                    .target_box
-                    .origin_mm
-                    .x
-                    .min(source.tool_box.origin_mm.x),
-                source
-                    .target_box
-                    .origin_mm
-                    .y
-                    .min(source.tool_box.origin_mm.y),
-                source
-                    .target_box
-                    .origin_mm
-                    .z
-                    .min(source.tool_box.origin_mm.z),
-            );
-            let target_maximum = source.target_box.origin_mm + source.target_box.size_mm;
-            let tool_maximum = source.tool_box.origin_mm + source.tool_box.size_mm;
-            let maximum = Vec3::new(
-                target_maximum.x.max(tool_maximum.x),
-                target_maximum.y.max(tool_maximum.y),
-                target_maximum.z.max(tool_maximum.z),
-            );
-            preview_box.origin_mm = minimum;
-            preview_box.size_mm = maximum - minimum;
-        } else if matches!(
-            source.operation,
-            BooleanOperation::Intersect | BooleanOperation::Split
-        ) {
-            let minimum = Vec3::new(
-                source
-                    .target_box
-                    .origin_mm
-                    .x
-                    .max(source.tool_box.origin_mm.x),
-                source
-                    .target_box
-                    .origin_mm
-                    .y
-                    .max(source.tool_box.origin_mm.y),
-                source
-                    .target_box
-                    .origin_mm
-                    .z
-                    .max(source.tool_box.origin_mm.z),
-            );
-            let target_maximum = source.target_box.origin_mm + source.target_box.size_mm;
-            let tool_maximum = source.tool_box.origin_mm + source.tool_box.size_mm;
-            let maximum = Vec3::new(
-                target_maximum.x.min(tool_maximum.x),
-                target_maximum.y.min(tool_maximum.y),
-                target_maximum.z.min(tool_maximum.z),
-            );
-            if maximum.x <= minimum.x || maximum.y <= minimum.y || maximum.z <= minimum.z {
-                return None;
+        let common = common_box(&source.target_box, &source.tool_box);
+        match source.operation {
+            BooleanOperation::Union => {
+                let ends = [&source.target_box, &source.tool_box]
+                    .map(|item| [item.origin_mm, item.origin_mm + item.size_mm]);
+                let [minimum, maximum] = bounds_of(ends.into_iter().flatten())?;
+                (preview_box.origin_mm, preview_box.size_mm) = (minimum, maximum - minimum);
             }
-            if source.operation == BooleanOperation::Intersect {
-                preview_box.origin_mm = minimum;
-                preview_box.size_mm = maximum - minimum;
+            BooleanOperation::Intersect => (preview_box.origin_mm, preview_box.size_mm) = common?,
+            BooleanOperation::Cut | BooleanOperation::Split => {
+                common?;
             }
         }
         let tool_occurrence_id = source.tool_selection.instance_path.root_occurrence();
@@ -1026,6 +986,12 @@ impl KetchupApp {
             self.digest = self.catalog.text("digest-solid-tool-invalid");
             return false;
         };
+        if source.operation != BooleanOperation::Union
+            && common_box(&source.target_box, &source.tool_box).is_none()
+        {
+            self.digest = self.catalog.text("digest-solid-tool-removes-nothing");
+            return false;
+        }
         let Some(plan) = self.solid_tool_preview_plan(&source) else {
             self.digest = self.catalog.text("digest-solid-tool-invalid");
             return false;
@@ -1040,12 +1006,12 @@ impl KetchupApp {
                 (BooleanOperation::Split, _) => "solid-tool-split",
             });
         let batch = CommandBatch::new(vec![plan.command.clone()]);
-        let target_occurrence_id = source.target_selection.instance_path.root_occurrence();
+        let target_path = source.target_selection.instance_path.clone();
         self.tool_preview.open(OccurrenceOperationPreview {
             source_revision: source.source_revision,
             command_digest: batch.digest(),
             batch,
-            boxes: BTreeMap::from([(target_occurrence_id, plan.preview_box.clone())]),
+            boxes: BTreeMap::from([(target_path, plan.preview_box.clone())]),
             hidden_occurrences: plan.hidden_occurrences.clone(),
             selection_after: Some(plan.selection_after.clone()),
             committed_digest_key: plan.committed_digest_key,
@@ -1104,30 +1070,50 @@ impl KetchupApp {
         length_mm
     }
 
+    /// Where the typed value puts the next point from `from`: a distance the way the
+    /// pointer shows, an offset or a length at an angle in the plane drawn in, or an
+    /// offset in space. `None` with the refusal named.
+    fn typed_next_point(&mut self, from: Vec3) -> Option<Vec3> {
+        let next = match parse_offset(&self.value_box.input, self.window.decimal) {
+            Some(TypedOffset::Distance(distance_mm)) if distance_mm > limits::MIN_LENGTH_MM => {
+                let shown = (self.gesture.sketch.cursor)
+                    .map(|cursor| cursor - from)
+                    .filter(|way| length(*way) > limits::MIN_LENGTH_MM)
+                    .unwrap_or_else(|| match self.gesture.sketch.axis_lock {
+                        Some(axis) => axis_direction(axis),
+                        None => self.drawing_world_delta(from, Vec3::new(1.0, 0.0, 0.0)) - from,
+                    });
+                from + shown * (distance_mm / length(shown))
+            }
+            Some(TypedOffset::InPlane([x, y])) => {
+                self.drawing_world_delta(from, Vec3::new(x, y, 0.0))
+            }
+            // A drawing is flat.
+            Some(TypedOffset::InSpace([x, y, z]))
+                if z == 0.0 || self.gesture.underlay_draw.is_none() =>
+            {
+                from + Vec3::new(x, y, z)
+            }
+            Some(TypedOffset::InSpace(_) | TypedOffset::Distance(_)) | None => {
+                self.digest = self.catalog.text("digest-offset-invalid");
+                return None;
+            }
+        };
+        if length(next - from) <= limits::MIN_LENGTH_MM {
+            self.refuse_shape(ShapeRefusal::TooSmall);
+            return None;
+        }
+        Some(next)
+    }
+
     pub(crate) fn complete_exact_line(&mut self) -> bool {
         let Some(start) = self.gesture.sketch.start else {
             return false;
         };
-        let Some(length_mm) = self.typed_sketch_length_mm() else {
+        let Some(end) = self.typed_next_point(start) else {
             return false;
         };
-        let direction = self
-            .gesture
-            .sketch
-            .cursor
-            .map(|cursor| cursor - start)
-            .unwrap_or(Vec3::new(1.0, 0.0, 0.0));
-        let direction_length = length(direction);
-        let unit = if direction_length > 0.01 {
-            Vec3::new(
-                direction.x / direction_length,
-                direction.y / direction_length,
-                direction.z / direction_length,
-            )
-        } else {
-            Vec3::new(1.0, 0.0, 0.0)
-        };
-        self.complete_line_sketch(start, start + unit * length_mm)
+        self.complete_line_sketch(start, end)
     }
 
     pub(crate) fn complete_exact_circle(&mut self) -> bool {
@@ -1189,31 +1175,41 @@ impl KetchupApp {
     /// The typed distance places the next spline point that far from the last
     /// one, toward the pointer.
     pub(crate) fn complete_exact_spline(&mut self) -> bool {
-        let (Some(origin), Some(&last)) = (
-            self.gesture.sketch.start,
-            self.gesture.sketch.chain_points.last(),
-        ) else {
+        let Some(&last) = self.gesture.sketch.chain_points.last() else {
             return false;
         };
-        let Some(distance_mm) = self.typed_sketch_length_mm() else {
+        let Some(next) = self.typed_flat_point(last) else {
             return false;
         };
-        let direction = self
-            .gesture
-            .sketch
-            .cursor
-            .map(|cursor| {
-                self.drawing_local_delta(origin, cursor) - self.drawing_local_delta(origin, last)
-            })
-            .filter(|direction| length(*direction) > limits::MIN_LENGTH_MM)
-            .unwrap_or(Vec3::new(1.0, 0.0, 0.0));
-        let step = direction * (distance_mm / length(direction));
-        self.add_spline_point(self.drawing_world_delta(last, step))
+        self.add_spline_point(next)
+    }
+
+    /// The typed distance, offset or length and angle places the end of the arc.
+    fn typed_end_of_arc(&mut self, start: Vec3) -> bool {
+        let Some(end) = self.typed_flat_point(start) else {
+            return false;
+        };
+        self.place_sketch_point(end);
+        true
+    }
+
+    /// [`Self::typed_next_point`] of a shape that lies in the plane it is drawn in: a point
+    /// off it would be laid into it.
+    fn typed_flat_point(&mut self, from: Vec3) -> Option<Vec3> {
+        let next = self.typed_next_point(from)?;
+        if self.drawing_local_delta(from, next).z.abs() > limits::MIN_LENGTH_MM {
+            self.refuse_shape(ShapeRefusal::NotFlat);
+            return None;
+        }
+        Some(next)
     }
 
     pub(crate) fn complete_exact_arc(&mut self) -> bool {
-        let (Some(start), Some(end)) = (self.gesture.sketch.start, self.gesture.sketch.end) else {
+        let Some(start) = self.gesture.sketch.start else {
             return false;
+        };
+        let Some(end) = self.gesture.sketch.end else {
+            return self.typed_end_of_arc(start);
         };
         // A negative bulge bows the arc to the other side of the pointer.
         let Some(bulge_mm) = parse_distance_mm(&self.value_box.input, self.window.decimal)
@@ -1225,8 +1221,8 @@ impl KetchupApp {
         let chord = end - start;
         let local_chord = self.drawing_local_delta(start, end);
         let chord_length = length(local_chord);
-        if chord_length <= 0.01 {
-            return false;
+        if chord_length <= limits::MIN_LENGTH_MM {
+            return self.refuse_shape(ShapeRefusal::TooSmall);
         }
         let midpoint = (start + end) * 0.5;
         let normal = self.drawing_world_delta(
@@ -1284,6 +1280,18 @@ impl KetchupApp {
             start + frame_x * width * x_direction + frame_y * depth * y_direction,
         )
     }
+}
+
+/// Origin and size of what two boxes share, which is nothing when they only touch.
+fn common_box(a: &RenderBox, b: &RenderBox) -> Option<(Vec3, Vec3)> {
+    let [a, b] = [a, b].map(|item| {
+        let end = item.origin_mm + item.size_mm;
+        [item.origin_mm, end].map(|point| [point.x, point.y, point.z])
+    });
+    let low: [f64; 3] = std::array::from_fn(|axis| a[0][axis].max(b[0][axis]));
+    let high: [f64; 3] = std::array::from_fn(|axis| a[1][axis].min(b[1][axis]));
+    let size = Vec3::from(high) - Vec3::from(low);
+    (size.x.min(size.y).min(size.z) > 0.0).then_some((low.into(), size))
 }
 
 /// The one refusal for a missing exact worker executable.

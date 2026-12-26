@@ -7,7 +7,7 @@ use ketchup_model::import::{DxfImportOptions, read_dxf_underlay, write_edited_dx
 use ketchup_model::persistence;
 use ketchup_model::underlay::drawn::DrawnShape;
 use ketchup_model::underlay::edits::{
-    UnderlayObjectError, plan_underlay_drawing, plan_underlay_edit_discard,
+    ObjectTransform, UnderlayObjectError, plan_underlay_drawing, plan_underlay_edit_discard,
     plan_underlay_object_transform,
 };
 use ketchup_model::underlay::layering::plan_underlay_layer;
@@ -98,9 +98,15 @@ fn objects_of_a_drawing_move_to_another_layer_one_undo_step_and_are_written_as_g
     // A copy lies on the layer too; a line drawn in Kečup moves as well.
     let copy_id = u32::try_from(now.objects().objects.len()).unwrap();
     let map = [[1.0, 0.0, 0.0], [0.0, 1.0, 300.0]];
-    let batch =
-        plan_underlay_object_transform(&document.current(), id, &read, &now, &[wall], &map, true)
-            .unwrap();
+    let batch = plan_underlay_object_transform(
+        &document.current(),
+        id,
+        &now,
+        &[wall],
+        &map,
+        ObjectTransform::Copy { read: &read },
+    )
+    .unwrap();
     document.apply_batch(&batch).unwrap();
     assert_eq!(layers_of(&drawn(&document), &names, copy_id), on("doors"));
     let shape = DrawnShape::Polyline {

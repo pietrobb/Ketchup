@@ -2058,12 +2058,8 @@ impl KetchupApp {
         let openings = Self::drawing_openings(&catalog, evaluated.as_deref(), &solid_names);
         let shop = Self::drawing_shop(&catalog, evaluated.as_deref(), &solid_names);
         let cutting = Self::drawing_cutting(&catalog, evaluated.as_deref());
-        let annotations = snapshot
-            .annotations()
-            .iter()
-            .filter(|annotation| snapshot.tags_visible(&annotation.tags))
-            .cloned()
-            .collect::<Vec<_>>();
+        let annotations =
+            (self.followed_annotations()).only(|shown| snapshot.tags_visible(&shown.tags));
         // The storeys of the table, else found on the job's thread from the
         // bodies as drawn, as the window fills the table: finding which faces
         // a solid lies on may take long (review 2026-11-10 r2 MF-500).

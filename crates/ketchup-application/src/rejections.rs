@@ -762,8 +762,8 @@ pub const HOST_REJECTIONS: &[HostRejection] = &[
         "selection_hidden",
         Validation,
         "occurrence_ids",
-        "An occurrence lies on a hidden layer (tag) or is hidden, so it cannot be selected.",
-        "Show its layer with view action=tag_visibility first, or leave it out.",
+        "An occurrence lies on a hidden layer (tag) or is hidden, so it cannot be selected, nor deleted with the current selection.",
+        "Show its layer with view action=tag_visibility first, or leave it out. Selector roots with group_ids deletes a whole group with its hidden parts.",
     ),
     entry(
         "selection_limit",

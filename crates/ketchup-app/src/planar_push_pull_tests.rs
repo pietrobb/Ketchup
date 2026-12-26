@@ -1,5 +1,6 @@
 use super::*;
-use crate::face_offset_preview::face_offset_failure_text;
+use crate::app::live_exact_preview::LivePreviewState;
+use crate::exact_candidate::{CONFIRMATION_WAIT, ExactCandidate};
 use ketchup_application::evaluation::publish_exact_products;
 
 pub(crate) const TEST_PRISM_DEFINITION: DefinitionId = DefinitionId(17);
@@ -91,20 +92,9 @@ fn volume(app: &KetchupApp) -> f64 {
 }
 
 pub(crate) fn wait_preview(app: &mut KetchupApp) {
-    if app.push_pull.face_offset_evaluation.is_none() {
-        app.begin_face_offset_evaluation();
-    }
-    poll_until(app, |app| {
-        app.push_pull
-            .face_offset_evaluation
-            .as_ref()
-            .is_none_or(|evaluation| evaluation.task.is_none())
-    });
+    app.wait_for_live_preview();
     assert!(
-        app.push_pull
-            .face_offset_evaluation
-            .as_ref()
-            .is_some_and(|evaluation| evaluation.ready),
+        matches!(app.exact.live.state(), LivePreviewState::Ready),
         "{}",
         app.digest
     );
@@ -444,7 +434,7 @@ fn continuous_motion_paints_surface_preview_without_waiting_for_exact_worker() {
                 != Color32::TRANSPARENT),
             "every pointer update must paint a filled surface, not only an arrow"
         );
-        assert!(app.push_pull.face_offset_evaluation.is_none());
+        assert!(!app.live_preview_runs());
         assert_eq!(app.canonical_digest(), digest);
         assert_eq!(app.undo_step_count(), steps);
     }
@@ -468,14 +458,14 @@ fn continuous_motion_defers_exact_worker_until_idle_or_confirmation() {
         app.set_push_pull_distance_input((f64::from(step) / 10.0).to_string());
         assert!(app.start_preview());
         assert!(
-            app.push_pull.face_offset_evaluation.is_none(),
+            !app.live_preview_runs(),
             "live pointer motion must not spawn overlapping exact workers"
         );
     }
 
     // The confirmation evaluates the one exact offset it commits, at once.
     let revision = app.document_revision();
-    assert!(app.confirm_preview(), "{}", app.digest);
+    assert!(app.confirm_preview_and_wait(), "{}", app.digest);
     assert!(app.document_revision() > revision);
     assert_eq!(app.undo_step_count(), undo_steps + 1);
 }
@@ -591,14 +581,12 @@ fn every_polygon_face_supports_signed_offset_and_repeated_edit_with_exact_undo()
                     app.face_offset_drag_mesh().is_none(),
                     "exact preview replaces the live sweep"
                 );
-                let exact_preview = app
-                    .face_offset_preview_package(TEST_PRISM_DEFINITION)
-                    .unwrap();
+                let exact_preview = app.live_preview_package(TEST_PRISM_DEFINITION).unwrap();
                 let ExactBodyPackage::Graph(preview_graph) = exact_preview.as_ref() else {
                     panic!()
                 };
                 assert_eq!(preview_graph.topology_counts[3..], [1, 1]);
-                assert!(app.confirm_preview());
+                assert!(app.confirm_preview_and_wait());
                 let committed = app
                     .exact
                     .results
@@ -634,7 +622,7 @@ fn every_polygon_face_supports_signed_offset_and_repeated_edit_with_exact_undo()
                 app.set_push_pull_distance_input("1");
                 assert!(app.start_preview());
                 wait_preview(&mut app);
-                assert!(app.confirm_preview());
+                assert!(app.confirm_preview_and_wait());
                 assert!(volume(&app) > result_volume);
                 let saved = ketchup_model::persistence::save_document_store(
                     &app.document,
@@ -847,10 +835,7 @@ fn viewport_direct_drag_commits_slanted_face_without_initial_box() {
     );
     let deadline = Instant::now() + Duration::from_secs(60);
     let visible_preview = loop {
-        if let Some(preview) = harness
-            .state()
-            .face_offset_preview_package(TEST_PRISM_DEFINITION)
-        {
+        if let Some(preview) = harness.state().live_preview_package(TEST_PRISM_DEFINITION) {
             break preview;
         }
         assert!(
@@ -905,7 +890,7 @@ fn viewport_direct_drag_commits_slanted_face_without_initial_box() {
         after_support - before_support,
         hit.outward_normal
     );
-    assert!(harness.state().push_pull.face_offset_evaluation.is_none());
+    assert!(harness.state().live_preview_is_idle());
     assert!(
         harness
             .state()
@@ -923,51 +908,29 @@ fn idle_preview_coalesces_in_flight_changes_and_confirms_latest_distance() {
         Transform::identity(),
     );
     select(&mut app, 0);
-    let context = egui::Context::default();
     let revision = app.document_revision();
     let steps = app.undo_step_count();
     let target = app.selection.primary.clone().unwrap();
     let face = app.selected_planar_face(&target).unwrap();
     app.set_push_pull_distance_input("2");
     assert!(app.start_preview());
-    app.push_pull.face_offset_preview_due = Some(Instant::now());
-    app.poll_face_offset_evaluation(&context);
-    let first_source = app
-        .push_pull
-        .face_offset_evaluation
-        .as_ref()
-        .unwrap()
-        .source
-        .clone();
-    assert!(
-        app.push_pull
-            .face_offset_evaluation
-            .as_ref()
-            .unwrap()
-            .task
-            .is_some()
-    );
+    app.start_live_preview_now();
+    let first_source = app.exact.live.running_source().cloned();
+    assert!(first_source.is_some());
     for distance in [3, 5, -1, 4] {
         app.set_push_pull_distance_input(distance.to_string());
         assert!(app.start_preview());
-        app.begin_face_offset_evaluation();
+        app.start_live_preview_now();
         assert_eq!(
-            app.push_pull
-                .face_offset_evaluation
-                .as_ref()
-                .unwrap()
-                .source,
-            first_source,
+            app.exact.live.running_source(),
+            first_source.as_ref(),
             "pointer motion must not replace an in-flight worker"
         );
-        assert!(
-            app.face_offset_preview_package(TEST_PRISM_DEFINITION)
-                .is_none()
-        );
+        assert!(app.live_preview_package(TEST_PRISM_DEFINITION).is_none());
     }
-    // The confirmation waits out the stale worker and commits the latest
-    // distance, never the one that worker was evaluating.
-    assert!(app.confirm_preview(), "{}", app.digest);
+    // The confirmation commits the latest distance, never the one the stale
+    // worker was evaluating.
+    assert!(app.confirm_preview_and_wait(), "{}", app.digest);
     assert!(app.document_revision() > revision);
     assert_eq!(app.undo_step_count(), steps + 1);
     let support = package(&app)
@@ -993,25 +956,15 @@ fn ready_preview_is_hidden_after_direction_change_and_cancel_is_non_mutating() {
     app.set_push_pull_distance_input("2");
     assert!(app.start_preview());
     wait_preview(&mut app);
-    let first = app
-        .face_offset_preview_package(TEST_PRISM_DEFINITION)
-        .unwrap();
+    let first = app.live_preview_package(TEST_PRISM_DEFINITION).unwrap();
     app.set_push_pull_distance_input("-2");
     assert!(app.start_preview());
-    assert!(
-        app.face_offset_preview_package(TEST_PRISM_DEFINITION)
-            .is_none()
-    );
-    app.push_pull.face_offset_preview_due = Some(Instant::now());
-    app.poll_face_offset_evaluation(&egui::Context::default());
+    assert!(app.live_preview_package(TEST_PRISM_DEFINITION).is_none());
     wait_preview(&mut app);
-    let second = app
-        .face_offset_preview_package(TEST_PRISM_DEFINITION)
-        .unwrap();
+    let second = app.live_preview_package(TEST_PRISM_DEFINITION).unwrap();
     assert_ne!(first.result_fingerprint(), second.result_fingerprint());
     app.cancel_preview();
-    assert!(app.push_pull.face_offset_preview_due.is_none());
-    assert!(app.push_pull.face_offset_evaluation.is_none());
+    assert!(app.live_preview_is_idle());
     assert_eq!(app.canonical_digest(), digest);
     assert_eq!(app.undo_step_count(), steps);
 }
@@ -1038,7 +991,7 @@ fn failed_cancelled_or_stale_face_offset_never_changes_document() {
         .unwrap()
         .producer_element_id
         .push_str("-tampered");
-    assert!(!app.confirm_preview());
+    assert!(!app.confirm_preview_and_wait());
     assert_eq!(app.canonical_digest(), digest);
     app.cancel_preview();
     select(&mut app, 0);
@@ -1051,43 +1004,55 @@ fn failed_cancelled_or_stale_face_offset_never_changes_document() {
     app.headless_force_exact_worker_path("missing-exact-worker.exe");
     app.set_push_pull_distance_input("2");
     assert!(app.start_preview());
-    assert!(!app.confirm_preview());
-    let context = egui::Context::default();
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app
-        .push_pull
-        .face_offset_evaluation
-        .as_ref()
-        .unwrap()
-        .task
-        .is_some()
-    {
-        assert!(Instant::now() < deadline);
-        app.poll_face_offset_evaluation(&context);
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    assert!(!app.confirm_preview_and_wait());
     // The digest names why, in the window's language, instead of a fixed
     // English sentence.
-    let failure = face_offset_failure_text(
-        app.push_pull
-            .face_offset_evaluation
-            .as_ref()
-            .unwrap()
-            .failure
-            .as_ref()
-            .expect("a missing worker fails the evaluation"),
-    );
-    assert_eq!(
-        app.digest,
-        app.catalog.format(
-            "digest-push-pull-exact-failed",
-            &BTreeMap::from([("reason", failure.clone())]),
-        )
-    );
-    assert!(app.digest.contains(&failure), "{}", app.digest);
-    assert!(!app.confirm_preview());
+    assert_eq!(app.digest, push_pull_refused(&app, "error-exact-no-result"));
+    assert!(!app.confirm_preview_and_wait());
     assert_eq!(app.canonical_digest(), digest);
     assert_eq!(app.undo_step_count(), steps);
+}
+
+/// The status line of a Push/Pull not made for the reason `key`, in the window's language.
+fn push_pull_refused(app: &KetchupApp, key: &str) -> String {
+    app.catalog.format(
+        "digest-push-pull-exact-failed",
+        &BTreeMap::from([("reason", app.catalog.text(key))]),
+    )
+}
+
+/// Review 2026-12-23 og, SE-16: a face the kernel cannot move says so in the window's
+/// language; the kernel's own words stay the cause for the log.
+#[test]
+fn a_face_moved_too_far_is_refused_in_the_language_of_the_window() {
+    let mut app = prism(
+        &[[0.0, 0.0], [40.0, 0.0], [8.0, 30.0]],
+        Transform::identity(),
+    );
+    app.catalog = LocaleCatalog::slovak();
+    let digest = app.canonical_digest();
+    select(&mut app, 0);
+    app.set_push_pull_distance_input("-60");
+    assert!(app.start_preview(), "{}", app.digest);
+    assert!(!app.confirm_preview_and_wait());
+    assert_eq!(app.digest, push_pull_refused(&app, "error-exact-face"));
+    assert_eq!(app.canonical_digest(), digest);
+
+    let snapshot = (app.push_pull.smart_proposal.as_ref())
+        .and_then(|proposal| proposal.preview(&app.document))
+        .expect("the preview stays open");
+    let mut candidate = ExactCandidate::start(&app, snapshot, TEST_PRISM_DEFINITION)
+        .unwrap()
+        .expect("the part has a feature");
+    assert!(candidate.finish(Some(CONFIRMATION_WAIT)));
+    let failure = candidate
+        .failure
+        .take()
+        .expect("the kernel refuses it again");
+    let refusal = app.exact_refusal(&candidate, failure);
+    assert_eq!(refusal.reason_text(), app.catalog.text("error-exact-face"));
+    let causes = refusal.causes().join(" ");
+    assert!(causes.contains("Bnd_Box is void"), "{causes}");
 }
 
 /// The preview of a typed Push/Pull whose exact offset timed out, stored as
@@ -1103,26 +1068,13 @@ fn timed_out_preview(distance: &str) -> KetchupApp {
     app.value_box.input = distance.into();
     app.set_push_pull_distance_input(distance);
     assert!(app.start_preview());
-    app.begin_face_offset_evaluation();
-    let evaluation = app.push_pull.face_offset_evaluation.as_mut().unwrap();
-    evaluation.task = None;
-    evaluation.ready = false;
-    evaluation.failure = Some(
-        Rejection::new("push_pull.exact_evaluation", RejectionPhase::Evaluation)
-            .reason("the exact evaluation stopped without an answer")
-            .caused_by(ketchup_application::evaluation::ExactEvaluationError::TimedOut),
-    );
+    app.start_live_preview_now();
+    app.time_out_live_preview();
+    assert!(matches!(
+        app.exact.live.state(),
+        LivePreviewState::Refused(_)
+    ));
     app
-}
-
-fn poll_until(app: &mut KetchupApp, done: impl Fn(&KetchupApp) -> bool) {
-    let context = egui::Context::default();
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while !done(app) {
-        assert!(Instant::now() < deadline, "{}", app.digest);
-        app.poll_face_offset_evaluation(&context);
-        std::thread::sleep(Duration::from_millis(5));
-    }
 }
 
 /// Review TST-1: Enter on a typed Push/Pull whose exact preview timed out did
@@ -1136,9 +1088,9 @@ fn enter_after_a_timed_out_face_offset_preview_evaluates_again_and_commits() {
     let face = app
         .selected_planar_face(&app.selection.primary.clone().unwrap())
         .unwrap();
-    assert!(app.apply_value_input(), "{}", app.digest);
+    assert!(app.apply_value_and_wait(), "{}", app.digest);
     assert_ne!(app.digest, app.catalog.text("digest-nothing-to-apply"));
-    assert!(app.document_revision() > revision, "Enter commits at once");
+    assert!(app.document_revision() > revision, "Enter commits it");
     assert_eq!(app.undo_step_count(), steps + 1);
     let support = package(&app)
         .vertices()
@@ -1162,23 +1114,8 @@ fn enter_after_a_timed_out_face_offset_preview_that_fails_again_says_why() {
     let digest = app.canonical_digest();
     let steps = app.undo_step_count();
     app.headless_force_exact_worker_path("missing-exact-worker.exe");
-    assert!(!app.apply_value_input(), "{}", app.digest);
-    let failure = face_offset_failure_text(
-        app.push_pull
-            .face_offset_evaluation
-            .as_ref()
-            .unwrap()
-            .failure
-            .as_ref()
-            .expect("a missing worker fails the evaluation again"),
-    );
-    assert_eq!(
-        app.digest,
-        app.catalog.format(
-            "digest-push-pull-exact-failed",
-            &BTreeMap::from([("reason", failure)]),
-        )
-    );
+    assert!(!app.apply_value_and_wait(), "{}", app.digest);
+    assert_eq!(app.digest, push_pull_refused(&app, "error-exact-no-result"));
     assert_eq!(app.canonical_digest(), digest);
     assert_eq!(app.undo_step_count(), steps);
 }
@@ -1187,7 +1124,7 @@ fn enter_after_a_timed_out_face_offset_preview_that_fails_again_says_why() {
 /// commits on Enter even while its preview is still being evaluated, and the
 /// pushed face stays selected as a box face does, so Escape clears it first.
 #[test]
-fn enter_on_an_exact_face_commits_at_once_and_keeps_the_pushed_face_selected() {
+fn enter_on_an_exact_face_commits_and_keeps_the_pushed_face_selected() {
     let mut app = prism(
         &[[0.0, 0.0], [40.0, 0.0], [8.0, 30.0]],
         Transform::identity(),
@@ -1200,8 +1137,8 @@ fn enter_on_an_exact_face_commits_at_once_and_keeps_the_pushed_face_selected() {
     let revision = app.document_revision();
     let steps = app.undo_step_count();
     app.value_box.input = "3".into();
-    assert!(app.apply_value_input(), "{}", app.digest);
-    assert!(app.document_revision() > revision, "Enter commits at once");
+    assert!(app.apply_value_and_wait(), "{}", app.digest);
+    assert!(app.document_revision() > revision, "Enter commits it");
     assert_eq!(app.undo_step_count(), steps + 1);
 
     let selected = app
@@ -1220,7 +1157,7 @@ fn enter_on_an_exact_face_commits_at_once_and_keeps_the_pushed_face_selected() {
 
     // A value typed straight after corrects that Push/Pull, as on a box.
     app.value_box.input = "5".into();
-    assert!(app.apply_value_input(), "{}", app.digest);
+    assert!(app.apply_value_and_wait(), "{}", app.digest);
     assert_eq!(
         app.undo_step_count(),
         steps + 1,

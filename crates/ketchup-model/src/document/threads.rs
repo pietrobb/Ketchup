@@ -6,6 +6,10 @@ use ketchup_geometry::linalg;
 use ketchup_geometry::sketch::{CutStart, PadSpec};
 use ketchup_geometry::tapping::{TappedHole, TappedHoleMismatch, metric_coarse_tapping};
 
+/// The thread mode of a document that does not choose: cosmetic. A thread is
+/// then drawn on its plain cylinder, not modelled.
+pub const DEFAULT_MODELED_THREADS: bool = false;
+
 pub(super) const fn default_modeled_threads() -> bool {
     DEFAULT_MODELED_THREADS
 }

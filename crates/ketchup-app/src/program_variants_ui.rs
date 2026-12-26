@@ -114,7 +114,8 @@ impl KetchupApp {
             if matches!(action, VariantAction::Save(_)) {
                 self.live.variants.name.clear();
             }
-            self.start_variant_action(ui.ctx(), action);
+            let context = ui.ctx().clone();
+            self.in_turn(move |app| app.start_variant_action(&context, action));
         }
     }
 

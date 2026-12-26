@@ -613,7 +613,11 @@ jobs:
       # The packages docs/viewer/performance.md measures stay exportable.
       - name: Viewer reference packages
         if: ${{ !cancelled() && (env.NIGHTLY == 'true') }}
-        run: cargo test --locked --release -p ketchup-app --no-fail-fast -- --ignored viewer_reference_packages
+        # The kitchen sample is exported by hand from a document outside the repository.
+        run: >-
+          cargo test --locked --release -p ketchup-app --no-fail-fast --
+          --ignored export_viewer_reference_packages
+          --skip export_kitchen_sample
 
   rust-with-occt-linux:
     name: clippy and tests of the crates with OCCT on Linux

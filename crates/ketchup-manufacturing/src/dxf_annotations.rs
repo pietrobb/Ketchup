@@ -5,6 +5,7 @@
 //! model millimetres, writes them N times taller.
 
 use crate::dxf_export::{R12Layers, number};
+use ketchup_model::annotation::follow::{FollowedAnnotations, UNKNOWN_VALUE};
 use ketchup_model::annotation::{
     Annotation, AnnotationMark, DecimalMark, DimensionLayout, dimension_text_with, paper,
 };
@@ -38,11 +39,13 @@ pub(crate) struct PlanAnnotations {
     pub(crate) drawn_texts: usize,
     pub(crate) hidden: usize,
     /// Dimensions between points at different heights, which the plan
-    /// shortens, and those with a decimal comma: they carry the measured
-    /// value as their text.
+    /// shortens, those with a decimal comma and those without a value: they carry
+    /// the measured value, or `?`, as their text.
     pub(crate) value_overrides: usize,
     /// Dimensions measured straight up or down, which have no length in plan.
     pub(crate) outside_plan: usize,
+    /// Dimensions written as `?`, because what they measured is gone or not evaluated.
+    pub(crate) lost: Vec<String>,
 }
 
 impl PlanAnnotations {
@@ -67,19 +70,19 @@ fn annotation_layer_source<'a>(snapshot: &'a Snapshot, annotation: &'a Annotatio
 /// shares a layer with a part.
 pub(crate) fn plan_annotations(
     snapshot: &Snapshot,
+    annotations: &FollowedAnnotations,
     scale: f64,
     separator: DecimalMark,
     layers: &mut R12Layers,
 ) -> PlanAnnotations {
     let mut plan = PlanAnnotations::default();
     layers.claim(
-        snapshot
-            .annotations()
+        annotations
             .iter()
             .filter(|annotation| snapshot.tags_visible(&annotation.tags))
             .map(|annotation| annotation_layer_source(snapshot, annotation)),
     );
-    for annotation in snapshot.annotations() {
+    for annotation in annotations.iter() {
         if !snapshot.tags_visible(&annotation.tags) {
             plan.hidden += 1;
             continue;
@@ -99,20 +102,27 @@ pub(crate) fn plan_annotations(
                 to_mm,
                 offset_mm,
                 height_mm,
+                across,
+                ..
             } => {
-                let layout = DimensionLayout::new(*from_mm, *to_mm, *offset_mm);
+                let value = annotations.text(annotation, separator);
+                let value = value.as_deref().unwrap_or(UNKNOWN_VALUE);
+                let layout = DimensionLayout::new(*from_mm, *to_mm, *offset_mm, *across);
                 if !plan.dimension(
                     &layer,
                     [*from_mm, *to_mm],
                     &layout,
                     height_mm * scale,
                     scale,
-                    separator,
+                    value,
                 ) {
                     plan.outside_plan += 1;
                     continue;
                 }
                 plan.dimensions += 1;
+                if value == UNKNOWN_VALUE {
+                    plan.lost.push(annotation.name.clone());
+                }
             }
             AnnotationMark::Leader {
                 point_mm,
@@ -161,7 +171,7 @@ impl PlanAnnotations {
     }
 
     /// An aligned dimension and its block, drawn as [`paper::dimension_marks`]
-    /// draws it at `1:scale`; `false` when it has no length in plan.
+    /// draws it at `1:scale`, with `value` as its text; `false` when it has no length in plan.
     fn dimension(
         &mut self,
         layer: &str,
@@ -169,23 +179,22 @@ impl PlanAnnotations {
         layout: &DimensionLayout,
         height: f64,
         scale: f64,
-        separator: DecimalMark,
+        value: &str,
     ) -> bool {
         let points = measured.map(plan_point);
         let line = layout.line.map(plan_point);
-        if distance(line[0], line[1]) < MIN_DIMENSION_MM {
+        if layout.stands_upright() || distance(line[0], line[1]) < MIN_DIMENSION_MM {
             return false;
         }
         let Some(marks) = paper::dimension_marks(points, line, scale) else {
             return false;
         };
         let text_at = marks.value_at;
-        let value = dimension_text_with(layout.value_mm, separator);
-        // A value the plan shortens, or one with a decimal comma, which a CAD
+        // A value the plan shortens, one with a decimal comma, which a CAD
         // program measuring the dimension again writes with a point (R12 has
-        // no DIMDSEP), is the dimension's text (review 2026-11-06 P3).
-        let shortened = dimension_text_with(distance(points[0], points[1]), separator) != value
-            || dimension_text_with(layout.value_mm, DecimalMark::Point) != value;
+        // no DIMDSEP), or none, is the dimension's text (review 2026-11-06 P3).
+        let measured_again = |length_mm| dimension_text_with(length_mm, DecimalMark::Point);
+        let shortened = measured_again(distance(points[0], points[1])) != value;
 
         let block = format!("*D{}", self.dimensions + 1);
         write!(
@@ -202,7 +211,7 @@ impl PlanAnnotations {
             angle_degrees: marks.value_angle_degrees,
             centred: true,
         };
-        text_record(&mut self.blocks, "0", &place, &value);
+        text_record(&mut self.blocks, "0", &place, value);
         self.drawn_texts += 1;
         self.blocks.push_str("0\nENDBLK\n8\n0\n");
 
@@ -216,7 +225,7 @@ impl PlanAnnotations {
         )
         .expect("writing to a String cannot fail");
         if shortened {
-            write!(self.entities, "1\n{}\n", r12_text::lossy(&value))
+            write!(self.entities, "1\n{}\n", r12_text::lossy(value))
                 .expect("writing to a String cannot fail");
             self.value_overrides += 1;
         }
@@ -366,15 +375,8 @@ mod tests {
     fn a_dimensions_value_sits_one_millimetre_on_paper_above_its_line() {
         let mut plan = PlanAnnotations::default();
         let (from, to) = ([0.0, 0.0, 0.0], [4000.0, 0.0, 0.0]);
-        let layout = DimensionLayout::new(from, to, 500.0);
-        assert!(plan.dimension(
-            "plan",
-            [from, to],
-            &layout,
-            250.0,
-            100.0,
-            DecimalMark::Point
-        ));
+        let layout = DimensionLayout::new(from, to, 500.0, None);
+        assert!(plan.dimension("plan", [from, to], &layout, 250.0, 100.0, "4000"));
         let line_y = layout.line[0][1];
         // The value at 1 mm × 100 above the line, not 250 / 2.
         assert!(
@@ -394,8 +396,9 @@ mod tests {
         let dimension = |to: [f64; 3], separator: DecimalMark| {
             let mut plan = PlanAnnotations::default();
             let from = [0.0, 0.0, 0.0];
-            let layout = DimensionLayout::new(from, to, 500.0);
-            assert!(plan.dimension("plan", [from, to], &layout, 250.0, 100.0, separator));
+            let layout = DimensionLayout::new(from, to, 500.0, None);
+            let value = dimension_text_with(layout.value_mm, separator);
+            assert!(plan.dimension("plan", [from, to], &layout, 250.0, 100.0, &value));
             plan
         };
         let comma = dimension([1250.5, 0.0, 0.0], DecimalMark::Comma);

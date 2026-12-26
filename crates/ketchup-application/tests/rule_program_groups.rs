@@ -1,5 +1,10 @@
-use ketchup_application::{DocumentSession, SaveOptions, SessionSettings};
-use ketchup_model::document::{RuleProgramSource, Snapshot};
+use ketchup_application::{
+    DocumentSession, RuleProgramChange, SaveOptions, SessionSettings, plan_rule_program,
+};
+use ketchup_model::document::{
+    CanonicalCommand, CommandBatch, DefinitionId, DocumentStore, FeatureId, FeatureKind, GroupId,
+    OccurrenceId, RuleProgramSource, Snapshot, Transform,
+};
 use std::collections::BTreeMap;
 
 const PARTS: &str =
@@ -203,4 +208,80 @@ fn saved_groups_reopen_with_source_and_editable_membership() {
         .snapshot;
     assert_eq!(layout(&edited)["a"], None);
     assert_eq!(layout(&edited)["b"].as_deref(), Some("assembly"));
+}
+
+/// A shape drawn in an opened group belongs to it. A program that then drops the group was
+/// refused because the group was not empty; the shape stays where it is instead. A group
+/// with the same members under a new name is the same group, with the shape in it.
+#[test]
+fn a_group_the_program_drops_leaves_what_the_user_drew_in_it_in_place() {
+    let grouped = source("group(\"assembly\", [a,b])");
+    let mut session = DocumentSession::new(SessionSettings::default());
+    session.apply_rule_program(grouped.clone(), false).unwrap();
+    let snapshot = session.snapshot();
+    let assembly = snapshot.groups().next().unwrap().id();
+    let (own_group, circle, nested) = (GroupId(900), OccurrenceId(901), OccurrenceId(902));
+    let moved = |x: f64| Transform::from_translation(x, 20.0, 30.0).unwrap();
+    let occurrence = |id, transform, parent| CanonicalCommand::CreateOccurrence {
+        id,
+        definition_id: DefinitionId(900),
+        name: format!("Drawn {}", id.0),
+        transform,
+        parent: Some(parent),
+        tags: Default::default(),
+        visible: true,
+    };
+    let mut document = DocumentStore::from_snapshot(&snapshot).unwrap();
+    document
+        .apply_batch(&CommandBatch::new(vec![
+            CanonicalCommand::CreateDefinition {
+                id: DefinitionId(900),
+                name: "Drawn".to_owned(),
+            },
+            CanonicalCommand::CreateFeature {
+                id: FeatureId(900),
+                definition_id: DefinitionId(900),
+                name: "Profile".to_owned(),
+                kind: FeatureKind::polygon(&[[0.0, 0.0], [5.0, 0.0], [0.0, 5.0]]),
+            },
+            CanonicalCommand::CreateGroup {
+                id: own_group,
+                name: "Mine".to_owned(),
+                transform: moved(7.0),
+                parent: Some(assembly),
+            },
+            occurrence(circle, moved(1.0), assembly),
+            occurrence(nested, moved(2.0), own_group),
+        ]))
+        .unwrap();
+    document.bind_rule_program(grouped).unwrap();
+    let before = document.current();
+    for (after, kept) in [
+        ("", None),
+        ("group(\"other\", [a])", None),
+        ("group(\"renamed\", [a,b])", Some(assembly)),
+    ] {
+        let plan = plan_rule_program(&document, &source(after)).unwrap();
+        let RuleProgramChange::Incremental(batch) = plan.change else {
+            panic!("{after}: the document is updated in place");
+        };
+        let mut updated = DocumentStore::from_snapshot(&before).unwrap();
+        updated.apply_batch(&batch).unwrap();
+        let snapshot = updated.current();
+        let name = snapshot.group(assembly).map(|group| group.name());
+        assert_eq!(name, kept.map(|_| "renamed"), "{after}");
+        assert_eq!(snapshot.occurrence(circle).unwrap().parent(), kept);
+        assert_eq!(
+            snapshot.occurrence(nested).unwrap().parent(),
+            Some(own_group)
+        );
+        assert_eq!(snapshot.group(own_group).unwrap().parent(), kept);
+        for id in before.occurrences().map(|occurrence| occurrence.id()) {
+            assert_eq!(
+                snapshot.world_transform_for_occurrence(id),
+                before.world_transform_for_occurrence(id),
+                "{after}: {id:?}"
+            );
+        }
+    }
 }

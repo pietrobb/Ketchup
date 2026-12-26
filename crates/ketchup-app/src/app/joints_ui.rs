@@ -36,7 +36,7 @@ impl KetchupApp {
     /// with, no group is selected and the joint still exists.
     pub(crate) fn picked_joint_id(&self) -> Option<JointId> {
         let (id, with) = self.picked_joint.as_ref()?;
-        if *with != self.selected_instance_paths() || self.selection.selected_group.is_some() {
+        if *with != self.selected_instance_paths() || !self.selection.groups.is_empty() {
             return None;
         }
         self.document.current().joint(*id).map(|joint| joint.id())
@@ -108,7 +108,7 @@ impl KetchupApp {
             .add_enabled(two_selected, egui::Button::new(create))
             .clicked()
         {
-            self.create_joint_from_selection();
+            self.choice_in_turn(Self::create_joint_from_selection);
         }
         let picked = self.picked_joint_id();
         for (id, label) in rows {
@@ -187,13 +187,14 @@ impl KetchupApp {
         if let (true, Some((min_mm, max_mm)), [Some(part_a), Some(part_b)]) =
             (apply.clicked(), boxed, parts)
         {
-            self.commit_dock_operation(AssistantCadEditOperation::UpsertJoint {
+            let operation = AssistantCadEditOperation::UpsertJoint {
                 joint_id: id.0,
                 part_a,
                 part_b,
                 min_mm,
                 max_mm,
-            });
+            };
+            self.in_turn(move |app| app.commit_dock_operation(operation));
         }
     }
 
@@ -242,7 +243,7 @@ impl KetchupApp {
         self.clear_selection();
         self.picked_space = None;
         self.picked_dimension = None;
-        self.picked_annotation = None;
+        self.picked_mark = None;
         self.picked_joint = Some((id, BTreeSet::new()));
     }
 

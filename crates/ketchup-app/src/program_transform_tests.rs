@@ -1,4 +1,5 @@
 use super::*;
+use crate::rename::PendingOccurrenceRename;
 use ketchup_model::document::{FeatureParameterTarget, RuleProgramSource};
 
 const PARTS: &str = "box(\"a\", (20, 30, 40), at = (100, 0, 5))\n\
@@ -184,14 +185,9 @@ fn renaming_a_program_part_keeps_its_id() {
     let a = occurrence(&app, "a").unwrap();
     let b = occurrence(&app, "b").unwrap();
     select(&mut app, "a");
-    let source_plan = app.occurrence_rename_source_plan().unwrap();
-    let plan = app
-        .occurrence_rename_plan(&PendingOccurrenceRename {
-            source: source_plan,
-            name: "side".into(),
-        })
-        .unwrap();
-    assert!(app.apply_occurrence_rename_plan(plan));
+    app.begin_occurrence_rename();
+    app.modal.get_mut::<PendingOccurrenceRename>().unwrap().name = "side".into();
+    assert!(app.confirm_occurrence_rename());
     assert_eq!(
         source(&app),
         format!(
@@ -274,9 +270,9 @@ fn two_mirrors_of_one_part_in_one_program_get_two_names() {
     let program = AssistantCadEditProgram {
         operations: vec![mirror([1.0, 0.0, 0.0]), mirror([0.0, 1.0, 0.0])],
     };
-    let source = app.program_edit_source(&program).unwrap().unwrap().source;
+    let written = app.program_edit_source(&program).unwrap().unwrap();
     assert_eq!(
-        source,
+        written.source.source,
         format!(
             "{PARTS}mirrored(\"a\", \"a mirrored\", point=(0, 0, 0), normal=(1, 0, 0))\n\
              mirrored(\"a\", \"a mirrored 2\", point=(0, 0, 0), normal=(0, 1, 0))\n"
@@ -379,4 +375,223 @@ fn turning_a_program_part_writes_a_rotate_line() {
         source(&app).ends_with("rotate(\"a\", axis=(0, 0, -1), angle=90, pivot=(110, 15, 5))\n")
     );
     assert_eq!(app.undo_step_count(), steps + 1);
+}
+
+const GROUPED: &str = "c = box(\"c\", (10, 10, 10), at = (100, 0, 0))\n\
+                       d = box(\"d\", (10, 10, 10), at = (110, 0, 0))\n\
+                       g = group(\"g\", [c, d])\n\
+                       e = box(\"e\", (10, 10, 10), at = (120, 0, 0))\n\
+                       group(\"outer\", [g, e])\n";
+
+/// A window with the parts of [`GROUPED`], in `g` and `outer`.
+fn grouped() -> KetchupApp {
+    program_app(GROUPED)
+}
+
+fn program_app(source: &str) -> KetchupApp {
+    let mut app = KetchupApp::new();
+    let program = RuleProgramSource {
+        variants: Default::default(),
+        file_name: "grouped.star".into(),
+        source: source.into(),
+        overrides: BTreeMap::new(),
+    };
+    app.apply_program_source(program, true).unwrap();
+    app
+}
+
+fn mirror_across_x(app: &mut KetchupApp, selector: AssistantCadEntitySelector) {
+    app.queue_window_edit(
+        AssistantCadEditOperation::Mirror {
+            selector,
+            plane_origin_mm: [0.0; 3],
+            plane_normal: [1.0, 0.0, 0.0],
+        },
+        "digest-mirror-created",
+        None,
+    );
+    app.finish_window_edit();
+}
+
+fn group_named(app: &KetchupApp, name: &str) -> Option<ketchup_model::document::Group> {
+    let snapshot = app.document.current();
+    snapshot
+        .groups()
+        .find(|group| group.name() == name)
+        .cloned()
+}
+
+/// R1223og-MV-16: the copy of a part in a group lay outside the group, and a
+/// mirrored group came out as loose parts.
+#[test]
+fn mirroring_a_part_in_a_program_group_puts_the_copy_in_the_group() {
+    let mut app = grouped();
+    let c = occurrence(&app, "c").unwrap();
+    let steps = app.undo_step_count();
+    mirror_across_x(
+        &mut app,
+        AssistantCadEntitySelector::Occurrences {
+            occurrence_ids: vec![c.0],
+        },
+    );
+    assert_eq!(
+        source(&app),
+        format!(
+            "{GROUPED}mirrored(\"c\", \"c mirrored\", point=(0, 0, 0), normal=(1, 0, 0))\n\
+             add_to_group(\"g\", [\"c mirrored\"])\n"
+        )
+    );
+    let copy = occurrence(&app, "c mirrored").unwrap();
+    let parent = app.document.current().occurrence(copy).unwrap().parent();
+    assert_eq!(parent, group_named(&app, "g").map(|group| group.id()));
+    assert_eq!(app.undo_step_count(), steps + 1);
+
+    // Deleted again, the copy takes both of its lines with it.
+    select(&mut app, "c mirrored");
+    assert!(app.commit_part_batch(CommandBatch::new(vec![
+        CanonicalCommand::DeleteOccurrence { id: copy }
+    ])));
+    assert_eq!(source(&app), GROUPED);
+}
+
+#[test]
+fn mirroring_a_whole_program_group_makes_a_group_of_copies() {
+    let mut app = grouped();
+    let d = occurrence(&app, "d").unwrap();
+    app.document
+        .apply_batch(&CommandBatch::new(vec![
+            CanonicalCommand::SetOccurrenceVisibility {
+                id: d,
+                visible: false,
+            },
+        ]))
+        .unwrap();
+    let outer = group_named(&app, "outer").unwrap().id();
+    let steps = app.undo_step_count();
+    mirror_across_x(
+        &mut app,
+        AssistantCadEntitySelector::Roots {
+            occurrence_ids: Vec::new(),
+            group_ids: vec![outer.0],
+        },
+    );
+    let written = source(&app);
+    assert!(
+        written.ends_with(
+            "group(\"g mirrored\", [\"c mirrored\", \"d mirrored\"])\n\
+             group(\"outer mirrored\", [\"g mirrored\", \"e mirrored\"])\n"
+        ),
+        "{written}"
+    );
+    let outer = group_named(&app, "outer mirrored").unwrap();
+    assert_eq!(outer.parent(), None);
+    let inner = group_named(&app, "g mirrored").unwrap();
+    assert_eq!(inner.parent(), Some(outer.id()));
+    // What is hidden in the original is hidden in the copy.
+    let snapshot = app.document.current();
+    for (name, visible) in [("c mirrored", true), ("d mirrored", false)] {
+        let part = snapshot
+            .occurrence(occurrence(&app, name).unwrap())
+            .unwrap();
+        assert_eq!(part.visible(), visible, "{name}");
+        assert_eq!(part.parent(), Some(inner.id()));
+    }
+    assert_eq!(app.undo_step_count(), steps + 1);
+    assert!(app.undo());
+    assert_eq!(source(&app), GROUPED);
+}
+
+/// A copy of a component is no part of its own in the program: the whole group
+/// is copied in the document, never half of it in the program.
+#[test]
+fn mirroring_a_group_the_program_cannot_copy_detaches_with_the_whole_copy() {
+    let mut app = program_app(
+        "a = box(\"a\", (10, 10, 10), at = (100, 0, 0))\n\
+         k = component(\"k\", [box(\"b\", (10, 10, 10), at = (110, 0, 0))])\n\
+         group(\"both\", [a, k])\n",
+    );
+    let both = group_named(&app, "both").unwrap().id();
+    let steps = app.undo_step_count();
+    mirror_across_x(
+        &mut app,
+        AssistantCadEntitySelector::Roots {
+            occurrence_ids: Vec::new(),
+            group_ids: vec![both.0],
+        },
+    );
+    assert!(app.document.current_rule_program().is_none());
+    let copy = group_named(&app, "both 2").unwrap().id();
+    let snapshot = app.document.current();
+    let copied = (snapshot.occurrences())
+        .filter(|part| part.parent() == Some(copy))
+        .count();
+    assert_eq!((copied, snapshot.occurrences().count()), (2, 4));
+    assert_eq!(app.undo_step_count(), steps + 1);
+    assert!(app.undo());
+    assert!(app.document.current_rule_program().is_some());
+    assert!(group_named(&app, "both 2").is_none());
+}
+
+/// "The current selection" is the part selected, as when a client names it by ID.
+#[test]
+fn a_client_mirrors_the_selected_part_of_a_program_in_the_program() {
+    let mut app = grouped();
+    select(&mut app, "c");
+    let program = AssistantCadEditProgram {
+        operations: vec![AssistantCadEditOperation::Mirror {
+            selector: AssistantCadEntitySelector::CurrentSelection {},
+            plane_origin_mm: [0.0; 3],
+            plane_normal: [1.0, 0.0, 0.0],
+        }],
+    };
+    let program = app.with_selection_named(program);
+    let written = app.program_edit_source(&program).unwrap().unwrap();
+    let line = "mirrored(\"c\", \"c mirrored\", point=(0, 0, 0), normal=(1, 0, 0))\n";
+    assert!(
+        written.source.source.contains(line),
+        "{}",
+        written.source.source
+    );
+}
+
+fn delete_group(app: &KetchupApp, name: &str, more: &[&str]) -> AssistantCadEditProgram {
+    let parts = more.iter().map(|name| occurrence(app, name).unwrap().0);
+    AssistantCadEditProgram {
+        operations: vec![AssistantCadEditOperation::Delete {
+            selector: AssistantCadEntitySelector::Roots {
+                occurrence_ids: parts.collect(),
+                group_ids: vec![group_named(app, name).unwrap().id().0],
+            },
+            dependency_policy:
+                ketchup_assistant::sidecar::AssistantCadDeletePolicy::RemoveReferences,
+        }],
+    }
+}
+
+/// A client that names a group deletes it as Delete of the window does.
+#[test]
+fn a_typed_delete_of_a_group_is_written_into_the_program() {
+    let mut app = program_app(&format!("{GROUPED}box(\"f\", (10, 10, 10))\n"));
+    let program = delete_group(&app, "g", &[]);
+    let written = app.program_edit_source(&program).unwrap().unwrap();
+    assert_eq!(
+        written.source.source,
+        "e = box(\"e\", (10, 10, 10), at = (120, 0, 0))\n\
+         group(\"outer\", [e])\n\
+         box(\"f\", (10, 10, 10))\n"
+    );
+    let proposal = app.program_source_proposal(&written).unwrap();
+    let left = app.document.preview_verified_proposal(&proposal).unwrap();
+    assert_eq!(left.occurrences().count(), 2);
+    assert_eq!(left.groups().count(), 1);
+
+    let program = delete_group(&app, "outer", &["f"]);
+    assert!(
+        app.program_edit_source(&program).is_none(),
+        "nothing would be left of the program, so the document lets it go"
+    );
+    let batch = app.plan_assistant_cad_edit_program(&program).unwrap();
+    assert!(app.commit_batch(&batch));
+    assert!(app.document.current_rule_program().is_none());
+    assert_eq!(app.document.current().occurrences().count(), 0);
 }

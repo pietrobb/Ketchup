@@ -400,7 +400,10 @@ fn a_standing_drawing_is_dragged_by_the_pointer_in_its_own_plane() {
             app.digest
         );
         let mut drag = app.move_session().unwrap().0.clone();
-        app.advance_move(&mut drag, end_screen, rect, true);
+        app.gesture
+            .directions
+            .go_straight_from(drag.pointer_start_world);
+        app.advance_move(&mut drag, end_screen, rect);
         let expected = end - start;
         assert!(
             length(drag.delta_mm - expected) < 1e-3,
@@ -489,7 +492,7 @@ fn a_plain_drag_of_a_standing_drawing_ignores_datum_points_off_its_plane() {
                 app.digest
             );
             let mut drag = app.move_session().unwrap().0.clone();
-            app.advance_move(&mut drag, end_screen, rect, false);
+            app.advance_move(&mut drag, end_screen, rect);
             let under_pointer = app
                 .screen_to_underlay_plane(id, end_screen, rect, Some(start))
                 .unwrap();

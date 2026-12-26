@@ -46,9 +46,9 @@ fn nested_and_mixed_selection_paths_are_preserved_and_diagnosed_without_mutation
     let revision = app.document_revision();
     let digest = app.canonical_digest();
     let undo_steps = app.undo_step_count();
-    app.begin_occurrence_align();
+    app.begin_arrange(Arrangement::Align(AlignMode::Center));
     assert_eq!(app.action_digest(), nested_diagnostic);
-    assert!(!app.occurrence_align_visible());
+    assert!(!app.pending_arrange().is_some());
     assert!(!app.has_occurrence_operation_preview());
     assert_eq!(app.document_revision(), revision);
     assert_eq!(app.canonical_digest(), digest);
@@ -78,9 +78,9 @@ fn nested_and_mixed_selection_paths_are_preserved_and_diagnosed_without_mutation
     let mixed_refusal = app.root_occurrence_selection_error(&mixed_error);
     assert_eq!(mixed_refusal.code(), "selection-error-mixed-instance-paths");
     let mixed_diagnostic = mixed_refusal.reason_text().to_owned();
-    app.begin_occurrence_align();
+    app.begin_arrange(Arrangement::Align(AlignMode::Center));
     assert_eq!(app.action_digest(), mixed_diagnostic);
-    assert!(!app.occurrence_align_visible());
+    assert!(!app.pending_arrange().is_some());
     assert_eq!(app.document_revision(), revision);
     assert_eq!(app.canonical_digest(), digest);
     assert_eq!(app.undo_step_count(), undo_steps);

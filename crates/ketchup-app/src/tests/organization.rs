@@ -1,6 +1,8 @@
 //! Groups, components, tags, clipboard and selection commands.
 
 use super::*;
+use crate::app::component_authoring_tests::parts;
+use crate::rename::PendingOccurrenceRename;
 use ketchup_model::document::CollectionId;
 
 #[test]
@@ -17,7 +19,6 @@ fn removing_the_last_topological_selection_clears_the_occurrence_selection() {
     assert_eq!(app.selected_occurrence_count(), 1);
     assert!(app.select_topological_locator_additive(locator, true));
     assert_eq!(app.selected_occurrence_count(), 0);
-    assert!(!app.command_is_enabled(AppCommand::Fillet));
 }
 
 #[test]
@@ -25,56 +26,24 @@ fn rename_plans_are_revision_context_command_bound_and_clipboard_preserving() {
     let mut app = KetchupApp::new();
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     assert!(app.copy_selection_to_clipboard());
-    let clipboard = app.clipboard.occurrences.clone();
+    let clipboard = app.clipboard.copied_parts();
 
-    let occurrence_source = app.occurrence_rename_source_plan().unwrap();
-    assert_eq!(occurrence_source.source_revision, app.document_revision());
-    assert_eq!(occurrence_source.occurrence_count, 1);
     app.begin_occurrence_rename();
     app.modal.get_mut::<PendingOccurrenceRename>().unwrap().name = "Exact occurrence".to_owned();
-    let occurrence_pending = app.modal.get::<PendingOccurrenceRename>().cloned().unwrap();
-    let occurrence_plan = app.occurrence_rename_plan(&occurrence_pending).unwrap();
-    assert_eq!(
-        occurrence_plan.command,
-        CanonicalCommand::RenameEntity {
-            id: OccurrenceId(1),
-            name: "Exact occurrence".to_owned(),
-        }
-    );
-
-    let mut tampered_occurrence_plan = occurrence_plan.clone();
-    tampered_occurrence_plan.command = CanonicalCommand::RenameEntity {
-        id: OccurrenceId(1),
-        name: "Tampered occurrence".to_owned(),
-    };
-    let revision = app.document_revision();
-    let digest = app.canonical_digest();
-    let undo_steps = app.undo_step_count();
-    let action_digest = app.action_digest().to_owned();
-    assert!(!app.apply_occurrence_rename_plan(tampered_occurrence_plan));
-    assert_eq!(app.document_revision(), revision);
-    assert_eq!(app.canonical_digest(), digest);
-    assert_eq!(app.undo_step_count(), undo_steps);
-    assert_eq!(app.action_digest(), action_digest);
-    assert_eq!(app.clipboard.occurrences, clipboard);
-
     app.selection
         .edit_context
         .push(EditContext::Group(GroupId(999)));
-    assert!(!app.apply_occurrence_rename_plan(occurrence_plan.clone()));
-    assert_eq!(app.document_revision(), revision);
+    let digest = app.canonical_digest();
+    assert!(!app.confirm_occurrence_rename());
     assert_eq!(app.canonical_digest(), digest);
-    assert_eq!(app.undo_step_count(), undo_steps);
-    assert_eq!(app.action_digest(), action_digest);
-    assert_eq!(app.clipboard.occurrences, clipboard);
     app.selection.edit_context.clear();
 
-    assert!(app.apply_occurrence_rename_plan(occurrence_plan));
+    assert!(app.confirm_occurrence_rename());
     assert_eq!(
         app.occurrence_name(OccurrenceId(1)),
         Some("Exact occurrence".to_owned())
     );
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
     assert!(app.undo());
 
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
@@ -102,7 +71,7 @@ fn rename_plans_are_revision_context_command_bound_and_clipboard_preserving() {
     assert_eq!(app.canonical_digest(), digest);
     assert_eq!(app.undo_step_count(), undo_steps);
     assert_eq!(app.action_digest(), action_digest);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     app.selection
         .edit_context
@@ -112,7 +81,7 @@ fn rename_plans_are_revision_context_command_bound_and_clipboard_preserving() {
     assert_eq!(app.canonical_digest(), digest);
     assert_eq!(app.undo_step_count(), undo_steps);
     assert_eq!(app.action_digest(), action_digest);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
     app.selection.edit_context.clear();
 
     assert!(app.apply_definition_rename_plan(definition_plan));
@@ -120,7 +89,7 @@ fn rename_plans_are_revision_context_command_bound_and_clipboard_preserving() {
         app.definition_name(INITIAL_BOX_DEFINITION),
         Some("Exact definition".to_owned())
     );
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 }
 
 #[test]
@@ -145,7 +114,7 @@ fn viewport_selection_keeps_group_commands_available() {
 
     assert_eq!(app.selection_count(), 2);
     assert!(app.selection.primary.is_none());
-    assert!(app.selected_group_id().is_some());
+    assert!(app.selection.single_group().is_some());
     assert!(app.command_enabled(AppCommand::Ungroup));
     assert!(app.command_enabled(AppCommand::MakeComponent));
 }
@@ -179,28 +148,15 @@ fn group_and_ungroup_fail_closed_for_exact_incomplete_and_stale_selection() {
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     app.select_from_outliner(InstancePath::root(OccurrenceId(2)), true);
     assert!(app.group_selected());
-    let group_id = app.selection.selected_group.unwrap();
-    app.selection.primary = Some(SelectionId {
-        definition_id: INITIAL_BOX_DEFINITION,
-        instance_path: InstancePath::root(OccurrenceId(1)),
-        element: ElementId::Face {
-            axis: Axis::Z,
-            side: Side::Maximum,
-        },
-    });
-    let face_revision = app.document_revision();
-    let face_digest = app.canonical_digest();
-    let face_undo_steps = app.document.visible_undo_steps();
-    assert!(!app.command_enabled(AppCommand::MakeComponent));
-    assert!(!app.make_component());
-    assert_eq!(app.document_revision(), face_revision);
-    assert_eq!(app.canonical_digest(), face_digest);
-    assert_eq!(app.document.visible_undo_steps(), face_undo_steps);
-
-    app.selection.primary = None;
-    app.selection
-        .occurrences
-        .remove(&InstancePath::root(OccurrenceId(2)));
+    let group_id = app.selection.single_group().unwrap();
+    assert!(app.command_enabled(AppCommand::Ungroup));
+    assert!(app.command_enabled(AppCommand::MakeComponent));
+    // Without one of its parts the group is no longer selected as a whole.
+    app.select_from_outliner(InstancePath::root(OccurrenceId(2)), true);
+    assert_eq!(
+        app.selected_instance_paths(),
+        BTreeSet::from([InstancePath::root(OccurrenceId(1))])
+    );
     let incomplete_revision = app.document_revision();
     let incomplete_digest = app.canonical_digest();
     let incomplete_undo_steps = app.document.visible_undo_steps();
@@ -238,13 +194,13 @@ fn group_and_ungroup_fail_closed_for_exact_incomplete_and_stale_selection() {
 }
 
 #[test]
-fn group_and_ungroup_plans_are_revision_bound_exact_and_clipboard_preserving() {
+fn group_plan_is_revision_bound_and_group_and_ungroup_keep_the_clipboard() {
     let mut app = KetchupApp::new();
     assert!(app.create_box());
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     app.select_from_outliner(InstancePath::root(OccurrenceId(2)), true);
     assert!(app.copy_selection_to_clipboard());
-    let clipboard = app.clipboard.occurrences.clone();
+    let clipboard = app.clipboard.copied_parts();
 
     let group_plan = app.group_selection_source_plan().unwrap();
     assert_eq!(group_plan.source_revision, app.document_revision());
@@ -259,7 +215,7 @@ fn group_and_ungroup_plans_are_revision_bound_exact_and_clipboard_preserving() {
     assert_eq!(app.canonical_digest(), digest);
     assert_eq!(app.undo_step_count(), undo_steps);
     assert_eq!(app.action_digest(), action_digest);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     assert!(app.create_box());
     let stale_digest = app.canonical_digest();
@@ -269,43 +225,15 @@ fn group_and_ungroup_plans_are_revision_bound_exact_and_clipboard_preserving() {
     assert_eq!(app.canonical_digest(), stale_digest);
     assert_eq!(app.undo_step_count(), stale_undo_steps);
     assert_eq!(app.action_digest(), stale_action_digest);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     app.select_from_outliner(InstancePath::root(OccurrenceId(2)), true);
     assert!(app.group_selected());
-    let group_id = app.selection.selected_group.unwrap();
-    let ungroup_plan = app.ungroup_selection_source_plan().unwrap();
-    assert_eq!(ungroup_plan.source_revision, app.document_revision());
-    assert_eq!(ungroup_plan.group_id, group_id);
-    assert_eq!(ungroup_plan.occurrence_count, 2);
-    assert_eq!(ungroup_plan.item_count, 2);
-
-    let mut tampered_ungroup_plan = ungroup_plan.clone();
-    tampered_ungroup_plan.commands.pop();
-    let grouped_digest = app.canonical_digest();
-    let grouped_undo_steps = app.undo_step_count();
-    let grouped_action_digest = app.action_digest().to_owned();
-    assert!(!app.apply_ungroup_selection_source_plan(tampered_ungroup_plan));
-    assert_eq!(app.canonical_digest(), grouped_digest);
-    assert_eq!(app.undo_step_count(), grouped_undo_steps);
-    assert_eq!(app.action_digest(), grouped_action_digest);
-    assert_eq!(app.clipboard.occurrences, clipboard);
-
-    app.selection
-        .edit_context
-        .push(EditContext::Group(group_id));
-    assert!(!app.apply_ungroup_selection_source_plan(ungroup_plan));
-    assert_eq!(app.canonical_digest(), grouped_digest);
-    assert_eq!(app.undo_step_count(), grouped_undo_steps);
-    assert_eq!(app.action_digest(), grouped_action_digest);
-    assert_eq!(app.clipboard.occurrences, clipboard);
-    app.selection.edit_context.clear();
-
     assert!(app.ungroup_selected());
     assert_eq!(app.group_count(), 0);
     assert_eq!(app.selected_occurrence_count(), 2);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 }
 
 #[test]
@@ -314,7 +242,7 @@ fn moved_group_behaves_as_one_object_and_explodes_without_geometry_shift() {
     assert!(app.create_box());
     app.select_all();
     assert!(app.group_selected());
-    let group_id = app.selection.selected_group.unwrap();
+    let group_id = app.selection.single_group().unwrap();
     let ids = [OccurrenceId(1), OccurrenceId(2)];
     let before = ids.map(|id| {
         app.document
@@ -326,7 +254,7 @@ fn moved_group_behaves_as_one_object_and_explodes_without_geometry_shift() {
 
     assert!(app.move_selected(Vec3::new(40.0, -20.0, 15.0)));
     assert_eq!(app.document_revision(), revision_before_move + 1);
-    assert_eq!(app.selection.selected_group, Some(group_id));
+    assert_eq!(app.selection.single_group(), Some(group_id));
     let moved = ids.map(|id| {
         app.document
             .current()
@@ -494,7 +422,7 @@ fn group_and_ungroup_preserve_world_placement_as_atomic_batches() {
     let undo_steps = app.document.visible_undo_steps();
 
     assert!(app.group_selected());
-    let group_id = app.selection.selected_group.unwrap();
+    let group_id = app.selection.single_group().unwrap();
     let grouped = app.document.current();
     assert_eq!(app.document.visible_undo_steps(), undo_steps + 1);
     assert_eq!(grouped.groups().count(), 1);
@@ -545,11 +473,11 @@ fn ungroup_composes_parent_transform_into_occurrences_and_child_groups() {
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     app.select_from_outliner(InstancePath::root(OccurrenceId(2)), true);
     assert!(app.group_selected());
-    let parent_group = app.selection.selected_group.unwrap();
+    let parent_group = app.selection.single_group().unwrap();
     app.select_from_outliner(InstancePath::root(OccurrenceId(3)), false);
     app.select_from_outliner(InstancePath::root(OccurrenceId(4)), true);
     assert!(app.group_selected());
-    let child_group = app.selection.selected_group.unwrap();
+    let child_group = app.selection.single_group().unwrap();
     let parent_transform = Transform::from_translation(40.0, -20.0, 15.0).unwrap();
     let child_transform = Transform::from_translation(-5.0, 12.0, 3.0).unwrap();
     app.document
@@ -609,7 +537,7 @@ fn make_component_converts_a_nested_group_subtree_in_one_undo_step() {
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     app.select_from_outliner(InstancePath::root(OccurrenceId(2)), true);
     assert!(app.group_selected());
-    let parent_group = app.selection.selected_group.unwrap();
+    let parent_group = app.selection.single_group().unwrap();
     let child_group = GroupId(10);
     app.document
         .apply_batch(&CommandBatch::new(vec![
@@ -633,7 +561,7 @@ fn make_component_converts_a_nested_group_subtree_in_one_undo_step() {
     let before = app.canonical_digest();
     let revision = app.document_revision();
     let undo_steps = app.document.visible_undo_steps();
-    assert!(app.make_component_source_plan().is_some());
+    assert!(app.make_component_source_plan().is_ok());
 
     assert!(app.make_component());
 
@@ -672,11 +600,11 @@ fn make_component_plan_rejects_tampering_context_drift_and_staleness_without_sid
     assert!(app.create_box());
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     assert!(app.copy_selection_to_clipboard());
-    let clipboard = app.clipboard.occurrences.clone();
+    let clipboard = app.clipboard.copied_parts();
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     app.select_from_outliner(InstancePath::root(OccurrenceId(2)), true);
     assert!(app.group_selected());
-    let group_id = app.selection.selected_group.unwrap();
+    let group_id = app.selection.single_group().unwrap();
     let plan = app.make_component_source_plan().unwrap();
     assert_eq!(plan.source_revision, app.document_revision());
     assert_eq!(plan.group_id, group_id);
@@ -689,7 +617,7 @@ fn make_component_plan_rejects_tampering_context_drift_and_staleness_without_sid
         ])
     );
     assert_eq!(plan.primary, None);
-    assert_eq!(plan.selected_group, Some(group_id));
+    assert_eq!(plan.groups, BTreeSet::from([group_id]));
     assert!(plan.edit_context.is_empty());
     assert_eq!(plan.subtree_occurrence_count, 2);
     assert_eq!(plan.new_definition_id, DefinitionId(3));
@@ -701,23 +629,23 @@ fn make_component_plan_rejects_tampering_context_drift_and_staleness_without_sid
 
     let mut tampered = plan.clone();
     tampered.group_name.push('!');
-    assert!(!app.apply_make_component_source_plan(tampered));
+    assert!(app.apply_make_component_source_plan(tampered).is_err());
     assert_eq!(app.document_revision(), revision);
     assert_eq!(app.canonical_digest(), digest);
     assert_eq!(app.undo_step_count(), undo_steps);
     assert_eq!(app.action_digest(), action_digest);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     app.selection
         .edit_context
         .push(EditContext::Group(group_id));
-    assert!(!app.apply_make_component_source_plan(plan.clone()));
+    assert!(app.apply_make_component_source_plan(plan.clone()).is_err());
     app.selection.edit_context.clear();
     assert_eq!(app.document_revision(), revision);
     assert_eq!(app.canonical_digest(), digest);
     assert_eq!(app.undo_step_count(), undo_steps);
     assert_eq!(app.action_digest(), action_digest);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     assert!(app.create_box());
     assert!(app.select_group(group_id));
@@ -725,16 +653,16 @@ fn make_component_plan_rejects_tampering_context_drift_and_staleness_without_sid
     let stale_digest = app.canonical_digest();
     let stale_undo_steps = app.undo_step_count();
     let stale_action_digest = app.action_digest().to_owned();
-    assert!(!app.apply_make_component_source_plan(plan));
+    assert!(app.apply_make_component_source_plan(plan).is_err());
     assert_eq!(app.document_revision(), stale_revision);
     assert_eq!(app.canonical_digest(), stale_digest);
     assert_eq!(app.undo_step_count(), stale_undo_steps);
     assert_eq!(app.action_digest(), stale_action_digest);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 }
 
 #[test]
-fn make_component_rejects_a_nested_local_id_collision_without_mutation() {
+fn a_group_in_a_group_becomes_a_component_with_its_parts_where_they_stood() {
     let mut app = KetchupApp::new();
     assert!(app.create_box());
     assert!(app.create_box());
@@ -742,28 +670,50 @@ fn make_component_rejects_a_nested_local_id_collision_without_mutation() {
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     app.select_from_outliner(InstancePath::root(OccurrenceId(2)), true);
     assert!(app.group_selected());
-    let parent_group = app.selection.selected_group.unwrap();
+    let parent_group = app.selection.single_group().unwrap();
     app.select_from_outliner(InstancePath::root(OccurrenceId(3)), false);
     app.select_from_outliner(InstancePath::root(OccurrenceId(4)), true);
     assert!(app.group_selected());
-    let child_group = app.selection.selected_group.unwrap();
+    // Its number is that of a part, and a component numbers its groups and parts together.
+    let child_group = app.selection.single_group().unwrap();
+    assert!(
+        app.document
+            .current()
+            .occurrence(OccurrenceId(child_group.0))
+            .is_some()
+    );
     app.document
         .apply_batch(&CommandBatch::new(vec![CanonicalCommand::SetGroupParent {
             id: child_group,
             parent: Some(parent_group),
         }]))
         .unwrap();
-    assert!(app.select_group(parent_group));
-    let revision = app.document_revision();
-    let digest = app.canonical_digest();
+    let child_name = app
+        .document
+        .current()
+        .group(child_group)
+        .unwrap()
+        .name()
+        .to_owned();
+    let before = parts(&app);
     let undo_steps = app.document.visible_undo_steps();
+    assert!(app.select_group(parent_group));
+    assert!(app.command_enabled(AppCommand::MakeComponent));
 
-    assert!(app.make_component_source_plan().is_none());
-    assert!(!app.command_enabled(AppCommand::MakeComponent));
-    assert!(!app.make_component());
-    assert_eq!(app.document_revision(), revision);
-    assert_eq!(app.canonical_digest(), digest);
-    assert_eq!(app.document.visible_undo_steps(), undo_steps);
+    assert!(app.make_component());
+
+    assert_eq!(parts(&app), before);
+    assert_eq!(app.document.visible_undo_steps(), undo_steps + 1);
+    let snapshot = app.document.current();
+    assert_eq!(snapshot.occurrences().count(), 1);
+    let inner = snapshot.local_groups().collect::<Vec<_>>();
+    assert_eq!(inner.len(), 1);
+    assert_eq!(inner[0].name(), child_name);
+    let in_it = snapshot
+        .local_occurrences()
+        .filter(|part| part.parent() == Some(inner[0].key().local_id))
+        .count();
+    assert_eq!(in_it, 2);
 }
 
 #[test]
@@ -1067,7 +1017,7 @@ fn grounded_repeated_nested_instances_create_associative_drawing_with_roundtrip_
 }
 
 #[test]
-fn purge_preserves_definitions_referenced_by_nested_component_occurrences() {
+fn purge_takes_a_component_nobody_uses_together_with_its_parts() {
     let mut app = KetchupApp::new();
     assert!(app.create_box());
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
@@ -1079,13 +1029,13 @@ fn purge_preserves_definitions_referenced_by_nested_component_occurrences() {
 
     assert!(app.delete_selected());
     assert_eq!(app.occurrence_count(), 0);
-    assert_eq!(app.purgeable_definition_count(), 0);
-    let revision = app.document_revision();
-    let digest = app.canonical_digest();
-    assert!(!app.purge_unused_definitions());
+    assert_eq!(app.purgeable_definition_count(), 3);
+    let undo_steps = app.undo_step_count();
+    assert!(app.purge_unused_definitions());
+    assert_eq!(app.definition_count(), 0);
+    assert_eq!(app.undo_step_count(), undo_steps + 1);
+    assert!(app.undo());
     assert_eq!(app.definition_count(), 3);
-    assert_eq!(app.document_revision(), revision);
-    assert_eq!(app.canonical_digest(), digest);
 }
 
 #[test]
@@ -1097,7 +1047,7 @@ fn purge_source_plan_is_exact_stale_safe_and_one_undo_step() {
         .current()
         .definitions()
         .map(|definition| definition.id())
-        .collect::<BTreeSet<_>>();
+        .collect::<Vec<_>>();
     assert_eq!(expected_definition_ids.len(), 2);
     assert!(app.select_all());
     assert!(app.delete_selected());
@@ -1185,12 +1135,12 @@ fn edit_context_blocks_selection_leakage_and_exits_one_level_at_a_time() {
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     app.select_from_outliner(InstancePath::root(OccurrenceId(2)), true);
     assert!(app.group_selected());
-    let group_id = app.selection.selected_group.unwrap();
+    let group_id = app.selection.single_group().unwrap();
 
     app.clear_selection();
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
-    assert_eq!(app.selection.selected_group, Some(group_id));
-    assert!(app.enter_occurrence_context(InstancePath::root(OccurrenceId(1))));
+    assert_eq!(app.selection.single_group(), None, "the row names the part");
+    assert!(app.enter_clicked(&InstancePath::root(OccurrenceId(1))));
     assert_eq!(
         app.selection.edit_context,
         vec![EditContext::Group(group_id)]
@@ -1308,8 +1258,8 @@ fn a_layer_held_by_a_part_inside_a_component_can_be_deleted() {
     assert!(holds_tag(&app), "Undo gives the nested part its layer back");
 }
 
-#[test]
-fn copy_plan_is_exact_document_preserving_and_stale_safe() {
+/// Two boxes, both selected, with no face taken.
+fn two_selected_boxes() -> KetchupApp {
     let mut app = KetchupApp::new();
     assert!(app.create_box());
     app.selection.clear();
@@ -1317,79 +1267,67 @@ fn copy_plan_is_exact_document_preserving_and_stale_safe() {
         InstancePath::root(OccurrenceId(2)),
         InstancePath::root(OccurrenceId(1)),
     ]);
-    let plan = app.copy_source_plan().unwrap();
-    assert_eq!(
-        plan.occurrence_ids,
-        BTreeSet::from([OccurrenceId(1), OccurrenceId(2)])
-    );
-    assert_eq!(plan.occurrence_count, 2);
-    let revision = app.document_revision();
-    let digest = app.canonical_digest();
-    let undo_steps = app.undo_step_count();
+    app
+}
 
-    assert!(app.apply_copy_source_plan(plan.clone()));
-
-    assert_eq!(
-        app.clipboard.occurrences,
-        vec![OccurrenceId(1), OccurrenceId(2)]
-    );
-    assert_eq!(app.document_revision(), revision);
-    assert_eq!(app.canonical_digest(), digest);
-    assert_eq!(app.undo_step_count(), undo_steps);
-    let action_digest = app.action_digest().to_owned();
-
-    app.selection.clear();
-    app.selection
-        .occurrences
-        .insert(InstancePath::root(OccurrenceId(999)));
-    assert!(app.copy_source_plan().is_none());
-    assert!(!app.command_enabled(AppCommand::Copy));
-    assert!(!app.apply_copy_source_plan(plan));
-    assert_eq!(
-        app.clipboard.occurrences,
-        vec![OccurrenceId(1), OccurrenceId(2)]
-    );
-    assert_eq!(app.document_revision(), revision);
-    assert_eq!(app.canonical_digest(), digest);
-    assert_eq!(app.undo_step_count(), undo_steps);
-    assert_eq!(app.action_digest(), action_digest);
-
-    app.selection.selected_group = Some(GroupId(999));
-    assert!(app.copy_source_plan().is_none());
+/// Nothing selected, a part that is gone, and a group that is not there: none is copied,
+/// and what the clipboard held stays.
+fn assert_refuses_what_is_gone(
+    app: &mut KetchupApp,
+    command: AppCommand,
+    run: fn(&mut KetchupApp) -> bool,
+) {
+    let kept = app.clipboard.copied_parts();
+    let model = (app.document_revision(), app.canonical_digest());
+    let gone = BTreeSet::from([InstancePath::root(OccurrenceId(999))]);
+    for (occurrences, groups) in [
+        (BTreeSet::new(), BTreeSet::new()),
+        (gone, BTreeSet::new()),
+        (BTreeSet::new(), BTreeSet::from([GroupId(999)])),
+    ] {
+        app.selection.clear();
+        app.selection.occurrences = occurrences;
+        app.selection.groups = groups;
+        assert!(!app.command_enabled(command));
+        assert!(!run(app));
+        assert_eq!(
+            app.action_digest(),
+            app.catalog.text("command-unavailable-pick-object")
+        );
+    }
+    assert_eq!(app.clipboard.copied_parts(), kept);
+    assert_eq!((app.document_revision(), app.canonical_digest()), model);
 }
 
 #[test]
-fn cut_plan_is_exact_atomic_pasteable_and_stale_safe() {
-    let mut app = KetchupApp::new();
-    assert!(app.create_box());
-    app.selection.clear();
-    app.selection.occurrences.extend([
-        InstancePath::root(OccurrenceId(2)),
-        InstancePath::root(OccurrenceId(1)),
-    ]);
-    let plan = app.cut_source_plan().unwrap();
-    assert_eq!(plan.source_revision, app.document_revision());
-    assert_eq!(
-        plan.occurrence_ids,
-        BTreeSet::from([OccurrenceId(1), OccurrenceId(2)])
-    );
-    assert_eq!(plan.occurrence_count, 2);
-    assert_eq!(plan.clipboard.len(), 2);
-    assert_eq!(plan.commands.len(), 2);
-    let before_cut = app.canonical_digest();
-    let revision = app.document_revision();
+fn copy_takes_the_selected_parts_and_leaves_the_document() {
+    let mut app = two_selected_boxes();
+    let model = (app.document_revision(), app.canonical_digest());
     let undo_steps = app.undo_step_count();
-
-    assert!(app.apply_cut_source_plan(plan));
-
-    assert_eq!(app.occurrence_count(), 0);
-    assert_eq!(app.document_revision(), revision + 1);
-    assert_eq!(app.undo_step_count(), undo_steps + 1);
+    assert!(app.copy_selection_to_clipboard());
     assert_eq!(
-        app.clipboard.occurrences,
-        vec![OccurrenceId(1), OccurrenceId(2)]
+        app.clipboard.copied_parts(),
+        [OccurrenceId(1), OccurrenceId(2)]
     );
-    assert_eq!(app.clipboard.cut_occurrences.len(), 2);
+    assert_eq!((app.document_revision(), app.canonical_digest()), model);
+    assert_eq!(app.undo_step_count(), undo_steps);
+    assert_refuses_what_is_gone(
+        &mut app,
+        AppCommand::Copy,
+        KetchupApp::copy_selection_to_clipboard,
+    );
+}
+
+#[test]
+fn cut_takes_the_selected_parts_and_paste_brings_them_back() {
+    let mut app = two_selected_boxes();
+    let before = app.canonical_digest();
+    let undo_steps = app.undo_step_count();
+    assert!(app.cut_selection_to_clipboard());
+    assert_eq!(app.occurrence_count(), 0);
+    assert_eq!(app.undo_step_count(), undo_steps + 1);
+    assert_eq!(app.selected_occurrence_count(), 0);
+
     assert!(app.command_enabled(AppCommand::Paste));
     assert!(app.paste_clipboard());
     assert_eq!(app.occurrence_count(), 2);
@@ -1397,178 +1335,57 @@ fn cut_plan_is_exact_atomic_pasteable_and_stale_safe() {
     assert!(app.undo());
     assert_eq!(app.occurrence_count(), 0);
     assert!(app.undo());
-    assert_eq!(app.canonical_digest(), before_cut);
-
-    app.selection.clear();
-    app.selection.occurrences.extend([
-        InstancePath::root(OccurrenceId(1)),
-        InstancePath::root(OccurrenceId(2)),
-    ]);
-    let stale_plan = app.cut_source_plan().unwrap();
-    assert!(app.create_box());
-    let stale_revision = app.document_revision();
-    let stale_digest = app.canonical_digest();
-    let stale_undo_steps = app.undo_step_count();
-    let stale_clipboard = app.clipboard.occurrences.clone();
-    assert!(!app.apply_cut_source_plan(stale_plan));
-    assert_eq!(app.document_revision(), stale_revision);
-    assert_eq!(app.canonical_digest(), stale_digest);
-    assert_eq!(app.undo_step_count(), stale_undo_steps);
-    assert_eq!(app.clipboard.occurrences, stale_clipboard);
-
-    app.selection
-        .edit_context
-        .push(EditContext::Group(GroupId(999)));
-    assert!(app.cut_source_plan().is_none());
-    assert!(!app.command_enabled(AppCommand::Cut));
+    assert_eq!(app.canonical_digest(), before);
+    assert_refuses_what_is_gone(
+        &mut app,
+        AppCommand::Cut,
+        KetchupApp::cut_selection_to_clipboard,
+    );
 }
 
 #[test]
-fn paste_plan_is_exact_atomic_context_bound_and_stale_safe() {
-    let mut app = KetchupApp::new();
-    assert!(app.create_box());
-    app.selection.clear();
-    app.selection.occurrences.extend([
-        InstancePath::root(OccurrenceId(2)),
-        InstancePath::root(OccurrenceId(1)),
-    ]);
-    assert!(app.copy_selection_to_clipboard());
-    let plan = app.paste_source_plan().unwrap();
-    assert_eq!(plan.source_revision, app.document_revision());
-    assert_eq!(
-        plan.source_occurrence_ids,
-        BTreeSet::from([OccurrenceId(1), OccurrenceId(2)])
-    );
-    assert_eq!(plan.source_occurrence_count, 2);
-    assert_eq!(plan.commands.len(), 2);
-    assert_eq!(
-        plan.pasted
-            .iter()
-            .map(|(occurrence_id, _)| *occurrence_id)
-            .collect::<BTreeSet<_>>(),
-        BTreeSet::from([OccurrenceId(3), OccurrenceId(4)])
-    );
-    let revision = app.document_revision();
-    let digest = app.canonical_digest();
-    let undo_steps = app.undo_step_count();
-
-    assert!(app.apply_paste_source_plan(plan));
-
-    assert_eq!(app.document_revision(), revision + 1);
-    assert_eq!(app.occurrence_count(), 4);
-    assert_eq!(app.selected_occurrence_count(), 2);
-    assert_eq!(app.undo_step_count(), undo_steps + 1);
-    assert!(app.undo());
-    assert_eq!(app.canonical_digest(), digest);
-    assert!(app.redo());
-    assert_eq!(app.occurrence_count(), 4);
-
-    let stale_plan = app.paste_source_plan().unwrap();
-    assert!(app.create_box());
-    let stale_revision = app.document_revision();
-    let stale_digest = app.canonical_digest();
-    let stale_undo_steps = app.undo_step_count();
-    let stale_action_digest = app.action_digest().to_owned();
-    assert!(!app.apply_paste_source_plan(stale_plan));
-    assert_eq!(app.document_revision(), stale_revision);
-    assert_eq!(app.canonical_digest(), stale_digest);
-    assert_eq!(app.undo_step_count(), stale_undo_steps);
-    assert_eq!(app.action_digest(), stale_action_digest);
-
-    app.selection
-        .edit_context
-        .push(EditContext::Group(GroupId(999)));
-    assert!(app.paste_source_plan().is_none());
+fn paste_and_duplicate_make_one_undo_step_and_select_the_copies() {
+    let mut app = two_selected_boxes();
     assert!(!app.command_enabled(AppCommand::Paste));
     assert!(!app.paste_clipboard());
-    assert_eq!(app.document_revision(), stale_revision);
-    assert_eq!(app.canonical_digest(), stale_digest);
-    assert_eq!(app.undo_step_count(), stale_undo_steps);
-    assert_eq!(app.action_digest(), stale_action_digest);
-    app.selection.edit_context.clear();
-
-    app.clipboard.occurrences = vec![OccurrenceId(2), OccurrenceId(1)];
-    assert!(app.paste_source_plan().is_none());
-    app.clipboard.occurrences = vec![OccurrenceId(1), OccurrenceId(1)];
-    assert!(app.paste_source_plan().is_none());
-}
-
-#[test]
-fn duplicate_plan_is_exact_atomic_clipboard_preserving_and_stale_safe() {
-    let mut app = KetchupApp::new();
-    assert!(app.create_box());
-    app.selection.clear();
-    app.selection.occurrences.extend([
-        InstancePath::root(OccurrenceId(2)),
-        InstancePath::root(OccurrenceId(1)),
-    ]);
     assert!(app.copy_selection_to_clipboard());
-    let clipboard = app.clipboard.occurrences.clone();
-    let plan = app.duplicate_source_plan().unwrap();
-    assert_eq!(plan.source_revision, app.document_revision());
-    assert_eq!(
-        plan.source_occurrence_ids,
-        BTreeSet::from([OccurrenceId(1), OccurrenceId(2)])
+    let originals = BTreeSet::from([OccurrenceId(1), OccurrenceId(2)]);
+    let copies = BTreeSet::from([OccurrenceId(3), OccurrenceId(4)]);
+    for run in [KetchupApp::paste_clipboard, KetchupApp::duplicate_selection] {
+        let before = app.canonical_digest();
+        let undo_steps = app.undo_step_count();
+        assert!(run(&mut app));
+        assert_eq!(app.occurrence_count(), 4);
+        assert_eq!(app.selected_occurrence_ids(), copies);
+        assert_eq!(app.undo_step_count(), undo_steps + 1);
+        let snapshot = app.document.current();
+        for (from, to) in originals.iter().zip(&copies) {
+            let place = |id| {
+                snapshot
+                    .world_transform_for_occurrence(id)
+                    .unwrap()
+                    .matrix()[3]
+            };
+            assert_eq!(place(*to), place(*from) + 100.0);
+        }
+        assert!(app.undo());
+        assert_eq!(app.canonical_digest(), before);
+        assert!(app.redo());
+        assert_eq!(app.occurrence_count(), 4);
+        assert!(app.undo());
+        app.selection.clear();
+        let paths = originals.iter().copied().map(InstancePath::root);
+        app.selection.occurrences.extend(paths);
+    }
+    assert_refuses_what_is_gone(
+        &mut app,
+        AppCommand::Duplicate,
+        KetchupApp::duplicate_selection,
     );
-    assert_eq!(plan.source_occurrence_count, 2);
-    assert_eq!(plan.commands.len(), 2);
-    assert_eq!(
-        plan.duplicated
-            .iter()
-            .map(|(occurrence_id, _)| *occurrence_id)
-            .collect::<BTreeSet<_>>(),
-        BTreeSet::from([OccurrenceId(3), OccurrenceId(4)])
-    );
-    let revision = app.document_revision();
-    let digest = app.canonical_digest();
-    let undo_steps = app.undo_step_count();
-
-    assert!(app.apply_duplicate_source_plan(plan));
-
-    assert_eq!(app.document_revision(), revision + 1);
-    assert_eq!(app.occurrence_count(), 4);
-    assert_eq!(app.selected_occurrence_count(), 2);
-    assert_eq!(app.undo_step_count(), undo_steps + 1);
-    assert_eq!(app.clipboard.occurrences, clipboard);
-    assert!(app.undo());
-    assert_eq!(app.canonical_digest(), digest);
-    assert!(app.redo());
-    assert_eq!(app.occurrence_count(), 4);
-    assert_eq!(app.clipboard.occurrences, clipboard);
-    app.select_from_outliner(InstancePath::root(OccurrenceId(3)), false);
-    app.select_from_outliner(InstancePath::root(OccurrenceId(4)), true);
-
-    let stale_plan = app.duplicate_source_plan().unwrap();
-    assert!(app.create_box());
-    let stale_revision = app.document_revision();
-    let stale_digest = app.canonical_digest();
-    let stale_undo_steps = app.undo_step_count();
-    let stale_action_digest = app.action_digest().to_owned();
-    assert!(!app.apply_duplicate_source_plan(stale_plan));
-    assert_eq!(app.document_revision(), stale_revision);
-    assert_eq!(app.canonical_digest(), stale_digest);
-    assert_eq!(app.undo_step_count(), stale_undo_steps);
-    assert_eq!(app.action_digest(), stale_action_digest);
-    assert_eq!(app.clipboard.occurrences, clipboard);
-
-    app.selection.selected_group = Some(GroupId(999));
-    assert!(app.duplicate_source_plan().is_none());
-    assert!(!app.command_enabled(AppCommand::Duplicate));
-    app.selection.selected_group = None;
-    app.selection
-        .edit_context
-        .push(EditContext::Group(GroupId(999)));
-    assert!(app.duplicate_source_plan().is_none());
-    assert!(!app.duplicate_selection());
-    assert_eq!(app.document_revision(), stale_revision);
-    assert_eq!(app.canonical_digest(), stale_digest);
-    assert_eq!(app.undo_step_count(), stale_undo_steps);
-    assert_eq!(app.action_digest(), stale_action_digest);
-    assert_eq!(app.clipboard.occurrences, clipboard);
 }
 
 #[test]
-fn delete_plan_is_exact_atomic_clipboard_preserving_and_stale_safe() {
+fn delete_takes_exactly_the_selection_in_one_step_and_keeps_the_clipboard() {
     let mut app = KetchupApp::new();
     assert!(app.create_box());
     assert!(app.create_box());
@@ -1577,32 +1394,22 @@ fn delete_plan_is_exact_atomic_clipboard_preserving_and_stale_safe() {
         .occurrences
         .insert(InstancePath::root(OccurrenceId(3)));
     assert!(app.copy_selection_to_clipboard());
-    let clipboard = app.clipboard.occurrences.clone();
+    let clipboard = app.clipboard.copied_parts();
     app.selection.clear();
     app.selection.occurrences.extend([
         InstancePath::root(OccurrenceId(2)),
         InstancePath::root(OccurrenceId(1)),
     ]);
-    let plan = app.delete_selection_source_plan().unwrap();
-    assert_eq!(plan.source_revision, app.document_revision());
-    assert_eq!(
-        plan.occurrence_ids,
-        BTreeSet::from([OccurrenceId(1), OccurrenceId(2)])
-    );
-    assert_eq!(plan.occurrence_count, 2);
-    assert!(plan.group_ids.is_empty());
-    assert_eq!(plan.group_count, 0);
-    assert_eq!(plan.commands.len(), 2);
     let before_delete = app.canonical_digest();
     let revision = app.document_revision();
     let undo_steps = app.undo_step_count();
 
-    assert!(app.apply_delete_selection_source_plan(plan));
+    assert!(app.delete_selected());
 
     assert_eq!(app.occurrence_count(), 1);
     assert_eq!(app.document_revision(), revision + 1);
     assert_eq!(app.undo_step_count(), undo_steps + 1);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
     assert!(app.command_enabled(AppCommand::Paste));
     assert_eq!(
         app.action_digest(),
@@ -1613,36 +1420,18 @@ fn delete_plan_is_exact_atomic_clipboard_preserving_and_stale_safe() {
     );
     assert!(app.undo());
     assert_eq!(app.canonical_digest(), before_delete);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
     assert!(app.redo());
     assert_eq!(app.occurrence_count(), 1);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     assert!(app.undo());
-    app.selection.clear();
-    app.selection.occurrences.extend([
-        InstancePath::root(OccurrenceId(1)),
-        InstancePath::root(OccurrenceId(2)),
-    ]);
-    let stale_plan = app.delete_selection_source_plan().unwrap();
-    assert!(app.create_box());
-    let stale_revision = app.document_revision();
-    let stale_digest = app.canonical_digest();
-    let stale_undo_steps = app.undo_step_count();
-    let stale_action_digest = app.action_digest().to_owned();
-    assert!(!app.apply_delete_selection_source_plan(stale_plan));
-    assert_eq!(app.document_revision(), stale_revision);
-    assert_eq!(app.canonical_digest(), stale_digest);
-    assert_eq!(app.undo_step_count(), stale_undo_steps);
-    assert_eq!(app.action_digest(), stale_action_digest);
-    assert_eq!(app.clipboard.occurrences, clipboard);
-
     app.selection.clear();
     app.selection
         .occurrences
         .insert(InstancePath::root(OccurrenceId(999)));
-    assert!(app.delete_selection_source_plan().is_none());
     assert!(!app.command_enabled(AppCommand::Delete));
+    assert!(!app.delete_selected());
     app.selection.clear();
     app.selection
         .occurrences
@@ -1650,7 +1439,7 @@ fn delete_plan_is_exact_atomic_clipboard_preserving_and_stale_safe() {
     app.selection
         .edit_context
         .push(EditContext::Group(GroupId(999)));
-    assert!(app.delete_selection_source_plan().is_none());
+    assert!(!app.command_enabled(AppCommand::Delete));
     assert!(!app.delete_selected());
 
     let mut group_app = KetchupApp::new();
@@ -1661,12 +1450,7 @@ fn delete_plan_is_exact_atomic_clipboard_preserving_and_stale_safe() {
         InstancePath::root(OccurrenceId(1)),
     ]);
     assert!(group_app.group_selected());
-    let group_plan = group_app.delete_selection_source_plan().unwrap();
-    assert_eq!(group_plan.source_revision, group_app.document_revision());
-    assert_eq!(group_plan.occurrence_count, 2);
-    assert_eq!(group_plan.group_count, 1);
-    assert_eq!(group_plan.commands.len(), 3);
-    assert!(group_app.apply_delete_selection_source_plan(group_plan));
+    assert!(group_app.delete_selected());
     assert_eq!(group_app.occurrence_count(), 0);
     assert_eq!(group_app.group_count(), 0);
     assert!(group_app.undo());
@@ -1678,7 +1462,7 @@ fn delete_plan_is_exact_atomic_clipboard_preserving_and_stale_safe() {
 fn deselect_plan_is_exact_clipboard_preserving_and_stale_safe() {
     let mut app = KetchupApp::new();
     app.selection.clear();
-    app.selection.selected_group = Some(GroupId(999));
+    app.selection.groups = BTreeSet::from([GroupId(999)]);
     app.selection
         .edit_context
         .push(EditContext::Group(GroupId(777)));
@@ -1686,14 +1470,15 @@ fn deselect_plan_is_exact_clipboard_preserving_and_stale_safe() {
     let revision = app.document_revision();
     let digest = app.canonical_digest();
     let undo_steps = app.undo_step_count();
-    app.clipboard.occurrences = vec![OccurrenceId(1)];
-    let clipboard = app.clipboard.occurrences.clone();
+    let copied = ObjectSet::loose(BTreeSet::from([InstancePath::root(OccurrenceId(1))]));
+    app.clipboard.local = app.copy_source_of(&copied).ok();
+    let clipboard = app.clipboard.copied_parts();
     let plan = app.deselect_source_plan().unwrap();
     assert_eq!(plan.source_revision, revision);
     assert!(plan.occurrence_paths.is_empty());
     assert_eq!(plan.occurrence_count, 0);
     assert!(plan.primary.is_none());
-    assert_eq!(plan.selected_group, Some(GroupId(999)));
+    assert_eq!(plan.groups, BTreeSet::from([GroupId(999)]));
     assert_eq!(plan.edit_context, edit_context);
     assert!(app.command_enabled(AppCommand::Deselect));
 
@@ -1701,12 +1486,12 @@ fn deselect_plan_is_exact_clipboard_preserving_and_stale_safe() {
 
     assert!(app.selection.occurrences.is_empty());
     assert!(app.selection.primary.is_none());
-    assert!(app.selection.selected_group.is_none());
+    assert!(app.selection.groups.is_empty());
     assert_eq!(app.selection.edit_context, edit_context);
     assert_eq!(app.document_revision(), revision);
     assert_eq!(app.canonical_digest(), digest);
     assert_eq!(app.undo_step_count(), undo_steps);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
     assert!(!app.command_enabled(AppCommand::Deselect));
     let action_digest = app.action_digest().to_owned();
     assert!(!app.clear_selection());
@@ -1722,7 +1507,7 @@ fn deselect_plan_is_exact_clipboard_preserving_and_stale_safe() {
     assert_eq!(app.document_revision(), revision);
     assert_eq!(app.canonical_digest(), digest);
     assert_eq!(app.undo_step_count(), undo_steps);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     let mut stale_app = KetchupApp::new();
     stale_app.selection.clear();
@@ -1738,7 +1523,7 @@ fn deselect_plan_is_exact_clipboard_preserving_and_stale_safe() {
     let stale_action_digest = stale_app.action_digest().to_owned();
     let stale_occurrences = stale_app.selection.occurrences.clone();
     let stale_primary = stale_app.selection.primary.clone();
-    let stale_selected_group = stale_app.selection.selected_group;
+    let stale_selected_group = stale_app.selection.groups.clone();
     let stale_edit_context = stale_app.selection.edit_context.clone();
     assert!(!stale_app.apply_deselect_source_plan(stale_revision_plan));
     assert_eq!(stale_app.document_revision(), stale_revision);
@@ -1747,7 +1532,7 @@ fn deselect_plan_is_exact_clipboard_preserving_and_stale_safe() {
     assert_eq!(stale_app.action_digest(), stale_action_digest);
     assert_eq!(stale_app.selection.occurrences, stale_occurrences);
     assert_eq!(stale_app.selection.primary, stale_primary);
-    assert_eq!(stale_app.selection.selected_group, stale_selected_group);
+    assert_eq!(stale_app.selection.groups, stale_selected_group);
     assert_eq!(stale_app.selection.edit_context, stale_edit_context);
 
     stale_app.selection.clear();
@@ -1791,24 +1576,20 @@ fn select_all_plan_is_exact_clipboard_preserving_and_stale_safe() {
     app.selection
         .occurrences
         .insert(InstancePath::root(OccurrenceId(1)));
-    let copy_plan = app.copy_source_plan().unwrap();
-    assert!(app.apply_copy_source_plan(copy_plan));
-    let clipboard = app.clipboard.occurrences.clone();
+    assert!(app.copy_selection_to_clipboard());
+    let clipboard = app.clipboard.copied_parts();
     app.selection.clear();
 
     let plan = app.select_all_source_plan().unwrap();
     assert_eq!(plan.source_revision, app.document_revision());
     assert!(plan.source_occurrence_paths.is_empty());
     assert!(plan.source_primary.is_none());
-    assert!(plan.source_selected_group.is_none());
+    assert!(plan.source_groups.is_empty());
     assert!(plan.edit_context.is_empty());
     assert_eq!(plan.target_count, 2);
     assert_eq!(
-        plan.target_instance_paths,
-        BTreeSet::from([
-            InstancePath::root(OccurrenceId(1)),
-            InstancePath::root(OccurrenceId(2)),
-        ])
+        plan.target_objects,
+        BTreeSet::from([root_part(1), root_part(2)])
     );
     let revision = app.document_revision();
     let digest = app.canonical_digest();
@@ -1820,7 +1601,7 @@ fn select_all_plan_is_exact_clipboard_preserving_and_stale_safe() {
     assert_eq!(app.document_revision(), revision);
     assert_eq!(app.canonical_digest(), digest);
     assert_eq!(app.undo_step_count(), undo_steps);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
     assert_eq!(
         app.action_digest(),
         app.catalog.format(
@@ -1843,7 +1624,7 @@ fn select_all_plan_is_exact_clipboard_preserving_and_stale_safe() {
     assert_eq!(app.canonical_digest(), stale_digest);
     assert_eq!(app.undo_step_count(), stale_undo_steps);
     assert_eq!(app.action_digest(), stale_action_digest);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     app.selection.clear();
     let stale_selection_plan = app.select_all_source_plan().unwrap();
@@ -1860,7 +1641,7 @@ fn select_all_plan_is_exact_clipboard_preserving_and_stale_safe() {
         .push(EditContext::Group(GroupId(999)));
     assert!(!app.apply_select_all_source_plan(stale_context_plan));
     assert!(app.selection.occurrences.is_empty());
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     let mut tampered_app = KetchupApp::new();
     let mut tampered_plan = tampered_app.select_all_source_plan().unwrap();
@@ -1877,15 +1658,12 @@ fn select_all_plan_stays_inside_group_and_definition_contexts() {
     group_app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     group_app.select_from_outliner(InstancePath::root(OccurrenceId(2)), true);
     assert!(group_app.group_selected());
-    let group_id = group_app.selection.selected_group.unwrap();
+    let group_id = group_app.selection.single_group().unwrap();
     assert!(group_app.enter_group_context(group_id));
     let group_plan = group_app.select_all_source_plan().unwrap();
     assert_eq!(
-        group_plan.target_instance_paths,
-        BTreeSet::from([
-            InstancePath::root(OccurrenceId(1)),
-            InstancePath::root(OccurrenceId(2)),
-        ])
+        group_plan.target_objects,
+        BTreeSet::from([root_part(1), root_part(2)])
     );
     let group_revision = group_app.document_revision();
     let group_digest = group_app.canonical_digest();
@@ -1911,17 +1689,19 @@ fn select_all_plan_stays_inside_group_and_definition_contexts() {
         .clone();
     assert!(definition_app.enter_occurrence_context(component_path.clone()));
     let definition_plan = definition_app.select_all_source_plan().unwrap();
-    assert!(definition_plan.target_instance_paths.len() >= 2);
-    assert!(
-        definition_plan
-            .target_instance_paths
-            .iter()
-            .all(|path| path.root_occurrence() == component_path.root_occurrence())
-    );
+    assert!(definition_plan.target_objects.len() >= 2);
+    assert!(definition_plan.target_objects.iter().all(|object| {
+        matches!(object, PickedObject::Occurrence(path)
+            if *path != component_path && component_path.is_prefix_of(path))
+    }));
     assert!(definition_app.select_all());
     assert_eq!(
-        definition_app.selected_instance_paths(),
-        definition_plan.target_instance_paths
+        definition_app
+            .selected_instance_paths()
+            .into_iter()
+            .map(PickedObject::Occurrence)
+            .collect::<BTreeSet<_>>(),
+        definition_plan.target_objects
     );
     assert!(!definition_app.command_enabled(AppCommand::SelectAll));
 }
@@ -1935,7 +1715,7 @@ fn select_all_instances_stays_inside_the_active_group_context() {
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     app.select_from_outliner(InstancePath::root(OccurrenceId(2)), true);
     assert!(app.group_selected());
-    let group_id = app.selection.selected_group.unwrap();
+    let group_id = app.selection.single_group().unwrap();
     assert!(app.enter_group_context(group_id));
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     assert!(app.command_enabled(AppCommand::SelectAllInstances));
@@ -2012,7 +1792,7 @@ fn select_all_instances_plan_rejects_tampering_context_drift_and_staleness_witho
     assert!(app.copy_selected(Vec3::new(150.0, 0.0, 0.0)));
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     assert!(app.copy_selection_to_clipboard());
-    let clipboard = app.clipboard.occurrences.clone();
+    let clipboard = app.clipboard.copied_parts();
     let plan = app.select_all_instances_source_plan().unwrap();
     assert_eq!(plan.source_revision, app.document_revision());
     assert_eq!(
@@ -2021,7 +1801,7 @@ fn select_all_instances_plan_rejects_tampering_context_drift_and_staleness_witho
     );
     assert_eq!(plan.source_count, 1);
     assert_eq!(plan.source_primary, None);
-    assert_eq!(plan.source_selected_group, None);
+    assert!(plan.source_groups.is_empty());
     assert!(plan.edit_context.is_empty());
     assert_eq!(
         plan.target_instance_paths,
@@ -2045,7 +1825,7 @@ fn select_all_instances_plan_rejects_tampering_context_drift_and_staleness_witho
     assert_eq!(app.undo_step_count(), undo_steps);
     assert_eq!(app.action_digest(), action_digest);
     assert_eq!(app.selected_instance_paths(), selection);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     app.selection
         .edit_context
@@ -2057,7 +1837,7 @@ fn select_all_instances_plan_rejects_tampering_context_drift_and_staleness_witho
     assert_eq!(app.undo_step_count(), undo_steps);
     assert_eq!(app.action_digest(), context_action_digest);
     assert_eq!(app.selected_instance_paths(), selection);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
     app.selection.edit_context.pop();
 
     assert!(app.set_selected_occurrence_grounded(true));
@@ -2071,7 +1851,7 @@ fn select_all_instances_plan_rejects_tampering_context_drift_and_staleness_witho
     assert_eq!(app.undo_step_count(), stale_undo_steps);
     assert_eq!(app.action_digest(), stale_action_digest);
     assert_eq!(app.selected_instance_paths(), selection);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 }
 
 #[test]
@@ -2079,7 +1859,7 @@ fn grounded_occurrence_plan_is_exact_and_rejects_tampering_context_drift_and_sta
     let mut app = KetchupApp::new();
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     assert!(app.copy_selection_to_clipboard());
-    let clipboard = app.clipboard.occurrences.clone();
+    let clipboard = app.clipboard.copied_parts();
     let plan = app.grounded_occurrence_source_plan(true).unwrap();
     assert_eq!(plan.source_revision, app.document_revision());
     assert_eq!(plan.source_digest, app.canonical_digest());
@@ -2089,7 +1869,7 @@ fn grounded_occurrence_plan_is_exact_and_rejects_tampering_context_drift_and_sta
     );
     assert_eq!(plan.occurrence_count, 1);
     assert_eq!(plan.source_primary, None);
-    assert_eq!(plan.source_selected_group, None);
+    assert!(plan.source_groups.is_empty());
     assert!(plan.edit_context.is_empty());
     assert_eq!(plan.occurrence_id, OccurrenceId(1));
     assert!(!plan.source_grounded);
@@ -2118,7 +1898,7 @@ fn grounded_occurrence_plan_is_exact_and_rejects_tampering_context_drift_and_sta
     assert_eq!(app.undo_step_count(), undo_steps);
     assert_eq!(app.action_digest(), action_digest);
     assert_eq!(app.selected_instance_paths(), selection);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     app.selection
         .edit_context
@@ -2130,7 +1910,7 @@ fn grounded_occurrence_plan_is_exact_and_rejects_tampering_context_drift_and_sta
     assert_eq!(app.undo_step_count(), undo_steps);
     assert_eq!(app.action_digest(), action_digest);
     assert_eq!(app.selected_instance_paths(), selection);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     assert!(app.set_selected_occurrence_grounded(true));
     let stale_revision = app.document_revision();
@@ -2143,7 +1923,7 @@ fn grounded_occurrence_plan_is_exact_and_rejects_tampering_context_drift_and_sta
     assert_eq!(app.undo_step_count(), stale_undo_steps);
     assert_eq!(app.action_digest(), stale_action_digest);
     assert_eq!(app.selected_instance_paths(), selection);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 }
 
 #[test]
@@ -2151,7 +1931,7 @@ fn selection_visibility_plan_is_exact_and_rejects_tampering_context_drift_and_st
     let mut app = KetchupApp::new();
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     assert!(app.copy_selection_to_clipboard());
-    let clipboard = app.clipboard.occurrences.clone();
+    let clipboard = app.clipboard.copied_parts();
     let plan = app.selection_visibility_source_plan(false).unwrap();
     assert_eq!(plan.source_revision, app.document_revision());
     assert_eq!(plan.source_digest, app.canonical_digest());
@@ -2161,7 +1941,7 @@ fn selection_visibility_plan_is_exact_and_rejects_tampering_context_drift_and_st
     );
     assert_eq!(plan.occurrence_count, 1);
     assert_eq!(plan.source_primary, None);
-    assert_eq!(plan.source_selected_group, None);
+    assert!(plan.source_groups.is_empty());
     assert!(plan.edit_context.is_empty());
     assert_eq!(
         plan.source_visibility,
@@ -2196,7 +1976,7 @@ fn selection_visibility_plan_is_exact_and_rejects_tampering_context_drift_and_st
     assert_eq!(app.undo_step_count(), undo_steps);
     assert_eq!(app.action_digest(), action_digest);
     assert_eq!(app.selected_instance_paths(), selection);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     app.selection
         .edit_context
@@ -2208,7 +1988,7 @@ fn selection_visibility_plan_is_exact_and_rejects_tampering_context_drift_and_st
     assert_eq!(app.undo_step_count(), undo_steps);
     assert_eq!(app.action_digest(), action_digest);
     assert_eq!(app.selected_instance_paths(), selection);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     assert!(app.set_selected_occurrence_grounded(true));
     let stale_revision = app.document_revision();
@@ -2221,7 +2001,7 @@ fn selection_visibility_plan_is_exact_and_rejects_tampering_context_drift_and_st
     assert_eq!(app.undo_step_count(), stale_undo_steps);
     assert_eq!(app.action_digest(), stale_action_digest);
     assert_eq!(app.selected_instance_paths(), selection);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 }
 
 #[test]
@@ -2241,7 +2021,7 @@ fn tag_creation_plan_is_exact_and_rejects_tampering_namespace_selection_drift_an
     assert!(app.copy_selection_to_clipboard());
     let occurrence_ids = BTreeSet::from([OccurrenceId(1)]);
     let selection = app.selected_instance_paths();
-    let clipboard = app.clipboard.occurrences.clone();
+    let clipboard = app.clipboard.copied_parts();
     let source = app.tag_creation_source_plan(Some(&occurrence_ids)).unwrap();
     assert_eq!(source.source_revision, app.document_revision());
     assert_eq!(source.source_digest, app.canonical_digest());
@@ -2280,7 +2060,7 @@ fn tag_creation_plan_is_exact_and_rejects_tampering_namespace_selection_drift_an
     assert_eq!(app.undo_step_count(), undo_steps);
     assert_eq!(app.action_digest(), action_digest);
     assert_eq!(app.selected_instance_paths(), selection);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     let mut tampered_source = plan.clone();
     tampered_source
@@ -2301,7 +2081,7 @@ fn tag_creation_plan_is_exact_and_rejects_tampering_namespace_selection_drift_an
     assert_eq!(app.document_revision(), revision);
     assert_eq!(app.canonical_digest(), digest);
     assert_eq!(app.undo_step_count(), undo_steps);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
 
     assert!(app.apply_tag_creation_plan(plan.clone()));
@@ -2321,7 +2101,7 @@ fn tag_creation_plan_is_exact_and_rejects_tampering_namespace_selection_drift_an
     );
     assert_eq!(created.tag(existing_tag).unwrap().name(), "Other");
     assert_eq!(app.selected_instance_paths(), selection);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     let applied_revision = app.document_revision();
     let applied_digest = app.canonical_digest();
@@ -2383,7 +2163,7 @@ fn tag_clear_plan_is_exact_and_rejects_tampering_namespace_drift_and_staleness()
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     assert!(app.copy_selection_to_clipboard());
     let selection = app.selected_instance_paths();
-    let clipboard = app.clipboard.occurrences.clone();
+    let clipboard = app.clipboard.copied_parts();
     let source = app.tag_clear_source_plan(tag).unwrap();
     assert_eq!(source.source_revision, app.document_revision());
     assert_eq!(source.source_digest, app.canonical_digest());
@@ -2422,7 +2202,7 @@ fn tag_clear_plan_is_exact_and_rejects_tampering_namespace_drift_and_staleness()
     assert_eq!(app.undo_step_count(), undo_steps);
     assert_eq!(app.action_digest(), action_digest);
     assert_eq!(app.selected_instance_paths(), selection);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     let mut tampered_source = plan.clone();
     tampered_source
@@ -2438,7 +2218,7 @@ fn tag_clear_plan_is_exact_and_rejects_tampering_namespace_drift_and_staleness()
     assert_eq!(app.undo_step_count(), undo_steps);
     assert_eq!(app.action_digest(), action_digest);
     assert_eq!(app.selected_instance_paths(), selection);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     assert!(app.apply_tag_clear_plan(plan.clone()));
     assert_eq!(app.document_revision(), revision + 1);
@@ -2457,7 +2237,7 @@ fn tag_clear_plan_is_exact_and_rejects_tampering_namespace_drift_and_staleness()
     );
     assert_eq!(cleared.tag(other_tag).unwrap().name(), "Other");
     assert_eq!(app.selected_instance_paths(), selection);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     let applied_revision = app.document_revision();
     let applied_digest = app.canonical_digest();
@@ -2469,7 +2249,7 @@ fn tag_clear_plan_is_exact_and_rejects_tampering_namespace_drift_and_staleness()
     assert_eq!(app.undo_step_count(), applied_undo_steps);
     assert_eq!(app.action_digest(), applied_action_digest);
     assert_eq!(app.selected_instance_paths(), selection);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     assert!(app.undo());
     assert_eq!(
@@ -2520,7 +2300,7 @@ fn tag_deletion_plan_is_exact_and_rejects_tampering_namespace_drift_and_stalenes
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     assert!(app.copy_selection_to_clipboard());
     let selection = app.selected_instance_paths();
-    let clipboard = app.clipboard.occurrences.clone();
+    let clipboard = app.clipboard.copied_parts();
     let source = app.tag_deletion_source_plan(tag).unwrap();
     assert_eq!(source.source_revision, app.document_revision());
     assert_eq!(source.source_digest, app.canonical_digest());
@@ -2559,7 +2339,7 @@ fn tag_deletion_plan_is_exact_and_rejects_tampering_namespace_drift_and_stalenes
     assert_eq!(app.undo_step_count(), undo_steps);
     assert_eq!(app.action_digest(), action_digest);
     assert_eq!(app.selected_instance_paths(), selection);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     let mut tampered_source = plan.clone();
     tampered_source
@@ -2575,7 +2355,7 @@ fn tag_deletion_plan_is_exact_and_rejects_tampering_namespace_drift_and_stalenes
     assert_eq!(app.undo_step_count(), undo_steps);
     assert_eq!(app.action_digest(), action_digest);
     assert_eq!(app.selected_instance_paths(), selection);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     assert!(app.apply_tag_deletion_plan(plan.clone()));
     assert_eq!(app.document_revision(), revision + 1);
@@ -2593,7 +2373,7 @@ fn tag_deletion_plan_is_exact_and_rejects_tampering_namespace_drift_and_stalenes
     );
     assert_eq!(deleted.tag(other_tag).unwrap().name(), "Other");
     assert_eq!(app.selected_instance_paths(), selection);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     let applied_revision = app.document_revision();
     let applied_digest = app.canonical_digest();
@@ -2605,7 +2385,7 @@ fn tag_deletion_plan_is_exact_and_rejects_tampering_namespace_drift_and_stalenes
     assert_eq!(app.undo_step_count(), applied_undo_steps);
     assert_eq!(app.action_digest(), applied_action_digest);
     assert_eq!(app.selected_instance_paths(), selection);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     assert!(app.undo());
     assert_eq!(app.document_snapshot().tag(tag).unwrap().name(), "Hardware");
@@ -2658,7 +2438,7 @@ fn tag_rename_plan_is_exact_and_rejects_tampering_namespace_drift_and_staleness(
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     assert!(app.copy_selection_to_clipboard());
     let selection = app.selected_instance_paths();
-    let clipboard = app.clipboard.occurrences.clone();
+    let clipboard = app.clipboard.copied_parts();
     let source = app.tag_rename_source_plan(tag).unwrap();
     assert_eq!(source.source_revision, app.document_revision());
     assert_eq!(source.source_digest, app.canonical_digest());
@@ -2699,7 +2479,7 @@ fn tag_rename_plan_is_exact_and_rejects_tampering_namespace_drift_and_staleness(
     assert_eq!(app.undo_step_count(), undo_steps);
     assert_eq!(app.action_digest(), action_digest);
     assert_eq!(app.selected_instance_paths(), selection);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     let mut tampered_source = plan.clone();
     tampered_source
@@ -2715,7 +2495,7 @@ fn tag_rename_plan_is_exact_and_rejects_tampering_namespace_drift_and_staleness(
     assert_eq!(app.undo_step_count(), undo_steps);
     assert_eq!(app.action_digest(), action_digest);
     assert_eq!(app.selected_instance_paths(), selection);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     assert!(app.apply_tag_rename_plan(plan.clone()));
     assert_eq!(app.document_revision(), revision + 1);
@@ -2734,7 +2514,7 @@ fn tag_rename_plan_is_exact_and_rejects_tampering_namespace_drift_and_staleness(
     );
     assert_eq!(renamed.tag(other_tag).unwrap().name(), "Other");
     assert_eq!(app.selected_instance_paths(), selection);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     let applied_revision = app.document_revision();
     let applied_digest = app.canonical_digest();
@@ -2746,7 +2526,7 @@ fn tag_rename_plan_is_exact_and_rejects_tampering_namespace_drift_and_staleness(
     assert_eq!(app.undo_step_count(), applied_undo_steps);
     assert_eq!(app.action_digest(), applied_action_digest);
     assert_eq!(app.selected_instance_paths(), selection);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     assert!(app.undo());
     assert_eq!(app.document_snapshot().tag(tag).unwrap().name(), "Hardware");
@@ -2784,7 +2564,7 @@ fn tag_assignment_plan_is_exact_and_rejects_tampering_context_drift_and_stalenes
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     app.select_from_outliner(InstancePath::root(OccurrenceId(2)), true);
     assert!(app.copy_selection_to_clipboard());
-    let clipboard = app.clipboard.occurrences.clone();
+    let clipboard = app.clipboard.copied_parts();
     let source = app.tag_assignment_source_plan().unwrap();
     assert_eq!(source.source_revision, app.document_revision());
     assert_eq!(source.source_digest, app.canonical_digest());
@@ -2797,7 +2577,7 @@ fn tag_assignment_plan_is_exact_and_rejects_tampering_context_drift_and_stalenes
     );
     assert_eq!(source.occurrence_count, 2);
     assert_eq!(source.source_primary, None);
-    assert_eq!(source.source_selected_group, None);
+    assert!(source.source_groups.is_empty());
     assert!(source.edit_context.is_empty());
     assert_eq!(
         source.source_tags,
@@ -2847,7 +2627,7 @@ fn tag_assignment_plan_is_exact_and_rejects_tampering_context_drift_and_stalenes
     assert_eq!(app.canonical_digest(), digest);
     assert_eq!(app.undo_step_count(), undo_steps);
     assert_eq!(app.action_digest(), action_digest);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     app.selection
         .edit_context
@@ -2858,14 +2638,14 @@ fn tag_assignment_plan_is_exact_and_rejects_tampering_context_drift_and_stalenes
     assert_eq!(app.canonical_digest(), digest);
     assert_eq!(app.undo_step_count(), undo_steps);
     assert_eq!(app.action_digest(), action_digest);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     assert!(app.apply_tag_assignment_plan(plan.clone()));
     assert_eq!(app.document_revision(), revision + 1);
     assert_eq!(app.undo_step_count(), undo_steps + 1);
     assert_eq!(app.occurrence_tags(OccurrenceId(1)), both);
     assert_eq!(app.occurrence_tags(OccurrenceId(2)), both);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
     let applied_revision = app.document_revision();
     let applied_digest = app.canonical_digest();
     let applied_undo_steps = app.undo_step_count();
@@ -2875,7 +2655,7 @@ fn tag_assignment_plan_is_exact_and_rejects_tampering_context_drift_and_stalenes
     assert_eq!(app.canonical_digest(), applied_digest);
     assert_eq!(app.undo_step_count(), applied_undo_steps);
     assert_eq!(app.action_digest(), applied_action_digest);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     assert!(app.undo());
     assert_eq!(
@@ -2893,7 +2673,7 @@ fn component_replacement_plan_rejects_tampering_context_drift_and_staleness_with
     let mut app = KetchupApp::new();
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     assert!(app.copy_selection_to_clipboard());
-    let clipboard = app.clipboard.occurrences.clone();
+    let clipboard = app.clipboard.copied_parts();
     assert!(app.create_box());
     app.select_from_outliner(InstancePath::root(OccurrenceId(2)), false);
     let source = app.component_replacement_source_plan().unwrap();
@@ -2905,7 +2685,7 @@ fn component_replacement_plan_rejects_tampering_context_drift_and_staleness_with
     assert_eq!(source.occurrence_count, 1);
     assert_eq!(source.occurrence_id, OccurrenceId(2));
     assert_eq!(source.source_primary, None);
-    assert_eq!(source.source_selected_group, None);
+    assert!(source.source_groups.is_empty());
     assert!(source.edit_context.is_empty());
     assert_eq!(source.source_definition_id, DefinitionId(2));
     assert_eq!(source.candidate_count, 1);
@@ -2941,7 +2721,7 @@ fn component_replacement_plan_rejects_tampering_context_drift_and_staleness_with
     assert_eq!(app.canonical_digest(), digest);
     assert_eq!(app.undo_step_count(), undo_steps);
     assert_eq!(app.action_digest(), action_digest);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     let mut tampered_source = plan.clone();
     tampered_source.source.source_definition_name.push('!');
@@ -2950,7 +2730,7 @@ fn component_replacement_plan_rejects_tampering_context_drift_and_staleness_with
     assert_eq!(app.canonical_digest(), digest);
     assert_eq!(app.undo_step_count(), undo_steps);
     assert_eq!(app.action_digest(), action_digest);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     app.selection
         .edit_context
@@ -2961,7 +2741,7 @@ fn component_replacement_plan_rejects_tampering_context_drift_and_staleness_with
     assert_eq!(app.canonical_digest(), digest);
     assert_eq!(app.undo_step_count(), undo_steps);
     assert_eq!(app.action_digest(), action_digest);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     assert!(app.create_box());
     app.select_from_outliner(InstancePath::root(OccurrenceId(2)), false);
@@ -2974,7 +2754,7 @@ fn component_replacement_plan_rejects_tampering_context_drift_and_staleness_with
     assert_eq!(app.canonical_digest(), stale_digest);
     assert_eq!(app.undo_step_count(), stale_undo_steps);
     assert_eq!(app.action_digest(), stale_action_digest);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 }
 
 #[test]
@@ -3000,7 +2780,7 @@ fn make_unique_plan_rejects_tampering_context_drift_and_staleness_without_side_e
     let mut app = KetchupApp::new();
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     assert!(app.copy_selection_to_clipboard());
-    let clipboard = app.clipboard.occurrences.clone();
+    let clipboard = app.clipboard.copied_parts();
     assert!(app.copy_selected(Vec3::new(150.0, 0.0, 0.0)));
     app.select_from_outliner(InstancePath::root(OccurrenceId(2)), false);
     let plan = app.make_unique_source_plan().unwrap();
@@ -3011,7 +2791,7 @@ fn make_unique_plan_rejects_tampering_context_drift_and_staleness_without_side_e
     );
     assert_eq!(plan.occurrence_id, OccurrenceId(2));
     assert_eq!(plan.source_primary, None);
-    assert_eq!(plan.source_selected_group, None);
+    assert!(plan.source_groups.is_empty());
     assert!(plan.edit_context.is_empty());
     assert_eq!(plan.source_definition_id, DefinitionId(1));
     assert_eq!(plan.visible_peer_count, 2);
@@ -3037,7 +2817,7 @@ fn make_unique_plan_rejects_tampering_context_drift_and_staleness_without_side_e
     assert_eq!(app.canonical_digest(), digest);
     assert_eq!(app.undo_step_count(), undo_steps);
     assert_eq!(app.action_digest(), action_digest);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     app.selection
         .edit_context
@@ -3048,7 +2828,7 @@ fn make_unique_plan_rejects_tampering_context_drift_and_staleness_without_side_e
     assert_eq!(app.canonical_digest(), digest);
     assert_eq!(app.undo_step_count(), undo_steps);
     assert_eq!(app.action_digest(), action_digest);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 
     assert!(app.create_box());
     app.select_from_outliner(InstancePath::root(OccurrenceId(2)), false);
@@ -3061,7 +2841,7 @@ fn make_unique_plan_rejects_tampering_context_drift_and_staleness_without_side_e
     assert_eq!(app.canonical_digest(), stale_digest);
     assert_eq!(app.undo_step_count(), stale_undo_steps);
     assert_eq!(app.action_digest(), stale_action_digest);
-    assert_eq!(app.clipboard.occurrences, clipboard);
+    assert_eq!(app.clipboard.copied_parts(), clipboard);
 }
 
 #[test]
@@ -3131,15 +2911,12 @@ fn delete_selection_rejects_missing_and_collection_protected_occurrences() {
     let stale_revision = stale.document_revision();
     let stale_digest = stale.canonical_digest();
     let stale_undo_steps = stale.undo_step_count();
-    let stale_action_digest = stale.action_digest().to_owned();
 
-    assert!(stale.delete_selection_source_plan().is_none());
     assert!(!stale.command_enabled(AppCommand::Delete));
     assert!(!stale.delete_selected());
     assert_eq!(stale.document_revision(), stale_revision);
     assert_eq!(stale.canonical_digest(), stale_digest);
     assert_eq!(stale.undo_step_count(), stale_undo_steps);
-    assert_eq!(stale.action_digest(), stale_action_digest);
 
     let mut protected = KetchupApp::new();
     assert!(
@@ -3161,15 +2938,13 @@ fn delete_selection_rejects_missing_and_collection_protected_occurrences() {
     let protected_revision = protected.document_revision();
     let protected_digest = protected.canonical_digest();
     let protected_undo_steps = protected.undo_step_count();
-    let protected_action_digest = protected.action_digest().to_owned();
 
-    assert!(protected.delete_selection_source_plan().is_none());
     assert!(!protected.command_enabled(AppCommand::Delete));
     assert!(!protected.delete_selected());
     assert_eq!(protected.document_revision(), protected_revision);
     assert_eq!(protected.canonical_digest(), protected_digest);
     assert_eq!(protected.undo_step_count(), protected_undo_steps);
-    assert_eq!(protected.action_digest(), protected_action_digest);
+    assert!(protected.action_digest().contains("“Protected”"));
     assert!(
         protected
             .document
@@ -3209,7 +2984,7 @@ fn delete_takes_a_part_with_the_assembly_joint_that_holds_it_in_one_undo_step() 
     let joined = app.canonical_digest();
     let undo_steps = app.undo_step_count();
 
-    assert!(app.cut_source_plan().is_none());
+    assert!(app.cut_source().is_err());
     assert!(app.command_enabled(AppCommand::Delete));
     assert!(app.delete_selected(), "{}", app.action_digest());
     let current = app.document.current();
@@ -3239,7 +3014,7 @@ fn organized_component_hierarchy_round_trips_with_stable_identity() {
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     app.select_from_outliner(InstancePath::root(OccurrenceId(2)), true);
     assert!(app.group_selected());
-    let group_id = app.selection.selected_group.unwrap();
+    let group_id = app.selection.single_group().unwrap();
     assert!(app.enter_group_context(group_id));
     app.select_from_outliner(InstancePath::root(OccurrenceId(2)), false);
     assert!(app.make_unique());

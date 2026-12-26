@@ -5,10 +5,10 @@
 
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 pub(crate) use gesture::{
-    CorrectionOperation, CorrectionSelection, CorrectionSession, LastPushPull, MoveCopyArrayMode,
-    MoveCopyCorrection, MoveCorrection, MoveDrag, MoveProfileTarget, PushPullDrag,
-    RotateCorrection, RotateDrag, RotationGuide, ScaleCorrection, ScaleDrag, SelectionWindowDrag,
-    ToolSession, ToolSessionPhase, TransformInputEvent, TransformInputInterpreter,
+    CorrectionOperation, CorrectionSelection, CorrectionSession, LastPushPull, MoveCopyCorrection,
+    MoveCorrection, MoveDrag, MoveProfileTarget, PushPullDrag, RotateCorrection, RotateDrag,
+    RotationGuide, ScaleCorrection, ScaleDrag, ScaleReference, SelectionWindowDrag, ToolSession,
+    ToolSessionPhase, TransformInputEvent, TransformInputInterpreter,
 };
 use gesture::{Gesture, MirrorPlane, PushPullAnchor, ZoomWindowDrag};
 use ketchup_application::cam_workflow::{CamReviewRequest, CamReviewSummary, CamReviewWorkflow};
@@ -22,8 +22,8 @@ use ketchup_application::pdm_workflow::{
 pub use ketchup_application::topology::GeneralFinishKind;
 use ketchup_application::topology::plan_topology_finish_kind;
 use ketchup_application::transforms::{
-    rotation_in_parent_space, translated_transform, world_axis_rotation_transform,
-    world_edit_in_parent_space, world_plane_mirror_transform,
+    moved_in_parent_space, rotation_in_parent_space, translated_transform,
+    world_axis_rotation_transform, world_plane_mirror_transform,
 };
 use ketchup_application::validation::*;
 use ketchup_assistant::sidecar::{
@@ -67,14 +67,15 @@ use ketchup_model::document::{
     AuthenticatedApprover, BodyId, BooleanOperation, CanonicalCommand, CanonicalError,
     ClassificationCategoryId, ClassificationDimensionId, CloneDefinitionPlan, CommandBatch,
     ConvertGroupPlan, DefinitionId, Dimension, DocumentId, DocumentStore, EdgeFinishKind, EdgeRef,
-    EvaluationIdentity, EvaluatorParameterEdit, FaceRef, FeatureId, FeatureKind, GroupId,
-    HighRiskClass, HighRiskScope, InstancePath, LoftSection, MAX_HUMAN_CONFIRMATION_LIFETIME_MS,
-    MeshBodySpec, NodeId, OccurrenceId, PersistentDimensionId, ProfileSegment, Proposal,
-    ProposalCommitError, ProposalContext, ProposalPrepareError, ProposalPrincipal,
-    SPLINE_MIN_POINTS, SceneOccurrence, SceneQueryContext, SectionPlane,
-    SideEffectAuthorizationReceipt, Snapshot, SolidToolPlan, SpatialPathSegment, TagId,
-    TipReplacementParent, TipReplacementProposal, Transform, TrustedConfirmationSurface,
-    ellipse_segments, polygon_segments, regular_polygon_points,
+    EvaluationIdentity, EvaluatorParameterEdit, FaceRef, FeatureId, FeatureKind, Group, GroupId,
+    HighRiskClass, HighRiskScope, InstancePath, InstancePathStep, LocalGroupKey,
+    LocalOccurrenceKey, LoftSection, MAX_HUMAN_CONFIRMATION_LIFETIME_MS, MeshBodySpec, NodeId,
+    Occurrence, OccurrenceId, PersistentDimensionId, ProfileSegment, Proposal, ProposalCommitError,
+    ProposalContext, ProposalPrepareError, ProposalPrincipal, SPLINE_MIN_POINTS, SceneOccurrence,
+    SceneQueryContext, SectionPlane, SideEffectAuthorizationReceipt, Snapshot, SolidToolPlan,
+    SpatialPathSegment, TagId, TipReplacementParent, TipReplacementProposal, Transform,
+    TrustedConfirmationSurface, closed_spline_segments, ellipse_segments, polygon_segments,
+    regular_polygon_points,
 };
 use ketchup_model::exact_brep_graph::ExactBRepGraph;
 use ketchup_model::exact_product::{
@@ -116,9 +117,11 @@ use slot::Slot;
 use tool_preview::ToolPreview;
 pub use view_settings::{ViewFlag, ViewSettings};
 mod active_tool;
+use active_tool::ActiveTool;
 mod axis_frame;
 pub(crate) use axis_frame::{axis_direction, axis_plane_frame};
 mod app;
+use app::arrange::ArrangePlan;
 use app::*;
 mod app_state;
 mod assembly_ui;
@@ -167,6 +170,7 @@ mod selection_measures_ui;
 mod selection_state;
 use ketchup_rejection::{Rejection, RejectionPhase};
 use refusal::{Refuse, failed, show_value_refusal, value_field};
+use selection_state::SelectionState;
 mod slot;
 mod tool_preview;
 mod transform_operation;
@@ -175,13 +179,16 @@ pub use validator_ui::ValidatorPanelReport;
 use validator_ui::validator_finding_parts;
 mod view_settings;
 mod viewport_feedback;
+pub use app::arrange::Arrangement;
 pub use app::dock::DockTab;
 pub use face_workflow_ui::HeadlessFaceWorkflowFailure;
 pub use helix_ui::{AxisSpec, HelixHandedness, HelixToolParameters, helix_segments};
 pub use native_document_inspection::{
     NativeDocumentInspection, NativeDocumentInspectionError, inspect_native_document,
 };
-use transform_operation::{TransformPlan, TransformRequest, TransformTarget};
+use transform_operation::{
+    MovedCopies, ObjectSet, TransformPlan, TransformRequest, TransformTarget, local_part,
+};
 mod drawing_plane;
 mod line_geometry;
 mod rectangle_authoring;
@@ -224,8 +231,7 @@ const PRECISE_SNAP_SCREEN_TOLERANCE_PX: f64 = 6.0;
 const PRECISE_SNAP_WORLD_TOLERANCE_MM: f64 = 0.5;
 /// Rotate snaps to this many degrees unless Shift asks for a free angle.
 const ROTATION_SNAP_DEGREES: f64 = 15.0;
-/// Below this arm length the pointer is effectively on the rotation centre and
-/// its angle is noise, so the gesture holds its previous value.
+/// On a shorter arm the pointer's angle is noise, so Rotate holds its previous value.
 const ROTATION_MIN_ARM_MM: f64 = 0.5; // not a tolerance: a pointer distance of the gesture
 const SHELL_TITLE_SIZE: f32 = 14.0;
 const SHELL_BODY_SIZE: f32 = 12.5;
@@ -397,7 +403,7 @@ struct PushPullSourcePlan {
     source_revision: u64,
     source_digest: String,
     source_primary: Option<SelectionId>,
-    source_selected_group: Option<GroupId>,
+    source_groups: BTreeSet<GroupId>,
     edit_context: Vec<EditContext>,
     planning: PushPullPlanningPlan,
     target: SelectionId,
@@ -436,7 +442,7 @@ struct PreviewCheckKey {
     planning: Option<PushPullPlanningPlan>,
     exact_results_stamps: (u64, u64),
     primary: Option<SelectionId>,
-    selected_group: Option<GroupId>,
+    groups: BTreeSet<GroupId>,
     edit_context: Vec<EditContext>,
     topological: Vec<(SelectionId, SnapshotBoundTopologicalSelection)>,
     preview: EphemeralBoxPreview,
@@ -569,7 +575,7 @@ struct SolidToolSourcePlan {
     source_revision: u64,
     source_digest: String,
     source_primary: Option<SelectionId>,
-    source_selected_group: Option<GroupId>,
+    source_groups: BTreeSet<GroupId>,
     edit_context: Vec<EditContext>,
     operation: BooleanOperation,
     keep_tool: bool,
@@ -600,7 +606,7 @@ impl SolidToolSourcePlan {
             && self.source_revision == other.source_revision
             && self.source_digest == other.source_digest
             && self.source_primary == other.source_primary
-            && self.source_selected_group == other.source_selected_group
+            && self.source_groups == other.source_groups
             && self.edit_context == other.edit_context
             && self.operation == other.operation
             && self.keep_tool == other.keep_tool
@@ -635,11 +641,9 @@ struct SolidToolPreviewPlan {
 
 #[derive(Clone, Debug, PartialEq)]
 enum OccurrenceCanonicalPreviewPlan {
-    Alignment(Box<OccurrenceAlignmentPlan>),
-    Distribution(OccurrenceDistributionPlan),
-    LinearPattern(LinearPatternPlan),
-    RectangularPattern(RectangularPatternPlan),
-    CircularPattern(CircularPatternPlan),
+    Alignment(Box<ArrangePlan>),
+    Distribution(Box<ArrangePlan>),
+    Pattern(Box<app::patterns::PatternPlan>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -647,7 +651,8 @@ struct OccurrenceOperationPreview {
     source_revision: u64,
     command_digest: String,
     batch: CommandBatch,
-    boxes: BTreeMap<OccurrenceId, RenderBox>,
+    /// Every part the preview draws, by its place in the document it makes.
+    boxes: BTreeMap<InstancePath, RenderBox>,
     hidden_occurrences: BTreeSet<OccurrenceId>,
     selection_after: Option<SelectionId>,
     committed_digest_key: &'static str,
@@ -661,14 +666,12 @@ struct RevolveSourcePlan {
     source_revision: u64,
     source_digest: String,
     source_primary: Option<SelectionId>,
-    source_selected_group: Option<GroupId>,
+    source_groups: BTreeSet<GroupId>,
     edit_context: Vec<EditContext>,
     definition_id: DefinitionId,
     profile_feature_id: FeatureId,
     profile_kind: FeatureKind,
     world_transform: Transform,
-    translation_mm: Vec3,
-    plane_z: f64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -696,42 +699,12 @@ struct RevolvePreview {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct PlanarOffsetSourcePlan {
-    source_document_id: DocumentId,
-    source_revision: u64,
-    source_digest: String,
-    source_primary: Option<SelectionId>,
-    source_selected_group: Option<GroupId>,
-    edit_context: Vec<EditContext>,
-    definition_id: DefinitionId,
-    profile_feature_id: FeatureId,
-    profile_kind: FeatureKind,
-    world_transform: Transform,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct PlanarOffsetPreviewPlan {
-    source: PlanarOffsetSourcePlan,
-    generated_feature_id: FeatureId,
-    distance_expression: String,
-    distance_mm_bits: u64,
-    command: CanonicalCommand,
-    exact_graph: ExactBRepGraph,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct PlanarOffsetPreview {
-    plan: PlanarOffsetPreviewPlan,
-    batch: CommandBatch,
-}
-
-#[derive(Clone, Debug, PartialEq)]
 struct SweepSourcePlan {
     source_document_id: DocumentId,
     source_revision: u64,
     source_digest: String,
     source_primary: Option<SelectionId>,
-    source_selected_group: Option<GroupId>,
+    source_groups: BTreeSet<GroupId>,
     edit_context: Vec<EditContext>,
     definition_id: DefinitionId,
     profile_feature_id: FeatureId,
@@ -761,7 +734,7 @@ struct LoftSourcePlan {
     source_revision: u64,
     source_digest: String,
     source_primary: Option<SelectionId>,
-    source_selected_group: Option<GroupId>,
+    source_groups: BTreeSet<GroupId>,
     edit_context: Vec<EditContext>,
     definition_id: DefinitionId,
     sections: Vec<LoftSection>,
@@ -789,7 +762,7 @@ struct GeneralFinishSourcePlan {
     source_revision: u64,
     source_digest: String,
     source_primary: Option<SelectionId>,
-    source_selected_group: Option<GroupId>,
+    source_groups: BTreeSet<GroupId>,
     edit_context: Vec<EditContext>,
     definition_id: DefinitionId,
     target_feature_id: FeatureId,
@@ -896,59 +869,6 @@ pub type LoftPreviewParameters = (Vec<(FeatureId, f64)>, [[f64; 3]; 2]);
 /// Straight pieces that draw one curve of a drawing-tool preview.
 const PREVIEW_CURVE_SEGMENTS: usize = 64;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ActiveTool {
-    Select,
-    Line,
-    Rectangle,
-    Circle,
-    Arc,
-    Polygon,
-    Ellipse,
-    Spline,
-    Mirror,
-    SolidSubtract,
-    SolidTrim,
-    SolidUnion,
-    SolidIntersect,
-    SolidSplit,
-    PlanarOffset,
-    Helix,
-    Sweep,
-    Loft,
-    Revolve,
-    Shell,
-    Fillet,
-    Chamfer,
-    Hole,
-    Draft,
-    PushPull,
-    Move,
-    Rotate,
-    Scale,
-    Measure,
-    FitUnderlay,
-    TrimUnderlayLine,
-    ExtendUnderlayLine,
-    OffsetUnderlayLine,
-    UnderlayText,
-    UnderlayDimension,
-    UnderlayAlignedDimension,
-    UnderlayContinuedDimension,
-    UnderlayAngularDimension,
-    UnderlayRadiusDimension,
-    UnderlayDiameterDimension,
-    UnderlayElevationMark,
-    UnderlayQuickDimension,
-    UnderlayLeader,
-    UnderlayHatch,
-    ExtrudeUnderlayArea,
-    Orbit,
-    Pan,
-    ZoomWindow,
-    PrintWindow,
-}
-
 /// Every command the designed shell can dispatch. The variant is a command's stable
 /// identity and its label a localization key resolved at paint time: tests address
 /// widgets by variant, so no translation or icon can break them.
@@ -1025,6 +945,7 @@ pub enum AppCommand {
     DimensionIntoUnderlay,
     AlignedDimensionIntoUnderlay,
     ContinuedDimensionIntoUnderlay,
+    BaselineDimensionIntoUnderlay,
     AngularDimensionIntoUnderlay,
     RadiusDimensionIntoUnderlay,
     DiameterDimensionIntoUnderlay,
@@ -1050,6 +971,7 @@ pub enum AppCommand {
     Paste,
     Duplicate,
     Delete,
+    DeleteGuides,
     Deselect,
     SelectAll,
     InvertSelection,
@@ -1086,6 +1008,7 @@ pub enum AppCommand {
     View(ViewFlag),
     ViewShaded,
     ViewProjection,
+    Section,
     ZoomFit,
     ZoomSelection,
     CenterSelection,
@@ -1170,20 +1093,19 @@ struct InteractionProjectionCache {
     canonical_digest: String,
     edit_context: Vec<EditContext>,
     exact_results_stamp: (u64, u64),
+    /// The world box of the group or component last hovered.
+    object_box: RefCell<Option<app::object_pick::ObjectBox>>,
     canonical: ketchup_interaction::projection::InteractionProjection,
     exact: ExactInteractionProjection,
     mesh: MeshInteractionProjection,
     boxes: ketchup_interaction::InteractionScene,
     proxies: ketchup_interaction::InteractionScene,
+    /// The edges drawn on their own.
+    open_edges: Vec<app::overlay_edges::OpenEdge>,
     render_boxes: std::cell::OnceCell<Vec<RenderBox>>,
-    frame_bounds: std::cell::OnceCell<Vec<(Vec3, Vec3)>>,
+    frame: app::frame_bounds::FrameCache,
     snap_geometry: scene_snapping::SnapGeometrySlot,
-    selection_measures: RefCell<
-        Option<(
-            BTreeSet<InstancePath>,
-            selection_measures_ui::SelectionMeasures,
-        )>,
-    >,
+    selection_measures: RefCell<Option<selection_measures_ui::MeasuredParts>>,
 }
 
 /// A value typed while the program or an exact solid was still being
@@ -1196,19 +1118,7 @@ struct AwaitedValue {
     occurrences: BTreeSet<InstancePath>,
     primary: Option<SelectionId>,
     topological: Vec<(SelectionId, SnapshotBoundTopologicalSelection)>,
-    selected_group: Option<GroupId>,
-}
-
-#[derive(Default)]
-struct SelectionState {
-    occurrences: BTreeSet<InstancePath>,
-    primary: Option<SelectionId>,
-    exact_references: BTreeMap<InstancePath, SelectionId>,
-    topological: Vec<(SelectionId, SnapshotBoundTopologicalSelection)>,
-    selected_group: Option<GroupId>,
-    edit_context: Vec<EditContext>,
-    /// An underlay, selected alone, and the objects picked in its drawing.
-    underlay: Option<selection_state::UnderlaySelection>,
+    groups: BTreeSet<GroupId>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1231,6 +1141,7 @@ struct OutlinerOccurrence {
 struct OutlinerGroup {
     id: GroupId,
     name: String,
+    depth: u16,
     member_count: usize,
 }
 
@@ -1296,66 +1207,12 @@ fn assistant_proposal_prepare_rejection(
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct CopySourcePlan {
-    occurrence_ids: BTreeSet<OccurrenceId>,
-    occurrence_count: usize,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct CutClipboardOccurrence {
-    color: Option<[u8; 3]>,
-    source_occurrence_id: OccurrenceId,
-    definition_id: DefinitionId,
-    transform: Transform,
-    parent: Option<GroupId>,
-    tags: BTreeSet<TagId>,
-    visible: bool,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct CutSourcePlan {
-    source_revision: u64,
-    occurrence_ids: BTreeSet<OccurrenceId>,
-    occurrence_count: usize,
-    clipboard: Vec<CutClipboardOccurrence>,
-    commands: Vec<CanonicalCommand>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct PasteSourcePlan {
-    source_revision: u64,
-    source_occurrence_ids: BTreeSet<OccurrenceId>,
-    source_occurrence_count: usize,
-    commands: Vec<CanonicalCommand>,
-    pasted: Vec<(OccurrenceId, DefinitionId)>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct DuplicateSourcePlan {
-    source_revision: u64,
-    source_occurrence_ids: BTreeSet<OccurrenceId>,
-    source_occurrence_count: usize,
-    commands: Vec<CanonicalCommand>,
-    duplicated: Vec<(OccurrenceId, DefinitionId)>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct DeleteSelectionSourcePlan {
-    source_revision: u64,
-    occurrence_ids: BTreeSet<OccurrenceId>,
-    occurrence_count: usize,
-    group_ids: BTreeSet<GroupId>,
-    group_count: usize,
-    commands: Vec<CanonicalCommand>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 struct DeselectSourcePlan {
     source_revision: u64,
     occurrence_paths: BTreeSet<InstancePath>,
     occurrence_count: usize,
     primary: Option<SelectionId>,
-    selected_group: Option<GroupId>,
+    groups: BTreeSet<GroupId>,
     edit_context: Vec<EditContext>,
 }
 
@@ -1364,9 +1221,9 @@ struct SelectAllSourcePlan {
     source_revision: u64,
     source_occurrence_paths: BTreeSet<InstancePath>,
     source_primary: Option<SelectionId>,
-    source_selected_group: Option<GroupId>,
+    source_groups: BTreeSet<GroupId>,
     edit_context: Vec<EditContext>,
-    target_instance_paths: BTreeSet<InstancePath>,
+    target_objects: BTreeSet<PickedObject>,
     target_count: usize,
 }
 
@@ -1375,10 +1232,10 @@ struct InvertSelectionSourcePlan {
     source_revision: u64,
     source_occurrence_paths: BTreeSet<InstancePath>,
     source_primary: Option<SelectionId>,
-    source_selected_group: Option<GroupId>,
+    source_groups: BTreeSet<GroupId>,
     edit_context: Vec<EditContext>,
-    active_instance_paths: BTreeSet<InstancePath>,
-    target_instance_paths: BTreeSet<InstancePath>,
+    active_objects: BTreeSet<PickedObject>,
+    target_objects: BTreeSet<PickedObject>,
     target_count: usize,
 }
 
@@ -1388,7 +1245,7 @@ struct SelectAllInstancesSourcePlan {
     source_instance_paths: BTreeSet<InstancePath>,
     source_count: usize,
     source_primary: Option<SelectionId>,
-    source_selected_group: Option<GroupId>,
+    source_groups: BTreeSet<GroupId>,
     edit_context: Vec<EditContext>,
     source_instance_path: InstancePath,
     definition_id: DefinitionId,
@@ -1399,7 +1256,7 @@ struct SelectAllInstancesSourcePlan {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct PurgeUnusedSourcePlan {
-    definition_ids: BTreeSet<DefinitionId>,
+    definition_ids: Vec<DefinitionId>,
     definition_count: usize,
 }
 
@@ -1409,17 +1266,7 @@ struct GroupSelectionSourcePlan {
     group_id: GroupId,
     occurrence_ids: BTreeSet<OccurrenceId>,
     occurrence_count: usize,
-    edit_context: Vec<EditContext>,
-    commands: Vec<CanonicalCommand>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct UngroupSelectionSourcePlan {
-    source_revision: u64,
-    group_id: GroupId,
-    occurrence_ids: BTreeSet<OccurrenceId>,
-    occurrence_count: usize,
-    item_count: usize,
+    child_groups: BTreeSet<GroupId>,
     edit_context: Vec<EditContext>,
     commands: Vec<CanonicalCommand>,
 }
@@ -1432,7 +1279,7 @@ struct MakeComponentSourcePlan {
     occurrence_paths: BTreeSet<InstancePath>,
     occurrence_count: usize,
     primary: Option<SelectionId>,
-    selected_group: Option<GroupId>,
+    groups: BTreeSet<GroupId>,
     edit_context: Vec<EditContext>,
     component_name: String,
     subtree_occurrence_count: usize,
@@ -1448,7 +1295,7 @@ struct SelectionVisibilitySourcePlan {
     occurrence_paths: BTreeSet<InstancePath>,
     occurrence_count: usize,
     source_primary: Option<SelectionId>,
-    source_selected_group: Option<GroupId>,
+    source_groups: BTreeSet<GroupId>,
     edit_context: Vec<EditContext>,
     source_visibility: BTreeMap<OccurrenceId, bool>,
     changed_occurrence_ids: BTreeSet<OccurrenceId>,
@@ -1484,7 +1331,7 @@ struct GroundedOccurrenceSourcePlan {
     occurrence_paths: BTreeSet<InstancePath>,
     occurrence_count: usize,
     source_primary: Option<SelectionId>,
-    source_selected_group: Option<GroupId>,
+    source_groups: BTreeSet<GroupId>,
     edit_context: Vec<EditContext>,
     occurrence_id: OccurrenceId,
     source_grounded: bool,
@@ -1498,7 +1345,7 @@ struct MakeUniqueSourcePlan {
     occurrence_paths: BTreeSet<InstancePath>,
     occurrence_id: OccurrenceId,
     source_primary: Option<SelectionId>,
-    source_selected_group: Option<GroupId>,
+    source_groups: BTreeSet<GroupId>,
     edit_context: Vec<EditContext>,
     source_definition_id: DefinitionId,
     source_definition_name: String,
@@ -1514,7 +1361,7 @@ struct DefinitionRenameSourcePlan {
     instance_paths: BTreeSet<InstancePath>,
     instance_count: usize,
     source_primary: Option<SelectionId>,
-    source_selected_group: Option<GroupId>,
+    source_groups: BTreeSet<GroupId>,
     edit_context: Vec<EditContext>,
     definition_id: DefinitionId,
     original_name: String,
@@ -1534,39 +1381,13 @@ struct PendingDefinitionRename {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct OccurrenceRenameSourcePlan {
-    source_revision: u64,
-    source_digest: String,
-    occurrence_paths: BTreeSet<InstancePath>,
-    occurrence_count: usize,
-    source_primary: Option<SelectionId>,
-    source_selected_group: Option<GroupId>,
-    edit_context: Vec<EditContext>,
-    occurrence_id: OccurrenceId,
-    original_name: String,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct OccurrenceRenamePlan {
-    source: OccurrenceRenameSourcePlan,
-    target_name: String,
-    command: CanonicalCommand,
-}
-
-#[derive(Clone, Debug)]
-struct PendingOccurrenceRename {
-    source: OccurrenceRenameSourcePlan,
-    name: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 struct ComponentReplacementSourcePlan {
     source_revision: u64,
     occurrence_paths: BTreeSet<InstancePath>,
     occurrence_count: usize,
     occurrence_id: OccurrenceId,
     source_primary: Option<SelectionId>,
-    source_selected_group: Option<GroupId>,
+    source_groups: BTreeSet<GroupId>,
     edit_context: Vec<EditContext>,
     source_definition_id: DefinitionId,
     source_definition_name: String,
@@ -1688,7 +1509,7 @@ struct TagAssignmentSourcePlan {
     occurrence_paths: BTreeSet<InstancePath>,
     occurrence_count: usize,
     source_primary: Option<SelectionId>,
-    source_selected_group: Option<GroupId>,
+    source_groups: BTreeSet<GroupId>,
     edit_context: Vec<EditContext>,
     source_tags: BTreeMap<OccurrenceId, BTreeSet<TagId>>,
     available_tags: BTreeMap<TagId, String>,
@@ -1708,225 +1529,6 @@ struct TagAssignmentPlan {
 struct PendingTagAssignment {
     source: TagAssignmentSourcePlan,
     target_tags: BTreeSet<TagId>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct OccurrenceAlignmentSourcePlan {
-    source_revision: u64,
-    source_digest: String,
-    occurrence_paths: BTreeSet<InstancePath>,
-    occurrence_count: usize,
-    source_primary: Option<SelectionId>,
-    source_selected_group: Option<GroupId>,
-    edit_context: Vec<EditContext>,
-    moving_id: OccurrenceId,
-    moving_definition_id: DefinitionId,
-    moving_name: String,
-    moving_transform: Transform,
-    moving_parent: Option<GroupId>,
-    moving_tags: BTreeSet<TagId>,
-    moving_visible: bool,
-    moving_box: RenderBox,
-    reference_id: OccurrenceId,
-    reference_definition_id: DefinitionId,
-    reference_name: String,
-    reference_transform: Transform,
-    reference_parent: Option<GroupId>,
-    reference_tags: BTreeSet<TagId>,
-    reference_visible: bool,
-    reference_box: RenderBox,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct OccurrenceAlignmentPlan {
-    source: OccurrenceAlignmentSourcePlan,
-    axis: Axis,
-    mode: AlignMode,
-    moving_coordinate_mm: f64,
-    reference_coordinate_mm: f64,
-    offset_mm: f64,
-    command: CanonicalCommand,
-    preview_box: RenderBox,
-}
-
-#[derive(Clone, Debug)]
-struct PendingOccurrenceAlign {
-    source: OccurrenceAlignmentSourcePlan,
-    axis: Axis,
-    mode: AlignMode,
-    preview_plan: Option<OccurrenceAlignmentPlan>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct OccurrenceDistributionSourceItem {
-    definition_id: DefinitionId,
-    name: String,
-    transform: Transform,
-    parent: Option<GroupId>,
-    tags: BTreeSet<TagId>,
-    visible: bool,
-    render_box: RenderBox,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct OccurrenceDistributionSourcePlan {
-    source_revision: u64,
-    source_digest: String,
-    occurrence_paths: BTreeSet<InstancePath>,
-    occurrence_count: usize,
-    source_primary: Option<SelectionId>,
-    source_selected_group: Option<GroupId>,
-    edit_context: Vec<EditContext>,
-    occurrences: BTreeMap<OccurrenceId, OccurrenceDistributionSourceItem>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct OccurrenceDistributionPlan {
-    source: OccurrenceDistributionSourcePlan,
-    axis: Axis,
-    mode: DistributionMode,
-    ordered_occurrence_ids: Vec<OccurrenceId>,
-    source_coordinates_mm: Vec<f64>,
-    target_coordinates_mm: Vec<f64>,
-    spacing_mm: f64,
-    commands: Vec<CanonicalCommand>,
-    preview_boxes: BTreeMap<OccurrenceId, RenderBox>,
-}
-
-#[derive(Clone, Debug)]
-struct PendingOccurrenceDistribution {
-    source: OccurrenceDistributionSourcePlan,
-    axis: Axis,
-    mode: DistributionMode,
-    preview_plan: Option<OccurrenceDistributionPlan>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct LinearPatternSourcePlan {
-    source_revision: u64,
-    source_digest: String,
-    occurrence_paths: BTreeSet<InstancePath>,
-    occurrence_count: usize,
-    source_primary: Option<SelectionId>,
-    source_selected_group: Option<GroupId>,
-    edit_context: Vec<EditContext>,
-    occurrence_id: OccurrenceId,
-    definition_id: DefinitionId,
-    definition_name: String,
-    source_transform: Transform,
-    source_parent: Option<GroupId>,
-    source_tags: BTreeSet<TagId>,
-    source_visible: bool,
-    source_color: Option<[u8; 3]>,
-    next_occurrence_id: OccurrenceId,
-    existing_definition_occurrence_count: usize,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct LinearPatternPlan {
-    source: LinearPatternSourcePlan,
-    axis: Axis,
-    spacing_mm: f64,
-    count: usize,
-    /// The typed CAD operation the window sends, as an MCP client would.
-    operation: AssistantCadEditOperation,
-}
-
-#[derive(Clone, Debug)]
-struct PendingLinearPattern {
-    source: LinearPatternSourcePlan,
-    axis: Axis,
-    spacing: String,
-    count: String,
-    preview_plan: Option<LinearPatternPlan>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct RectangularPatternSourcePlan {
-    source_revision: u64,
-    source_digest: String,
-    occurrence_paths: BTreeSet<InstancePath>,
-    occurrence_count: usize,
-    source_primary: Option<SelectionId>,
-    source_selected_group: Option<GroupId>,
-    edit_context: Vec<EditContext>,
-    occurrence_id: OccurrenceId,
-    definition_id: DefinitionId,
-    definition_name: String,
-    source_transform: Transform,
-    source_parent: Option<GroupId>,
-    source_tags: BTreeSet<TagId>,
-    source_visible: bool,
-    source_color: Option<[u8; 3]>,
-    next_occurrence_id: OccurrenceId,
-    existing_definition_occurrence_count: usize,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct RectangularPatternPlan {
-    source: RectangularPatternSourcePlan,
-    primary_axis: Axis,
-    primary_spacing_mm: f64,
-    primary_count: usize,
-    secondary_axis: Axis,
-    secondary_spacing_mm: f64,
-    secondary_count: usize,
-    operation: AssistantCadEditOperation,
-}
-
-#[derive(Clone, Debug)]
-struct PendingRectangularPattern {
-    source: RectangularPatternSourcePlan,
-    primary_axis: Axis,
-    primary_spacing: String,
-    primary_count: String,
-    secondary_axis: Axis,
-    secondary_spacing: String,
-    secondary_count: String,
-    preview_plan: Option<RectangularPatternPlan>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct CircularPatternSourcePlan {
-    source_revision: u64,
-    source_digest: String,
-    occurrence_paths: BTreeSet<InstancePath>,
-    occurrence_count: usize,
-    source_primary: Option<SelectionId>,
-    source_selected_group: Option<GroupId>,
-    edit_context: Vec<EditContext>,
-    occurrence_id: OccurrenceId,
-    definition_id: DefinitionId,
-    definition_name: String,
-    source_transform: Transform,
-    source_parent: Option<GroupId>,
-    source_tags: BTreeSet<TagId>,
-    source_visible: bool,
-    source_color: Option<[u8; 3]>,
-    next_occurrence_id: OccurrenceId,
-    existing_definition_occurrence_count: usize,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct CircularPatternPlan {
-    source: CircularPatternSourcePlan,
-    axis: Axis,
-    centre_mm: Vec3,
-    angle_step_degrees: f64,
-    count: usize,
-    operation: AssistantCadEditOperation,
-}
-
-#[derive(Clone, Debug)]
-struct PendingCircularPattern {
-    source: CircularPatternSourcePlan,
-    axis: Axis,
-    centre_x: String,
-    centre_y: String,
-    centre_z: String,
-    angle: String,
-    count: String,
-    preview_plan: Option<CircularPatternPlan>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2095,8 +1697,7 @@ pub struct KetchupApp {
     selection: SelectionState,
     /// The mass the dock last showed for the selection, until it or the document changes.
     selection_mass: RefCell<selection_mass_ui::SelectionMassCache>,
-    /// The space or clearance volume picked in the dock or by a validator
-    /// finding, with the part selection it was picked together with.
+    /// The space or clearance volume picked, with the part selection it was picked with.
     picked_space: Option<(app::spaces_ui::SpaceRow, BTreeSet<InstancePath>)>,
     space_fields: app::spaces_ui::SpaceFields,
     /// The dimension picked in the dock, with the part selection it was picked with.
@@ -2104,8 +1705,8 @@ pub struct KetchupApp {
     dimension_fields: app::dimensions_ui::DimensionFields,
     /// The declared joint picked in the dock, with the part selection picked with it.
     picked_joint: Option<(ketchup_geometry::prismatic::JointId, BTreeSet<InstancePath>)>,
-    /// The annotation picked in the viewport by name, with the part selection then.
-    picked_annotation: Option<(String, BTreeSet<InstancePath>)>,
+    /// The annotation or guide picked in the viewport, while nothing else is selected.
+    picked_mark: Option<app::picked_mark::PickedMark>,
     joint_fields: app::joints_ui::JointFields,
     hover: app_state::HoverState,
     active_tool: ActiveTool,

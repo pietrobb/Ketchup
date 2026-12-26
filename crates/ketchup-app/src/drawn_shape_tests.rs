@@ -157,7 +157,7 @@ fn push_pull(app: &mut KetchupApp, distance: &str) -> bool {
     app.set_push_pull_distance_input(distance);
     assert!(app.start_preview(), "{}", app.digest);
     assert!(app.has_drawn_shape_preview(), "{}", app.digest);
-    app.confirm_preview()
+    app.confirm_preview_and_wait()
 }
 
 fn volume(app: &KetchupApp, occurrence: OccurrenceId) -> f64 {
@@ -404,6 +404,7 @@ fn enter_before_the_parts_exact_solid_arrives_parks_the_value_without_waiting() 
     // What the frame that publishes the solid does next.
     assert!(app.apply_awaited_value(), "{}", app.digest);
     assert!(!app.value_awaits_evaluation());
+    app.wait_for_confirmation();
     assert_eq!(app.document_revision(), revision + 1, "{}", app.digest);
     evaluate_exact(&mut app);
     assert_volume(volume(&app, block), VOLUME - 20.0 * 20.0 * 5.0);
@@ -512,7 +513,7 @@ fn a_drag_released_before_the_parts_exact_solid_arrives_waits_and_mills_the_pock
     .unwrap();
     app.exact.source = Some(ketchup_application::evaluation::exact_source(&snapshot));
     assert_eq!(app.value_input_awaits_program, Some(app.awaited_value()));
-    assert!(app.apply_value_input(), "{}", app.digest);
+    assert!(app.apply_value_and_wait(), "{}", app.digest);
     assert_eq!(app.document_revision(), revision + 1);
     evaluate_exact(&mut app);
     assert_volume(volume(&app, block), VOLUME - 20.0 * 20.0 * 5.0);
@@ -557,8 +558,12 @@ fn a_refused_drawn_shape_is_told_in_the_users_language() {
     );
     let fails = DrawnShapeRefusal::ProgramFails("riadok 3".into()).rejection(&slovak);
     assert_eq!(fails.reason_text(), "Program sa nedá vyhodnotiť: riadok 3");
-    let curve = DrawnShapeRefusal::CurveOnProgramPart.rejection(&slovak);
-    assert!(curve.reason_text().starts_with("Nakreslenú krivku"));
+    let spline = DrawnShapeRefusal::Spline.rejection(&slovak);
+    assert!(
+        spline
+            .reason_text()
+            .starts_with("Z obrysu uloženého ako jeden spline")
+    );
 }
 
 #[test]
@@ -585,7 +590,7 @@ fn a_new_distance_replaces_the_preview_and_a_failed_one_clears_it() {
     assert!(app.has_drawn_shape_preview());
     // Typing the former distance back must not commit the superseded pocket.
     app.set_push_pull_distance_input("-10");
-    assert!(!app.confirm_preview());
+    assert!(!app.confirm_preview_and_wait());
     assert_eq!(app.canonical_digest(), before);
     assert_eq!(app.undo_step_count(), steps);
 
@@ -598,7 +603,7 @@ fn a_new_distance_replaces_the_preview_and_a_failed_one_clears_it() {
             !app.has_drawn_shape_preview(),
             "{failed} kept the old preview"
         );
-        assert!(!app.confirm_preview(), "{failed}");
+        assert!(!app.confirm_preview_and_wait(), "{failed}");
         assert_eq!(app.canonical_digest(), before);
         assert_eq!(app.undo_step_count(), steps);
     }

@@ -13,7 +13,7 @@ use ketchup_assistant::sidecar::{
 use ketchup_geometry::linalg::{point_segment_distance2, signed_outline_distance};
 use ketchup_geometry::tapping::{TappedHole, TappedHoleMismatch};
 use ketchup_model::document::{DefinitionId, FeatureId, HoleThread, Snapshot};
-use ketchup_model::exact_product::{ExactBRepGraphPackage, ExactBodyPackage, ExactResultRegistry};
+use ketchup_model::exact_product::{ExactBodyPackage, ExactResultRegistry};
 use ketchup_model::tolerance::ROUNDING;
 use ketchup_model::topology::TopologicalElementKind;
 
@@ -103,14 +103,8 @@ pub(crate) fn admit_drill_holes(
     let packages = topology.body_values(snapshot).unwrap_or_default();
     let package = packages
         .values()
-        .find_map(|package| match package.as_ref() {
-            ExactBodyPackage::Graph(graph)
-                if graph.identity.definition_id == definition_id
-                    && graph.identity.producer_feature_id == target =>
-            {
-                Some(graph)
-            }
-            _ => None,
+        .find(|package| {
+            package.definition_id() == definition_id && package.producer_feature_id() == target
         })
         .ok_or_else(|| {
             reject(
@@ -126,14 +120,14 @@ pub(crate) fn admit_drill_holes(
         "drilled face",
     )?;
     let ordinal = package
-        .topological_references
+        .topological_references()
         .iter()
         .filter(|reference| reference.kind == TopologicalElementKind::Face)
         .position(|reference| reference.lineage_digest == face.lineage_digest)
         .and_then(|ordinal| u32::try_from(ordinal).ok());
     let evidence = ordinal.and_then(|ordinal| {
         package
-            .face_evidence
+            .face_evidence()
             .iter()
             .find(|evidence| evidence.face_ordinal == ordinal)
     });
@@ -394,7 +388,7 @@ pub(crate) fn admit_hole_thread(
 /// The tessellated body in hole coordinates: depth `t` along the inward axis
 /// from the face plane, `u`, `v` across it.
 struct Body<'a> {
-    package: &'a ExactBRepGraphPackage,
+    package: &'a ExactBodyPackage,
     axis: usize,
     plane: f64,
     side: f64,
@@ -409,9 +403,9 @@ impl Body<'_> {
     /// Every triangle as `[t, u, v]` corners, with the face ordinal it belongs to.
     fn triangles(&self) -> impl Iterator<Item = (Option<u32>, [[f64; 3]; 3])> + '_ {
         let (u, v) = self.plane_axes();
-        let vertices = &self.package.vertices;
+        let vertices = self.package.vertices();
         self.package
-            .triangles
+            .triangles()
             .iter()
             .enumerate()
             .map(move |(index, triangle)| {
@@ -426,8 +420,7 @@ impl Body<'_> {
                         position[v],
                     ]
                 });
-                let face = self.package.triangle_face_ordinals.get(index).copied();
-                (face, corners)
+                (self.package.triangle_face_ordinal(index), corners)
             })
     }
 
@@ -451,8 +444,8 @@ impl Body<'_> {
     }
 }
 
-fn vertex_bounds(package: &ExactBRepGraphPackage) -> [[f64; 3]; 2] {
-    package.vertices.iter().fold(
+fn vertex_bounds(package: &ExactBodyPackage) -> [[f64; 3]; 2] {
+    package.vertices().iter().fold(
         [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]],
         |[min, max], vertex| {
             let position = vertex.position_mm;

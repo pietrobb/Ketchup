@@ -4,7 +4,8 @@
 
 use super::{
     EphemeralBoxPreview, GeneralFinishPreview, LoftPreview, OccurrenceOperationPreview,
-    PlanarOffsetPreview, RevolvePreview, SweepPreview, drawn_shape::DrawnShapePreview,
+    RevolvePreview, SweepPreview, app::outline_offset::PlanarOffsetPreview,
+    drawn_shape::DrawnShapePreview,
 };
 use crate::slot::slot_variants;
 

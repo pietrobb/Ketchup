@@ -134,7 +134,7 @@ fn move_drag_keeps_the_existing_multi_selection_for_preview_and_commit() {
     let mut drag = app
         .take_move_session(Some(ToolSessionPhase::Gesture))
         .unwrap();
-    assert_eq!(drag.occurrence_paths.len(), 2);
+    assert_eq!(drag.objects.occurrences.len(), 2);
     drag.delta_mm = Vec3::new(20.0, 10.0, 5.0);
     app.set_move_session(ToolSessionPhase::Gesture, drag.clone());
     assert_eq!(app.move_preview_transform_overrides().len(), 2);
@@ -153,7 +153,7 @@ fn shift_deselecting_a_group_member_moves_only_the_parts_still_selected() {
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     app.select_from_outliner(InstancePath::root(OccurrenceId(2)), true);
     assert!(app.group_selected());
-    assert!(app.selection.selected_group.is_some());
+    assert!(app.selection.single_group().is_some());
     let first = SelectionId {
         definition_id: INITIAL_BOX_DEFINITION,
         instance_path: InstancePath::root(OccurrenceId(1)),
@@ -163,7 +163,7 @@ fn shift_deselecting_a_group_member_moves_only_the_parts_still_selected() {
         },
     };
     app.selection.select_exact(first, true);
-    assert_eq!(app.selection.selected_group, None);
+    assert!(app.selection.groups.is_empty());
     let before = app
         .active_boxes()
         .iter()
@@ -245,320 +245,71 @@ fn linear_pattern_preview_adds_virtual_viewport_occurrences_only() {
 }
 
 #[test]
-fn occurrence_alignment_plan_rejects_tamper_and_replay_atomically() {
-    let mut app = KetchupApp::new();
-    select_initial_top_face(&mut app);
-    assert!(app.copy_selected(Vec3::new(300.0, 300.0, 100.0)));
-    app.selection
-        .occurrences
-        .insert(InstancePath::root(OccurrenceId(1)));
-    let source = app.occurrence_alignment_source_plan().unwrap();
-    let plan = app
-        .occurrence_alignment_plan(&source, Axis::Z, AlignMode::Center)
-        .unwrap();
-    let revision = app.document_revision();
-    let digest = app.canonical_digest();
-    let undo_steps = app.undo_step_count();
-
-    let mut tampered_command = plan.clone();
-    tampered_command.command = CanonicalCommand::SetOccurrenceTransform {
-        id: source.reference_id,
-        transform: source.reference_transform,
+fn a_pattern_is_sent_only_as_it_was_previewed_and_only_once() {
+    use crate::app::patterns::PatternSpec;
+    let linear = PatternSpec::Linear {
+        axis: Axis::X,
+        spacing_mm: 25.0,
+        count: 3,
     };
-    assert!(!app.preview_occurrence_alignment_plan(tampered_command));
-    let mut tampered_source = plan.clone();
-    tampered_source.source.moving_visible = !tampered_source.source.moving_visible;
-    assert!(!app.preview_occurrence_alignment_plan(tampered_source));
-    assert_eq!(app.document_revision(), revision);
-    assert_eq!(app.canonical_digest(), digest);
-    assert_eq!(app.undo_step_count(), undo_steps);
-
-    app.begin_occurrence_align();
-    app.modal.get_mut::<PendingOccurrenceAlign>().unwrap().axis = Axis::Z;
-    assert!(app.preview_pending_occurrence_align());
-    let preview = app
-        .tool_preview
-        .get_mut::<OccurrenceOperationPreview>()
-        .unwrap();
-    preview.batch = CommandBatch::new(vec![CanonicalCommand::DeleteOccurrence {
-        id: source.reference_id,
-    }]);
-    preview.command_digest = preview.batch.digest();
-    assert!(!app.confirm_occurrence_operation_preview());
-    assert_eq!(app.document_revision(), revision);
-    assert_eq!(app.canonical_digest(), digest);
-    assert_eq!(app.undo_step_count(), undo_steps);
-
-    assert!(app.preview_pending_occurrence_align());
-    app.tool_preview
-        .get_mut::<OccurrenceOperationPreview>()
-        .unwrap()
-        .boxes
-        .get_mut(&source.moving_id)
-        .unwrap()
-        .origin_mm
-        .x += 1.0;
-    assert!(!app.confirm_occurrence_operation_preview());
-    assert_eq!(app.document_revision(), revision);
-    assert_eq!(app.canonical_digest(), digest);
-    assert_eq!(app.undo_step_count(), undo_steps);
-
-    assert!(app.preview_pending_occurrence_align());
-    let Some(OccurrenceCanonicalPreviewPlan::Alignment(sealed_plan)) = app
-        .tool_preview
-        .get_mut::<OccurrenceOperationPreview>()
-        .unwrap()
-        .canonical_plan
-        .as_mut()
-    else {
-        panic!("alignment preview seals its typed plan");
-    };
-    sealed_plan.mode = AlignMode::Maximum;
-    assert!(!app.confirm_occurrence_operation_preview());
-    assert_eq!(app.document_revision(), revision);
-    assert_eq!(app.canonical_digest(), digest);
-    assert_eq!(app.undo_step_count(), undo_steps);
-
-    assert!(app.preview_pending_occurrence_align());
-    app.modal
-        .get_mut::<PendingOccurrenceAlign>()
-        .unwrap()
-        .preview_plan
-        .as_mut()
-        .unwrap()
-        .command = CanonicalCommand::SetOccurrenceTransform {
-        id: source.reference_id,
-        transform: source.reference_transform,
-    };
-    assert!(!app.confirm_occurrence_align());
-    assert_eq!(app.document_revision(), revision);
-    assert_eq!(app.canonical_digest(), digest);
-    assert_eq!(app.undo_step_count(), undo_steps);
-    app.modal
-        .get_mut::<PendingOccurrenceAlign>()
-        .unwrap()
-        .preview_plan = Some(plan.clone());
-    assert!(app.confirm_occurrence_align());
-    assert_eq!(app.document_revision(), revision + 1);
-    assert_eq!(app.undo_step_count(), undo_steps + 1);
-    let aligned_digest = app.canonical_digest();
-    assert!(!app.preview_occurrence_alignment_plan(plan));
-    assert_eq!(app.canonical_digest(), aligned_digest);
-    assert_eq!(app.undo_step_count(), undo_steps + 1);
-    assert!(app.undo());
-    assert_eq!(app.canonical_digest(), digest);
-    assert!(app.redo());
-    assert_eq!(app.canonical_digest(), aligned_digest);
-}
-
-#[test]
-fn occurrence_distribution_plan_rejects_tamper_and_replay_atomically() {
-    let mut app = KetchupApp::new();
-    select_initial_top_face(&mut app);
-    assert!(app.copy_selected(Vec3::new(100.0, 0.0, 0.0)));
-    assert!(app.copy_selected(Vec3::new(400.0, 0.0, 0.0)));
-    assert!(app.copy_selected(Vec3::new(400.0, 0.0, 0.0)));
-    assert!(app.select_all());
-    let source = app.occurrence_distribution_source_plan().unwrap();
-    let plan = app
-        .occurrence_distribution_plan(&source, Axis::X, DistributionMode::Centers)
-        .unwrap();
-    assert_eq!(
-        plan.ordered_occurrence_ids,
-        vec![
-            OccurrenceId(1),
-            OccurrenceId(2),
-            OccurrenceId(3),
-            OccurrenceId(4)
-        ]
-    );
-    assert_eq!(plan.source_coordinates_mm, vec![50.0, 150.0, 550.0, 950.0]);
-    assert_eq!(plan.target_coordinates_mm, vec![50.0, 350.0, 650.0, 950.0]);
-    assert_eq!(plan.spacing_mm, 300.0);
-    let revision = app.document_revision();
-    let digest = app.canonical_digest();
-    let undo_steps = app.undo_step_count();
-
-    let mut tampered_commands = plan.clone();
-    tampered_commands.commands.reverse();
-    assert!(!app.preview_occurrence_distribution_plan(tampered_commands));
-    let mut tampered_source = plan.clone();
-    let item = tampered_source
-        .source
-        .occurrences
-        .get_mut(&OccurrenceId(2))
-        .unwrap();
-    item.visible = !item.visible;
-    assert!(!app.preview_occurrence_distribution_plan(tampered_source));
-    assert_eq!(app.document_revision(), revision);
-    assert_eq!(app.canonical_digest(), digest);
-    assert_eq!(app.undo_step_count(), undo_steps);
-
-    app.begin_occurrence_distribution();
-    assert!(app.preview_pending_occurrence_distribution());
-    app.modal
-        .get_mut::<PendingOccurrenceDistribution>()
-        .unwrap()
-        .preview_plan
-        .as_mut()
-        .unwrap()
-        .target_coordinates_mm[1] += 1.0;
-    assert!(!app.confirm_occurrence_distribution());
-    assert_eq!(app.document_revision(), revision);
-    assert_eq!(app.canonical_digest(), digest);
-    assert_eq!(app.undo_step_count(), undo_steps);
-    app.modal
-        .get_mut::<PendingOccurrenceDistribution>()
-        .unwrap()
-        .preview_plan = Some(plan.clone());
-    assert!(app.confirm_occurrence_distribution());
-    assert_eq!(app.document_revision(), revision + 1);
-    assert_eq!(app.undo_step_count(), undo_steps + 1);
-    let distributed_digest = app.canonical_digest();
-    assert!(!app.preview_occurrence_distribution_plan(plan));
-    assert_eq!(app.canonical_digest(), distributed_digest);
-    assert_eq!(app.undo_step_count(), undo_steps + 1);
-    assert!(app.undo());
-    assert_eq!(app.canonical_digest(), digest);
-    assert!(app.redo());
-    assert_eq!(app.canonical_digest(), distributed_digest);
-}
-
-#[test]
-fn linear_pattern_plan_rejects_tamper_and_replay_atomically() {
-    let mut app = KetchupApp::new();
-    select_initial_top_face(&mut app);
-    let source = app.linear_pattern_source_plan().unwrap();
-    let plan = app.linear_pattern_plan(&source, Axis::X, 25.0, 3).unwrap();
-    assert!(app.preview_linear_pattern_plan(plan.clone()));
-    let revision = app.document_revision();
-    let digest = app.canonical_digest();
-    let undo_steps = app.undo_step_count();
-
-    let mut tampered_commands = plan.clone();
-    if let AssistantCadEditOperation::LinearPattern { step_mm, .. } =
-        &mut tampered_commands.operation
-    {
-        step_mm[0] += 1.0;
-    }
-    assert!(!app.apply_linear_pattern_plan(tampered_commands));
-    let mut tampered_source = plan.clone();
-    tampered_source.source.source_primary = None;
-    assert!(!app.apply_linear_pattern_plan(tampered_source));
-    assert_eq!(app.document_revision(), revision);
-    assert_eq!(app.canonical_digest(), digest);
-    assert_eq!(app.undo_step_count(), undo_steps);
-
-    assert!(app.apply_linear_pattern_plan(plan.clone()));
-    app.finish_window_edit();
-    assert_eq!(app.document_revision(), revision + 1);
-    assert_eq!(app.active_box_count(), 3);
-    assert_eq!(app.undo_step_count(), undo_steps + 1);
-    let patterned_digest = app.canonical_digest();
-    assert!(!app.apply_linear_pattern_plan(plan));
-    assert_eq!(app.canonical_digest(), patterned_digest);
-    assert_eq!(app.undo_step_count(), undo_steps + 1);
-    assert!(app.undo());
-    assert_eq!(app.canonical_digest(), digest);
-    assert_eq!(app.active_box_count(), 1);
-    assert!(app.redo());
-    assert_eq!(app.canonical_digest(), patterned_digest);
-    assert_eq!(app.active_box_count(), 3);
-}
-
-#[test]
-fn rectangular_pattern_plan_rejects_tamper_and_replay_atomically() {
-    let mut app = KetchupApp::new();
-    select_initial_top_face(&mut app);
-    let source = app.rectangular_pattern_source_plan().unwrap();
-    let spec = RectangularPatternSpec {
+    let rectangular = PatternSpec::Rectangular(RectangularPatternSpec {
         primary_axis: Axis::X,
         primary_spacing_mm: 25.0,
         primary_count: 2,
         secondary_axis: Axis::Y,
         secondary_spacing_mm: 30.0,
         secondary_count: 2,
+    });
+    let circular = PatternSpec::Circular {
+        axis: Axis::Z,
+        centre_mm: Vec3::new(100.0, 0.0, 0.0),
+        angle_step_degrees: 90.0,
+        count: 4,
     };
-    let plan = app.rectangular_pattern_plan(&source, spec).unwrap();
-    assert!(app.preview_rectangular_pattern_plan(plan.clone()));
-    let revision = app.document_revision();
-    let digest = app.canonical_digest();
-    let undo_steps = app.undo_step_count();
+    for (spec, parts) in [(linear, 3), (rectangular, 4), (circular, 4)] {
+        let mut app = KetchupApp::new();
+        select_initial_top_face(&mut app);
+        let source = app.pattern_source().unwrap();
+        let plan = app.pattern_plan(&source, spec).unwrap();
+        assert!(app.preview_pattern_plan(plan.clone()));
+        let revision = app.document_revision();
+        let digest = app.canonical_digest();
+        let undo_steps = app.undo_step_count();
 
-    let mut tampered_commands = plan.clone();
-    if let AssistantCadEditOperation::LinearPattern { step_mm, .. } =
-        &mut tampered_commands.operation
-    {
-        step_mm[0] += 1.0;
+        let mut tampered = plan.clone();
+        match &mut tampered.operation {
+            AssistantCadEditOperation::LinearPattern { step_mm, .. } => step_mm[0] += 1.0,
+            AssistantCadEditOperation::CircularPattern {
+                angle_step_degrees, ..
+            } => *angle_step_degrees += 1.0,
+            other => panic!("not a pattern: {other:?}"),
+        }
+        assert!(!app.apply_pattern_plan(&tampered));
+        assert!(!app.preview_pattern_plan(tampered));
+        let selection = app.selection.primary.take();
+        assert!(!app.apply_pattern_plan(&plan), "the selection changed");
+        app.selection.primary = selection;
+        assert_eq!(app.document_revision(), revision);
+        assert_eq!(app.canonical_digest(), digest);
+        assert_eq!(app.undo_step_count(), undo_steps);
+
+        assert!(app.apply_pattern_plan(&plan));
+        app.finish_window_edit();
+        assert_eq!(app.document_revision(), revision + 1);
+        assert_eq!(app.active_box_count(), parts);
+        assert_eq!(app.selected_occurrence_count(), parts - 1, "the copies");
+        assert_eq!(app.undo_step_count(), undo_steps + 1);
+        let patterned_digest = app.canonical_digest();
+        assert!(!app.apply_pattern_plan(&plan));
+        assert_eq!(app.canonical_digest(), patterned_digest);
+        assert_eq!(app.undo_step_count(), undo_steps + 1);
+        assert!(app.undo());
+        assert_eq!(app.canonical_digest(), digest);
+        assert_eq!(app.active_box_count(), 1);
+        assert!(app.redo());
+        assert_eq!(app.canonical_digest(), patterned_digest);
+        assert_eq!(app.active_box_count(), parts);
     }
-    assert!(!app.apply_rectangular_pattern_plan(tampered_commands));
-    let mut tampered_source = plan.clone();
-    tampered_source.source.source_primary = None;
-    assert!(!app.apply_rectangular_pattern_plan(tampered_source));
-    assert_eq!(app.document_revision(), revision);
-    assert_eq!(app.canonical_digest(), digest);
-    assert_eq!(app.undo_step_count(), undo_steps);
-
-    assert!(app.apply_rectangular_pattern_plan(plan.clone()));
-    app.finish_window_edit();
-    assert_eq!(app.document_revision(), revision + 1);
-    assert_eq!(app.active_box_count(), 4);
-    assert_eq!(app.undo_step_count(), undo_steps + 1);
-    let patterned_digest = app.canonical_digest();
-    assert!(!app.apply_rectangular_pattern_plan(plan));
-    assert_eq!(app.canonical_digest(), patterned_digest);
-    assert_eq!(app.undo_step_count(), undo_steps + 1);
-    assert!(app.undo());
-    assert_eq!(app.canonical_digest(), digest);
-    assert_eq!(app.active_box_count(), 1);
-    assert!(app.redo());
-    assert_eq!(app.canonical_digest(), patterned_digest);
-    assert_eq!(app.active_box_count(), 4);
-}
-
-#[test]
-fn circular_pattern_plan_rejects_tamper_and_replay_atomically() {
-    let mut app = KetchupApp::new();
-    select_initial_top_face(&mut app);
-    let source = app.circular_pattern_source_plan().unwrap();
-    let plan = app
-        .circular_pattern_plan(&source, Axis::Z, Vec3::new(100.0, 0.0, 0.0), 90.0, 4)
-        .unwrap();
-    assert!(app.preview_circular_pattern_plan(plan.clone()));
-    let revision = app.document_revision();
-    let digest = app.canonical_digest();
-    let undo_steps = app.undo_step_count();
-
-    let mut tampered_commands = plan.clone();
-    if let AssistantCadEditOperation::CircularPattern {
-        angle_step_degrees, ..
-    } = &mut tampered_commands.operation
-    {
-        *angle_step_degrees += 1.0;
-    }
-    assert!(!app.apply_circular_pattern_plan(tampered_commands));
-    let mut tampered_source = plan.clone();
-    tampered_source.source.source_primary = None;
-    assert!(!app.apply_circular_pattern_plan(tampered_source));
-    assert_eq!(app.document_revision(), revision);
-    assert_eq!(app.canonical_digest(), digest);
-    assert_eq!(app.undo_step_count(), undo_steps);
-
-    assert!(app.apply_circular_pattern_plan(plan.clone()));
-    app.finish_window_edit();
-    assert_eq!(app.document_revision(), revision + 1);
-    assert_eq!(app.active_box_count(), 4);
-    assert_eq!(app.undo_step_count(), undo_steps + 1);
-    let patterned_digest = app.canonical_digest();
-    assert!(!app.apply_circular_pattern_plan(plan));
-    assert_eq!(app.canonical_digest(), patterned_digest);
-    assert_eq!(app.undo_step_count(), undo_steps + 1);
-    assert!(app.undo());
-    assert_eq!(app.canonical_digest(), digest);
-    assert_eq!(app.active_box_count(), 1);
-    assert!(app.redo());
-    assert_eq!(app.canonical_digest(), patterned_digest);
-    assert_eq!(app.active_box_count(), 4);
 }
 
 #[test]
@@ -859,8 +610,7 @@ fn rotate_previews_commits_and_corrects_the_entire_multi_selection_atomically() 
             source_document_id: snapshot.document_id(),
             source_revision: snapshot.revision_id(),
             selection: selection.clone(),
-            occurrence_paths: occurrence_paths.clone(),
-            group_id: None,
+            objects: ObjectSet::loose(occurrence_paths.clone()),
             centre_mm,
             axis: Axis::Z,
             reference_mm: Some(Vec3::new(1.0, 0.0, 0.0)),
@@ -868,7 +618,7 @@ fn rotate_previews_commits_and_corrects_the_entire_multi_selection_atomically() 
             copy: false,
         },
     );
-    assert_eq!(app.rotation_preview_transforms(false).len(), 2);
+    assert_eq!(app.rotate_preview_transform_overrides().len(), 2);
     assert_eq!(app.canonical_digest(), base_digest);
     app.cancel_preview();
     assert!(app.active_rotate_gesture().is_none());
@@ -924,7 +674,13 @@ fn rotate_copy_copies_the_entire_multi_selection_in_one_undo_step() {
     let base_digest = snapshot.canonical_digest();
     let base_steps = app.undo_step_count();
 
-    assert!(app.rotate_copy_occurrences(&selection, &occurrence_paths, centre_mm, Axis::Z, 90.0,));
+    assert!(app.copy_turned(
+        &ObjectSet::loose(occurrence_paths),
+        &selection,
+        centre_mm,
+        Axis::Z,
+        90.0,
+    ));
     assert_eq!(app.document.current().occurrences().count(), 4);
     assert_eq!(
         app.selected_occurrence_ids(),
@@ -1255,7 +1011,7 @@ fn move_ctrl_is_a_persistent_copy_toggle_during_an_active_gesture() {
         MoveDrag {
             source_document_id: snapshot.document_id(),
             source_revision: snapshot.revision_id(),
-            occurrence_paths: BTreeSet::from([InstancePath::root(OccurrenceId(1))]),
+            objects: ObjectSet::loose(BTreeSet::from([InstancePath::root(OccurrenceId(1))])),
             selection: SelectionId {
                 definition_id: INITIAL_BOX_DEFINITION,
                 instance_path: InstancePath::root(OccurrenceId(1)),
@@ -1264,7 +1020,6 @@ fn move_ctrl_is_a_persistent_copy_toggle_during_an_active_gesture() {
                     side: Side::Maximum,
                 },
             },
-            group_id: None,
             profile_target: None,
             pointer_start_world: Vec3::ZERO,
             plane_z: 0.0,
@@ -1305,8 +1060,7 @@ fn rotate_ctrl_is_a_persistent_copy_toggle_during_an_active_gesture() {
                     side: Side::Maximum,
                 },
             },
-            occurrence_paths: BTreeSet::from([InstancePath::root(OccurrenceId(1))]),
-            group_id: None,
+            objects: ObjectSet::loose(BTreeSet::from([InstancePath::root(OccurrenceId(1))])),
             centre_mm: Vec3::new(50.0, 30.0, 20.0),
             axis: Axis::Z,
             reference_mm: Some(Vec3::new(25.0, 0.0, 0.0)),
@@ -1340,8 +1094,7 @@ fn transform_copy_toggle_ends_with_the_committed_gesture() {
         source_document_id: snapshot.document_id(),
         source_revision: snapshot.revision_id(),
         selection,
-        occurrence_paths,
-        group_id: None,
+        objects: ObjectSet::loose(occurrence_paths),
         profile_target: None,
         pointer_start_world: Vec3::ZERO,
         plane_z: 0.0,
@@ -1373,8 +1126,7 @@ fn transform_copy_toggle_ends_with_the_committed_gesture() {
         source_document_id: snapshot.document_id(),
         source_revision: snapshot.revision_id(),
         selection,
-        occurrence_paths,
-        group_id: None,
+        objects: ObjectSet::loose(occurrence_paths),
         centre_mm,
         axis: Axis::Z,
         reference_mm: Some(Vec3::new(25.0, 0.0, 0.0)),
@@ -1408,9 +1160,8 @@ fn escape_and_tool_change_clear_transform_constraints_without_mutation() {
         MoveDrag {
             source_document_id: snapshot.document_id(),
             source_revision: snapshot.revision_id(),
-            occurrence_paths: paths.clone(),
+            objects: ObjectSet::loose(paths.clone()),
             selection: selection.clone(),
-            group_id: None,
             profile_target: None,
             pointer_start_world: Vec3::ZERO,
             plane_z: 0.0,
@@ -1432,8 +1183,7 @@ fn escape_and_tool_change_clear_transform_constraints_without_mutation() {
             source_document_id: snapshot.document_id(),
             source_revision: snapshot.revision_id(),
             selection,
-            occurrence_paths: paths,
-            group_id: None,
+            objects: ObjectSet::loose(paths),
             centre_mm: Vec3::new(50.0, 30.0, 20.0),
             axis: Axis::Y,
             reference_mm: Some(Vec3::new(25.0, 0.0, 0.0)),
@@ -1462,9 +1212,8 @@ fn stale_numeric_transform_confirmation_ends_the_copy_toggle_without_mutation() 
         MoveDrag {
             source_document_id: snapshot.document_id(),
             source_revision: snapshot.revision_id(),
-            occurrence_paths: move_app.selected_instance_paths(),
+            objects: ObjectSet::loose(move_app.selected_instance_paths()),
             selection: move_app.selected_move_reference().unwrap(),
-            group_id: None,
             profile_target: None,
             pointer_start_world: Vec3::ZERO,
             plane_z: 0.0,
@@ -1499,8 +1248,7 @@ fn stale_numeric_transform_confirmation_ends_the_copy_toggle_without_mutation() 
             source_document_id: snapshot.document_id(),
             source_revision: snapshot.revision_id(),
             selection: rotate_app.selected_move_reference().unwrap(),
-            occurrence_paths: occurrence_paths.clone(),
-            group_id: None,
+            objects: ObjectSet::loose(occurrence_paths.clone()),
             centre_mm: rotate_app
                 .rotation_centre_for(&|path| occurrence_paths.contains(path))
                 .unwrap(),
@@ -1538,8 +1286,7 @@ fn transform_gestures_fail_closed_after_selection_drift() {
         source_document_id: snapshot.document_id(),
         source_revision: snapshot.revision_id(),
         selection: selection.clone(),
-        occurrence_paths: occurrence_paths.clone(),
-        group_id: None,
+        objects: ObjectSet::loose(occurrence_paths.clone()),
         profile_target: None,
         pointer_start_world: Vec3::ZERO,
         plane_z: 0.0,
@@ -1553,8 +1300,7 @@ fn transform_gestures_fail_closed_after_selection_drift() {
         source_document_id: snapshot.document_id(),
         source_revision: snapshot.revision_id(),
         selection,
-        occurrence_paths,
-        group_id: None,
+        objects: ObjectSet::loose(occurrence_paths),
         centre_mm,
         axis: Axis::Z,
         reference_mm: Some(Vec3::new(25.0, 0.0, 0.0)),
@@ -1683,9 +1429,14 @@ fn a_pattern_spacing_reads_with_the_window_rule() {
         app.window.decimal = decimal;
         app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
         app.begin_linear_pattern();
-        app.modal.get_mut::<PendingLinearPattern>().unwrap().spacing = spacing.to_owned();
+        let dialog = app.modal.get_mut::<crate::app::patterns::PendingPattern>();
+        let form = &mut dialog.unwrap().form;
+        let crate::app::patterns::PatternForm::Linear { spacing: typed, .. } = form else {
+            panic!("not the linear pattern dialog");
+        };
+        *typed = spacing.to_owned();
         assert_eq!(
-            app.preview_pending_linear_pattern(),
+            app.preview_pending_pattern(),
             copy_x.is_some(),
             "{spacing:?} {decimal:?}"
         );

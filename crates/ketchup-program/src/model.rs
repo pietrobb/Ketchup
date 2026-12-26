@@ -207,7 +207,7 @@ pub struct ProgramArc {
 /// The exact kernel's label of profile segment `index`. A full circle drawn
 /// as two half arcs becomes one cylindrical face, `face`, so both halves
 /// name it.
-fn segment_label(segments: &[ProgramProfileSegment], index: usize) -> String {
+pub(crate) fn segment_label(segments: &[ProgramProfileSegment], index: usize) -> String {
     if let [first, second] = segments
         && let (Some(a), Some(b)) = (first.arc, second.arc)
         && a == b
@@ -1029,131 +1029,6 @@ impl Part {
             ProgramPartBody::Profile { .. }
             | ProgramPartBody::Sweep { .. }
             | ProgramPartBody::Imported(_) => Vec::new(),
-        }
-    }
-
-    /// The exact kernel's label of a program face name. Body faces are
-    /// `start`, `end` and `segment_<n>` (a box is the rectangle y-, x+, y+, x-
-    /// padded from z- to z+); a face an operation left is `<operation>.<face>`
-    /// with the tool's own label; a finish face is `fillet(a,b)` or
-    /// `chamfer(a,b)`; a face an operation split keeps its `#<n>` suffix.
-    ///
-    /// # Errors
-    /// Names the unknown face and lists the names that exist.
-    pub fn exact_face_label(&self, name: &str) -> Result<String, FaceNameError> {
-        if let Some((base, suffix)) = name.rsplit_once('#') {
-            if suffix.is_empty() || !suffix.bytes().all(|byte| byte.is_ascii_digit()) {
-                return Err(FaceNameError::SplitSuffix {
-                    name: name.to_owned(),
-                });
-            }
-            return Ok(format!("{}#{suffix}", self.exact_face_label(base)?));
-        }
-        if let Some((kind, rest)) = [FinishKind::Fillet, FinishKind::Chamfer]
-            .into_iter()
-            .find_map(|kind| name.strip_prefix(kind.prefix()).map(|rest| (kind, rest)))
-        {
-            let faces = rest
-                .strip_suffix(')')
-                .ok_or_else(|| FaceNameError::FinishForm {
-                    name: name.to_owned(),
-                    kind,
-                })?;
-            let mut labels = faces
-                .split(',')
-                .map(|face| self.exact_face_label(face.trim()))
-                .collect::<Result<Vec<_>, _>>()?;
-            labels.sort();
-            return Ok(format!("{}{})", kind.prefix(), labels.join(",")));
-        }
-        if let Some((operation, face)) = name.split_once('.') {
-            return match self.operations.iter().find(|op| op.name() == operation) {
-                Some(ProgramOperation::Cut(cut)) => match face {
-                    "start" | "end" => Ok(name.to_owned()),
-                    _ => cut
-                        .segments
-                        .iter()
-                        .position(|segment| segment.name == face)
-                        .map(|index| format!("{operation}.{}", segment_label(&cut.segments, index)))
-                        .ok_or_else(|| FaceNameError::UnknownCutFace {
-                            name: name.to_owned(),
-                            cut: operation.to_owned(),
-                            faces: cut
-                                .segments
-                                .iter()
-                                .map(|segment| segment.name.clone())
-                                .collect(),
-                        }),
-                },
-                Some(ProgramOperation::Boolean(boolean)) => Ok(format!(
-                    "{operation}.{}",
-                    boolean.tool.body_face_label(face).map_err(|cause| {
-                        FaceNameError::ToolFace {
-                            name: name.to_owned(),
-                            operation: operation.to_owned(),
-                            cause: Box::new(cause),
-                        }
-                    })?
-                )),
-                Some(ProgramOperation::Shell(_)) => Ok(format!(
-                    "{operation}.{}",
-                    self.exact_face_label(face)
-                        .map_err(|cause| FaceNameError::InnerWall {
-                            name: name.to_owned(),
-                            cause: Box::new(cause),
-                        })?
-                )),
-                _ => Err(FaceNameError::NotAFaceOperation {
-                    name: name.to_owned(),
-                    operation: operation.to_owned(),
-                    part: self.name.clone(),
-                }),
-            };
-        }
-        self.body_face_label(name)
-    }
-
-    fn body_face_label(&self, name: &str) -> Result<String, FaceNameError> {
-        let unknown = || {
-            let faces = self.body_face_names();
-            if faces.is_empty() {
-                FaceNameError::Unnamed {
-                    part: self.name.clone(),
-                }
-            } else {
-                FaceNameError::Unknown {
-                    name: name.to_owned(),
-                    part: self.name.clone(),
-                    faces,
-                }
-            }
-        };
-        match &self.body {
-            ProgramPartBody::Extrusion { segments, caps, .. } => {
-                if let Some(index) = caps.iter().position(|cap| cap == name) {
-                    return Ok(["start", "end"][index].to_owned());
-                }
-                segments
-                    .iter()
-                    .position(|segment| segment.name == name)
-                    .map(|index| segment_label(segments, index))
-                    .ok_or_else(unknown)
-            }
-            ProgramPartBody::Revolve { segments, .. } => {
-                if name == "start" || name == "end" {
-                    return Ok(name.to_owned());
-                }
-                segments
-                    .iter()
-                    .position(|segment| segment.name == name)
-                    .map(|index| segment_label(segments, index))
-                    .ok_or_else(unknown)
-            }
-            ProgramPartBody::Loft { .. } if name == "start" || name == "end" => Ok(name.to_owned()),
-            ProgramPartBody::Profile { .. }
-            | ProgramPartBody::Sweep { .. }
-            | ProgramPartBody::Loft { .. }
-            | ProgramPartBody::Imported(_) => Err(unknown()),
         }
     }
 

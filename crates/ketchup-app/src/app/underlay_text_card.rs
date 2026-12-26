@@ -260,7 +260,7 @@ impl KetchupApp {
                 (Some(height), Some(angle)) => {
                     edit.height_mm = height;
                     edit.rotation_deg = angle;
-                    self.retext_underlay_object(underlay, object, edit);
+                    self.in_turn(move |app| app.retext_underlay_object(underlay, object, edit));
                 }
                 _ => self.digest = self.catalog.text("digest-underlay-text-number"),
             }

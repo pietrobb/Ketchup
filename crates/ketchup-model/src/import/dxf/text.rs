@@ -569,6 +569,13 @@ pub(super) fn unicode_escapes(raw: &str) -> std::borrow::Cow<'_, str> {
     text.into()
 }
 
+/// `raw`, the text a dimension is given, as its drawing shows it: without the codes of an
+/// MTEXT ([`mtext_plain`]) and of special characters.
+pub(crate) fn shown_text(raw: &str) -> String {
+    let plain = mtext_plain(raw, &mut Vec::new(), &mut None);
+    special_characters(&plain, CodePage::WINDOWS_1252)
+}
+
 /// The special characters of a text: `%%c` ⌀, `%%d` °, `%%p` ±, `%%%` %, `%%nnn` the
 /// character nnn of the drawing's `code_page` (a number it has no single character for,
 /// the Unicode character of that number); the underline and overline switches `%%u` and

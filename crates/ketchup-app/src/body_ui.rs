@@ -494,7 +494,7 @@ impl KetchupApp {
                 .button(self.catalog.text("body-cancel-preview"))
                 .clicked();
             if confirm {
-                self.confirm_body_preview();
+                self.in_turn(Self::confirm_body_preview);
             } else if cancel {
                 self.cancel_body_preview();
             }
@@ -742,23 +742,27 @@ impl KetchupApp {
                     .format("body-selected", &BTreeMap::from([("id", id.0.to_string())]));
             }
             Some(BodyUiAction::Activate(id)) => {
-                self.prepare_body_preview(BodyExecutionSource::Activate {
-                    definition_id,
-                    body_id: id,
+                self.in_turn(move |app| {
+                    app.prepare_body_preview(BodyExecutionSource::Activate {
+                        definition_id,
+                        body_id: id,
+                    })
                 });
             }
             Some(BodyUiAction::Visibility(id, visible)) => {
-                self.prepare_body_preview(BodyExecutionSource::Visibility {
-                    definition_id,
-                    body_id: id,
-                    visible,
+                self.in_turn(move |app| {
+                    app.prepare_body_preview(BodyExecutionSource::Visibility {
+                        definition_id,
+                        body_id: id,
+                        visible,
+                    })
                 });
             }
             Some(BodyUiAction::Create) => {
-                self.preview_new_body_feature();
+                self.choice_in_turn(Self::preview_new_body_feature);
             }
             Some(BodyUiAction::Combine) => {
-                self.preview_multibody_boolean();
+                self.choice_in_turn(Self::preview_multibody_boolean);
             }
             None => {}
         }

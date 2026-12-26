@@ -7,6 +7,7 @@ use super::*;
 use crate::app_state::ExactCacheKey;
 use crate::program_evaluation::Lookup;
 use crate::selection_measures_ui::SelectionMeasures;
+use ketchup_application::mass_properties::WithoutSolid;
 use ketchup_model::exact_product::ExactResultRegistry;
 use serde_json::Value;
 
@@ -18,6 +19,8 @@ pub(crate) type SelectionMassCache = Option<((ExactCacheKey, BTreeSet<InstancePa
 pub(crate) enum SelectionMass {
     /// The program or the exact solids are still being computed.
     Pending,
+    /// Only lines and outlines are selected.
+    None,
     /// The `assembly` of the mass report of the selected parts.
     Ready(Value),
 }
@@ -37,10 +40,14 @@ impl KetchupApp {
     /// The mass of the parts `measures` describe; `Pending` while their exact
     /// solids or the program giving their densities are being computed.
     pub(crate) fn selection_mass(&self, measures: &SelectionMeasures) -> SelectionMass {
-        // A scaled part is never pending: the mass report names why it has
+        // A scaled part and a mesh are never pending: the mass report names why they have
         // no mass.
-        if measures.volume_mm3.is_none() && measures.scaled_placement.is_none() {
-            return SelectionMass::Pending;
+        match measures.without_solid {
+            Some(WithoutSolid::Drawn) => return SelectionMass::None,
+            None if measures.volume_mm3.is_none() && measures.scaled_placement.is_none() => {
+                return SelectionMass::Pending;
+            }
+            _ => {}
         }
         let evaluation = match self.document.current_rule_program() {
             None => None,
@@ -81,14 +88,33 @@ impl KetchupApp {
         SelectionMass::Ready(assembly)
     }
 
+    /// Why a part has no mass, in the words of the window; the rarer reasons, which name the
+    /// sources of a program, are left as the report has them.
+    fn mass_missing_reason(&self, reason: &str) -> String {
+        use ketchup_application::mass_properties::missing;
+        let key = match reason {
+            missing::HIDDEN => "selection-mass-hidden",
+            missing::NO_SOLID | missing::NOT_MEASURED => "selection-mass-no-solid",
+            missing::MESH => "selection-mass-mesh",
+            missing::IMPORTED => "selection-mass-imported",
+            missing::NOT_CLOSED => "selection-mass-not-closed",
+            missing::NO_MATERIAL => "selection-mass-no-material",
+            _ if reason.starts_with(missing::NO_DENSITY) => "selection-mass-no-density",
+            _ => return reason.to_owned(),
+        };
+        self.catalog.text(key)
+    }
+
     pub(crate) fn selection_mass_lines(&self, mass: &SelectionMass) -> Vec<String> {
         let format = |key: &str, arguments: &[(&'static str, String)]| {
             self.catalog
                 .format(key, &arguments.iter().cloned().collect::<BTreeMap<_, _>>())
         };
         let significant = |value| self.user_decimal(significant(value));
-        let SelectionMass::Ready(assembly) = mass else {
-            return vec![self.catalog.text("selection-mass-pending")];
+        let assembly = match mass {
+            SelectionMass::Pending => return vec![self.catalog.text("selection-mass-pending")],
+            SelectionMass::None => return Vec::new(),
+            SelectionMass::Ready(assembly) => assembly,
         };
         let counted = assembly["parts_counted"].as_u64().unwrap_or(0);
         let missing = assembly["missing"].as_array().cloned().unwrap_or_default();
@@ -142,7 +168,7 @@ impl KetchupApp {
                     ),
                     (
                         "reason",
-                        first["reason"].as_str().unwrap_or_default().to_owned(),
+                        self.mass_missing_reason(first["reason"].as_str().unwrap_or_default()),
                     ),
                 ],
             ));

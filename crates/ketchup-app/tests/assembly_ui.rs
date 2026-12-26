@@ -42,12 +42,12 @@ fn wait_for_stable_references(shell: &mut Shell) {
     );
 }
 
-fn open_assembly_editor(shell: &mut Shell) {
+pub(crate) fn open_assembly_editor(shell: &mut Shell) {
     let title = shell.catalog().text("assembly-title");
     shell.click_role_and_label(Role::Button, &title);
 }
 
-fn confirm_preview(shell: &mut Shell) {
+pub(crate) fn confirm_preview(shell: &mut Shell) {
     assert!(
         shell.app().assembly_preview_pending(),
         "{}",

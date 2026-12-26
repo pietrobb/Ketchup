@@ -1,14 +1,14 @@
 //! The drawing annotations of the document in the viewport: texts, dimensions with
 //! the value the document measured, leaders and drawn lines, laid out by the same
 //! marks the plan sheet draws. Their points follow the model; their text and the
-//! marks of a dimension keep one size on screen at every zoom. A click on one picks
-//! it; it stays no part, so the part selection is empty while it is picked. A click on
-//! the picked one picks what lies under it.
+//! marks of a dimension keep one size on screen at every zoom.
 
+use crate::program_evaluation::Lookup;
 use crate::renderer::single_precision;
 use crate::*;
 use ketchup_manufacturing::project_drawings::annotation_marks;
-use ketchup_model::annotation::Annotation;
+use ketchup_model::annotation::follow::DimensionState;
+use ketchup_model::annotation::{Annotation, DecimalMark};
 use ketchup_model::sheet_pdf::{Anchor, Mark, SheetFont};
 
 /// Screen points for one millimetre of the page the marks are laid out on: text
@@ -16,7 +16,7 @@ use ketchup_model::sheet_pdf::{Anchor, Mark, SheetFont};
 const POINTS_PER_PAPER_MM: f64 = 4.0;
 /// How near the pointer must come to a line of an annotation, or to the box of
 /// its text, to pick it, in screen points.
-const PICK_REACH_POINTS: f32 = 4.0;
+pub(crate) const PICK_REACH_POINTS: f32 = 4.0;
 
 /// One annotation as the viewport draws it this frame, in screen points.
 pub(crate) struct DrawnAnnotation {
@@ -62,7 +62,7 @@ impl DrawnAnnotation {
     }
 }
 
-fn distance_to_segment(point: Pos2, [start, end]: [Pos2; 2]) -> f32 {
+pub(crate) fn distance_to_segment(point: Pos2, [start, end]: [Pos2; 2]) -> f32 {
     let along = end - start;
     let length = along.length_sq();
     let share = if length > 0.0 {
@@ -74,95 +74,84 @@ fn distance_to_segment(point: Pos2, [start, end]: [Pos2; 2]) -> f32 {
 }
 
 impl KetchupApp {
-    /// The picked annotation's name while the part selection is the one it was
-    /// picked with and the annotation is still shown.
-    pub(crate) fn picked_annotation_name(&self) -> Option<&str> {
-        let (name, with) = self.picked_annotation.as_ref()?;
-        if *with != self.selected_instance_paths() || self.selection.selected_group.is_some() {
-            return None;
-        }
-        let snapshot = self.document.current();
-        snapshot
-            .annotations()
-            .iter()
-            .any(|annotation| annotation.name == *name && snapshot.tags_visible(&annotation.tags))
-            .then_some(name.as_str())
-    }
-
-    /// The picked annotation for a client: its name, kind, the text it writes and
-    /// the names of its tags.
+    /// The picked annotation for a client: its name, kind, the text it writes,
+    /// the names of its tags and, of a dimension, whether it follows what it measures.
     pub(crate) fn picked_annotation_summary(&self) -> Option<serde_json::Value> {
         let name = self.picked_annotation_name()?;
         let snapshot = self.document.current();
-        let annotation = snapshot
-            .annotations()
-            .iter()
-            .find(|annotation| annotation.name == name)?;
+        let annotations = self.followed_annotations();
+        let annotation = annotations.get(name)?;
         let tags: Vec<_> = annotation
             .tags
             .iter()
             .filter_map(|tag| snapshot.tag(*tag).map(|tag| tag.name().to_owned()))
             .collect();
-        Some(serde_json::json!({
+        let mut summary = serde_json::json!({
             "name": annotation.name,
             "kind": annotation.kind(),
-            "text": annotation.text(),
+            "text": annotations.text(annotation, DecimalMark::Point),
             "tags": tags,
-        }))
+        });
+        if let Some((follows, lost)) = self.dimension_summary(name) {
+            summary["follows"] = follows.into();
+            if let Some(lost) = lost {
+                summary["lost"] = lost;
+            }
+        }
+        Some(summary)
     }
 
-    fn pick_annotation(&mut self, annotation: &Annotation) {
-        self.clear_selection();
-        self.picked_space = None;
-        self.picked_dimension = None;
-        self.picked_joint = None;
-        self.picked_annotation = Some((annotation.name.clone(), BTreeSet::new()));
-        self.digest = match annotation.text() {
-            Some(text) => self.catalog.format(
-                "digest-annotation-picked",
-                &BTreeMap::from([("name", annotation.name.clone()), ("text", text)]),
-            ),
-            None => self.catalog.format(
-                "digest-annotation-line-picked",
-                &BTreeMap::from([("name", annotation.name.clone())]),
-            ),
-        };
-    }
-
-    /// Picks the shown annotation under `pointer`, the last drawn first, as it is
-    /// drawn on top; a click beside every annotation lets go of the picked one.
-    /// A click on the picked one goes through to what lies under it: the next annotation
-    /// there, then the part, so a wall under labels that keep their size on screen as the
-    /// plan is zoomed out is still picked (review 2026-10-24 UI-26). Whether one was picked.
-    pub(crate) fn pick_annotation_at(
-        &mut self,
+    /// The names of the shown annotations under `pointer`, the last drawn first.
+    pub(crate) fn annotations_under(
+        &self,
         context: &egui::Context,
         pointer: Pos2,
         rect: Rect,
-    ) -> bool {
-        let under: Vec<String> = self
-            .drawn_annotations(context, rect)
+    ) -> Vec<String> {
+        self.drawn_annotations(context, rect)
             .into_iter()
             .rev()
             .filter(|drawn| drawn.reaches(pointer))
             .map(|drawn| drawn.name)
-            .collect();
-        let picked = self
-            .picked_annotation_name()
-            .and_then(|picked| under.iter().position(|name| name == picked));
-        let Some(name) = under.get(picked.map_or(0, |at| at + 1)).cloned() else {
-            self.picked_annotation = None;
+            .collect()
+    }
+
+    /// Deletes the annotation `name` as one Undo step. One the current program makes would
+    /// come back when the program is applied again, so it is refused with where to remove
+    /// it (R1223og-SN-3).
+    pub(crate) fn delete_picked_annotation(&mut self, name: &str) -> bool {
+        if let Some(program) = self.document.current_rule_program() {
+            match self.program_evaluations.try_get(program) {
+                Lookup::Pending => {
+                    self.digest = self.catalog.text("status-program-planning");
+                    return false;
+                }
+                Lookup::Ready(Ok(evaluated))
+                    if evaluated.model.annotations.iter().any(|a| a.name == name) =>
+                {
+                    self.digest = self.catalog.format(
+                        "digest-annotation-of-program",
+                        &BTreeMap::from([("name", name.to_owned())]),
+                    );
+                    return false;
+                }
+                // What a program that does not evaluate would make is unknown; it makes
+                // nothing until it is corrected.
+                Lookup::Ready(_) => {}
+            }
+        }
+        let mut annotations = self.document.current().annotations().to_vec();
+        annotations.retain(|annotation| annotation.name != name);
+        let batch = CommandBatch::new(vec![CanonicalCommand::SetAnnotations { annotations }]);
+        if let Err(error) = self.apply_batch_with_work_recovery(&batch) {
+            self.digest = error.to_string();
             return false;
-        };
-        let snapshot = self.document.current();
-        let Some(annotation) = snapshot
-            .annotations()
-            .iter()
-            .find(|annotation| annotation.name == name)
-        else {
-            return false;
-        };
-        self.pick_annotation(annotation);
+        }
+        self.picked_mark = None;
+        self.digest = self.catalog.format(
+            "digest-annotation-deleted",
+            &BTreeMap::from([("name", name.to_owned())]),
+        );
         true
     }
 
@@ -191,27 +180,34 @@ impl KetchupApp {
         rect: Rect,
     ) -> Vec<DrawnAnnotation> {
         let snapshot = self.document.current();
-        snapshot
-            .annotations()
+        let annotations = self.shown_annotations();
+        annotations
             .iter()
             .filter(|annotation| snapshot.tags_visible(&annotation.tags))
-            .filter_map(|annotation| self.drawn_annotation(context, rect, annotation))
+            .filter_map(|annotation| {
+                let value = annotations.text(annotation, DecimalMark::Point);
+                self.drawn_annotation(context, rect, annotation, value)
+            })
             .collect()
     }
 
-    /// `annotation` as the viewport draws it this frame; `None` behind the eye.
+    /// `annotation`, a dimension with the text `value`, as the viewport draws it this frame;
+    /// `None` behind the eye.
     pub(crate) fn drawn_annotation(
         &self,
         context: &egui::Context,
         rect: Rect,
         annotation: &Annotation,
+        value: Option<String>,
     ) -> Option<DrawnAnnotation> {
         let screen = |[x, y]: [f64; 2]| {
             let [x, y, _] =
                 single_precision([x * POINTS_PER_PAPER_MM, y * POINTS_PER_PAPER_MM, 0.0]);
             Pos2::new(x, y)
         };
-        let marks = annotation_marks(annotation, |point| self.annotation_page_point(point, rect))?;
+        let marks = annotation_marks(annotation, value, |point| {
+            self.annotation_page_point(point, rect)
+        })?;
         let mut drawn = DrawnAnnotation {
             name: annotation.name.clone(),
             lines: Vec::new(),
@@ -251,18 +247,22 @@ impl KetchupApp {
     }
 
     /// Paints the shown annotations over the model, the picked one in the
-    /// selection colour.
+    /// selection colour and a dimension that shows `?` in that of a warning.
     pub(crate) fn paint_annotations(&self, painter: &egui::Painter, rect: Rect) {
         if self.document.current().annotations().is_empty() {
             return;
         }
         let palette = self.palette();
         let picked = self.picked_annotation_name();
+        let annotations = self.shown_annotations();
+        // Before its part is evaluated for the first time a dimension only waits.
+        let waits = self.awaits_bodies(&self.document.current());
         for drawn in self.drawn_annotations(painter.ctx(), rect) {
-            let color = if picked == Some(drawn.name.as_str()) {
-                palette.accent
-            } else {
-                palette.text
+            let color = match annotations.state(&drawn.name) {
+                _ if picked == Some(drawn.name.as_str()) => palette.accent,
+                Some(DimensionState::Lost(_)) => palette.warning,
+                Some(DimensionState::Unchecked) if !waits => palette.warning,
+                _ => palette.text,
             };
             paint_drawn_annotation(painter, drawn, color);
         }

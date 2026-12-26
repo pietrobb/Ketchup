@@ -34,8 +34,7 @@ fn move_drag(app: &KetchupApp, delta_mm: Vec3) -> MoveDrag {
         source_document_id: snapshot.document_id(),
         source_revision: snapshot.revision_id(),
         selection: app.selected_move_reference().unwrap(),
-        occurrence_paths: app.selected_instance_paths(),
-        group_id: None,
+        objects: ObjectSet::loose(app.selected_instance_paths()),
         profile_target: None,
         pointer_start_world: Vec3::ZERO,
         plane_z: 0.0,
@@ -57,8 +56,7 @@ fn rotate_drag(app: &KetchupApp, axis: Axis) -> RotateDrag {
         centre_mm: app
             .rotation_centre_for(&|path| occurrence_paths.contains(path))
             .unwrap(),
-        occurrence_paths,
-        group_id: None,
+        objects: ObjectSet::loose(occurrence_paths),
         axis,
         reference_mm: None,
         angle_degrees: 0.0,
@@ -85,11 +83,8 @@ fn scale_drag(app: &KetchupApp, axis: Axis) -> ScaleDrag {
         centre_mm: app
             .rotation_centre_for(&|path| occurrence_paths.contains(path))
             .unwrap(),
-        occurrence_paths,
-        group_id: None,
-        centre_screen: Pos2::ZERO,
-        reference_screen: Vec2::ZERO,
-        along_reference: false,
+        objects: ObjectSet::loose(occurrence_paths),
+        reference: ScaleReference::Free(0.0),
         drives,
         factors: [1.0; 3],
         extent_mm: size.to_array(),
@@ -227,7 +222,6 @@ fn a_value_typed_for_a_shape_the_document_left_is_refused() {
     let mut app = KetchupApp::new();
     app.dispatch_command(AppCommand::Line);
     let snapshot = app.document.current();
-    app.gesture.sketch.armed = true;
     app.gesture.sketch.start = Some(Vec3::new(0.0, 0.0, 20.0));
     app.gesture.sketch.source = Some((snapshot.document_id(), snapshot.revision_id()));
     assert!(app.create_box());

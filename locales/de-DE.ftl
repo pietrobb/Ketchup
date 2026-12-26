@@ -115,13 +115,13 @@ model-default-polygon = Polygon-{ $number }
 model-polygon-profile = Polygon
 model-default-ellipse = Ellipse-{ $number }
 model-ellipse-profile = Ellipse
+model-default-offset = Versatz-{ $number }
 model-default-spline = Spline-{ $number }
 model-spline-curve = Spline
 model-default-arc = Bogen-{ $number }
 model-arc-profile = Bogen
 model-default-extrusion = Extrusion
 model-default-occurrence = { $name } #1
-model-copy-occurrence = { $name } #{ $number }
 tool-sketch = Rechteckkörper
 field-sketch-height = Höhe (mm)
 action-rectangle-solid = Rechteck zeichnen
@@ -132,6 +132,7 @@ help-move = Ausgewähltes Objekt um Millimeter verschieben
 action-move = Verschieben
 action-rotate-90 = 90° drehen
 action-delete = Löschen
+command-delete-guides = Hilfslinien löschen
 tool-push-pull = Drücken/Ziehen
 help-push-pull = Wählen Sie eine Fläche, dann ziehen Sie sie oder geben Sie ihr genaues Maß ein.
 action-push-pull-preview = Ausdehnung der ausgewählten Fläche ändern
@@ -167,7 +168,7 @@ status-object-copied = Gemeinsames Vorkommen kopiert
 status-object-rotated = Ausgewähltes Objekt um 90° gedreht
 status-object-scaled = Ausgewähltes Objekt skaliert
 status-object-deleted = Ausgewähltes Objekt gelöscht
-status-measure-first-point = Klicken Sie auf den ersten Messpunkt · halten Sie Strg über einer Kante, um ihre Länge abzulesen
+status-measure-first-point = Klicken Sie auf den ersten Messpunkt · Ziehen von einer Kante oder Ecke setzt eine Hilfslinie · halten Sie Strg über einer Kante, um ihre Länge abzulesen
 status-measure-second-point = Klicken Sie auf den zweiten Messpunkt
 status-fit-underlay-first-line = Klicken Sie auf den ersten Punkt einer Linie der Unterlage
 status-trim-boundaries = Wähle Schnittkanten und drücke Enter oder klicke rechts. Enter ohne Auswahl verwendet alle Kanten.
@@ -191,11 +192,11 @@ status-underlay-elevation-datum = Klicken Sie auf einen Punkt der Höhe ±0,000
 status-underlay-elevation-point = Klicken Sie auf jede zu markierende Höhe; Esc beendet
 status-underlay-leader-tip = Klicken Sie auf den Punkt, auf den die Hinweislinie zeigt
 status-underlay-leader-next = Klicken Sie auf jeden Knick, zuletzt dort, wo der Text beginnt; geben Sie den Text ein (| beginnt eine neue Zeile) und drücken Sie Enter
-status-underlay-quick-dimension-line = Klicken Sie, wo die Maßlinie liegt (über oder unter den Objekten: entlang X, daneben: entlang Y)
+status-underlay-quick-dimension-line = Klicken Sie, wo die Maßlinie liegt (über oder unter den Objekten: entlang X, daneben: entlang Y), oder geben Sie ihren Abstand von den Punkten ein
 status-underlay-dimension-next = Klicken Sie auf den nächsten Punkt der Maßkette; Esc beendet sie
 status-underlay-dimension-second = Klicken Sie auf den zweiten Punkt
-status-underlay-dimension-line = Klicken Sie, wo die Maßlinie liegt (über oder unter den Punkten: waagerecht, daneben: senkrecht)
-status-underlay-aligned-dimension-line = Klicken Sie, wo die Maßlinie liegt, neben den beiden Punkten
+status-underlay-dimension-line = Klicken Sie, wo die Maßlinie liegt (über oder unter den Punkten: waagerecht, daneben: senkrecht), oder geben Sie ihren Abstand von den Punkten ein
+status-underlay-aligned-dimension-line = Klicken Sie, wo die Maßlinie liegt, neben den beiden Punkten, oder geben Sie ihren Abstand von den Punkten ein
 status-underlay-hatch = Klicken Sie in einen geschlossenen Bereich der Zeichnung, um ihn zu schraffieren
 status-underlay-offset-side = Klicken Sie auf die Seite oder geben Sie den Abstand ein und klicken Sie auf die Seite
 status-underlay-extrude = Geben Sie die Höhe ein, dann klicken Sie in einen geschlossenen Bereich der Zeichnung
@@ -210,7 +211,7 @@ status-sketch-created = Rechteckkörper erstellt
 status-line-start = Klicken Sie auf den Startpunkt der Linie
 status-line-end = Klicken Sie auf den Endpunkt der Linie oder geben Sie die genaue Länge ein
 status-line-created = Exakte offene Linie erstellt
-status-line-closed = Geschlossenes Linienprofil erstellt
+status-line-closed = Umriss geschlossen
 status-circle-center = Klicken Sie auf den Kreismittelpunkt
 status-circle-radius = Klicken Sie auf einen Radiuspunkt oder geben Sie den genauen Radius ein
 status-circle-created = Exaktes Kreisprofil erstellt
@@ -229,9 +230,9 @@ status-mirror-face = Klicken Sie auf die Fläche, deren Ebene die Auswahl spiege
 status-hole-face = Geben Sie die Bohrung ein (6, 6 10 oder M8 12), dann klicken Sie auf die Fläche, wo sie hinkommt
 status-draft-neutral = Wählen Sie die zu neigenden Flächen, geben Sie den Winkel ein, dann klicken Sie auf die neutrale Fläche
 status-arc-start = Klicken Sie auf den Startpunkt des Bogens
-status-arc-end = Klicken Sie auf den Endpunkt des Bogens
+status-arc-end = Klicken Sie auf den Endpunkt des Bogens oder geben Sie seinen genauen Abstand ein
 status-arc-bulge = Klicken Sie auf den Wölbungspunkt oder geben Sie die genaue Wölbung ein
-status-arc-created = Exaktes Bogenprofil erstellt
+status-arc-created = Bogen gezeichnet
 status-pocket-created = Tasche erstellt
 status-revolve-axis-start = Klicken Sie auf den ersten Achspunkt in der Ebene des ausgewählten Profils
 status-revolve-axis-end = Klicken Sie auf einen davon verschiedenen zweiten Achspunkt
@@ -249,13 +250,22 @@ status-solid-tool-tool = Klicken Sie auf den Werkzeugkörper; halten Sie Strg, u
 status-solid-split-tool = Klicken Sie auf den Trennkörper; er bleibt immer erhalten
 status-solid-tool-preview = Vorschau Körperwerkzeug — Enter übernimmt, Esc bricht ab
 status-exact-pending = Exaktes Ergebnis wird berechnet…
+status-exact-calculating = Die exakte Form wird berechnet… Esc bricht ab
 action-smart-push-pull-height = Höhe von { $feature } von { $from } mm auf { $to } mm ändern
 error-push-pull-selection-required = Wählen Sie eine Fläche, bevor Sie Intelligentes Drücken/Ziehen verwenden
+error-push-pull-outside-context = Diese Form liegt außerhalb der geöffneten Gruppe oder Komponente. Verlassen Sie sie mit Esc und drücken oder ziehen Sie dann die Form
+error-push-pull-hidden = Dieses Teil ist ausgeblendet. Blenden Sie es ein und drücken oder ziehen Sie es dann
+error-push-pull-several-faces = Mehrere Flächen sind ausgewählt. Klicken Sie die eine Fläche an, die Sie drücken oder ziehen möchten
+error-push-pull-not-supported = Drücken/Ziehen kann diese Fläche nicht bewegen. Klicken Sie eine ebene Fläche eines Teils oder eine geschlossene gezeichnete Form an
+error-part-inside-component = Dieses Teil liegt in einer Komponente. Öffnen Sie die Komponente mit einem Doppelklick und bearbeiten Sie dann das Teil
+error-part-outside-context = Dieses Teil liegt außerhalb der geöffneten Gruppe oder Komponente. Verlassen Sie sie mit Esc und bearbeiten Sie dann das Teil
 error-preview-stale = Das Modell hat sich geändert; starten Sie die Vorschau erneut
-error-drawn-shape-curve = Eine gezeichnete Kurve kann noch nicht in ein Programmteil übernommen werden; zeichnen Sie sie mit Linien und Bögen
+error-drawn-shape-spline = Aus einem Umriss, der wie in älteren Dateien als ein einziger Spline gespeichert ist, lässt sich kein Körper machen; zeichnen Sie ihn mit dem Werkzeug Spline neu
 error-drawn-shape-tool-length = Ein Werkzeug der Länge { $length } kann nicht erstellt werden
 error-drawn-shape-not-buildable = Die gezeichnete Form kann noch nicht in Teil { $part } geschnitten werden
 error-drawn-shape-program-fails = Das Programm lässt sich nicht auswerten: { $reason }
+error-drawn-shape-part-outside-context = Die Form liegt auf dem Teil { $part }, das außerhalb der geöffneten Gruppe liegt. Verlassen Sie die Gruppe mit Esc und drücken Sie dann die Form
+error-drawn-shape-part-stretched = Teil { $part } steht in einer Gruppe, die entlang einer Achse stärker gestreckt ist als entlang einer anderen, deshalb lässt sich die Form nicht hineinschneiden. Geben Sie der Gruppe zuerst entlang aller Achsen denselben Maßstab
 part-authoring-title = PARAMETRISCHE TEILEERSTELLUNG
 part-authoring-plate-dimensions = Plattenlänge, -breite, -höhe (mm)
 part-authoring-pocket-dimensions = Taschenbreite, -tiefe (mm)
@@ -648,6 +658,8 @@ document-untitled = Unbenannt.ketchup
 document-title-clean = { $name }
 document-title-dirty = { $name } *
 unit-mm = mm
+unit-degree = °
+unit-factor = ×
 theme-light = Hell
 theme-graphite = Graphit
 theme-paper = Papier
@@ -671,6 +683,7 @@ view-zoom-in = Vergrößern
 view-zoom-out = Verkleinern
 view-grid = Raster
 view-axes = Achsen
+view-guides = Hilfslinien
 view-white-background = Weißer Hintergrund
 view-background-brightness = Hintergrund heller / dunkler
 view-thin-black-edges = Dünne schwarze Kanten (1 px)
@@ -707,14 +720,19 @@ selection-source-hint = Diese Zeilen im Programm anzeigen
 selection-size-w = B
 selection-size-d = T
 selection-size-h = H
+selection-card-empty = Nichts ausgewählt. Klicken Sie in der Ansicht oder in der Liste auf ein Teil.
 selection-measures-title = Auswahl
 selection-measures-parts = Ausgewählte Teile: { $count }
 selection-measures-size = Größe X × Y × Z: { $size } mm
 selection-measures-own-size = Eigene Größe (Drehteil): { $size } mm
 selection-measures-world-box = Umgebungsquader X × Y × Z: { $size } mm
-selection-measures-position = Tiefste Ecke: X { $x }, Y { $y }, Z { $z } mm
+selection-position-title = Tiefste Ecke (mm)
+selection-position-hint = Die tiefste Ecke des Quaders um die Auswahl. Geben Sie eine Koordinate ein und drücken Sie Enter, um die ganze Auswahl dorthin zu verschieben; Esc lässt sie, wie sie ist.
+selection-position-axis = Tiefste Ecke { $axis }
 selection-measures-volume = Volumen: { $litres } dm³ ({ $cubic } m³)
 selection-measures-volume-pending = Volumen: wird berechnet…
+selection-measures-volume-none = Volumen: keines, eine Linie oder ein Umriss ist kein Körper
+selection-measures-volume-mesh = Volumen: nicht gemessen, das Teil ist ein Netz
 selection-measures-volume-refused = Volumen: nicht gemessen, die Platzierung von Vorkommen { $occurrence } skaliert oder schert das Teil; Platzierungen dürfen nur verschieben und drehen
 selection-mass = Masse: { $kg } kg
 selection-mass-partial = Masse (unvollständig, { $counted } von { $total } Teilen): { $kg } kg
@@ -723,6 +741,13 @@ selection-mass-unknown = Masse: kann nicht bestimmt werden
 selection-mass-centre = Schwerpunkt: X { $x }, Y { $y }, Z { $z } mm
 selection-mass-inertia = Hauptträgheitsmomente: { $moments } kg·m²
 selection-mass-missing = Ohne Masse: { $name } – { $reason }
+selection-mass-hidden = das Teil ist ausgeblendet; blenden Sie es ein, um es zu wiegen
+selection-mass-no-solid = sein Körper ist noch nicht berechnet
+selection-mass-imported = ein importierter Körper wird nicht gewogen
+selection-mass-mesh = ein Netz wird nicht gewogen
+selection-mass-not-closed = sein Körper ist nicht geschlossen
+selection-mass-no-material = das Teil hat kein Material
+selection-mass-no-density = die Dichte seines Materials ist nicht bekannt
 selection-mass-more-missing = …und { $count ->
         [one] { $count } weiteres Teil
        *[other] { $count } weitere Teile
@@ -753,6 +778,7 @@ view-projection-parallel = Parallel
 menu-file = Datei
 menu-edit = Bearbeiten
 menu-view = Ansicht
+menu-display = Darstellung
 menu-draw = Zeichnen
 menu-tools = Werkzeuge
 menu-model = Modell
@@ -773,6 +799,12 @@ plugins-published = Das Plugin hat das Modell in einem Rückgängig-Schritt geä
 plugins-unchanged = Das Plugin wurde beendet, ohne das Modell zu ändern.
 command-search = Befehlssuche
 command-search-placeholder = Befehle suchen…
+search-words-push-pull = extrudieren, ziehen, herausziehen, aufdicken
+search-words-delete = radieren, Radiergummi, entfernen
+search-words-guides = Hilfslinie, Konstruktionslinie, Hilfspunkt, Führungslinie, Maßband
+search-words-measure = Maßband, Lineal, Abstand, Länge
+search-words-ungroup = Gruppierung aufheben, Gruppe trennen, zerlegen
+search-words-section = Schnitt, schneiden, Querschnitt
 command-search-empty = Kein passender Befehl
 command-unavailable-nothing-to-undo = Jetzt nicht verfügbar: Es gibt nichts rückgängig zu machen.
 command-unavailable-nothing-to-redo = Jetzt nicht verfügbar: Es gibt nichts zu wiederholen.
@@ -782,9 +814,43 @@ command-unavailable-zoom-limit = Jetzt nicht verfügbar: Der Zoom ist an seiner 
 command-unavailable-nothing-hidden = Jetzt nicht verfügbar: Nichts ist ausgeblendet.
 command-unavailable-already-shaded = Jetzt nicht verfügbar: Die Ansicht ist bereits schattiert.
 command-unavailable-nothing-unused = Jetzt nicht verfügbar: Nichts ist unbenutzt.
-command-unavailable-two-solids = Jetzt nicht verfügbar: Wählen Sie zuerst zwei Körper.
-command-unavailable-selection = Jetzt nicht verfügbar: Wählen Sie zuerst aus, worauf der Befehl wirkt.
-command-unavailable-open-group = In einer geöffneten Gruppe nicht verfügbar: Verlassen Sie sie zuerst mit Esc.
+command-unavailable-no-guides = Jetzt nicht verfügbar: Das Dokument hat keine Hilfslinien.
+command-unavailable-two-solids = Jetzt nicht verfügbar: Das Modell braucht mindestens zwei exakte Körper.
+command-unavailable-pick-object = Jetzt nicht verfügbar: Wählen Sie zuerst ein Teil, eine Gruppe oder eine Komponente.
+command-unavailable-pick-two-objects = Jetzt nicht verfügbar: Wählen Sie zuerst mindestens zwei Teile, Gruppen oder Komponenten.
+command-unavailable-pick-one-object = Jetzt nicht verfügbar: Wählen Sie zuerst ein einzelnes Teil, eine Gruppe oder eine Komponente.
+command-unavailable-pick-one-part = Jetzt nicht verfügbar: Wählen Sie zuerst ein einzelnes Teil.
+command-unavailable-pick-same-parts = Jetzt nicht verfügbar: Wählen Sie zuerst ein Teil oder mehrere Kopien desselben Teils.
+command-unavailable-pick-mesh = Jetzt nicht verfügbar: Wählen Sie zuerst ein Teil, das als Netz importiert wurde.
+command-unavailable-no-solid = Jetzt nicht verfügbar: Das Modell hat noch keinen Körper.
+command-unavailable-pick-outline = Jetzt nicht verfügbar: Wählen Sie zuerst einen geschlossenen Umriss aus den Zeichenwerkzeugen.
+command-unavailable-pick-hidden = Jetzt nicht verfügbar: Wählen Sie zuerst ein ausgeblendetes Teil in der Liste „Gruppen und Komponenten“.
+command-unavailable-pick-drawing = Jetzt nicht verfügbar: Klicken Sie zuerst die gemeinte Zeichnung an.
+command-unavailable-pick-drawing-objects = Jetzt nicht verfügbar: Wählen Sie zuerst Objekte einer Zeichnung, die mindestens zwei Messpunkte haben.
+command-unavailable-draw-dimension = Jetzt nicht verfügbar: Zeichnen Sie zuerst ein Maß in die Zeichnung oder wählen Sie dort eines.
+command-unavailable-no-drawing = Jetzt nicht verfügbar: Das Dokument hat keine Zeichnung zum Bearbeiten.
+command-unavailable-no-other-copy = Jetzt nicht verfügbar: Es wird keine weitere Kopie des ausgewählten Teils angezeigt.
+command-unavailable-no-other-component = Jetzt nicht verfügbar: Das Dokument hat keine andere Komponente, die an seine Stelle treten könnte.
+command-unavailable-no-layer = Jetzt nicht verfügbar: Das Dokument hat noch keine Ebene; fügen Sie zuerst eine in der Liste Ebenen hinzu.
+command-unavailable-grounded = Jetzt nicht verfügbar: Das ausgewählte Teil ist bereits fixiert.
+command-unavailable-not-grounded = Jetzt nicht verfügbar: Das ausgewählte Teil ist nicht fixiert.
+command-unavailable-already-hidden = Jetzt nicht verfügbar: Die ausgewählten Teile sind bereits ausgeblendet.
+command-unavailable-no-other-visible = Jetzt nicht verfügbar: Es wird kein anderes Teil angezeigt.
+command-unavailable-nothing-here = Jetzt nicht verfügbar: Hier gibt es nichts auszuwählen.
+command-unavailable-all-selected = Jetzt nicht verfügbar: Hier ist bereits alles ausgewählt.
+command-unavailable-nothing-selected = Jetzt nicht verfügbar: Nichts ist ausgewählt.
+command-unavailable-nothing-refused = Jetzt nicht verfügbar: Es wurde keine Änderung einer Zeichnung abgelehnt.
+command-unavailable-mesh-converting = Jetzt nicht verfügbar: Ein Netz wird gerade umgewandelt; schließen Sie das zuerst ab oder brechen Sie es ab.
+command-unavailable-not-an-outline = Jetzt nicht verfügbar: Der Befehl wirkt auf einen geschlossenen Umriss aus den Zeichenwerkzeugen, nicht auf ein Teil.
+command-unavailable-open-outline = Jetzt nicht verfügbar: Der ausgewählte Umriss ist offen; zeichnen Sie ihn so, dass er dort endet, wo er beginnt.
+command-unavailable-spline-outline = Jetzt nicht verfügbar: Der ausgewählte Umriss ist wie in älteren Dateien als ein einziger Spline gespeichert; zeichnen Sie ihn mit dem Werkzeug Spline neu.
+command-unavailable-sketch-outline = Jetzt nicht verfügbar: Der ausgewählte Umriss ist wie in älteren Dateien als Skizze gespeichert; zeichnen Sie ihn mit den Zeichenwerkzeugen neu.
+command-unavailable-open-component = In einer geöffneten Komponente nicht verfügbar: Verschieben, Drehen, Löschen und Farbe wirken auf ihre Teile und ändern jede Kopie. Verlasse sie für alles andere mit Esc und arbeite mit der ganzen Komponente.
+command-unavailable-group-parents = Jetzt nicht verfügbar: Die ausgewählten Objekte liegen in verschiedenen Gruppen. Öffne die Gruppe, die sie enthält, und wähle sie dort, oder löse die Gruppen zuerst auf.
+command-unavailable-group-logical = Jetzt nicht verfügbar: „{ $part }“ liegt in der Gruppe „{ $group }“, durch die Klicks in der Ansicht hindurchgehen, die anderen ausgewählten Objekte nicht. Wähle nur, was in „{ $group }“ liegt, oder wähle diese Gruppe in der Liste „Gruppen und Komponenten“ und löse sie zuerst auf.
+command-unavailable-explode = Jetzt nicht verfügbar: Wähle eine Gruppe oder eine Komponente. Ein einzelnes Teil lässt sich nicht weiter auflösen.
+command-unavailable-distribute = Wählen Sie mindestens drei Gruppen, Komponenten oder Teile aus.
+command-unavailable-align = Wählen Sie genau zwei Gruppen, Komponenten oder Teile aus.
 menu-command = { $label }    { $shortcut }
 file-new = Neues Modell
 file-open = Öffnen…
@@ -1173,6 +1239,7 @@ error-export-homag-mpr = HOMAG-woodWOP-MPR-Export nach { $path } blockiert: { $r
 digest-exported-dxf = Aktuelle 2D-Profile und ihr Verlustbericht nach { $path } exportiert
 digest-exported-lost = { $path } exportiert. Die Datei erzeugt Folgendes nicht; erledigen Sie es von Hand: { $lost }
 digest-exported-dxf-omitted = Aktuelle 2D-Profile nach { $path } exportiert, ohne die Teile, die nicht parallel zu XY liegen: { $parts }. Der Zeichnungsexport projiziert sie auf ein Blatt.
+digest-exported-lost-dimensions = Diese Maße tragen ? statt eines Werts, weil es das Gemessene nicht mehr gibt: { $names }.
 digest-exported-step = Aktuelles exaktes Modell nach { $path } exportiert
 digest-exported-iges = Aktuelles exaktes IGES-Modell und Verlustbericht nach { $path } exportiert
 digest-exported-stl = Aktuelles Netzmodell nach { $path } exportiert
@@ -1212,9 +1279,10 @@ dialog-replace-component-definition = Ersatzdefinition
 dialog-replace-component-confirm = Ersetzen
 dialog-replace-component-cancel = Abbrechen
 digest-replaced-component = Komponente durch { $name } ersetzt
-model-align-occurrences = Vorkommen ausrichten…
-dialog-align-occurrences-title = Vorkommen ausrichten
-dialog-align-occurrences-semantics = Das primäre Vorkommen bewegt sich; das andere ausgewählte Vorkommen ist die Referenz.
+model-align-occurrences = Ausrichten…
+dialog-align-occurrences-title = Ausrichten
+dialog-align-occurrences-semantics = { $moving } bewegt sich, { $reference } bleibt stehen.
+dialog-align-occurrences-swap = Das andere Objekt bewegen
 dialog-align-occurrences-axis = Achse
 dialog-align-occurrences-axis-x = X-Achse
 dialog-align-occurrences-axis-y = Y-Achse
@@ -1226,10 +1294,10 @@ dialog-align-occurrences-maximum = Maximum
 dialog-align-occurrences-preview = Vorschau
 dialog-align-occurrences-confirm = Ausrichten
 dialog-align-occurrences-cancel = Abbrechen
-model-distribute-occurrences = Vorkommen verteilen…
-dialog-distribute-occurrences-title = Vorkommen verteilen
-dialog-distribute-occurrences-centers-semantics = Die Mittelpunkte des ersten und letzten Vorkommens bleiben fest; die Mittelpunkte dazwischen werden gleichmäßig verteilt.
-dialog-distribute-occurrences-gaps-semantics = Die Grenzen des ersten und letzten Vorkommens bleiben fest; die Grenzen dazwischen erhalten gleiche Abstände.
+model-distribute-occurrences = Verteilen…
+dialog-distribute-occurrences-title = Verteilen
+dialog-distribute-occurrences-centers-semantics = Das erste und das letzte Objekt bleiben stehen; die Mittelpunkte dazwischen werden gleichmäßig verteilt.
+dialog-distribute-occurrences-gaps-semantics = Das erste und das letzte Objekt bleiben stehen; die Abstände zwischen allen werden gleich.
 dialog-distribute-occurrences-mode = Verteilung
 dialog-distribute-occurrences-centers = Gleiche Mittelpunkte
 dialog-distribute-occurrences-equal-gaps = Gleiche Abstände
@@ -1279,16 +1347,16 @@ dialog-circular-pattern-count = Vorkommen insgesamt
 dialog-circular-pattern-preview = Vorschau
 dialog-circular-pattern-confirm = Muster erstellen
 dialog-circular-pattern-cancel = Abbrechen
-dialog-pattern-copy-limit = Höchstens { $limit } neue Kopien
-dialog-pattern-copy-limit-exceeded = { $copies } neue Kopien überschreiten die Grenze von { $limit }
+dialog-pattern-copy-limit = Höchstens { $limit } neue Teile
+dialog-pattern-copy-limit-exceeded = { $copies } neue Teile sind mehr als die { $limit }, die auf einmal möglich sind. Erstelle weniger Kopien oder kopiere weniger Teile
 model-ground-occurrence = Vorkommen fixieren
 model-unground-occurrence = Fixierung des Vorkommens lösen
-model-rename-occurrence = Vorkommen umbenennen…
-dialog-rename-occurrence-title = Vorkommen umbenennen
-dialog-rename-occurrence-name = Name des Vorkommens
+model-rename-occurrence = Umbenennen…
+dialog-rename-occurrence-title = Umbenennen
+dialog-rename-occurrence-name = Name
 dialog-rename-occurrence-confirm = Umbenennen
 dialog-rename-occurrence-cancel = Abbrechen
-digest-renamed-occurrence = Vorkommen in { $name } umbenannt
+digest-renamed-occurrence = In { $name } umbenannt
 model-rename-definition = Definition umbenennen…
 dialog-rename-definition-title = Definition umbenennen
 dialog-rename-definition-name = Name der Definition
@@ -1565,6 +1633,7 @@ tool-text-into-underlay = Text in die Zeichnung
 tool-dimension-into-underlay = Maß in die Zeichnung
 tool-aligned-dimension-into-underlay = Ausgerichtetes Maß in die Zeichnung
 tool-continued-dimension-into-underlay = Kettenmaß in die Zeichnung
+tool-baseline-dimension-into-underlay = Basislinienmaß in die Zeichnung
 tool-angular-dimension-into-underlay = Winkelmaß in die Zeichnung
 tool-radius-dimension-into-underlay = Radiusmaß in die Zeichnung
 tool-diameter-dimension-into-underlay = Durchmessermaß in die Zeichnung
@@ -1582,11 +1651,11 @@ key-delete = Entf
 key-backspace = Rücktaste
 key-escape = Esc
 key-f1 = F1
+key-f2 = F2
 key-f8 = F8
 key-home = Pos1
 key-space = Leertaste
 tool-tooltip = { $tool } — { $shortcut }
-tool-tooltip-unavailable = { $tool } — { $shortcut }. Jetzt nicht verfügbar: Wählen Sie zuerst aus, worauf das Werkzeug wirkt.
 tool-icon-select = Auswählen
 context-edit = Gruppe / Komponente bearbeiten
 context-create-group = Gruppe erstellen
@@ -1636,6 +1705,10 @@ dimension-card-text = Text statt des Werts
 dimension-card-text-hint = Leer: die wahre Länge; <> steht für sie
 dimension-card-place = Text auf dem Maß
 dimension-card-apply = Auf das Maß anwenden
+dimension-card-first-loose = Sein erster Punkt liegt auf nichts in der Zeichnung: Ziehen Sie ihn auf das, was das Maß messen soll
+dimension-card-second-loose = Sein zweiter Punkt liegt auf nichts in der Zeichnung: Ziehen Sie ihn auf das, was das Maß messen soll
+dimension-card-both-loose = Seine beiden Punkte liegen auf nichts in der Zeichnung: Ziehen Sie sie auf das, was das Maß messen soll
+dimension-card-loose = Was dieses Maß gemessen hat, ist nicht mehr in der Zeichnung: Ringe zeigen, wo
 digest-underlay-dimension-changed = Das Maß wurde geändert; Rückgängig stellt es wieder her
 hatch-card-title = Schraffur
 hatch-card-pattern = Muster
@@ -1730,19 +1803,18 @@ error-print-window = Drucken des Fensters nach { $path } fehlgeschlagen: { $reas
 file-filter-linetypes = AutoCAD-Linientypen (*.lin)
 context-close-context = Gruppe / Komponente schließen
 tooltip-delete = Auswahl löschen
-tooltip-delete-unavailable = Auswahl löschen. Nichts Löschbares ist ausgewählt.
-hint-select = Klicken Sie, um ein Objekt auszuwählen. Ziehen Sie von links nach rechts, um nur ganze Objekte im blauen Fenster auszuwählen; ziehen Sie von rechts nach links, und das grüne Fenster wählt auch berührte Objekte aus. Umschalt fügt zur Auswahl hinzu. Mit mittlerer oder rechter Maustaste ziehen zum Orbiten, Mausrad zum Zoomen.
+hint-select = Klicken Sie, um ein Objekt auszuwählen. Ziehen Sie von links nach rechts, um nur ganze Objekte im blauen Fenster auszuwählen; ziehen Sie von rechts nach links, und das grüne Fenster wählt auch berührte Objekte aus. Umschalt fügt zur Auswahl hinzu. Mit rechter Maustaste ziehen verschiebt die Ansicht, mit mittlerer Maustaste ziehen zum Orbiten, Mausrad zum Zoomen.
 hint-select-flat = Klicken Sie, um ein Objekt auszuwählen. Ziehen Sie von links nach rechts, um nur ganze Objekte im blauen Fenster auszuwählen; ziehen Sie von rechts nach links, und das grüne Fenster wählt auch berührte Objekte aus. Umschalt fügt zur Auswahl hinzu. Mit rechter Maustaste ziehen verschiebt die Zeichnung, mit mittlerer Maustaste ziehen zum Orbiten, Mausrad zum Zoomen.
-hint-line = Klicken Sie auf Start- und Endpunkt. Pfeiltasten sperren die Richtung: → rot X, ← grün Y, ↑ blau Z, ↓ hebt sie auf. Geben Sie die genaue Länge ein und drücken Sie Enter; schließen Sie eine koplanare Kette mit einem Klick auf ihren ersten Punkt.
-hint-rectangle = Klicken Sie auf die erste Ecke, dann auf die gegenüberliegende. Oder geben Sie „3000,2000“ + Enter für ein exaktes Rechteck ein.
-hint-circle = Klicken Sie auf den Mittelpunkt, dann auf einen Radiuspunkt. Endpunkte und vorhandene Kreismittelpunkte rasten ein; geben Sie einen Radius + Enter für einen exakten Kreis ein.
-hint-arc = Klicken Sie auf Start, Ende, dann auf einen Wölbungspunkt. Endpunkte, Mittelpunkte, Kreismittelpunkte und Tangentenpunkte rasten ein; geben Sie die genaue Wölbung + Enter ein.
-hint-polygon = Geben Sie die Seitenzahl + Enter ein, klicken Sie auf den Mittelpunkt, dann auf eine Ecke (oder ziehen Sie vom Mittelpunkt zur Ecke). Punkte rasten ein; geben Sie den genauen Radius + Enter ein.
-hint-ellipse = Klicken Sie auf den Mittelpunkt, das Ende einer Halbachse (oder ziehen Sie dorthin), dann darauf, wie weit die andere reicht. Punkte rasten ein; geben Sie jede Halbachse + Enter ein.
+hint-line = Klicken Sie auf Start- und Endpunkt. Pfeiltasten sperren die Richtung: → rot X, ← grün Y, ↑ blau Z, ↓ hebt sie auf. Nahe einer Achse oder parallel oder senkrecht zur zuletzt gezeigten Kante rastet die Linie in diese Richtung ein; Umschalt hält sie fest. Geben Sie die genaue Länge, einen Versatz wie 300;400 oder eine Länge mit Winkel wie 1000<45 ein und drücken Sie Enter. Schließt eine Linie mit bereits gezeichneten Linien und Bögen einen Umriss in einer Ebene, entsteht eine Fläche. Eingegeben, bevor der Zeiger sich wegbewegt, korrigiert eine Länge die gerade geklickte Linie.
+hint-rectangle = Klicken Sie auf die erste Ecke, dann auf die gegenüberliegende. Oder geben Sie „3000;2000“ + Enter für ein exaktes Rechteck ein. Direkt nach dem Zeichnen eingegeben, korrigiert ein Maß die Form.
+hint-circle = Klicken Sie auf den Mittelpunkt, dann auf einen Radiuspunkt. Endpunkte und vorhandene Kreismittelpunkte rasten ein; geben Sie einen Radius + Enter für einen exakten Kreis ein. Direkt nach dem Zeichnen eingegeben, korrigiert ein Maß die Form.
+hint-arc = Klicken Sie auf Start, Ende, dann auf einen Wölbungspunkt, oder geben Sie den genauen Abstand der Enden und die genaue Wölbung + Enter ein. Endpunkte, Mittelpunkte, Kreismittelpunkte und Tangentenpunkte rasten ein. Ein Bogen ist eine Kante: Schließen Sie ihn in seiner Ebene mit Linien und weiteren Bögen, entsteht eine Fläche. Eine begonnene Kette setzen Linie und Bogen von ihrem letzten Punkt aus fort. Direkt nach dem Zeichnen eingegeben, korrigiert ein Maß die Form.
+hint-polygon = Geben Sie die Seitenzahl + Enter ein, klicken Sie auf den Mittelpunkt, dann auf eine Ecke (oder ziehen Sie vom Mittelpunkt zur Ecke). Punkte rasten ein; geben Sie den genauen Radius + Enter ein. Direkt nach dem Zeichnen eingegeben, korrigiert ein Maß die Form. Esc und dann eine Zahl bestimmt die Seitenzahl des nächsten.
+hint-ellipse = Klicken Sie auf den Mittelpunkt, das Ende einer Halbachse (oder ziehen Sie dorthin), dann darauf, wie weit die andere reicht. Punkte rasten ein; geben Sie jede Halbachse + Enter ein. Direkt nach dem Zeichnen eingegeben, korrigiert ein Maß die Form.
 hint-spline = Klicken Sie auf die Punkte, durch die die Kurve verläuft (ziehen Sie vom ersten, um den zweiten zu setzen). Geben Sie einen Abstand + Enter für den nächsten Punkt in Zeigerrichtung ein. Klicken Sie auf den ersten Punkt oder drücken Sie Enter, um sie zu schließen; Esc verwirft sie.
 hint-mirror = Wählen Sie Teile, dann klicken Sie auf eine Fläche: Gespiegelte Kopien landen auf ihrer anderen Seite. Geben Sie einen Versatz der Ebene von der Fläche + Enter ein. Esc bricht ab.
 hint-revolve = Wählen Sie ein geschlossenes Profil, klicken Sie auf zwei Punkte für seine Achse in der Ebene, dann geben Sie einen genauen Winkel von 0° bis 360° ein.
-hint-planar-offset = Wählen Sie ein eigenständiges geschlossenes Profil. Der Abstand des Zeigers vom Umriss ist der Versatz (innen verkleinert); klicken Sie zum Übernehmen oder geben Sie einen genauen vorzeichenbehafteten Abstand + Enter ein. Esc bricht ab.
+hint-planar-offset = Wählen Sie ein eigenständiges geschlossenes Profil. Der Abstand des Zeigers vom Umriss ist der Versatz (innen verkleinert); klicken Sie zum Übernehmen oder geben Sie einen genauen vorzeichenbehafteten Abstand + Enter ein. Esc bricht ab. Das ausgewählte Profil bleibt.
 hint-helix = Erstellen Sie eine glatte Helix um eine beliebige 3D-Achse mit genauem Ursprung, Richtung, Radius, Steigung, Windungen, Startwinkel und Drehsinn; ziehen Sie einen Zahn oder Kreis daran entlang für ein exaktes Gewinde, eine Feder oder Spule (Körper vereinigen für ein Außengewinde, Körper abziehen für eine Innennut).
 helix-panel-title = HELIX
 helix-panel-help = Die Achsrichtung darf in 3D beliebig zeigen. Die gelbe Kurve ist eine nicht verändernde Live-Vorschau.
@@ -1776,9 +1848,9 @@ helix-circle-radius = Kreisradius (mm)
 action-create-helix = Helix erstellen
 hint-sweep = Wählen Sie ein begrenztes Rechteckprofil mit seinem geraden offenen Pfad, prüfen Sie die exakte Vorschau, dann drücken Sie Enter. Die Vorschau ändert das Dokument nie.
 hint-loft = Wählen Sie 2–16 begrenzte Spline-Profile in aufsteigender Höhenreihenfolge, prüfen Sie die exakte Vorschau, dann drücken Sie Enter. Die Vorschau ändert das Dokument nie.
-hint-shell = Wählen Sie die stabile obere Fläche, geben Sie die genaue Wandstärke ein, dann drücken Sie Enter. Die Vorschau ändert das Dokument nie.
-hint-fillet = Wählen Sie eine Kante oder mit Umschalt mehrere, geben Sie den genauen Radius ein, dann drücken Sie Enter. Der Radius bleibt im Feature-Verlauf bearbeitbar.
-hint-chamfer = Wählen Sie eine Kante oder mit Umschalt mehrere, geben Sie den genauen Abstand ein, dann drücken Sie Enter. Der Abstand bleibt im Feature-Verlauf bearbeitbar.
+hint-shell = Klicken Sie die Flächen an, die offen sein sollen; ein weiterer Klick schließt eine wieder. Geben Sie die Wandstärke ein und drücken Sie Enter. Das Werkzeug bleibt für das nächste Teil aktiv; Leertaste oder Esc beendet es.
+hint-fillet = Klicken Sie die Kanten an, die abgerundet werden sollen; ein weiterer Klick nimmt eine zurück. Geben Sie den Radius ein und drücken Sie Enter. Das Werkzeug bleibt für die nächsten Kanten aktiv; Leertaste oder Esc beendet es.
+hint-chamfer = Klicken Sie die Kanten an, die abgefast werden sollen; ein weiterer Klick nimmt eine zurück. Geben Sie den Abstand ein und drücken Sie Enter. Das Werkzeug bleibt für die nächsten Kanten aktiv; Leertaste oder Esc beendet es.
 hint-hole = Geben Sie den Durchmesser (6 = durchgehend), Durchmesser und Tiefe (6 10) oder ein Gewinde und seine Tiefe (M8 12, mit dem Kernlochbohrer der Bibliothek gebohrt) ein, dann klicken Sie auf eine ebene Fläche eines Teils. Jeder Klick bohrt eine Bohrung · 1 Rückgängig-Schritt. Esc bricht ab.
 hint-draft = Wählen Sie die zu neigenden Flächen (Umschalt fügt hinzu), geben Sie den Winkel in Grad ein (0.1 bis 45, negativ neigt nach außen), dann klicken Sie auf die neutrale Fläche, die ihre Größe behält. 1 Rückgängig-Schritt. Esc bricht ab.
 hint-solid-subtract = Klicken Sie auf den Zielkörper, dann auf das Schneidwerkzeug. Halten Sie Strg beim Klick auf das Werkzeug, um es zu behalten; Enter übernimmt einen Rückgängig-Schritt.
@@ -1786,11 +1858,11 @@ hint-solid-trim = Klicken Sie auf den Zielkörper, dann auf den Schneider. Trimm
 hint-solid-union = Klicken Sie auf den Zielkörper, dann auf den anzufügenden Körper. Halten Sie Strg beim Klick auf das Werkzeug, um es zu behalten; Enter übernimmt einen Rückgängig-Schritt.
 hint-solid-intersect = Klicken Sie auf den Zielkörper, dann auf den überlappenden Körper. Halten Sie Strg beim Klick auf das Werkzeug, um es zu behalten; Enter übernimmt das exakte gemeinsame Volumen in einem Rückgängig-Schritt.
 hint-solid-split = Klicken Sie auf den Zielkörper, dann auf einen grenzüberschreitenden Trennkörper. Der Trennkörper bleibt immer erhalten; Enter übernimmt die exakte Teilung in einem Rückgängig-Schritt.
-hint-push-pull = Für eine Durchgangsbohrung zeichnen Sie ein geschlossenes Profil auf den Quader, aktivieren Drücken/Ziehen, klicken in das Profil, dann auf die gegenüberliegende Fläche oder einen ihrer Punkte oder Kanten. Ziehen funktioniert auch; Tab wechselt zwischen Überlappungen. Ein positiver Abstand drückt nach außen, ein negativer zieht nach innen. Bestätigen Sie einen eingegebenen Millimeterwert mit Enter; Esc bricht ab.
-hint-move = Ziehen Sie ein Objekt oder klicken Sie darauf und dann auf sein Ziel; das Ziehen der Innenwand einer Öffnung verschiebt ihr Profil, ohne den Trägerquader zu bewegen. Strg wechselt jederzeit zwischen Verschieben und Kopieren. Geben Sie nach einer Kopie ×5 ein, um sie fünfmal entlang desselben Vektors zu wiederholen, oder /5, um die Strecke in fünf gleiche Abschnitte zu teilen. Pfeiltasten binden die Bewegung an X, Y oder Z; Unten hebt dies auf und Umschalt bewegt frei. Geben Sie einen Abstand entlang der Achse oder der angezeigten Richtung ein, oder x;y;z für einen exakten Vektor; Strg+C und Strg+V kopieren und fügen die Auswahl ebenfalls ein.
-hint-rotate = Wählen Sie ein Objekt, dann klicken Sie auf den Drehmittelpunkt, die Startrichtung und den Endwinkel. Der Mittelpunkt rastet an Geometrie ein und darf außerhalb des Objekts liegen. Pfeiltasten sperren die Achse: → X, ← Y, ↑ Z, ↓ hebt auf. Winkel rasten auf 15° ein; Umschalt ist frei; Strg wechselt jederzeit zwischen Drehen und Kopieren. Geben Sie einen Winkel ein und drücken Sie Enter, oder Esc zum Abbrechen.
+hint-push-pull = Für eine Durchgangsbohrung zeichnen Sie ein geschlossenes Profil auf den Quader, aktivieren Drücken/Ziehen, klicken in das Profil, dann auf die gegenüberliegende Fläche oder einen ihrer Punkte oder Kanten. Ziehen funktioniert auch; Tab wechselt zwischen Überlappungen. Ein positiver Abstand drückt nach außen, ein negativer zieht nach innen. Ein Doppelklick wiederholt den letzten Abstand an einer anderen Fläche. Bestätigen Sie einen eingegebenen Millimeterwert mit Enter; Esc bricht ab.
+hint-move = Ziehen Sie ein Objekt oder klicken Sie darauf und dann auf sein Ziel; das Ziehen der Innenwand einer Öffnung verschiebt ihr Profil, ohne den Trägerquader zu bewegen. Strg wechselt jederzeit zwischen Verschieben und Kopieren. Geben Sie nach einer Kopie ×5 ein, um sie fünfmal entlang desselben Vektors zu wiederholen, oder /5, um die Strecke in fünf gleiche Abschnitte zu teilen. Pfeiltasten binden die Bewegung an X, Y oder Z; Unten hebt dies auf. Nahe einer Achse oder parallel oder senkrecht zur zuletzt gezeigten Kante rastet die Bewegung in diese Richtung ein; Umschalt hält sie fest, auch wenn die Bewegung an einem Punkt fängt. Geben Sie einen Abstand entlang der Achse oder der angezeigten Richtung ein, oder x;y;z für einen exakten Vektor; [x;y;z] setzt die gegriffene Ecke, sonst die tiefste Ecke der Auswahl, auf diesen Punkt; Strg+C und Strg+V kopieren und fügen die Auswahl ebenfalls ein.
+hint-rotate = Wählen Sie ein Objekt, dann klicken Sie auf den Drehmittelpunkt, die Startrichtung und den Endwinkel. Der Mittelpunkt rastet an Geometrie ein und darf außerhalb des Objekts liegen. Pfeiltasten sperren die Achse: → X, ← Y, ↑ Z, ↓ hebt auf. Winkel rasten auf 15° ein, ein markierter Punkt gibt den genauen Winkel; Umschalt ist frei; Strg wechselt jederzeit zwischen Drehen und Kopieren. Geben Sie einen Winkel oder eine Neigung wie 3:12 oder 35% ein und drücken Sie Enter; nach einer Kopie wiederholt ×5 sie fünfmal und /5 teilt den Winkel in fünf. Esc bricht ab.
 hint-scale = Ziehen Sie einen Griff der Auswahl: Eine Ecke skaliert gleichmäßig, eine Kante entlang zweier Achsen, eine Fläche entlang einer, jeweils um den gegenüberliegenden Griff; halten Sie Strg, um um die Mitte zu skalieren. Klicken Sie auf einen Griff, bewegen Sie und klicken Sie erneut, oder ziehen Sie anderswo von der Mitte weg. Geben Sie einen Faktor ein, einen pro Achse als x;y;z, oder eine Länge mit Einheit für eine Achse, und drücken Sie Enter. Pfeiltasten beschränken die Skalierung: → X, ← Y, ↑ Z, ↓ gleichmäßig. Ein Übernehmen ist ein Rückgängig-Schritt; Esc bricht ab, ohne das Dokument zu ändern.
-hint-measure = Klicken Sie auf den ersten Punkt, dann auf den zweiten. Pfeiltasten sperren die Messrichtung: → rot X, ← grün Y, ↑ blau Z, ↓ hebt sie auf. Der Abstand ist nur eine Anzeige — er ändert das Modell nie. Esc löscht ihn.
+hint-measure = Klicken Sie auf den ersten Punkt, dann auf den zweiten. Ziehen Sie von einer Kante, um eine parallele Hilfslinie zu setzen, oder von einer Ecke für einen Hilfspunkt; tippen Sie den genauen Abstand ein, auch gleich nach dem Loslassen. Pfeiltasten sperren die Messrichtung: → rot X, ← grün Y, ↑ blau Z, ↓ hebt sie auf. Nahe einer Achse oder parallel oder senkrecht zur zuletzt gezeigten Kante rastet die Messung in diese Richtung ein; Umschalt hält sie fest. Zwei Klicks lesen den Abstand nur ab und ändern das Modell nie. Esc löscht ihn.
 hint-fit-underlay = Klicken Sie auf zwei Punkte auf den Linien einer Unterlage, dann auf die zwei Modellpunkte, auf denen sie landen sollen. Die Unterlage dreht und verschiebt sich und skaliert nur, wenn diese Option im Menü Werkzeuge aktiv ist. Ein Rückgängig-Schritt; Esc bricht ab.
 hint-trim-underlay-line = Klicken Sie auf eine Linie einer Zeichnung: Ihr Stück zwischen den Linien, die sie dort kreuzen, verschwindet
 hint-extend-underlay-line = Klicken Sie nahe einem Ende auf eine Linie einer Zeichnung: Dieses Ende reicht bis zur nächsten Linie, auf die es trifft
@@ -1808,6 +1880,7 @@ hint-text-into-underlay = Geben Sie den Text ein, klicken Sie, wo er beginnt, da
 hint-dimension-into-underlay = Klicken Sie auf zwei Punkte, dann dorthin, wo die Maßlinie liegt
 hint-aligned-dimension-into-underlay = Klicken Sie auf zwei Punkte, dann dorthin, wo die Maßlinie liegt; sie misst ihren wahren Abstand
 hint-continued-dimension-into-underlay = Setzt beim gewählten oder zuletzt gezeichneten Maß fort: Jeder Klick zeichnet das nächste auf seiner Linie
+hint-baseline-dimension-into-underlay = Misst vom ersten Punkt des gewählten oder zuletzt gezeichneten Maßes: Jeder Klick zeichnet ein weiteres, einen Schritt weiter außen
 hint-angular-dimension-into-underlay = Zwei Linien oder der Scheitel und ein Punkt auf jedem Schenkel, dann dorthin, wo der Bogen liegt
 hint-radius-dimension-into-underlay = Klicken Sie auf einen Kreis oder Bogen, dann dorthin, wo der Text steht: R und sein Radius
 hint-diameter-dimension-into-underlay = Klicken Sie auf einen Kreis oder Bogen, dann dorthin, wo der Text steht: Ø und sein Durchmesser
@@ -1824,6 +1897,7 @@ digest-opened-document = „{ $path }“ geöffnet — kanonische Identität wie
 digest-opened-recovery = Warnung: Wiederherstellungsquelle „{ $source }“ geöffnet, weil „{ $requested }“ nicht verfügbar oder beschädigt ist. Das wiederhergestellte Dokument ist ungespeichert; verwenden Sie Speichern unter, um es sicher zu bewahren.
 digest-opened-work-recovery = Warnung: Die ungespeicherte Arbeit von „{ $path }“ wurde aus ihrem Prüfpunkt „{ $source }“ wiederhergestellt. Das wiederhergestellte Dokument ist ungespeichert; verwenden Sie Speichern unter, um es zu behalten.
 digest-opened-underlay-reset = Warnung: Die Unterlage „{ $underlay }“ in „{ $path }“ enthielt, was diese Version nicht mehr annimmt: { $reason }. Speichern behält es so.
+digest-opened-underlay-numbers = Die in „{ $underlay }“ gezeichneten Maße in „{ $path }“ zeigen jetzt die Größe des Modells (geändert: { $count }). Die Zeichnung ist skaliert platziert, und ältere Versionen zeigten die Länge ihrer Linien. Speichern behält es so.
 digest-opened-work-recovery-step-damaged = Warnung: Die letzten Bearbeitungen im Prüfpunkt der ungespeicherten Arbeit von „{ $path }“ konnten nicht gelesen werden ({ $reason }). Die Arbeit bis zur Bearbeitung davor wurde wiederhergestellt.
 digest-opened-without-work-recovery = „{ $path }“ ohne Arbeitswiederherstellung geöffnet, da sein Ordner schreibgeschützt ist oder dort keine Wiederherstellungssperre angelegt werden kann: Ungespeicherte Arbeit wird nicht gesichert, speichern Sie sie daher mit Speichern unter in einem anderen Ordner, um sie zu behalten.
 digest-opened-without-history = Warnung: „{ $path }“ ohne seinen Rückgängig-Verlauf geöffnet ({ $reason }). Das Modell ist vollständig.
@@ -1863,6 +1937,26 @@ digest-selected-all = { $count ->
         [one] { $count } Vorkommen
        *[other] { $count } Vorkommen
     } ausgewählt
+digest-window-left-drawing = { $count ->
+        [one] 1 Zeichnungsobjekt wurde ausgelassen; um es auszuwählen
+       *[other] { $count } Zeichnungsobjekte wurden ausgelassen; um sie auszuwählen
+    }, schalten Sie „In die Zeichnung zeichnen“ ein
+digest-window-left-parts = { $count ->
+        [one] 1 Teil wurde ausgelassen; um es auszuwählen
+       *[other] { $count } Teile wurden ausgelassen; um sie auszuwählen
+    }, schalten Sie „In die Zeichnung zeichnen“ aus
+digest-window-left-parts-group = { $count ->
+        [one] 1 Teil wurde ausgelassen; um es auszuwählen
+       *[other] { $count } Teile wurden ausgelassen; um sie auszuwählen
+    }, schließen Sie die geöffnete Gruppe der Zeichnung mit Esc
+digest-window-left-parts-brush = { $count ->
+        [one] 1 Teil wurde ausgelassen; um es auszuwählen
+       *[other] { $count } Teile wurden ausgelassen; um sie auszuwählen
+    }, beenden Sie den Pinsel mit Esc
+digest-window-left-other-kind = { $count ->
+        [one] 1 Objekt wurde ausgelassen
+       *[other] { $count } Objekte wurden ausgelassen
+    }; Umschalt fügt Teile nur zu Teilen und Zeichnungsobjekte nur zu Zeichnungsobjekten hinzu
 digest-inverted-selection = Auswahl umgekehrt · { $count ->
         [one] { $count } Vorkommen
        *[other] { $count } Vorkommen
@@ -1871,8 +1965,17 @@ digest-selected-group = Gruppe „{ $name }“ ausgewählt · { $count ->
         [one] { $count } Mitglied
        *[other] { $count } Mitglieder
     }
+digest-group-has-no-visible-part = Die Gruppe „{ $name }“ hat kein sichtbares Teil und lässt sich nicht auswählen; blende zuerst eines ihrer Teile ein
 digest-entered-group-context = Gruppe wird bearbeitet · äußere Objekte sind isoliert
 digest-entered-component-context = Komponentendefinition wird bearbeitet · gemeinsame Vorkommen folgen
+digest-local-deleted = Gelöschte Teile der Komponente: { $count } · geänderte Kopien: { $copies } · 1 Rückgängig-Schritt
+digest-local-colored = Umgefärbte Teile der Komponente: { $count } · geänderte Kopien: { $copies } · 1 Rückgängig-Schritt
+digest-local-colored-under-copy = Umgefärbte Teile der Komponente: { $count } · Kopien: { $copies }. Diese Kopie hat eine eigene Farbe, die sie überdeckt; setze die Farbe der ganzen Komponente zurück, um sie zu sehen
+digest-local-copies-follow = geänderte Kopien: { $copies }
+digest-local-one-copy-follows = nur diese Kopie wurde geändert: das Teil hatte in ihr einen eigenen Platz
+digest-local-delete-would-empty = Nicht gelöscht: Eine Komponente braucht mindestens ein Teil. Verlasse sie mit Esc und lösche die ganze Komponente
+digest-open-part-does-not-move = Nicht bewegt: Die Form dieses Teils ist zum Bearbeiten geöffnet. Verlasse es mit Esc und bewege das ganze Teil
+digest-arrange-no-place = Nicht bewegt: Der neue Platz lässt sich nicht setzen. Das Teil liegt in einer flach gedrückten Gruppe oder Komponente, oder es läge zu weit entfernt
 digest-exited-edit-context = Einen Bearbeitungskontext verlassen
 digest-grouped = { $count ->
         [one] { $count } Vorkommen gruppiert, ohne es zu verschieben
@@ -1883,14 +1986,49 @@ digest-ungrouped = { $count ->
        *[other] { $count } Elemente
     } aufgelöst, ohne sie zu verschieben · 1 Rückgängig-Schritt
 digest-made-component = Komponente „{ $name }“ bereit · { $count ->
-        [one] { $count } gemeinsames Vorkommen
-       *[other] { $count } gemeinsame Vorkommen
+        [one] { $count } Teil
+       *[other] { $count } Teile
     }
+digest-exploded-component = Komponente „{ $name }“ ist jetzt eine Gruppe, ihre Teile stehen, wo sie standen · Teile: { $count } · 1 Rückgängig-Schritt
+digest-exploded-objects = Aufgelöst: Gruppen { $groups }, Komponenten { $components } · alles steht, wo es stand · 1 Rückgängig-Schritt
+component-refused-open-component = In einer geöffneten Komponente nicht möglich. Verlassen Sie sie zuerst mit Esc
+component-refused-open-group = Diese Gruppe ist geöffnet. Verlassen Sie sie mit Esc und wählen Sie sie dann aus
+component-refused-hidden = Die Teile sind ausgeblendet. Blenden Sie sie zuerst ein, damit zu sehen ist, woraus die Komponente besteht
+component-refused-empty-group = Die Gruppe enthält keine Teile. Legen Sie zuerst Teile hinein
+component-refused-one-part = Ein Teil reicht nicht für eine Komponente. Wählen Sie mehrere Teile oder eine Gruppe aus
+component-refused-inside-component = „{ $part }“ ist Teil einer Komponente. Öffnen Sie diese Komponente oder lösen Sie sie zuerst auf
+component-refused-single-part = „{ $part }“ ist ein einzelnes Teil und lässt sich nicht weiter auflösen
+component-refused-own-shape = Komponente „{ $part }“ hat neben ihren Teilen eine eigene Form, die verloren ginge. Öffnen Sie die Komponente und löschen Sie zuerst diese Form
+component-held-collection = „{ $part }“ ist in der Sammlung „{ $holder }“ und würde dort fehlen. Nehmen Sie es zuerst aus der Sammlung
+component-held-mate = Verknüpfung { $holder } hält „{ $part }“ und ginge verloren. Löschen Sie die Verknüpfung zuerst und legen Sie sie danach neu an
+component-held-assembly-joint = Gelenk { $holder } hält „{ $part }“ und ginge verloren. Löschen Sie das Gelenk zuerst und legen Sie es danach neu an
+component-held-spring = Feder { $holder } ist an „{ $part }“ befestigt und ginge verloren. Löschen Sie die Feder zuerst und legen Sie sie danach neu an
+component-held-ground-contact = Bodenkontakt { $holder } liegt an „{ $part }“ und ginge verloren. Löschen Sie den Kontakt zuerst und legen Sie ihn danach neu an
+component-held-interface = Mechanische Schnittstelle { $holder } liegt an „{ $part }“ und ginge verloren. Löschen Sie die Schnittstelle zuerst und legen Sie sie danach neu an
+component-held-pin-joint = Stiftverbindung „{ $holder }“ hält „{ $part }“ und ginge verloren. Löschen Sie die Verbindung zuerst und legen Sie sie danach neu an
+component-held-joint = Verbindung { $holder } hält „{ $part }“ und ginge verloren. Löschen Sie die Verbindung zuerst und legen Sie sie danach neu an
+component-held-contact-joint = Das Programm gibt für „{ $part }“ die Verbindung „{ $holder }“ an, die verloren ginge. Entfernen Sie zuerst ihre Zeile joint() im Programm und geben Sie sie danach wieder an
+component-held-recipe = Die Montagevorschrift platziert „{ $part }“ und fände es nicht mehr. Löschen Sie die Vorschrift zuerst und legen Sie sie danach neu an
+component-held-clearance = Freiraum { $holder } gehört zu „{ $part }“ und ginge verloren. Löschen Sie den Freiraum zuerst und legen Sie ihn danach neu an
+component-held-sheet = Zeichnungsblatt „{ $holder }“ zeigt „{ $part }“ und fände es nicht mehr. Löschen Sie das Blatt zuerst und zeichnen Sie es danach neu
+component-held-code = „{ $part }“ hat den Fertigungscode { $holder }, der verloren ginge. Entfernen Sie zuerst den Code und weisen Sie ihn danach wieder zu
+component-held-grounded = „{ $part }“ ist fixiert, die anderen Teile sind es nicht. Fixieren Sie alle oder keines und versuchen Sie es erneut
+component-held-category = „{ $part }“ hat die Kategorie { $holder }, die anderen Teile nicht, sie ginge also verloren. Geben Sie allen dieselbe Kategorie oder entfernen Sie sie und versuchen Sie es erneut
 digest-made-unique = Eindeutig gemacht — neue Definition, andere Vorkommen unberührt · 1 Rückgängig-Schritt
 digest-undo = Rückgängig — ein Befehlsstapel zurückgenommen
 digest-redo = Wiederholen
+digest-view-place-undone = Rückgängig — die Ansicht liegt wieder an ihrem vorigen Platz auf dem Blatt
+digest-view-place-redone = Wiederholen — die Ansicht liegt wieder am gewählten Platz auf dem Blatt
 digest-annotation-picked = Beschriftung { $name }: { $text }
 digest-annotation-line-picked = Gezeichnete Linie { $name }
+digest-annotation-lost = Das Maß { $name } misst nichts mehr: { $why }. Beim Zeichnen zeigte es { $value }; löschen Sie es oder zeichnen Sie es neu.
+annotation-lost-part-deleted = das Teil { $part } wurde gelöscht
+annotation-lost-point-gone = den gemessenen Punkt am Teil { $part } gibt es nicht mehr
+annotation-lost-ambiguous = am Teil { $part } kommen zwei Punkte als der gemessene infrage
+annotation-lost-points-meet = seine beiden Punkte liegen jetzt an derselben Stelle
+digest-annotation-fixed = Beschriftung { $name }: { $text }. Ein Ende, das nicht an einem Teil liegt, bleibt an seiner Stelle.
+digest-annotation-deleted = Beschriftung { $name } gelöscht · 1 Rückgängig-Schritt
+digest-annotation-of-program = Die Beschriftung { $name } erzeugt das Programm, daher wurde sie nicht gelöscht. Entfernen Sie sie im Programm.
 digest-deleted = { $count ->
         [one] { $count } Vorkommen
        *[other] { $count } Vorkommen
@@ -1902,16 +2040,26 @@ digest-purged-unused = { $count ->
 digest-cancelled = Abgebrochen
 digest-exact-rectangle = Exaktes Rechteck { $width } × { $depth } mm — als Nächstes Drücken/Ziehen
 digest-exact-line = Exakte offene Linie { $length } mm · 1 Rückgängig-Schritt
-digest-line-closed = Geschlossenes Linienprofil mit { $count ->
-        [one] { $count } Segment
-       *[other] { $count } Segmenten
+digest-line-closed = Geschlossener Umriss mit { $count ->
+        [one] { $count } Kante
+       *[other] { $count } Kanten
     } — bereit für Drücken/Ziehen · 1 Rückgängig-Schritt
+digest-edge-loop-crosses = { $edge } — keine Fläche: Die Kanten, die sie schließt, kreuzen oder berühren sich zwischen ihren Enden. Zeichnen Sie sie so, dass sie sich nur an den Enden treffen
+digest-edge-loop-not-flat = { $edge } — keine Fläche: Die Kanten, die sie schließt, liegen nicht in einer Ebene. Zeichnen Sie sie in einer Ebene, dann entsteht eine Fläche
+digest-edge-loop-too-many = { $edge } — keine Fläche: Hier schließen sich mehr als { $count } Kanten. Zeichnen Sie den Umriss mit weniger
 digest-exact-circle = Exakter Kreis R { $radius } mm — als Nächstes Drücken/Ziehen · 1 Rückgängig-Schritt
-digest-exact-arc = Exakter Bogen mit { $bulge } mm Wölbung — als Nächstes Drücken/Ziehen · 1 Rückgängig-Schritt
+digest-exact-arc = Exakter Bogen mit { $bulge } mm Wölbung — eine Linie zwischen seinen Enden macht daraus eine Fläche · 1 Rückgängig-Schritt
 digest-exact-polygon = Exaktes { $sides }-seitiges Polygon R { $radius } mm — als Nächstes Drücken/Ziehen · 1 Rückgängig-Schritt
 digest-polygon-sides = Nächstes Polygon: { $sides } Seiten
 digest-polygon-invalid-sides = Ein Polygon braucht eine ganze Seitenzahl von 3 bis { $max }
 digest-sketch-invalid-length = Geben Sie eine Länge größer null ein, etwa 25, 2.5 cm oder 600+2*18
+digest-offset-invalid = Geben Sie eine Länge größer null wie 2500 ein, einen Versatz entlang der Achsen wie 300;400 oder eine Länge mit Winkel wie 1000<45
+digest-shape-too-small = Nichts gezeichnet: Der Punkt liegt auf dem vorigen. Klicken Sie weiter entfernt
+digest-shape-no-area = Nichts gezeichnet: Alle Punkte liegen auf einer Geraden, die Form hätte keine Fläche. Klicken Sie einen Punkt daneben
+digest-shape-crosses = Der Umriss lässt sich nicht schließen: Er würde sich selbst kreuzen. Drücken Sie Esc und zeichnen Sie ihn noch einmal ohne Kreuzung
+digest-shape-not-flat = Der Umriss lässt sich nicht schließen: Seine Punkte liegen nicht in einer Ebene. Drücken Sie Esc und zeichnen Sie ihn noch einmal mit allen Punkten in einer Ebene
+digest-shape-too-few-points = Eine geschlossene Form braucht mindestens { $count } Punkte. Klicken Sie weitere Punkte, bevor Sie sie schließen
+digest-shape-too-many-edges = Der Umriss lässt sich nicht schließen: Er hat mehr als { $count } Kanten. Drücken Sie Esc und zeichnen Sie ihn mit weniger
 digest-rectangle-invalid-size = Geben Sie Breite und Tiefe als zwei Längen größer null ein, etwa 80;60 oder 8 cm x 6 cm
 digest-exact-ellipse = Exakte Ellipse mit Halbachsen { $radius_x } × { $radius_y } mm — als Nächstes Drücken/Ziehen · 1 Rückgängig-Schritt
 digest-exact-spline = Exakter geschlossener Spline durch { $count ->
@@ -1926,7 +2074,7 @@ digest-hole-created = Bohrung gebohrt · 1 Rückgängig-Schritt
 digest-hole-invalid-size = Geben Sie die Bohrung als 6, 6 10 oder M8 12 ein
 digest-hole-face-required = Klicken Sie auf eine Fläche eines Teils, um sie zu bohren
 digest-draft-created = Flächen geneigt · 1 Rückgängig-Schritt
-digest-draft-invalid-angle = Geben Sie den Formschrägenwinkel in Grad ein
+digest-draft-invalid-angle = Geben Sie den Formschrägenwinkel in Grad ein oder eine Neigung wie 5%
 digest-draft-faces-required = Wählen Sie zuerst die zu neigenden Flächen
 digest-draft-neutral-required = Klicken Sie auf die neutrale Fläche des Teils
 digest-pocket-depth-edited = Taschentiefe auf { $depth } mm geändert · 1 Rückgängig-Schritt
@@ -1935,7 +2083,10 @@ digest-revolve-committed = Rotation { $angle }° übernommen · 1 Rückgängig-S
 digest-revolve-invalid-angle = Der Rotationswinkel muss größer als 0° und höchstens 360° sein
 digest-planar-offset-live = Vorschau ebener Versatz { $distance } mm · Dokument unverändert
 digest-planar-offset-committed = Ebener Versatz { $distance } mm übernommen · 1 Rückgängig-Schritt
-digest-planar-offset-invalid-distance = Der Abstand des ebenen Versatzes muss ungleich null sein und darf das Profil nicht zusammenfallen lassen
+digest-planar-offset-zero = Geben Sie einen Abstand ungleich null ein oder bewegen Sie den Zeiger vom Umriss weg
+digest-planar-offset-stretched = Der Umriss liegt in einer Gruppe, die entlang einer Achse stärker gestreckt ist als entlang einer anderen, daher passt kein Abstand ringsum. Geben Sie der Gruppe zuerst überall denselben Maßstab
+digest-planar-offset-collapses = Bei diesem Abstand bleibt vom Umriss nichts übrig; geben Sie einen kleineren Abstand ein
+digest-planar-offset-too-many = Der Umriss hat vor oder nach dem Versatz mehr als { $count } Seiten; zeichnen Sie ihn mit weniger
 digest-helix-live = Helixvorschau · Dokument unverändert
 digest-helix-axis-selection-required = Wählen Sie eine gerade Kante, bevor Sie Geometrie als Helixachse verwenden
 digest-helix-axis-selected = Ausgewählte Kante als exakte 3D-Achse geladen · Dokument unverändert
@@ -1954,6 +2105,7 @@ digest-loft-live = Exakte Loft-Vorschau mit Spline-Profilen · Dokument unverän
 digest-loft-committed = Loft übernommen · 1 Rückgängig-Schritt
 digest-loft-invalid-inputs = Loft erfordert 2–16 begrenzte Spline-Profile in streng aufsteigender Höhenreihenfolge
 digest-general-finish-live = Vorschau exaktes Feature { $amount } mm · Dokument unverändert
+digest-general-finish-unchecked = Die Form mit { $amount } mm lässt sich nicht vorab anzeigen; Enter wendet sie ohne exakte Prüfung an
 digest-general-finish-committed = Exaktes Feature { $amount } mm übernommen · 1 Rückgängig-Schritt
 digest-drawn-shape-pocket-live = Tasche { $amount } mm in Teil { $part } · Enter übernimmt
 digest-drawn-shape-boss-live = Erhebung { $amount } mm aus Teil { $part } · Enter übernimmt
@@ -1961,8 +2113,14 @@ digest-drawn-shape-pocket-committed = Tasche { $amount } mm in Teil { $part } ü
 digest-drawn-shape-boss-committed = Erhebung { $amount } mm auf Teil { $part } übernommen · 1 Rückgängig-Schritt
 digest-drawn-shape-part-live = Neues Teil { $part } mit { $amount } mm aus der gezeichneten Form · Enter übernimmt
 digest-drawn-shape-part-committed = Neues Teil { $part } mit { $amount } mm übernommen · 1 Rückgängig-Schritt
+digest-drawn-shape-left-uncut = Nicht geschnitten: { $parts }. Zeichnen Sie die Form auch dort oder verbinden Sie die Teile vorher
 model-drawn-shape-tool = Werkzeug aus gezeichneter Form
 digest-general-finish-invalid-amount = Wandstärke, Verrundungsradius oder Fasenabstand müssen positiv sein
+digest-finish-pick-edge = Klicken Sie zuerst eine Kante eines Teils an
+digest-finish-pick-face = Klicken Sie zuerst eine Fläche eines Teils an
+error-finish-other-part = Die Auswahl gehört zu einem Teil. Schließen Sie es mit Enter ab und wählen Sie dann am anderen Teil
+error-finish-too-many = Mehr lässt sich nicht auf einmal wählen. Schließen Sie diese mit Enter ab und wählen Sie dann den Rest
+error-finish-mesh = Dieses Teil ist ein Netz und hat keine wählbaren Kanten oder Flächen. Wandeln Sie es zuerst in einen Körper um
 digest-pocket-invalid-depth = Die Taschentiefe muss positiv und kleiner als die Zielhöhe sein
 digest-parameter-applied = Auswerterknoten { $node } auf { $value } mm neu berechnet · 1 Rückgängig-Schritt
 error-parameter-expression = Parameterausdruck wurde nicht angewendet: { $reason }
@@ -1971,6 +2129,7 @@ digest-solid-tool-target-selected = Ziel ausgewählt — klicken Sie auf den Wer
 digest-solid-split-target-selected = Ziel ausgewählt — klicken Sie auf den grenzüberschreitenden Trennkörper; er bleibt erhalten
 digest-solid-tool-distinct = Ziel und Werkzeug müssen verschiedene Körper sein
 digest-solid-tool-invalid = Diese Körper ergeben kein unterstütztes exaktes Ergebnis der Körperwerkzeuge
+digest-solid-tool-removes-nothing = Die beiden Körper überschneiden sich nicht, es würde sich nichts ändern. Verschieben Sie den Werkzeugkörper in den Zielkörper und versuchen Sie es noch einmal
 digest-solid-tool-live = Vorschau { $operation } — { $tool } · Enter übernimmt 1 Rückgängig-Schritt
 digest-solid-subtract-committed = Abziehen übernommen · Werkzeug verbraucht · 1 Rückgängig-Schritt
 digest-solid-subtract-kept-committed = Abziehen übernommen · Werkzeug behalten · 1 Rückgängig-Schritt
@@ -1984,17 +2143,26 @@ digest-push-pull-live = Drücken/Ziehen { $distance } — resultierende Höhe { 
         [one] { $count } Vorkommen folgt
        *[other] { $count } Vorkommen folgen
     }
+digest-push-pull-face-live = Drücken/Ziehen { $distance }
 digest-push-pull-profile-live = Intelligentes Drücken/Ziehen { $distance } — resultierende Profilausdehnung { $extent } mm
 digest-push-pull-committed-height = Übernommen — Drücken/Ziehen { $distance }; Höhe { $height } mm · 1 Rückgängig-Schritt
 digest-push-pull-committed-profile = Übernommen — Profilkante { $distance } · 1 Rückgängig-Schritt
 digest-exact-value-applied = Exaktes Drücken/Ziehen angewendet — { $value }
 digest-awaited-value-dropped = { $value } wurde nicht angewendet: Werkzeug, Auswahl oder Modell haben sich geändert, während das exakte Ergebnis berechnet wurde
+digest-awaited-edit-dropped = { $tool } wurde nicht ausgeführt: Werkzeug, Auswahl oder Modell haben sich geändert, während das exakte Ergebnis berechnet wurde
+digest-waiting-dropped = was Sie inzwischen angeklickt, eingetippt oder gewählt haben, wurde ausgelassen
+digest-close-waits = Das Fenster schließt, sobald die Änderung berechnet ist; Esc bricht die Berechnung ab
+digest-close-waits-its-turn = Das Fenster schließt, sobald das zuvor Gewählte fertig ist
+digest-waits-for-edit = Das geschieht, sobald die Änderung berechnet ist; Esc bricht die Berechnung ab
+digest-waits-its-turn = Das geschieht, sobald das zuvor Gewählte fertig ist
+digest-waiting-taken-back = Das zuletzt Gewählte wurde zurückgenommen; was davor kam, läuft weiter
+digest-exact-calculation-cancelled = Berechnung abgebrochen, nichts wurde geändert; Sie können einen anderen Wert eingeben
 digest-push-pull-invalid-distance = Geben Sie einen Abstand ungleich null ein, etwa 25 zum Ziehen, -10 zum Drücken oder 2.5 cm
 digest-push-pull-not-possible = Drücken/Ziehen { $distance } ist nicht möglich: Die Fläche kann sich nicht so weit bewegen, etwa durch das ganze Teil; nichts wurde geändert
 digest-move-live = Verschieben { $distance } mm · { $vector }
 digest-copy-live = Kopieren { $distance } mm · { $vector } · gemeinsame Definition
 digest-move-committed = Um { $distance } mm verschoben · nur Transformation des Vorkommens · 1 Rückgängig-Schritt
-digest-copy-committed = Um { $distance } mm kopiert · gleiche Definition, neues Vorkommen · 1 Rückgängig-Schritt
+digest-copy-committed = Um { $distance } mm kopiert · die Kopie teilt ihre Form mit dem Original · 1 Rückgängig-Schritt
 digest-copy-array-multiplied = Kopienreihe — { $count ->
         [one] { $count } Kopie
        *[other] { $count } Kopien
@@ -2003,11 +2171,34 @@ digest-copy-array-divided = Kopienreihe — Strecke geteilt in { $count ->
         [one] { $count } gleichen Abschnitt
        *[other] { $count } gleiche Abschnitte
     } · 1 Rückgängig-Schritt
+digest-turn-array-multiplied = Gedrehte Kopien — { $count ->
+        [one] { $count } Kopie
+       *[other] { $count } Kopien
+    }, jede um { $angle }° weiter · 1 Rückgängig-Schritt
+digest-turn-array-divided = Gedrehte Kopien — { $angle }° geteilt in { $count ->
+        [one] { $count } gleichen Winkel
+       *[other] { $count } gleiche Winkel
+    } · 1 Rückgängig-Schritt
+digest-turn-array-left-out = { $count ->
+        [one] { $count } Kopie ausgelassen: Sie läge im Original oder in einer anderen Kopie
+       *[other] { $count } Kopien ausgelassen: Sie lägen im Original oder in einer anderen Kopie
+    }
+digest-turn-array-in-original = Jede Kopie läge im Original. Gib einen anderen Winkel oder weniger Kopien ein
 digest-copy-array-invalid = Die Anzahl der Kopienreihe muss eine ganze Zahl von 1 bis { $limit } sein
-digest-copy-array-limit-exceeded = { $copies } neue Kopien überschreiten die Grenze von { $limit }
-digest-copy-array-unavailable = Kopieren Sie zuerst ein Objekt mit Verschieben, dann geben Sie ×N oder /N ein, bevor Sie Modell oder Auswahl ändern
-digest-align-live = Ausrichtungsvorschau — { $axis } { $mode } · nur Transformation des Vorkommens
-digest-align-committed = Vorkommen exakt ausgerichtet · gemeinsame Definition unberührt · 1 Rückgängig-Schritt
+digest-copy-array-limit-exceeded = { $copies } neue Teile sind mehr als die { $limit }, die auf einmal möglich sind. Erstelle weniger Kopien oder kopiere weniger Teile
+copy-refused-hidden = Nicht kopiert: „{ $name }“ ist ausgeblendet. Blende es zuerst ein und kopiere dann erneut
+copy-refused-empty-group = Die Gruppe „{ $name }“ enthält kein Teil zum Kopieren. Lege zuerst ein Teil hinein oder wähle eine andere Gruppe
+copy-refused-shape-gone = Die kopierte Form von „{ $name }“ ist nicht mehr im Dokument. Mache das Entfernen rückgängig oder kopiere das Teil erneut
+copy-refused-shape-changed = Die Form von „{ $name }“ hat sich seit dem Kopieren geändert. Kopiere das Teil erneut, um es so einzufügen, wie es jetzt ist
+copy-refused-flat-group = „{ $name }“ liegt in einer flach gedrückten Gruppe, in der eine Kopie keinen Platz hat. Nimm es zuerst aus dieser Gruppe heraus
+copy-refused-placement = Eine Kopie von „{ $name }“ läge außerhalb des Raums, den das Modell fasst. Verwende einen kleineren Abstand
+copy-refused-no-number = Das Dokument hat keine freie Nummer für ein weiteres Teil. Kopiere die Teile in ein neues Dokument
+copy-refused-too-many-objects = { $count } Objekte sind ausgewählt, eine Bearbeitung nimmt höchstens { $limit }. Wähle weniger aus oder gruppiere sie zuerst
+copy-joints-left = die Kopien haben keine der Verbindungen zwischen den kopierten Teilen ({ $count }); lege sie neu an
+digest-copy-array-unavailable = Kopiere zuerst ein Objekt mit Verschieben oder Drehen (Strg), dann gib ×N oder /N ein, bevor du Modell oder Auswahl änderst
+digest-align-live = Ausrichtungsvorschau — { $axis } { $mode }
+digest-align-committed = Ausgerichtet · 1 Rückgängig-Schritt
+digest-arrange-nothing-to-move = Nichts zu bewegen: Die Objekte stehen schon so
 digest-distribute-live = Verteilungsvorschau — { $count ->
         [one] { $count } Vorkommen
        *[other] { $count } Vorkommen
@@ -2016,7 +2207,8 @@ digest-distribute-gaps-live = Verteilungsvorschau — { $count ->
         [one] { $count } Vorkommen
        *[other] { $count } Vorkommen
     } · { $spacing } mm gleiche Abstände auf { $axis }
-digest-distribute-committed = Vorkommen exakt verteilt · gemeinsame Definitionen unberührt · 1 Rückgängig-Schritt
+digest-distribute-committed = Gleichmäßig verteilt · 1 Rückgängig-Schritt
+digest-distribute-no-room = Nicht verteilt: Entlang dieser Achse überlappen sich die Objekte oder stehen an einer Stelle
 digest-linear-pattern-live = Vorschau lineares Muster — { $count } insgesamt · { $spacing } mm auf { $axis } · gemeinsame Definition
 digest-linear-pattern-committed = Lineares Muster exakt übernommen · gemeinsame Definition unberührt · 1 Rückgängig-Schritt
 digest-rectangular-pattern-live = Vorschau rechteckiges Muster — { $count } insgesamt · { $primary-spacing } mm auf { $primary-axis } × { $secondary-spacing } mm auf { $secondary-axis } · gemeinsame Definition
@@ -2025,8 +2217,27 @@ digest-circular-pattern-live = Vorschau kreisförmiges Muster — { $count } ins
 digest-circular-pattern-committed = Kreisförmiges Muster exakt übernommen · gemeinsame Definition unberührt · 1 Rückgängig-Schritt
 digest-move-anchor-set = Verschiebeanker gesetzt — klicken Sie auf das Ziel oder ziehen Sie vom Objekt
 digest-move-direction-missing = Zeigen Sie zuerst die Richtung der Verschiebung, dann geben Sie den Abstand ein — oder geben Sie x;y;z ein
+digest-move-invalid = Geben Sie einen Abstand wie 250 ein, einen Versatz wie 100;0;50 oder den Zielpunkt wie [1000;0;2800]
+digest-move-already-there = Es ist schon dort, nichts zu verschieben
+digest-selection-position-invalid = { $value } ist keine Koordinate, nichts wurde verschoben: { $reason }
 digest-push-pull-anchor-set = Drücken/Ziehen-Anker gesetzt — bewegen Sie den Zeiger, dann klicken Sie zum Bestätigen
+digest-push-pull-nothing-to-repeat = Ein Doppelklick wiederholt das letzte Drücken/Ziehen, und es gab noch keines: Klicken Sie einmal und geben Sie den Abstand ein oder zeigen Sie ihn
 digest-push-pull-exact-failed = Drücken/Ziehen: Die exakte Auswertung ist fehlgeschlagen, Dokument unverändert: { $reason }
+digest-exact-refused = Nicht angewendet: { $reason }
+error-exact-out-of-time = die exakte Berechnung wurde nicht rechtzeitig fertig; geben Sie den Wert erneut oder einen anderen ein und drücken Sie Enter
+error-exact-outline = aus dem Umriss entsteht kein Körper, vielleicht kreuzt er sich selbst; zeichnen Sie ihn ohne Kreuzungen
+error-exact-revolve = der Umriss lässt sich nicht um diese Achse drehen; legen Sie die Achse neben den Umriss oder entlang seiner Kante, nicht durch ihn hindurch
+error-exact-offset = bei diesem Abstand bleibt vom Umriss möglicherweise nichts übrig; geben Sie einen kleineren ein
+error-exact-sweep = der Umriss lässt sich nicht entlang dieses Pfads ziehen; vielleicht ist eine Biegung für seine Breite zu eng
+error-exact-loft = diese Umrisse lassen sich nicht zu einem Körper verbinden; zeichnen Sie sie ähnlicher und gleich ausgerichtet
+error-exact-round = diese Kanten lassen sich mit diesem Radius nicht abrunden; geben Sie einen kleineren ein oder wählen Sie andere Kanten
+error-exact-round-largest = dieser Radius passt nicht auf die gewählten Kanten; der größte passende ist { $largest } mm
+error-exact-chamfer = diese Kanten lassen sich um diesen Abstand nicht abfasen; geben Sie einen kleineren ein oder wählen Sie andere Kanten
+error-exact-chamfer-largest = dieser Abstand passt nicht auf die gewählten Kanten; der größte passende ist { $largest } mm
+error-exact-shell = so dicke Wände passen nicht in das Teil; geben Sie eine kleinere Wandstärke ein
+error-exact-face = die Fläche lässt sich nicht so weit verschieben; geben Sie einen anderen Abstand ein
+error-exact-other = diese Form lässt sich nicht erzeugen; geben Sie einen anderen Wert ein
+error-exact-no-result = die exakte Berechnung lieferte kein Ergebnis; versuchen Sie es erneut, und wenn es wieder passiert, starten Sie Kečup neu
 digest-move-start-missed = Verschieben muss auf einem Vorkommen beginnen — die aktuelle Auswahl wurde beibehalten
 digest-rotate-live = Drehen { $angle }° um { $axis } · nur Transformation des Vorkommens
 digest-rotate-copy-live = Gedrehte Kopie { $angle }° um { $axis } · gemeinsame Definition
@@ -2037,7 +2248,7 @@ digest-rotate-arm-too-short = Drehen muss abseits der Objektmitte beginnen
 digest-rotate-axis-locked = Drehachse: { $axis }
 digest-move-axis-locked = Verschiebeachse: { $axis }
 digest-line-axis-locked = Linienrichtung: { $axis }
-digest-rotate-invalid-angle = Geben Sie einen Winkel in Grad zwischen -360 und 360 ein
+digest-rotate-invalid-angle = Geben Sie einen Winkel in Grad zwischen -360 und 360 ein oder eine Neigung wie 3:12 oder 35%
 digest-scale-live = Skalierungsvorschau { $axis } ×{ $factor } · loslassen oder klicken zum Übernehmen
 digest-scale-committed = Skalierung { $axis } ×{ $factor } übernommen · 1 Rückgängig-Schritt
 digest-scale-axis-locked = Skalierungsmodus: { $axis }
@@ -2048,7 +2259,8 @@ digest-scale-length-needs-one-axis = Eine eingegebene Länge legt eine Größe f
 digest-scale-invalid-factor = Geben Sie einen Skalierungsfaktor größer 0 und ungleich 1 ein
 digest-scale-refused-placement = Die gespeicherte Platzierung dieses Teils skaliert es bereits; Skalieren funktioniert nur bei Teilen, deren Platzierung sie nur verschiebt und dreht
 digest-scale-refused-shared = Das Teil teilt seine Definition mit anderen Kopien; machen Sie es zuerst eindeutig, dann skalieren Sie es
-digest-scale-refused-assembly = Eine Baugruppe kann nicht skaliert werden; skalieren Sie stattdessen ihre Teile
+digest-scale-refused-shared-twice = Zwei der gewählten Teile sind Kopien derselben Form, und Skalieren ändert die Form. Wähle nur eines davon; die anderen ändern sich mit
+digest-scale-refused-component = Eine Komponente kann nicht als Ganzes skaliert werden; lösen Sie sie mit Strg+Umschalt+G auf und skalieren Sie ihre Teile
 digest-scale-refused-no-solid = Nur Teile mit einem exakten Körper können skaliert werden
 digest-scale-refused-thread = Das Teil hat eine Gewindebohrung oder ein modelliertes Gewinde, und ein skaliertes Gewinde hat nicht mehr seine Normgröße (M6 wäre nicht M6); entfernen Sie das Gewinde oder machen Sie es zuerst kosmetisch
 digest-scale-refused-sheet-metal = Das Teil ist ein Blechteil: Seine Abwicklung und Biegetabelle ergeben sich aus Stärke, Biegungen und Radien, die eine Skalierung nicht ändern würde; bearbeiten Sie stattdessen diese
@@ -2056,24 +2268,42 @@ digest-scale-refused-shear = Entlang dieser Achse würde das gedrehte Teil gesch
 digest-drawing-copy = Zeichnungsobjekte kopiert. Drücke Strg+V zum Einfügen.
 digest-drawing-copy-failed = Diese Zeichnungsobjekte konnten nicht kopiert werden.
 digest-drawing-paste-place = Klicke, um die Kopie zu platzieren. Esc bricht ab.
+digest-drawing-pasted = { $count ->
+        [one] { $count } Objekt
+       *[other] { $count } Objekte
+    } in die Zeichnung eingefügt · 1 Rückgängig-Schritt
 digest-clipboard-unsupported = Diese Auswahl lässt sich nicht übertragen. Prüfe die Objekttypen, die Größe und die Zielzeichnung.
 digest-clipboard-linetype = Die Zeichnung wurde nicht geändert. Der Linientyp { $name } fehlt oder hat eine inkompatible Definition.
+digest-clipboard-linetype-otherwise = Die Zeichnung wurde nicht geändert. Der Linientyp { $name } hat in ihr jetzt ein anderes Muster als die kopierten Linien. Geben Sie den Linien, die ihn verwenden, einen anderen Linientyp und fügen Sie erneut ein.
 digest-copied-to-clipboard = { $count ->
-        [one] { $count } Vorkommen
-       *[other] { $count } Vorkommen
+        [one] { $count } Teil
+       *[other] { $count } Teile
     } in die Zwischenablage kopiert
 digest-cut-to-clipboard = { $count ->
-        [one] { $count } Vorkommen
-       *[other] { $count } Vorkommen
+        [one] { $count } Teil
+       *[other] { $count } Teile
     } in die Zwischenablage ausgeschnitten · 1 Rückgängig-Schritt
-digest-pasted-from-clipboard = { $count ->
-        [one] { $count } gemeinsames Vorkommen
-       *[other] { $count } gemeinsame Vorkommen
+cut-lost = Einfügen bringt nicht zurück: { $what }
+cut-lost-joints = Verbindungen ({ $count })
+cut-lost-grounding = Fixierungen ({ $count })
+cut-lost-categories = Kategorien ({ $count })
+digest-pasted-parts = { $count ->
+        [one] { $count } Teil
+       *[other] { $count } Teile
+    } eingefügt · 1 Rückgängig-Schritt
+digest-pasted-copies = { $count ->
+        [one] { $count } Kopie derselben Form
+       *[other] { $count } Kopien derselben Form
     } eingefügt · 1 Rückgängig-Schritt
 digest-clipboard-holds-other-content = Die Zwischenablage enthält etwas anderswo Kopiertes; nichts wurde eingefügt. Kopieren Sie die Teile erneut, um sie einzufügen.
-digest-duplicated-selection = { $count ->
-        [one] { $count } gemeinsames Vorkommen
-       *[other] { $count } gemeinsame Vorkommen
+digest-clipboard-other-document = Diese Teile lassen sich nur in das Dokument einfügen, aus dem sie kopiert wurden; nichts wurde eingefügt. Um sie hier zu verwenden, exportieren Sie jenes Modell nach STEP und importieren Sie die Datei.
+digest-duplicated-parts = { $count ->
+        [one] { $count } Teil
+       *[other] { $count } Teile
+    } dupliziert · 1 Rückgängig-Schritt
+digest-duplicated-copies = { $count ->
+        [one] { $count } Kopie derselben Form
+       *[other] { $count } Kopien derselben Form
     } dupliziert · 1 Rückgängig-Schritt
 digest-exact-move-applied = Exakte Verschiebung angewendet — { $value }
 digest-nothing-to-apply = Nichts, worauf der Wert angewendet werden kann
@@ -2103,7 +2333,25 @@ digest-style-library-not-kept = Der Linientyp ist in der Stilbibliothek dieses F
 digest-underlay-group-opened = Eine Gruppe aus { $count } Objekten wird bearbeitet: Ein Klick wählt eines davon, der Rest der Zeichnung ist abgeblendet; Esc oder ein Doppelklick außerhalb schließt sie
 digest-underlay-group-closed = Die Gruppe ist geschlossen: Ein Klick wählt sie wieder ganz
 digest-underlay-objects-removed = { $count } Objekte aus der Zeichnung entfernt
+digest-underlay-objects-cut = Zeichnungsobjekte in die Zwischenablage ausgeschnitten: { $count } · 1 Rückgängig-Schritt
+digest-underlay-objects-duplicated = Zeichnungsobjekte dupliziert: { $count } · 1 Rückgängig-Schritt
 digest-underlay-area-followed = { $name } folgt der Zeichnung und hat sich geändert: { $now } (vorher { $was })
+digest-underlay-dimensions-followed = { $count ->
+        [one] { $count } Maß ist mitgegangen
+       *[other] { $count } Maße sind mitgegangen
+    }
+digest-underlay-leaders-followed = { $count ->
+        [one] Die Spitze von { $count } Hinweislinie ist mitgegangen
+       *[other] Die Spitzen von { $count } Hinweislinien sind mitgegangen
+    }
+digest-underlay-dimensions-kept-as-read = { $count ->
+        [one] { $count } Maß aus der Datei konnte nicht mitgehen: Es bleibt, wie es in der Datei steht; prüfen Sie seine Zahl
+       *[other] { $count } Maße aus der Datei konnten nicht mitgehen: Sie bleiben, wie sie in der Datei stehen; prüfen Sie ihre Zahlen
+    }
+digest-underlay-dimensions-loose = { $count ->
+        [one] Was { $count } Maß gemessen hat, ist weg: Ein Ring zeigt, wo
+       *[other] Was { $count } Maße gemessen haben, ist weg: Ringe zeigen, wo
+    }
 digest-areas-unlinked = Die hochgezogenen Bereiche behalten ihre Umrisse und folgen der Zeichnung nicht mehr
 menu-unlink-pulled-areas = Hochgezogene Bereiche von der Zeichnung lösen
 menu-assign-production-codes = Fertigungscodes zuweisen
@@ -2117,6 +2365,7 @@ blank-drawing-name = Zeichnung
 digest-blank-drawing-added = Das Projekt hatte keine Zeichnung, daher wurde eine leere, Zeichnung, als Grundriss mit Ebene 0 angelegt (ein Rückgängig-Schritt).
 digest-underlay-draw-on = Linie, Rechteck, Kreis und Bogen zeichnen jetzt in die Zeichnung, auf Ebene { $layer }; erneutes In die Zeichnung zeichnen beendet es
 digest-underlay-draw-not-plan = Die Zeichenwerkzeuge zeichnen nur in eine als Grundriss liegende Zeichnung, auf dem Boden oder angehoben; legen Sie die Zeichnung wieder als Grundriss, um hineinzuzeichnen
+digest-underlay-draw-select = Wählen Sie die Zeichnung aus, in die gezeichnet werden soll, und klicken Sie dann erneut
 digest-underlay-draw-ended = Die Zeichnung, in die gezeichnet wurde, steht als Ansicht oder ist weg, daher wurde das Hineinzeichnen beendet und nichts gezeichnet; die Zeichenwerkzeuge zeichnen wieder ins Modell
 digest-underlay-exported = Die Zeichnung mit ihren Änderungen wurde nach { $path } geschrieben
 digest-underlay-exported-incomplete = Die Zeichnung mit ihren Änderungen wurde nach { $path } geschrieben, ohne { $count ->
@@ -2137,11 +2386,15 @@ digest-underlay-edit-not-discarded = Die Bearbeitung wurde nicht verworfen: { $r
 digest-underlay-text-required = Geben Sie zuerst den Text ein, dann klicken Sie, wo er beginnt
 digest-underlay-draw-off = Die Zeichenwerkzeuge zeichnen wieder ins Modell
 digest-underlay-drawn = { $kind } in die Zeichnung auf Ebene { $layer } gezeichnet
+digest-underlay-layer-hidden = Der Tag „{ $tag }“ ist ausgeblendet: Blenden Sie ihn unter Tags ein, um das Gezeichnete zu sehen
 digest-underlay-line-required = Klicken Sie auf eine Linie einer Zeichnung
+digest-underlay-offset-not-a-line = Versetzt wird nur eine einzelne gerade Linie: Klicken Sie auf eine Linie der Zeichnung oder zeichnen Sie die Parallele mit Linie
 digest-underlay-line-trimmed = Die Linie der Zeichnung ist gestutzt
 digest-underlay-line-extended = Die Linie der Zeichnung ist verlängert
 digest-underlay-line-end-moved = Das Ende der Linie der Zeichnung ist verschoben
-digest-underlay-grip-taken = Der Griff ist aufgenommen: Klicken Sie, wo er hin soll, oder geben Sie einen Abstand und Enter ein; Esc legt ihn zurück
+digest-underlay-arc-end-moved = Das Ende des Bogens der Zeichnung ist verschoben
+digest-underlay-arc-end-too-far = So weit vom Ende entfernt liegt kein Punkt auf dem Kreis dieses Bogens; geben Sie einen kürzeren Abstand ein
+digest-underlay-grip-taken = Der Griff ist aufgenommen: Klicken Sie, wo er hin soll, oder geben Sie einen Abstand oder einen Versatz wie 200;0 ein und drücken Sie Enter; Esc legt ihn zurück
 digest-underlay-corner-moved = Die Ecke der Polylinie der Zeichnung ist verschoben
 digest-underlay-side-moved = Die Seite der Polylinie der Zeichnung ist verschoben
 digest-underlay-dimension-edited = Das Maß der Zeichnung ist neu gezeichnet: { $value }
@@ -2152,8 +2405,12 @@ digest-underlay-leader-points-required = Klicken Sie auf den Punkt, auf den die 
 digest-underlay-leader-full = Eine Hinweislinie hat höchstens 32 Punkte; geben Sie ihren Text ein und drücken Sie Enter
 digest-underlay-dimension-drawn = Maß { $value } ist in der Zeichnung, auf Ebene { $layer }
 digest-model-dimension-drawn = Maß { $value } ist am Modell
+digest-model-dimension-drawn-fixed = Maß { $value } ist am Modell. Ein Ende, das nicht an einem Teil liegt, bleibt an seiner Stelle.
+digest-model-dimension-wait = Das Teil wird noch berechnet, daher steht noch nicht fest, was das Maß misst. Klicken Sie gleich noch einmal dorthin, wo die Maßlinie liegen soll
 model-dimension-name = Maß { $number }
 digest-underlay-dimension-points-apart = Ein Maß braucht zwei verschiedene Punkte
+digest-underlay-dimension-line-distance = Geben Sie ein, wie weit die Maßlinie von den Punkten entfernt liegt, zum Beispiel 500, oder -500 für die andere Seite
+digest-underlay-dimension-line-side = Zeigen Sie auf die Seite der Punkte, auf der die Maßlinie liegen soll, und geben Sie dann ihren Abstand ein
 digest-underlay-angular-line-required = Klicken Sie auf eine zweite Linie der Zeichnung
 digest-underlay-angular-none = Hier gibt es keinen Winkel: Die Linien sind parallel, oder ein Schenkelpunkt liegt auf dem Scheitel
 digest-underlay-radial-circle-required = Klicken Sie auf einen Kreis oder Bogen der Zeichnung, in die gezeichnet wird
@@ -2213,6 +2470,26 @@ digest-grid-shown = Raster eingeblendet
 digest-grid-hidden = Raster ausgeblendet
 digest-axes-shown = Achsen eingeblendet
 digest-axes-hidden = Achsen ausgeblendet
+digest-guides-shown = Hilfslinien eingeblendet
+digest-guides-hidden = Hilfslinien ausgeblendet
+digest-guide-placed = Hilfslinie in { $distance } mm Abstand gesetzt · 1 Rückgängig-Schritt
+digest-guide-point-placed = Hilfspunkt in { $distance } mm Abstand gesetzt · 1 Rückgängig-Schritt
+digest-guide-already-there = Dort ist bereits eine Hilfslinie oder ein Hilfspunkt.
+digest-guides-too-many = Das Dokument hat bereits { $limit } Hilfslinien. Entfernen Sie einige mit Bearbeiten > Hilfslinien löschen.
+digest-guide-too-far = Die Hilfslinie läge außerhalb des Modells. Geben Sie einen Abstand ein, mit dem sie höchstens ±{ $limit } mm vom Ursprung liegt.
+digest-guide-curved-edge = Eine Hilfslinie verläuft entlang einer geraden Kante, und diese ist gekrümmt. Ziehen Sie von einer geraden Kante, oder für einen Hilfspunkt vom Mittelpunkt.
+digest-guide-no-distance = Die Hilfslinie läge dort, wo sie beginnt. Ziehen Sie weiter weg oder geben Sie einen anderen Abstand als 0 ein.
+digest-guide-no-way = Die Richtung steht noch nicht fest. Bewegen Sie den Zeiger auf die Seite, auf die die Hilfslinie soll, und geben Sie dann den Abstand ein.
+digest-guide-needs-start = Es gibt nichts, wovon der Abstand gemessen wird. Ziehen Sie von einer Kante oder Ecke und geben Sie ihn dann ein.
+digest-guide-invalid-distance = „{ $text }“ ist keine Länge. Geben Sie eine Zahl in Millimetern ein, zum Beispiel 600.
+digest-guide-picked = Hilfslinie ausgewählt · Entf löscht sie
+digest-guide-point-picked = Hilfspunkt ausgewählt · Entf löscht ihn
+digest-guide-deleted = Hilfslinie gelöscht · 1 Rückgängig-Schritt
+digest-guide-point-deleted = Hilfspunkt gelöscht · 1 Rückgängig-Schritt
+digest-guides-deleted = { $count ->
+        [one] { $count } Hilfslinie
+       *[other] { $count } Hilfslinien
+    } gelöscht · 1 Rückgängig-Schritt
 digest-white-background-shown = Weißer Hintergrund aktiviert
 digest-white-background-hidden = Weißer Hintergrund deaktiviert
 digest-shadows-shown = Schatten aktiviert
@@ -2238,6 +2515,9 @@ program-detached-reason-other = sie etwas geändert hat, das das Programm nicht 
 program-detached-reason-emptied = sie jedes vom Programm erstellte Teil gelöscht hat und ein Programm nicht leer sein kann
 program-detached-undo = Bearbeitung rückgängig machen und Programm behalten
 program-detached-keep = Bearbeitung behalten
+program-edit-refused = Nichts wurde geändert, denn das Programm dieses Modells kann diese Bearbeitung nicht aufnehmen. Ändere das Programm selbst, von Hand oder über die verbundene KI. Das Programm meldet: { $cause }
+program-edge-unnamed = es hat keinen Namen für eine an „{ $part }“ gewählte Kante
+program-face-unnamed = es hat keinen Namen für eine an „{ $part }“ gewählte Fläche
 digest-language-changed = Die Oberfläche ist jetzt auf Deutsch
 digest-language-not-remembered = Die Oberfläche ist jetzt auf Deutsch, aber die Wahl konnte nicht für den nächsten Start gespeichert werden: { $error }
 digest-btlx-options-not-remembered = Die BTLx-Optionen sind für dieses Fenster eingestellt, konnten aber nicht für den nächsten Start gespeichert werden: { $error }
@@ -2302,10 +2582,12 @@ viewport-context-unique = Eindeutige Komponente · { $count ->
 viewport-context-up = Eine Ebene höher
 viewport-next-target = Nächstes Ziel
 viewport-snap-origin = Ursprung [0, 0, 0]
+hover-edge = { $name } · Kante
 hover-face = { $name } · Fläche { $face }
 hover-inference = { $name } · Fläche { $face } · { $snap } · Wahl { $index }/{ $count }
 face-workflow-title = FLÄCHEN-ARBEITSABLAUF
 face-workflow-datum = Rechteckbezug
+face-workflow-datum-auto = Automatisch: Fläche unter dem Zeiger oder Ansicht
 face-workflow-datum-xy = XY
 face-workflow-datum-xz = XZ
 face-workflow-datum-yz = YZ
@@ -2315,7 +2597,8 @@ face-workflow-xray = Röntgen-Durchwahl { $index }/{ $count }
 face-workflow-overlap-hint = Ziel { $index }/{ $count } · Alt oder Tab für das nächste
 face-workflow-pick-through-hint = Drücken Sie Alt, um durch verdeckte Flächen zu wechseln
 face-workflow-diagnostic = Diagnose: { $message }
-digest-face-workflow-datum = Rechteckbezug: { $datum }
+digest-face-workflow-datum = Zeichenebene: { $datum }
+digest-plane-edge-on = Dort lässt sich kein Punkt setzen: Die Ebene ist von der Kante zu sehen. Drehen Sie die Ansicht
 digest-face-workflow-snaps-on = Einrasten im Flächen-Arbeitsablauf aktiviert
 digest-face-workflow-snaps-off = Einrasten im Flächen-Arbeitsablauf deaktiviert
 snap-endpoint = Endpunkt-Fang
@@ -2329,7 +2612,7 @@ face-top = oben
 face-bottom = unten
 face-side = seitlich
 value-label-dimensions = MASSE
-value-label-width-depth = BREITE, TIEFE
+value-label-width-depth = BREITE; TIEFE
 value-label-radius = RADIUS
 value-label-bulge = WÖLBUNG
 value-label-sides = SEITEN
@@ -2345,10 +2628,14 @@ axis-name-free = frei (blau Z)
 axis-name-plane = frei (Grundebene)
 axis-name-uniform = gleichmäßig
 axis-name-per-axis = pro Achse
+way-plane = entlang der Fläche
+way-parallel = parallel zur Kante
+way-square = senkrecht zur Kante
+way-on-from-arc = weiter wie der Bogen
 value-label-thickness = STÄRKE (MM)
 value-label-radius-distance = RADIUS / ABSTAND (MM)
 value-label-distance = ABSTAND (MM)
-value-placeholder = genauen Wert eingeben
+value-placeholder = genauer Wert
 value-length-preview = = { $value } mm
 value-move-axis-preview = = { $value } mm ({ $direction })
 value-comma-not-decimal = Ein Komma ist hier kein Dezimaltrennzeichen: Schreiben Sie 12.5 und trennen Sie Werte mit ; x oder : (80;60)
@@ -2358,11 +2645,14 @@ outliner-group = ▸ { $name }    { $count ->
         [one] { $count } Mitglied
        *[other] { $count } Mitglieder
     }
-outliner-object = { $visibility }  { $name }    { $dimensions } mm
-outliner-object-grouped = { $visibility }  { $name }    { $dimensions } mm    · Gruppe { $group }
+outliner-object = { $name }    { $dimensions } mm
+outliner-object-grouped = { $name }    { $dimensions } mm    · Gruppe { $group }
 outliner-component = { $name }    { $count }×    { $dimensions } mm
-outliner-instance = { $visibility }  { $name }
-outliner-instance-grouped = { $visibility }  { $name }    · Gruppe { $group }
+outliner-instance = { $name }
+outliner-instance-grouped = { $name }    · Gruppe { $group }
+outliner-hide-part = { $name } ausblenden
+outliner-show-part = { $name } einblenden
+digest-part-hidden-by-layer = { $name } bleibt ausgeblendet, weil die Ebene „{ $layer }“ ausgeschaltet ist; schalten Sie die Ebene ein
 visibility-shown = eingeblendet
 visibility-hidden = ausgeblendet
 tags-visibility = { $hidden } ausgeblendet von { $total ->
@@ -2535,8 +2825,10 @@ model-unhide-all = Alle einblenden
 status-tool = Werkzeug: { $tool }
 status-selected = { $count } ausgewählt
 status-selected-hidden = davon { $count } ausgeblendet
-status-editing-group = Gruppe { $id } wird bearbeitet
-status-editing-component = Komponente { $id } wird bearbeitet
+status-editing = in Bearbeitung: { $path }
+hover-group = Gruppe „{ $name }“
+hover-component = Komponente „{ $name }“
+hover-object-choice = { $name } · { $index }/{ $count }
 status-snap-on = Fang an
 status-snap-off = Fang aus
 status-grid = Raster { $step } mm
@@ -2742,6 +3034,7 @@ drawings-preview-again = Erneut zeichnen
 drawings-preview-drag-hint = Ziehen Sie eine Ansicht, um sie auf ihrem Blatt zu platzieren; das Dokument behält den Platz für jeden späteren Export.
 drawings-preview-place-off-area = { $view }: Ihr Platz ragt aus dem Zeichenbereich über dem Schriftfeld, daher bleibt sie in ihrer Reihe.
 drawings-preview-place-overlaps = { $view }: Ihr Platz überlappt eine andere Ansicht, daher bleibt sie in ihrer Reihe.
+drawings-preview-place-automatically = { $view }: automatisch platzieren
 window-sheet-preview = Blattvorschau
 drawings-document-sheets = Zeichnungsblätter des Dokuments
 drawings-document-sheets-hint = Exakte Ansichten mit verdeckten Kanten auf eigener Ebene, geschrieben als DXF oder DWG (AutoCAD 2018).

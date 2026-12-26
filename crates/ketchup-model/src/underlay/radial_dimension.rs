@@ -6,6 +6,7 @@
 //! the value. What it draws is made from these and its [`DimensionStyle`], so the value
 //! follows its points.
 
+use std::cell::OnceCell;
 use std::f64::consts::SQRT_2;
 
 use ketchup_geometry::linalg::{dot2, sub2 as sub};
@@ -15,9 +16,9 @@ use super::dimension::{
     n_readable, readable_angle,
 };
 use super::drawn::AddedObject;
-use super::edits::{UnderlayObjectError, drawable_layer, top_level, with_edits, with_edits_on};
+use super::edits::{UnderlayEdits, UnderlayObjectError, drawable_layer, with_edits_on};
 use super::objects::{Affine, ObjectDetail, apply};
-use super::read_dimension::ReadDimension;
+use super::read_dimension::{Children, KeptDimension, ReadDimension, plan_redimension};
 use super::text::{TextHorizontal, TextVertical, UnderlayText};
 use super::{UnderlayId, UnderlayLines, UnderlayPlanError};
 use crate::document::{CommandBatch, Snapshot};
@@ -30,6 +31,17 @@ pub enum RadialKind {
     Radius,
     /// The diameter, `Ø` before its value (DIMDIAMETER, DXF type 3).
     Diameter,
+}
+
+impl RadialKind {
+    /// The sign before its value.
+    #[must_use]
+    pub fn sign(self) -> &'static str {
+        match self {
+            Self::Radius => "R",
+            Self::Diameter => "Ø",
+        }
+    }
 }
 
 /// A radius or diameter dimension of the circle about `center_mm` through `chord_mm`.
@@ -136,16 +148,24 @@ impl RadialDimension {
             && self.style.is_valid()
     }
 
+    /// What it, read and drawn `scale` times larger than read, measured in its drawing.
+    pub(super) fn read(&self, scale: f64) -> super::dimension_value::Read<'_> {
+        super::dimension_value::Read {
+            text_override: &self.text_override,
+            before: self.kind.sign(),
+            after: "",
+            value: self.measurement() / scale,
+            angle: false,
+            own_factor: None,
+        }
+    }
+
     /// The text it shows: `R` or `Ø` and its value with its style's decimals and a decimal
     /// comma, or its own text with `<>` standing for that.
     #[must_use]
     pub fn text(&self) -> String {
-        let decimals = usize::from(self.style.decimals);
-        let sign = match self.kind {
-            RadialKind::Radius => 'R',
-            RadialKind::Diameter => 'Ø',
-        };
-        let value = format!("{sign}{:.*}", decimals, self.measurement()).replace('.', ",");
+        let value = self.style.length_text(self.measurement());
+        let value = format!("{}{value}", self.kind.sign());
         if self.text_override.is_empty() {
             value
         } else {
@@ -206,6 +226,17 @@ impl RadialDimension {
                     moved.text_beyond_mm = distance - radius;
                 }
             }
+        }
+        if grip != RadialGrip::Text {
+            let points = [
+                self.center_mm,
+                self.chord_mm,
+                moved.center_mm,
+                moved.chord_mm,
+            ];
+            let measured = [self.measurement(), moved.measurement()];
+            let same = super::dimension::same_length(measured, &points);
+            super::dimension::drop_untrue(&mut moved.text_override, same);
         }
         moved
     }
@@ -355,37 +386,13 @@ pub fn plan_underlay_radial_dimension_edit(
     object: u32,
     dimension: RadialDimension,
 ) -> Result<CommandBatch, UnderlayObjectError> {
-    let underlay = snapshot
-        .underlay(id)
-        .ok_or(UnderlayObjectError::Plan(UnderlayPlanError::NotFound(id)))?;
-    if !dimension.is_valid() {
-        return Err(UnderlayObjectError::InvalidDimension);
-    }
-    let found = top_level(&lines.objects().objects, object)?;
-    if lines.radial_dimension(&underlay.edits, object).is_none() {
-        return Err(UnderlayObjectError::NotADimension(object));
-    }
-    let mut edits = underlay.edits.clone();
-    match found.added_by {
-        Some(added_by) => match edits.added.get_mut(super::index(added_by)) {
-            Some(
-                AddedObject::Radial { dimension: own, .. }
-                | AddedObject::Redimensioned {
-                    dimension: ReadDimension::Radial(own),
-                    ..
-                },
-            ) => *own = dimension,
-            _ => return Err(UnderlayObjectError::NotADimension(object)),
-        },
-        None => edits.place_read(
-            object,
-            &AddedObject::Redimensioned {
-                of: object,
-                dimension: ReadDimension::Radial(dimension),
-            },
-        ),
-    }
-    Ok(with_edits(underlay, edits))
+    plan_redimension(
+        snapshot,
+        id,
+        lines,
+        object,
+        ReadDimension::Radial(dimension),
+    )
 }
 
 impl UnderlayLines {
@@ -393,29 +400,40 @@ impl UnderlayLines {
     /// drawn or edited in Kečup, or as the drawing records it ([`RadialDimension::from_detail`])
     /// in the style its block draws in; `None` for any other object.
     #[must_use]
-    pub fn radial_dimension(
+    pub fn radial_dimension(&self, edits: &UnderlayEdits, id: u32) -> Option<RadialDimension> {
+        self.radial_dimension_with(edits, id, &OnceCell::new())
+    }
+
+    pub(super) fn radial_dimension_with(
         &self,
-        edits: &super::edits::UnderlayEdits,
+        edits: &UnderlayEdits,
         id: u32,
+        children: &Children,
     ) -> Option<RadialDimension> {
-        let object = self.objects.objects.get(super::index(id))?;
-        if object.removed {
-            return None;
-        }
-        if let Some(added_by) = object.added_by {
-            return match edits.added.get(super::index(added_by))? {
-                AddedObject::Radial { dimension, .. }
-                | AddedObject::Redimensioned {
-                    dimension: ReadDimension::Radial(dimension),
-                    ..
-                } => Some(dimension.clone()),
-                _ => None,
-            };
-        }
-        match edits.redimensioned_objects.get(&id) {
-            Some(ReadDimension::Radial(dimension)) => Some(dimension.clone()),
-            Some(_) => None,
-            None => RadialDimension::from_detail(&object.detail, self.read_dimension_style(id)),
+        match self.kept_dimension(edits, id)? {
+            KeptDimension::Drawn(AddedObject::Radial { dimension, .. })
+            | KeptDimension::Redimensioned(ReadDimension::Radial(dimension)) => {
+                Some(dimension.clone())
+            }
+            KeptDimension::Drawn(_) | KeptDimension::Redimensioned(_) => None,
+            KeptDimension::AsRead { scale } => {
+                let detail = &self.objects.objects.get(super::index(id))?.detail;
+                if !matches!(
+                    detail,
+                    ObjectDetail::Dimension {
+                        dimension_type: 3 | 4,
+                        ..
+                    }
+                ) {
+                    return None;
+                }
+                let (style, shown) = self.read_dimension_style(id, children);
+                let mut read = RadialDimension::from_detail(&detail.with_plain_override(), style)?;
+                let numbers = self.dimension_numbers();
+                let own = read.read(scale).with_own(self.own_factor(edits, id));
+                read.style = own.style(read.style, &shown, numbers)?;
+                Some(read)
+            }
         }
     }
 }

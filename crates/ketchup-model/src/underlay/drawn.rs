@@ -118,6 +118,45 @@ impl AddedObject {
         }
     }
 
+    /// Whether it is a dimension of a length or an elevation mark drawn in Kečup.
+    pub(super) fn is_number(&self) -> bool {
+        self.number().is_some()
+    }
+
+    /// What a dimension of a length or an elevation mark drawn in Kečup shows.
+    pub(crate) fn number(&self) -> Option<String> {
+        match self {
+            Self::Dimension { dimension, .. } => Some(dimension.text()),
+            Self::Radial { dimension, .. } => Some(dimension.text()),
+            Self::Elevation { mark, .. } => Some(mark.text()),
+            _ => None,
+        }
+    }
+
+    /// Makes one that shows a length or level count its lines `ratio` times more: where a
+    /// millimetre of them is so much more of the model, its number is of the model still
+    /// (R1223og-AN-6).
+    pub(super) fn count_times(&mut self, ratio: f64) {
+        let style = match self {
+            Self::Dimension { dimension, .. } => &mut dimension.style,
+            Self::Radial { dimension, .. } => &mut dimension.style,
+            Self::Elevation { mark, .. } => &mut mark.style,
+            Self::Redimensioned { dimension, .. } => match dimension {
+                ReadDimension::Linear(dimension) => &mut dimension.style,
+                ReadDimension::Radial(dimension) => &mut dimension.style,
+                ReadDimension::Elevation(mark) => &mut mark.style,
+                ReadDimension::Angular(_) | ReadDimension::Leader(_) => return,
+            },
+            Self::Drawn { .. }
+            | Self::Copy { .. }
+            | Self::Stretched { .. }
+            | Self::Reshaped { .. }
+            | Self::Angular { .. }
+            | Self::Leader { .. } => return,
+        };
+        style.value = style.value.scaled(ratio);
+    }
+
     /// The same mapped further by `map`, a similarity ([`is_similarity`]).
     #[must_use]
     pub fn transformed(&self, map: &Affine) -> Self {

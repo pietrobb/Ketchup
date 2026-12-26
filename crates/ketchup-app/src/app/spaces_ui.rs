@@ -51,7 +51,7 @@ impl KetchupApp {
     /// picked later takes over the outline.
     pub(crate) fn picked_space_row(&self) -> Option<(SpaceRow, Aabb)> {
         let (row, with) = self.picked_space.as_ref()?;
-        if *with != self.selected_instance_paths() || self.selection.selected_group.is_some() {
+        if *with != self.selected_instance_paths() || !self.selection.groups.is_empty() {
             return None;
         }
         let row = *row;
@@ -110,14 +110,14 @@ impl KetchupApp {
                 .add_enabled(!selected.is_empty(), egui::Button::new(from_selection))
                 .clicked()
             {
-                self.create_space_from_selection();
+                self.choice_in_turn(Self::create_space_from_selection);
             }
             let in_front = self.catalog.text("spaces-create-clearance-in-front");
             if ui
                 .add_enabled(selected.len() == 1, egui::Button::new(in_front))
                 .clicked()
             {
-                self.create_clearance_in_front();
+                self.choice_in_turn(Self::create_clearance_in_front);
             }
         });
         let picked = self.picked_space_row().map(|(row, _)| row);
@@ -262,7 +262,7 @@ impl KetchupApp {
                     }
                 }
             };
-            self.commit_dock_operation(operation);
+            self.in_turn(move |app| app.commit_dock_operation(operation));
         }
     }
 
@@ -332,7 +332,7 @@ impl KetchupApp {
         self.clear_selection();
         self.picked_dimension = None;
         self.picked_joint = None;
-        self.picked_annotation = None;
+        self.picked_mark = None;
         self.picked_space = Some((row, BTreeSet::new()));
     }
 

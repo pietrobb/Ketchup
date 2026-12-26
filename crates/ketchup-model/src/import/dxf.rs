@@ -129,7 +129,7 @@ mod point;
 mod polyline;
 mod rewrite;
 pub(crate) mod style;
-mod text;
+pub(crate) mod text;
 mod underlay;
 
 use arc::{parse_arc, parse_circle, validate_arc_sweep_envelope, whole_turn_arc};

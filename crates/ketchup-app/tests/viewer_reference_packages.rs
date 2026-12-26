@@ -6,7 +6,7 @@
 //! ketchup-program-worker beside the exact worker:
 //! cargo build --release --locked -p ketchup-scheduler --bin ketchup-program-worker
 //! set KETCHUP_TEST_REPORT_DIR=C:\some\dir
-//! cargo test -p ketchup-app --release --test integration viewer_reference_packages -- --ignored --nocapture
+//! cargo test -p ketchup-app --release --test integration export_viewer_reference_packages -- --ignored --nocapture
 
 use crate::harness::poll_until;
 use eframe::egui::{Pos2, Rect, Vec2};
@@ -31,11 +31,10 @@ fn export_viewer_reference_packages() {
 /// set KETCHUP_TEST_SOURCE_DOCUMENT=C:\path\kuchyna-HPL-12-rozdelene.ketchup
 /// set KETCHUP_TEST_REPORT_DIR=C:\some\dir
 /// cargo test -p ketchup-app --test integration export_kitchen_sample -- --ignored --nocapture
-/// Its scene keeps a pan in points of a window of another size, which moves
-/// the view off the kitchen in this one; it is framed on the whole model
-/// again and saved, as Zoom Fit and Update scene do, before the export.
+/// Its scene is of an older Kečup and does not know the window it was saved in,
+/// so it is framed and saved again first.
 #[test]
-#[ignore = "needs the kitchen source document"]
+#[ignore = "needs the kitchen source document outside the repository"]
 fn export_kitchen_sample() {
     let _turn = crate::integration_support::file_turn();
     let source = ketchup_test_env::source_document().expect("KETCHUP_TEST_SOURCE_DOCUMENT");

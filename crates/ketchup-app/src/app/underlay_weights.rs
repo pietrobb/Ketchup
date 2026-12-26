@@ -4,6 +4,7 @@
 //! dimensions keep theirs.
 
 use super::underlay_edit::{FindRegions, UnderlayEditError};
+use super::view_context_menu::submenu;
 use crate::length_input::DecimalSeparator;
 use crate::*;
 use ketchup_model::underlay::weights::{BY_LAYER, OFFERED_HMM, plan_underlay_lineweight};
@@ -16,10 +17,10 @@ impl KetchupApp {
             if self.selection.underlay_objects().len() >= 2 {
                 self.menu_command_as(ui, AppCommand::Group, "context-create-group");
             }
-            ui.menu_button(self.catalog.text("context-lineweight"), |ui| {
+            submenu(ui, self.catalog.text("context-lineweight"), |ui| {
                 for weight in std::iter::once(BY_LAYER).chain(OFFERED_HMM) {
                     if ui.button(self.lineweight_label(weight)).clicked() {
-                        self.weigh_picked_underlay_objects(weight);
+                        self.choice_in_turn(move |app| app.weigh_picked_underlay_objects(weight));
                         ui.close();
                     }
                 }
@@ -33,7 +34,7 @@ impl KetchupApp {
                 .button(self.catalog.text("context-match-properties"))
                 .clicked()
             {
-                self.start_underlay_brush();
+                self.choice_in_turn(Self::start_underlay_brush);
                 ui.close();
             }
         }

@@ -430,6 +430,33 @@ pub fn plan_underlay_linetype(
     Ok(with_edits(underlay, edits))
 }
 
+impl UnderlayEdits {
+    /// Defines the linetype `name` as `linetype` for lines added to `before`, these edits
+    /// without them; refused when an object there is drawn in another pattern of that name.
+    pub(super) fn define_linetype(
+        &mut self,
+        before: &UnderlayEdits,
+        name: &str,
+        linetype: &Linetype,
+    ) -> Result<(), UnderlayObjectError> {
+        let known = self.linetypes.get(name);
+        if known.is_some_and(|known| known.pattern == linetype.pattern) {
+            return Ok(());
+        }
+        let used = known.is_some()
+            && (before.linetyped_objects.iter()).any(|(id, given)| {
+                given.name.as_deref() == Some(name) && !before.removed_objects.contains(id)
+            });
+        if used {
+            return Err(UnderlayObjectError::LinetypeDefinedOtherwise(
+                name.to_owned(),
+            ));
+        }
+        self.linetypes.insert(name.to_owned(), linetype.clone());
+        Ok(())
+    }
+}
+
 /// Whether `edits` give linetypes a drawing can hold: each object's a name defined or
 /// ByLayer or continuous, at a scale finite and above zero, each definition valid.
 pub(super) fn are_valid(edits: &UnderlayEdits) -> bool {

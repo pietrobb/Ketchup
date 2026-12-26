@@ -1,23 +1,28 @@
 //! Plans the `structure` CAD edit operation: one scene-tree change compiled to
-//! one canonical command. The document store enforces the invariants (empty
+//! canonical commands, one for most. The document store enforces the invariants (empty
 //! group, unassigned tag, unused definition, valid nesting) when the batch is
 //! previewed, so a refused change never reaches the document.
 
-use crate::diagnostics::{AssistantPlanningResult, assistant_canonical_rejection};
+use crate::diagnostics::{
+    AssistantPlanningResult, assistant_canonical_rejection, assistant_refusal,
+};
+use crate::explode::plan_explode;
 use ketchup_assistant::sidecar::AssistantStructureChange;
 use ketchup_model::document::{
     CanonicalCommand, CanonicalError, ConvertGroupPlan, DefinitionId, GroupId, OccurrenceId,
     Snapshot, TagId, Transform,
 };
 
-/// The command for `change`, and the definition and occurrence it creates, if any.
+/// The commands of a change, and the component definition and occurrence it makes, if any.
+type PlannedStructure = (Vec<CanonicalCommand>, Option<(DefinitionId, OccurrenceId)>);
+
 pub(crate) fn plan_structure_change(
     change: &AssistantStructureChange,
     snapshot: &Snapshot,
     next_definition: &mut Option<u64>,
     next_occurrence: &mut Option<u64>,
     target: &str,
-) -> AssistantPlanningResult<(CanonicalCommand, Option<(DefinitionId, OccurrenceId)>)> {
+) -> AssistantPlanningResult<PlannedStructure> {
     let rejected = |error| assistant_canonical_rejection(error, "structure", target);
     let command = match change {
         AssistantStructureChange::CreateGroup {
@@ -71,14 +76,33 @@ pub(crate) fn plan_structure_change(
             *next_definition = definition_id.0.checked_add(1);
             *next_occurrence = occurrence_id.0.checked_add(1);
             return Ok((
-                CanonicalCommand::ConvertGroupToComponent(ConvertGroupPlan::new(
-                    GroupId(*group_id),
-                    definition_id,
-                    occurrence_id,
-                    name.clone(),
-                )),
+                vec![CanonicalCommand::ConvertGroupToComponent(
+                    ConvertGroupPlan::new(
+                        GroupId(*group_id),
+                        definition_id,
+                        occurrence_id,
+                        name.clone(),
+                    ),
+                )],
                 Some((definition_id, occurrence_id)),
             ));
+        }
+        AssistantStructureChange::ExplodeComponent {
+            occurrence_id,
+            group_id,
+        } => {
+            let id = OccurrenceId(*occurrence_id);
+            let group_id = GroupId(*group_id);
+            if snapshot.group(group_id).is_some() {
+                return Err(rejected(CanonicalError::GroupAlreadyExists(group_id)));
+            }
+            let first =
+                OccurrenceId(next_occurrence.ok_or_else(|| rejected(CanonicalError::IdExhausted))?);
+            let plan = plan_explode(snapshot, id, Some(group_id), Some(first))
+                .map_err(|refusal| assistant_refusal(&refusal, "structure"))?;
+            let last = plan.occurrence_ids.last().map(|id| id.0);
+            *next_occurrence = last.and_then(|last| last.checked_add(1));
+            return Ok((plan.commands, None));
         }
         AssistantStructureChange::ReplaceDefinition {
             occurrence_id,
@@ -110,5 +134,5 @@ pub(crate) fn plan_structure_change(
             }
         }
     };
-    Ok((command, None))
+    Ok((vec![command], None))
 }

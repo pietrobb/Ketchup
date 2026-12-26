@@ -4,6 +4,7 @@
 //! ORTHO button in the status bar turns it on and off; the choice is kept for the next
 //! start beside the color scheme. An axis pinned with an arrow key still wins.
 
+use super::underlay_snapping::underlay_of;
 use crate::*;
 
 /// `delta` kept only along the axis it goes furthest, the others dropped.
@@ -15,15 +16,6 @@ pub(crate) fn square(delta: Vec3) -> Vec3 {
         Vec3::new(0.0, delta.y, 0.0)
     } else {
         Vec3::new(0.0, 0.0, delta.z)
-    }
-}
-
-/// A screen offset kept only across or only up the screen, whichever is longer.
-pub(crate) fn square_on_screen(delta: Vec2) -> Vec2 {
-    if delta.x.abs() >= delta.y.abs() {
-        Vec2::new(delta.x, 0.0)
-    } else {
-        Vec2::new(0.0, delta.y)
     }
 }
 
@@ -45,33 +37,39 @@ impl KetchupApp {
         self.remember_display_settings();
     }
 
-    /// The point a line being drawn takes under the pointer: with Ortho on and no axis
-    /// pinned, straight along an axis from where the line starts.
-    pub(crate) fn sketch_point_at_screen(
-        &self,
-        pointer: Pos2,
-        rect: Rect,
-        plane_z: f64,
-    ) -> Option<Vec3> {
-        let point = self.sketch_point_at_screen_unsquared(pointer, rect, plane_z)?;
-        Some(match self.gesture.sketch.start {
-            Some(start)
-                if self.window.ortho
-                    && self.active_tool == ActiveTool::Line
-                    && self.gesture.sketch.axis_lock.is_none() =>
-            {
-                start + square(point - start)
-            }
-            _ => point,
-        })
+    /// `point` moved straight along an axis from `start`: one of the model's, or of the
+    /// drawing plane when that is sloped, so the line stays on the face it is drawn on.
+    pub(crate) fn squared_from(&self, start: Vec3, point: Vec3) -> Vec3 {
+        let frame = self.drawing_frame(Some(start));
+        if super::directions::is_sloped(frame) && drawing_plane::point_in_frame(point, frame) {
+            let way = square(self.drawing_local_delta(start, point));
+            return self.drawing_world_delta(start, way);
+        }
+        start + square(point - start)
     }
 
-    /// Re-reads a move from the pointer: with Ortho on and no axis pinned, straight
-    /// along an axis, as Shift held takes it, and so a snap taken off the axis too.
-    pub(crate) fn advance_move(&self, drag: &mut MoveDrag, pointer: Pos2, rect: Rect, free: bool) {
-        self.track_move(drag, pointer, rect, free || self.window.ortho);
-        if self.window.ortho && drag.axis.is_none() {
-            drag.delta_mm = square(drag.delta_mm);
+    /// Re-reads a move from the pointer: with Shift held and no way shown, or Ortho on, and no
+    /// axis pinned, straight along an axis, and so a snap taken off the axis too
+    /// (R1223og-MV-5). A drawing goes along an axis of its own plane.
+    pub(crate) fn advance_move(&self, drag: &mut MoveDrag, pointer: Pos2, rect: Rect) {
+        let straight = self
+            .gesture
+            .directions
+            .straight_from(drag.pointer_start_world);
+        let axial = straight || self.window.ortho;
+        self.track_move(drag, pointer, rect, axial);
+        if axial && drag.axis.is_none() {
+            let mut way = drag.delta_mm;
+            if let Some(underlay) = underlay_of(&drag.selection)
+                && let Some(underlay) = self.document.current().underlay(underlay)
+            {
+                match underlay.view.plane.axes().2 {
+                    0 => way.x = 0.0,
+                    1 => way.y = 0.0,
+                    _ => way.z = 0.0,
+                }
+            }
+            drag.delta_mm = square(way);
         }
     }
 
@@ -98,7 +96,7 @@ impl KetchupApp {
             egui::RichText::new(label).monospace().size(10.5),
         );
         if button.on_hover_text(tip).clicked() {
-            self.set_ortho(!self.window.ortho);
+            self.dispatch_command(AppCommand::Ortho);
         }
     }
 }
@@ -118,6 +116,5 @@ mod tests {
             Vec3::new(0.0, -12.0, 0.0)
         );
         assert_eq!(square(Vec3::new(3.0, 2.0, -9.0)), Vec3::new(0.0, 0.0, -9.0));
-        assert_eq!(square_on_screen(Vec2::new(-4.0, 9.0)), Vec2::new(0.0, 9.0));
     }
 }

@@ -138,7 +138,7 @@ fn drawing_plane_rectangle_tool_remains_ready_after_completion() {
     assert!(app.complete_rectangle_sketch(Vec3::ZERO, Vec3::new(60.0, 40.0, 0.0)));
     assert_eq!(app.active_tool, ActiveTool::Rectangle);
     assert!(
-        app.gesture.sketch.armed,
+        app.draws_shape(),
         "visible Rectangle tool must accept the next first corner"
     );
     assert!(app.gesture.sketch.start.is_none());

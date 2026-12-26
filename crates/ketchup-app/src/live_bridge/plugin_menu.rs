@@ -26,11 +26,13 @@ fn default_root() -> Option<PathBuf> {
 
 /// `code: reason — cause …` of a recorded rejection.
 pub(super) fn rejection_text(rejection: &Value) -> String {
-    let mut text = format!(
-        "{}: {}",
-        rejection["code"].as_str().unwrap_or_default(),
-        rejection["reason"].as_str().unwrap_or_default()
-    );
+    let code = rejection["code"].as_str().unwrap_or_default();
+    format!("{code}: {}", rejection_reason(rejection))
+}
+
+/// The same without the code, which names nothing to one who edits by hand.
+pub(super) fn rejection_reason(rejection: &Value) -> String {
+    let mut text = (rejection["reason"].as_str().unwrap_or_default()).to_owned();
     let causes = rejection["causes"].as_array().into_iter().flatten();
     for cause in causes.filter_map(Value::as_str) {
         text.push_str(" — ");
@@ -152,6 +154,16 @@ impl PluginMenu {
 
     pub(crate) const fn is_running(&self) -> bool {
         self.run.is_some()
+    }
+
+    /// Its window asks for the inputs of a plugin.
+    pub(crate) const fn asks(&self) -> bool {
+        self.run.is_none() && self.form.is_some()
+    }
+
+    /// Closes the input form or how the last run ended; false when neither is shown.
+    pub(crate) fn close(&mut self) -> bool {
+        self.run.is_none() && (self.form.take().is_some() | self.outcome.take().is_some())
     }
 
     pub(crate) const fn is_scanning(&self) -> bool {
@@ -323,7 +335,8 @@ impl KetchupApp {
         };
         self.live.plugin_menu.outcome = None;
         if form.fields.is_empty() {
-            self.start_window_plugin(context, form);
+            let (context, folder) = (context.clone(), form.folder.clone());
+            self.once_in_turn(&folder, move |app| app.start_window_plugin(&context, form));
         } else {
             self.live.plugin_menu.form = Some(form);
         }
@@ -448,11 +461,11 @@ impl KetchupApp {
                 }
             });
         if close {
-            menu.form = None;
-            menu.outcome = None;
+            menu.close();
         }
         if run && let Some(form) = menu.form.take() {
-            self.start_window_plugin(context, form);
+            let context = context.clone();
+            self.in_turn(move |app| app.start_window_plugin(&context, form));
         }
     }
 }

@@ -1,25 +1,37 @@
 use super::*;
+use crate::app::directions::Way;
 use ketchup_model::tolerance::APPROXIMATION;
 
-const HOVER_FILL: Color32 = Color32::from_rgba_premultiplied(24, 94, 120, 120);
+pub(super) const HOVER_FILL: Color32 = Color32::from_rgba_premultiplied(24, 94, 120, 120);
+pub(super) const HOVERED_OUTLINE: Color32 = Color32::from_rgb(76, 156, 216);
 const SELECTED_FILL: Color32 = Color32::from_rgba_premultiplied(128, 66, 18, 140);
 
 impl KetchupApp {
+    /// The names of the open groups and components, from the outermost in.
+    #[must_use]
+    pub fn edit_context_names(&self) -> Vec<String> {
+        let contexts = self.selection.edit_context.iter();
+        contexts
+            .map(|context| {
+                self.object_name(&match context {
+                    EditContext::Group(id) => PickedObject::Group(*id),
+                    EditContext::Definition { instance_path, .. } => {
+                        match instance_path.steps().last() {
+                            Some(InstancePathStep::Group(_)) => {
+                                PickedObject::LocalGroup(instance_path.clone())
+                            }
+                            _ => PickedObject::Occurrence(instance_path.clone()),
+                        }
+                    }
+                })
+            })
+            .collect()
+    }
+
     #[must_use]
     pub fn edit_context_readout(&self) -> String {
-        let snapshot = self.document.current();
         let mut path = vec![self.catalog.text("viewport-context-root")];
-        for context in &self.selection.edit_context {
-            let name = match context {
-                EditContext::Group(id) => snapshot.group(*id).map(|group| group.name()),
-                EditContext::Definition { definition_id, .. } => snapshot
-                    .definition(*definition_id)
-                    .map(|definition| definition.name()),
-            };
-            if let Some(name) = name {
-                path.push(name.to_owned());
-            }
-        }
+        path.extend(self.edit_context_names());
         if self.selection.edit_context.is_empty() {
             self.catalog.text("viewport-context-outside")
         } else {
@@ -147,7 +159,7 @@ impl KetchupApp {
         rect: Rect,
     ) {
         let Some(pointer) = pointer else { return };
-        if !self.gesture.sketch.armed {
+        if !self.draws_shape() {
             return;
         }
         let plane_z = self
@@ -168,7 +180,7 @@ impl KetchupApp {
         let frame = (self.active_tool != ActiveTool::Line
             && (!self.uses_drawing_plane() || self.gesture.sketch.start.is_some()))
         .then_some(frame);
-        let Some((origin, axis)) = self.datum_snap_at_screen(pointer, rect, frame) else {
+        let Some((origin, axis)) = self.seen_datum_snap_at_screen(pointer, rect, frame) else {
             return;
         };
         if axis.is_some()
@@ -178,7 +190,17 @@ impl KetchupApp {
         {
             return;
         }
-        let point = self.project(origin, rect);
+        // The mark shows the point taken, which a way or a pinned direction may give instead.
+        let sketch = &self.gesture.sketch;
+        let taken = sketch.cursor.filter(|_| sketch.start.is_some());
+        let marked = |point: Vec3| match axis {
+            Some(axis) => Way::along(Vec3::ZERO, axis).runs_through(point),
+            None => length(point - origin) <= DEFAULT_LINEAR_TOLERANCE_MM,
+        };
+        if taken.is_some_and(|point| !marked(point)) {
+            return;
+        }
+        let point = self.project(taken.unwrap_or(origin), rect);
         painter.circle_filled(point, 4.0, Color32::from_rgb(80, 230, 190));
         painter.circle_stroke(point, 9.0, Stroke::new(2.0_f32, Color32::WHITE));
         painter.text(
@@ -195,14 +217,60 @@ impl KetchupApp {
 
     /// The hovered target as the viewport paints it. Measure and the camera
     /// tools act on points or the view, not on the face under the pointer, so
-    /// filling that face would only flicker from face to face while aiming.
+    /// filling that face would only flicker from face to face while aiming. Fillet and
+    /// Chamfer take an edge.
     pub(crate) fn painted_hover_target(&self) -> Option<&SelectionId> {
         self.hover.target.as_ref().filter(|_| {
-            !matches!(
-                self.active_tool,
-                ActiveTool::Measure | ActiveTool::Orbit | ActiveTool::Pan | ActiveTool::ZoomWindow
-            )
+            self.hover.object.is_none()
+                && !self.picks_solid_edges()
+                && !matches!(
+                    self.active_tool,
+                    ActiveTool::Measure
+                        | ActiveTool::Orbit
+                        | ActiveTool::Pan
+                        | ActiveTool::ZoomWindow
+                )
         })
+    }
+
+    /// Outlines the group or component a click would take: filling the one face under the
+    /// pointer would promise that face.
+    pub(super) fn paint_hovered_object(&self, painter: &egui::Painter, rect: Rect) {
+        let Some(object) = self.hover.object.as_ref() else {
+            return;
+        };
+        if self.transform_tool.session.is_some() || self.object_is_selected(object) {
+            return;
+        }
+        let Some([minimum, maximum]) = self.hovered_object_bounds(object) else {
+            return;
+        };
+        let size = maximum - minimum;
+        let corners = box_corners(size.x, size.y, size.z).map(|corner| corner + minimum);
+        let stroke = Stroke::new(1.6_f32, HOVERED_OUTLINE);
+        // Box corners differ in one coordinate along each of the 12 edges.
+        for from in 0..8_usize {
+            for bit in [1, 2, 4] {
+                if from & bit == 0 {
+                    let ends = [corners[from], corners[from | bit]];
+                    painter.line_segment(ends.map(|corner| self.project(corner, rect)), stroke);
+                }
+            }
+        }
+    }
+
+    /// The edge drawn on its own that a click would take.
+    pub(super) fn paint_hovered_edge(&self, painter: &egui::Painter, edges: &[ProjectedEdge]) {
+        let Some(hovered) = (self.painted_hover_target())
+            .filter(|hovered| matches!(hovered.element, ElementId::Edge(_)))
+            .filter(|_| self.transform_tool.session.is_none())
+        else {
+            return;
+        };
+        let stroke = Stroke::new(3.0_f32, HOVERED_OUTLINE);
+        for edge in edges.iter().filter(|edge| edge.selection == *hovered) {
+            painter.line_segment(edge.points, stroke);
+        }
     }
 
     pub(super) fn paint_face_feedback<'a>(
@@ -218,15 +286,17 @@ impl KetchupApp {
         // Draw the hovered target last, including when it is behind another body.
         for hovered_pass in [false, true] {
             for face in &faces {
-                if face.previewed {
+                // A solid previewed is neither pointed at nor picked, but dimmed like any other.
+                let dimmed = face.out_of_context && !self.selection.edit_context.is_empty();
+                if face.previewed && !dimmed {
                     continue;
                 }
                 let hovered = self.painted_hover_target() == Some(&face.selection);
                 if hovered != hovered_pass {
                     continue;
                 }
-                let selected = self.selection.primary.as_ref() == Some(&face.selection);
-                let fill = if face.out_of_context && !self.selection.edit_context.is_empty() {
+                let selected = self.selection.paints(&face.selection);
+                let fill = if dimmed {
                     Color32::from_rgba_unmultiplied(190, 195, 205, 95)
                 } else if hovered && choosing_hidden_target {
                     HOVER_FILL
@@ -780,7 +850,6 @@ mod tests {
     fn locked_vertical_line_preview_is_blue_and_keeps_its_spatial_length() {
         let mut app = KetchupApp::new();
         app.active_tool = ActiveTool::Line;
-        app.gesture.sketch.armed = true;
         app.gesture.sketch.start = Some(Vec3::new(0.0, 0.0, 20.0));
         app.gesture.sketch.cursor = Some(Vec3::new(0.0, 0.0, 55.0));
         app.gesture.sketch.axis_lock = Some(Axis::Z);

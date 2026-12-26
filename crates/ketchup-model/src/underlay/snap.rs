@@ -7,6 +7,9 @@
 //! chords on both sides of it are the equal chords of one arc, as the import cuts them.
 //! An arc's midpoint and nearest point lie on its chords, at most
 //! [`crate::tolerance::UNDERLAY_ARC_CHORD_MM`] from the arc itself.
+//!
+//! The lines of a hatch's pattern are not snapped to: they mark an area, not a point of the
+//! building (R1223og-AN-3); the boundary drawn around them is.
 
 use super::{UnderlayLines, arc_chord_step};
 use crate::tolerance::{APPROXIMATION, ROUNDING};
@@ -121,8 +124,15 @@ impl UnderlaySnapIndex {
         let mut piece_of = Vec::with_capacity(capacity);
         let mut pieces = Vec::new();
         let mut layer_ends = Vec::with_capacity(lines.layers().len());
-        for layer in lines.layers() {
+        let mut snapped = Vec::with_capacity(capacity);
+        for (layer, hatched) in lines.layers().iter().zip(hatched_points(lines)) {
+            let mut at = 0;
             for points in layer.polylines() {
+                let hatch = hatched.partition_point(|part| part.end <= at);
+                if !(hatched.get(hatch)).is_some_and(|part| part.start <= at) {
+                    snapped.extend(segments.len()..segments.len() + points.len() - 1);
+                }
+                at += points.len();
                 add_polyline(
                     points,
                     &mut segments,
@@ -133,7 +143,7 @@ impl UnderlaySnapIndex {
             }
             layer_ends.push(segments.len());
         }
-        let grids = Grids::new(&segments);
+        let grids = Grids::new(&segments, &snapped);
         Self {
             segments,
             layer_ends,
@@ -267,6 +277,25 @@ impl UnderlaySnapIndex {
             length_mm,
         })
     }
+}
+
+/// Per layer of `lines`, where the points of its hatches lie, in order.
+fn hatched_points(lines: &UnderlayLines) -> Vec<Vec<std::ops::Range<usize>>> {
+    let mut hatched = vec![Vec::new(); lines.layers().len()];
+    let objects = lines.objects().objects.iter();
+    for part in objects
+        .filter(|object| !object.removed && super::rehatch::is_hatch(object))
+        .flat_map(|object| &object.parts)
+        .filter(|part| !part.points.is_empty())
+    {
+        if let Some(layer) = hatched.get_mut(super::index(part.layer)) {
+            layer.push(super::index(part.points.start)..super::index(part.points.end));
+        }
+    }
+    for layer in &mut hatched {
+        layer.sort_unstable_by_key(|part| part.start);
+    }
+    hatched
 }
 
 /// Adds the segments of one polyline, their corners and the pieces between them.
@@ -458,7 +487,8 @@ const MAX_CELLS_PER_SEGMENT: f64 = 16.0;
 struct Grids(Vec<Grid>);
 
 impl Grids {
-    fn new(segments: &[[[f64; 2]; 2]]) -> Self {
+    /// The grids that find those of `segments` that `members` names.
+    fn new(segments: &[[[f64; 2]; 2]], members: &[usize]) -> Self {
         let Some(first) = segments.first() else {
             return Self::default();
         };
@@ -478,8 +508,9 @@ impl Grids {
             cell *= 2.0;
         }
         let mut levels: Vec<Vec<usize>> = Vec::new();
-        for (index, [start, end]) in segments.iter().enumerate() {
-            let along = difference(*end, *start).map(f64::abs);
+        for &index in members {
+            let [start, end] = segments[index];
+            let along = difference(end, start).map(f64::abs);
             let (mut level, mut size) = (0, cell);
             // A segment crosses at most this many cells of `size`.
             while along[0] / size + along[1] / size + 3.0 > MAX_CELLS_PER_SEGMENT {

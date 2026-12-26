@@ -17,7 +17,8 @@ use super::layering::takes_layer;
 use super::linetypes::{ObjectLinetype, standard_linetypes};
 use super::object_query::ObjectIndex;
 use super::objects::UnderlayObject;
-use super::rehatch::{hatch_of, is_hatch};
+use super::read_dimension::{ReadDimension, redimension};
+use super::rehatch::{hatch_of, is_hatch, is_kept_as_read};
 use super::retext::{in_read_font, is_text, text_edit_of};
 use super::weights::is_lineweight;
 use super::{UnderlayId, UnderlayLines, UnderlayPlanError};
@@ -61,7 +62,9 @@ pub fn plan_underlay_match(
     let layered = takes_layer(from) && underlay.layers.iter().any(|known| known.name == layer);
     let styled = takes_style(from);
     let before = &underlay.edits;
-    let source_hatch = hatch_of(lines, before, source, known).filter(|_| is_hatch(from));
+    // One in a pattern of no lines kept has none to give.
+    let source_hatch = hatch_of(lines, before, source, known)
+        .filter(|hatch| is_hatch(from) && !is_kept_as_read(from, hatch));
     let source_text = text_edit_of(lines, before, source).filter(|_| is_text(from));
     let source_dimension = lines.linear_dimension(before, source);
     let mut edits = before.clone();
@@ -71,7 +74,7 @@ pub fn plan_underlay_match(
         let known = (before.linetypes.iter())
             .map(|(name, linetype)| (name.as_str(), linetype))
             .chain(standard.iter().map(|(name, linetype)| (*name, linetype)));
-        drawn_style(lines, &index, id, known)
+        drawn_style(lines, before, &index, id, known)
     };
     let source_drawn = drawn(source);
     for target in targets.iter().copied().filter(|target| *target != source) {
@@ -111,14 +114,19 @@ pub fn plan_underlay_match(
         }
         if let Some(from) = &source_dimension
             && let Some(dimension) = lines.linear_dimension(before, target)
-            && dimension.style != from.style
         {
+            // How it looks, not the number it shows: a detail's scale stays the detail's.
             let matched = super::dimension::LinearDimension {
-                style: from.style,
-                ..dimension
+                style: super::dimension::DimensionStyle {
+                    decimals: dimension.style.decimals,
+                    value: dimension.style.value,
+                    ..from.style
+                },
+                ..dimension.clone()
             };
-            if matched.is_valid() {
-                super::dimension::redimension(&mut edits, object.added_by, target, matched)?;
+            if matched != dimension && matched.is_valid() {
+                let matched = ReadDimension::Linear(matched);
+                redimension(&mut edits, underlay, lines, target, matched)?;
             }
         }
         if !(styled && takes_style(object)) {

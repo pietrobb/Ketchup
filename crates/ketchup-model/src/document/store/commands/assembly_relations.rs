@@ -54,17 +54,11 @@ pub(super) fn apply(
                 );
             }
             for (path, transform) in instance_transforms {
-                validate_transform(*transform)?;
-                if path.is_root()
-                    || !matches!(path.steps().last(), Some(InstancePathStep::Occurrence(_)))
-                    || resolve_product_instance_path(&edit.product, path).is_none()
-                {
-                    return Err(CanonicalError::InvalidInstancePath);
-                }
-                edit.product
-                    .instance_transform_overrides
-                    .insert(path.clone(), *transform);
+                set_instance_pose(&mut edit.product, path, *transform)?;
             }
+        }
+        CanonicalCommand::SetInstancePose { path, transform } => {
+            set_instance_pose(&mut edit.product, path, *transform)?;
         }
         CanonicalCommand::CreateAssemblyMate(mate) => {
             ensure_product_id(mate.id().0)?;
@@ -429,6 +423,30 @@ fn apply_mechanism_element(
                 .ok_or(CanonicalError::AssemblyGroundContactNotFound(*id))?;
         }
         _ => return Err(CanonicalError::CommandOutsideFamily("mechanism element")),
+    }
+    Ok(())
+}
+
+/// Places the part at `path` in this copy of its component alone. Where the component itself
+/// has it is no place of its own: there the part goes with the component again.
+fn set_instance_pose(
+    product: &mut ProductModel,
+    path: &InstancePath,
+    transform: Transform,
+) -> Result<(), CanonicalError> {
+    validate_transform(transform)?;
+    if path.is_root()
+        || !matches!(path.steps().last(), Some(InstancePathStep::Occurrence(_)))
+        || resolve_product_instance_path(product, path).is_none()
+    {
+        return Err(CanonicalError::InvalidInstancePath);
+    }
+    let place = place_in_component(product, path);
+    let poses = &mut product.instance_transform_overrides;
+    if place.is_some_and(|place| transforms_equivalent(place, transform)) {
+        poses.remove(path);
+    } else {
+        poses.insert(path.clone(), transform);
     }
     Ok(())
 }

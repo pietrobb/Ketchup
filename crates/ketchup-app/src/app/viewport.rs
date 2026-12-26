@@ -1,5 +1,7 @@
 //! The 3D viewport: drawing, picking at screen positions, projection, inference and measurement.
 
+use super::copy_selection::moved_box;
+use super::overlay_edges::{is_open_profile, open_edges};
 use super::screen_projector::mesh_index;
 use super::viewport_paint::facing;
 pub(crate) use super::viewport_paint::paint_dashed_segment;
@@ -47,10 +49,8 @@ impl KetchupApp {
 
     #[must_use]
     pub fn hovered_overlap_choice(&self) -> Option<(usize, usize)> {
-        self.hover
-            .pick
-            .as_ref()
-            .map(|pick| (self.hover.overlap_index, pick.overlapping.len()))
+        let choices = self.overlap_choices(self.hover.pick.as_ref()?);
+        Some((self.overlap_rank(&choices), choices.len()))
     }
 
     #[doc(hidden)]
@@ -117,26 +117,27 @@ impl KetchupApp {
         });
         drop(cache);
         if rebuild {
-            let active_context_paths = self
-                .active_scene_query_for_snapshot(snapshot)
-                .into_iter()
-                .map(|occurrence| occurrence.instance_path)
-                .collect::<BTreeSet<_>>();
+            let reach = self.pick_reach(snapshot);
             let canonical = CanonicalInteractionProjection::from_snapshot(snapshot);
             let exact_results = self.interaction_exact_registry(snapshot);
             let exact =
                 ExactInteractionProjection::from_snapshot_where(snapshot, &exact_results, |path| {
-                    active_context_paths.contains(path)
+                    reach.contains(path)
                 })
                 .with_triangle_index(&self.hover.triangle_indices);
             let mesh = MeshInteractionProjection::from_snapshot_sharing(
                 snapshot,
-                |path| active_context_paths.contains(path) && !exact.contains_occurrence(path),
+                |path| reach.contains(path) && !exact.contains_occurrence(path),
                 &self.hover.mesh_share,
             );
+            // Edges drawn on their own have no surface; they are pointed at as edges.
+            let is_open = |occurrence: &ketchup_interaction::projection::ProjectedOccurrence| {
+                (occurrence.body.profile_feature_id).is_some_and(|id| is_open_profile(snapshot, id))
+            };
             let boxes = canonical
                 .scene_where(|occurrence| {
-                    active_context_paths.contains(&occurrence.instance_path)
+                    reach.contains(&occurrence.instance_path)
+                        && !is_open(occurrence)
                         && !exact.contains_occurrence(&occurrence.instance_path)
                         && !mesh.contains_occurrence(&occurrence.instance_path)
                         && !Self::definition_is_imported_exact_body(
@@ -148,8 +149,9 @@ impl KetchupApp {
                 .expect("canonical visible box projections are valid");
             let proxies = canonical
                 .scene_where(|occurrence| {
-                    active_context_paths.contains(&occurrence.instance_path)
+                    reach.contains(&occurrence.instance_path)
                         && occurrence.local_box.is_some()
+                        && !is_open(occurrence)
                 })
                 .expect("canonical visible proxy projections are valid");
             if let Ok(mut cache) = self.hover.projection_cache.try_borrow_mut() {
@@ -159,13 +161,15 @@ impl KetchupApp {
                     canonical_digest: snapshot.canonical_digest(),
                     edit_context: self.selection.edit_context.clone(),
                     exact_results_stamp,
+                    object_box: RefCell::default(),
                     canonical,
                     exact,
                     mesh,
                     boxes,
                     proxies,
+                    open_edges: open_edges(snapshot),
                     render_boxes: std::cell::OnceCell::new(),
-                    frame_bounds: std::cell::OnceCell::new(),
+                    frame: app::frame_bounds::FrameCache::default(),
                     selection_measures: Default::default(),
                     snap_geometry: scene_snapping::SnapGeometrySlot::new(
                         snapshot,
@@ -192,93 +196,8 @@ impl KetchupApp {
             .occurrences()
             .iter()
             .filter(|occurrence| !occurrence.visible)
-            .filter_map(|occurrence| {
-                let [minimum, maximum] = self.definition_local_bounds(
-                    snapshot,
-                    occurrence.body.definition_id,
-                    occurrence.local_box,
-                    true,
-                )?;
-                let size = maximum - minimum;
-                Some(box_corners(size.x, size.y, size.z).map(|corner| {
-                    transform_model_point(occurrence.canonical_world_transform, corner + minimum)
-                }))
-            })
+            .filter_map(|occurrence| self.own_box_corners(snapshot, occurrence))
             .collect()
-    }
-
-    pub(crate) fn active_frame_bounds(&self) -> Vec<(Vec3, Vec3)> {
-        let snapshot = self.document.current();
-        self.refresh_interaction_projection_cache(&snapshot);
-        if let Some(bounds) = self
-            .hover
-            .projection_cache
-            .borrow()
-            .as_ref()
-            .and_then(|cache| cache.frame_bounds.get())
-        {
-            return bounds.clone();
-        }
-        let mut bounds = self
-            .active_boxes()
-            .into_iter()
-            .map(|item| (item.origin_mm, item.size_mm))
-            .collect::<Vec<_>>();
-        for occurrence in self.active_scene_query() {
-            let Some(definition) = snapshot.definition(occurrence.definition_id) else {
-                continue;
-            };
-            let matrix = occurrence.transform.matrix();
-            let mut mesh_vertices = definition
-                .feature_ids()
-                .iter()
-                .filter_map(|feature_id| snapshot.feature(*feature_id))
-                .filter_map(|feature| match feature.kind() {
-                    FeatureKind::MeshBody(mesh) => Some(mesh.vertices_mm.iter()),
-                    _ => None,
-                })
-                .flatten()
-                .map(|vertex| {
-                    Vec3::new(
-                        matrix[0] * vertex[0]
-                            + matrix[1] * vertex[1]
-                            + matrix[2] * vertex[2]
-                            + matrix[3],
-                        matrix[4] * vertex[0]
-                            + matrix[5] * vertex[1]
-                            + matrix[6] * vertex[2]
-                            + matrix[7],
-                        matrix[8] * vertex[0]
-                            + matrix[9] * vertex[1]
-                            + matrix[10] * vertex[2]
-                            + matrix[11],
-                    )
-                });
-            let Some(first) = mesh_vertices.next() else {
-                continue;
-            };
-            let (minimum, maximum) =
-                mesh_vertices.fold((first, first), |(minimum, maximum), point| {
-                    (
-                        Vec3::new(
-                            minimum.x.min(point.x),
-                            minimum.y.min(point.y),
-                            minimum.z.min(point.z),
-                        ),
-                        Vec3::new(
-                            maximum.x.max(point.x),
-                            maximum.y.max(point.y),
-                            maximum.z.max(point.z),
-                        ),
-                    )
-                });
-            bounds.push((minimum, maximum - minimum));
-        }
-        bounds.extend(self.shown_underlay_bounds(&snapshot));
-        if let Some(cache) = self.hover.projection_cache.borrow().as_ref() {
-            cache.frame_bounds.get_or_init(|| bounds.clone());
-        }
-        bounds
     }
 
     pub(crate) fn render_boxes_from_projection(
@@ -424,59 +343,17 @@ impl KetchupApp {
         self.project(point, rect)
     }
 
-    pub(crate) fn select_from_viewport(&mut self, target: Option<SelectionId>, additive: bool) {
-        let Some(target) = target else {
-            if !additive {
-                self.clear_selection();
-            }
-            return;
-        };
-        if let ElementId::Underlay { underlay, segment } = target.element {
-            self.pick_underlay_object(underlay, segment, additive);
-            return;
-        }
-        let occurrence_id = target.instance_path.root_occurrence();
-        if !self.occurrence_in_active_context(&target.instance_path) {
-            return;
-        }
-        self.end_transform_correction();
-        let snapshot = self.document.current();
-        if self.selection.edit_context.is_empty()
-            && target.instance_path.is_root()
-            && let Some(group_id) = snapshot
-                .occurrence(occurrence_id)
-                .and_then(|occurrence| occurrence.parent())
-        {
-            self.select_group(group_id);
-            return;
-        }
-        self.select_part_from_viewport(target, additive);
-    }
-
     /// Selects the clicked part itself even inside a group: a click on an exact
     /// face picks that part, so Shift on another face adds or removes that part.
-    fn select_part_from_viewport(&mut self, target: SelectionId, additive: bool) {
-        if !self.occurrence_in_active_context(&target.instance_path) {
+    pub(crate) fn select_part_from_viewport(&mut self, target: SelectionId, additive: bool) {
+        if !self.part_is_reached(&target.instance_path) {
             return;
         }
         self.end_transform_correction();
-        let snapshot = self.document.current();
         self.exact.clicked_box_face =
             (!additive && matches!(target.element, ElementId::Face { .. })).then(|| target.clone());
         self.selection.select_exact(target.clone(), additive);
-        if let Some(item) = snapshot
-            .scene_query()
-            .into_iter()
-            .find(|item| item.instance_path == target.instance_path)
-        {
-            self.digest = self.catalog.format(
-                "digest-selected-viewport",
-                &BTreeMap::from([
-                    ("name", item.definition_name),
-                    ("count", item.shared_occurrence_count.to_string()),
-                ]),
-            );
-        }
+        self.say_selected(&PickedObject::Occurrence(target.instance_path));
     }
 
     /// Current camera magnification, as changed by zoom commands and the wheel.
@@ -506,43 +383,6 @@ impl KetchupApp {
         let snapshot = self.document.current();
         let projection = CanonicalInteractionProjection::from_snapshot(&snapshot);
         self.hidden_ghost_corners(&snapshot, &projection).len()
-    }
-
-    pub(crate) fn camera_view_state(&self) -> CameraViewState {
-        CameraViewState {
-            projection_mode: self.camera.projection_mode,
-            yaw: self.camera.yaw,
-            pitch: self.camera.pitch,
-            target_z: self.camera.target_z,
-            zoom: self.camera.zoom,
-            pan: self.camera.pan,
-            view: self.view,
-        }
-    }
-
-    pub(crate) fn remember_camera_change(&mut self, before: CameraViewState) -> bool {
-        if self.camera_view_state() == before {
-            return false;
-        }
-        self.camera.previous_view = Some(before);
-        true
-    }
-
-    pub fn previous_view(&mut self) {
-        let Some(previous) = self.camera.previous_view.take() else {
-            return;
-        };
-        let current = self.camera_view_state();
-        self.camera.projection_mode = previous.projection_mode;
-        self.camera.yaw = previous.yaw;
-        self.camera.pitch = previous.pitch;
-        self.camera.target_z = previous.target_z;
-        self.camera.zoom = previous.zoom;
-        self.camera.pan = previous.pan;
-        self.view = previous.view;
-        self.refresh_camera_distance();
-        self.camera.previous_view = Some(current);
-        self.digest = self.catalog.text("digest-previous-view");
     }
 
     /// Flip a viewport presentation switch; the document and what can be
@@ -720,6 +560,9 @@ impl KetchupApp {
         if matches!(selection.element, ElementId::TopologicalFace(_)) {
             return self.planar_screen_projection(selection, pointer, rect);
         }
+        if let Some(profile) = self.drawn_profile(&self.document.current(), selection) {
+            return Some(self.direction_on_screen(profile.middle, profile.normal, rect));
+        }
         let item = self
             .active_boxes()
             .into_iter()
@@ -755,53 +598,7 @@ impl KetchupApp {
                 Vec3::new(0.0, 0.0, sign)
             }
         };
-        let projected = self.project(center + normal, rect) - self.project(center, rect);
-        let pixels_per_mm = projected.length();
-        if pixels_per_mm > SCREEN_ROUNDING_PX {
-            Some((projected / pixels_per_mm, pixels_per_mm))
-        } else {
-            let fallback_scale = self.camera.zoom * rect.width().min(rect.height()) / 420.0;
-            Some((Vec2::new(0.0, -1.0), fallback_scale.max(SCREEN_ROUNDING_PX)))
-        }
-    }
-
-    pub(crate) fn render_box(&self, item: RenderBox) -> RenderBox {
-        if self.has_occurrence_operation_preview()
-            && item.instance_path.is_root()
-            && let Some(preview) = self
-                .tool_preview
-                .get::<OccurrenceOperationPreview>()
-                .and_then(|operation| operation.boxes.get(&item.instance_path.root_occurrence()))
-        {
-            return preview.clone();
-        }
-        if !self.has_preview() {
-            return item;
-        }
-        let Some(ephemeral) = self.tool_preview.get::<EphemeralBoxPreview>() else {
-            return item;
-        };
-        let preview = &ephemeral.plan.preview_box;
-        let selection = &ephemeral.plan.source.target;
-        if preview.definition_id != item.definition_id {
-            return item;
-        }
-        if item.instance_path == selection.instance_path {
-            return preview.clone();
-        }
-        let preview_element = match &selection.element {
-            ElementId::Face {
-                axis,
-                side: Side::Minimum,
-            } if item.instance_path != selection.instance_path => ElementId::Face {
-                axis: *axis,
-                side: Side::Maximum,
-            },
-            element => element.clone(),
-        };
-        face_extent(preview, Some(&selection.element))
-            .and_then(|extent| resize_box_from_face(&item, &preview_element, extent))
-            .unwrap_or(item)
+        Some(self.direction_on_screen(center, normal, rect))
     }
 
     pub(crate) fn circular_cut_profile_target_at_screen(
@@ -989,10 +786,11 @@ impl KetchupApp {
         &self,
         snapshot: &Snapshot,
         item: &RenderBox,
+        proxy_preview: bool,
     ) -> Option<renderer::PlanarProfileMesh> {
         let mesh = renderer::canonical_profile_feature_mesh(snapshot, item.profile_feature_id)
             .or_else(|| {
-                if self.proxy_preview_is_active(item) {
+                if proxy_preview {
                     return None;
                 }
                 let points_mm = snapshot
@@ -1053,40 +851,21 @@ impl KetchupApp {
         exact_projection: &ExactInteractionProjection,
     ) -> Vec<RenderBox> {
         let mut boxes = self.active_boxes_for_snapshot(snapshot);
-        if let Some((drag, _)) = self.move_session()
-            && self.move_preview_is_current(drag)
-            && (drag.copy || drag.profile_target.is_none())
-        {
-            let mut copies = Vec::new();
-            for item in boxes
-                .iter_mut()
-                .filter(|item| self.move_drag_applies_to_path(drag, &item.instance_path))
-            {
-                let mut preview = item.clone();
-                preview.origin_mm += drag.delta_mm;
-                if drag.copy && drag.group_id.is_none() {
-                    copies.push(preview);
-                } else {
-                    *item = preview;
-                }
-            }
-            boxes.extend(copies);
-        }
-        if self.has_occurrence_operation_preview()
-            && let Some(operation) = self.tool_preview.get::<OccurrenceOperationPreview>()
-        {
-            for (occurrence_id, preview_box) in &operation.boxes {
-                if !boxes
-                    .iter()
-                    .any(|item| item.instance_path == InstancePath::root(*occurrence_id))
-                {
-                    boxes.push(preview_box.clone());
-                }
+        let drawn = self.drawn_preview();
+        if let Some((drag, _)) = self.move_session() {
+            for item in (boxes.iter_mut()).filter(|item| drawn.moves(&item.instance_path)) {
+                item.origin_mm += drag.delta_mm;
             }
         }
-        if self.has_occurrence_operation_preview()
-            && let Some(operation) = self.tool_preview.get::<OccurrenceOperationPreview>()
-        {
+        self.shift_arranged_boxes(&mut boxes);
+        if let Some(operation) = drawn.operation {
+            let shown: BTreeSet<_> = boxes
+                .iter()
+                .map(|item| item.instance_path.clone())
+                .collect();
+            let made = operation.boxes.iter();
+            let made = made.filter(|(path, _)| !shown.contains(*path));
+            boxes.extend(made.map(|(_, item)| item.clone()));
             boxes.retain(|item| {
                 !item.instance_path.is_root()
                     || !operation
@@ -1096,118 +875,16 @@ impl KetchupApp {
         }
         boxes.retain(|item| {
             if item.extrusion_feature_id.is_none()
-                && snapshot
-                    .feature(item.profile_feature_id)
-                    .is_some_and(|feature| {
-                        matches!(feature.kind(), FeatureKind::Profile { closed: false, .. })
-                    })
+                && is_open_profile(snapshot, item.profile_feature_id)
             {
                 return false;
             }
-            let proxy_preview = self.proxy_preview_is_active(item);
+            let proxy_preview = drawn.is_proxy(item);
             (!Self::definition_is_imported_exact_body(snapshot, item.definition_id)
                 || proxy_preview)
                 && (!exact_projection.contains_occurrence(&item.instance_path) || proxy_preview)
         });
         boxes
-    }
-
-    pub(crate) fn orbit(&mut self, pointer_delta: Vec2) {
-        self.camera.yaw += pointer_delta.x * 0.006;
-        self.camera.pitch += pointer_delta.y * 0.006;
-    }
-
-    /// The first measured point while a measurement is being taken.
-    pub(crate) const fn measure_anchor(&self) -> Option<Vec3> {
-        match (self.gesture.measure.start, self.gesture.measure.end) {
-            (start, None) => start,
-            _ => None,
-        }
-    }
-
-    /// The measured segment, either finished or following the pointer.
-    pub(crate) fn measure_span(&self) -> Option<(Vec3, Vec3)> {
-        let start = self.gesture.measure.start?;
-        let end = self.gesture.measure.end.or(self.gesture.measure.cursor)?;
-        Some((start, end))
-    }
-
-    /// Record a measured point. Measuring never changes the document.
-    pub(crate) fn add_measured_point(&mut self, point: Vec3) {
-        if let Some(start) = self.measure_anchor() {
-            self.gesture.measure.end = Some(point);
-            self.gesture.measure.cursor = Some(point);
-            self.status_key = "status-ready";
-            self.digest = self.measurement_text(start, point, "digest-measured");
-        } else {
-            self.gesture.measure.start = Some(point);
-            self.gesture.measure.cursor = Some(point);
-            self.gesture.measure.end = None;
-            self.value_box.input.clear();
-            self.status_key = "status-measure-second-point";
-        }
-    }
-
-    pub(crate) fn measurement_text(&self, start: Vec3, end: Vec3, key: &str) -> String {
-        let delta = Vec3::new(end.x - start.x, end.y - start.y, end.z - start.z);
-        self.catalog.format(
-            key,
-            &BTreeMap::from([
-                ("distance", format_height(length(delta))),
-                ("vector", format_vector_mm(delta)),
-            ]),
-        )
-    }
-
-    pub(crate) fn clear_measurement(&mut self) {
-        self.gesture.measure = crate::gesture::MeasureGesture::default();
-    }
-
-    /// The length in millimetres of the edge read with Ctrl held, if any.
-    #[must_use]
-    pub fn measured_edge_length_mm(&self) -> Option<f64> {
-        self.gesture
-            .measure
-            .edge
-            .as_ref()
-            .map(|(_, length)| *length)
-    }
-
-    /// The measured distance in millimetres, once both points are placed.
-    #[must_use]
-    pub fn measured_points(&self) -> Option<(Vec3, Vec3)> {
-        Some((self.gesture.measure.start?, self.gesture.measure.end?))
-    }
-
-    /// The measured distance in millimetres, once both points are placed.
-    #[must_use]
-    pub fn measured_distance_mm(&self) -> Option<f64> {
-        let (start, end) = self.measured_points()?;
-        Some(length(Vec3::new(
-            end.x - start.x,
-            end.y - start.y,
-            end.z - start.z,
-        )))
-    }
-
-    pub(crate) fn sketch_point_at_screen_unsquared(
-        &self,
-        pointer: Pos2,
-        rect: Rect,
-        plane_z: f64,
-    ) -> Option<Vec3> {
-        if self.active_tool == ActiveTool::Line
-            && let (Some(start), Some(axis)) =
-                (self.gesture.sketch.start, self.gesture.sketch.axis_lock)
-        {
-            let ray = self.view_ray(pointer, rect)?;
-            let travel = axis_travel_along(&ray, start, axis)?;
-            return self
-                .scene_snap_at_screen(pointer, rect, 8.0, None)
-                .map(|snap| snap.position_mm)
-                .or(Some(start + axis_direction(axis) * travel));
-        }
-        self.viewport_point_at_screen(pointer, rect, plane_z)
     }
 
     fn navigation_anchor(&self, pointer: Pos2, rect: Rect) -> Option<Vec3> {
@@ -1250,50 +927,6 @@ impl KetchupApp {
         self.refresh_camera_distance();
         let new_position = self.project(anchor, rect);
         self.camera.pan += old_position - new_position;
-    }
-
-    /// The nearest exact or mesh surface under the pointer that the section
-    /// keeps: the point hit and the outward normal there.
-    pub(crate) fn surface_hit_at_screen(&self, pointer: Pos2, rect: Rect) -> Option<(Vec3, Vec3)> {
-        let ray = self.view_ray(pointer, rect)?;
-        let snapshot = self.document.current();
-        let exact = self
-            .exact_projection(&snapshot)
-            .exact_surface_picks(ray)
-            .into_iter()
-            .find(|hit| self.section_keeps(hit.position_mm))
-            .map(|hit| (hit.ray_distance_mm, hit.position_mm, hit.outward_normal));
-        let mut mesh_cache = self.hover.mesh_projection_cache.borrow_mut();
-        mesh_cache.take_if(|projection| !projection.is_current(&snapshot));
-        let mesh = mesh_cache.get_or_insert_with(|| {
-            MeshInteractionProjection::from_snapshot_sharing(
-                &snapshot,
-                |_| true,
-                &self.hover.mesh_share,
-            )
-        });
-        if self.mesh_still_indexing(mesh, ray, 0.0) {
-            return None;
-        }
-        let mesh = mesh
-            .exact_surface_picks(ray)
-            .into_iter()
-            .find(|hit| self.section_keeps(hit.position_mm))
-            .map(|hit| (hit.ray_distance_mm, hit.position_mm, hit.outward_normal));
-        [exact, mesh]
-            .into_iter()
-            .flatten()
-            .min_by(|left, right| left.0.total_cmp(&right.0))
-            .map(|(_, point, normal)| (point, normal))
-    }
-
-    pub(crate) fn surface_point_at_screen(&self, pointer: Pos2, rect: Rect) -> Option<Vec3> {
-        self.surface_hit_at_screen(pointer, rect)
-            .map(|(point, _)| point)
-            .or_else(|| {
-                self.pick_result_at_screen(pointer, rect, 8.0)
-                    .map(|pick| pick.primary.position_mm)
-            })
     }
 
     pub(crate) fn viewport_overlays(&mut self, ui: &mut egui::Ui, rect: Rect) {
@@ -1444,7 +1077,7 @@ impl KetchupApp {
         painter.text(
             Pos2::new(value_rect.right() - 12.0, value_rect.center().y),
             egui::Align2::RIGHT_CENTER,
-            self.catalog.text("unit-mm"),
+            self.value_unit(),
             egui::FontId::monospace(10.5),
             palette.faint,
         );
@@ -1481,7 +1114,7 @@ impl KetchupApp {
                 text,
             );
             let hint_galley = painter.layout(
-                self.catalog.text(self.tool_hint_key()),
+                self.tool_hint(),
                 egui::FontId::proportional(SHELL_SMALL_SIZE),
                 dim,
                 body_width,
@@ -1530,7 +1163,7 @@ impl KetchupApp {
                 input_rect,
                 egui::TextEdit::singleline(&mut self.value_box.input)
                     .id(egui::Id::new("value-box-input"))
-                    .hint_text(self.catalog.text("value-placeholder"))
+                    .hint_text(egui::RichText::new(self.catalog.text("value-placeholder")).small())
                     .font(egui::FontId::monospace(15.0))
                     .text_color(palette.accent)
                     .horizontal_align(egui::Align::Max)
@@ -1541,8 +1174,8 @@ impl KetchupApp {
             response.request_focus();
             self.value_box.focus = false;
         }
-        if response.changed() && self.active_tool == ActiveTool::PlanarOffset {
-            self.refresh_planar_offset_preview();
+        if response.changed() {
+            self.preview_typed_value();
         }
         // A single-line `TextEdit` surrenders focus on Enter, so the commit has
         // to be accepted on the frame the focus is lost as well.
@@ -1578,6 +1211,24 @@ impl KetchupApp {
             (palette.viewport_inner, palette.viewport_outer)
         };
         theme::paint_vignette(&painter, response.rect, viewport_inner, viewport_outer);
+        let camera_dragging = self.viewport_pointer_in_order(ui, &response, preserve_hover);
+        let scene = self.project_viewport_scene(response.rect, camera_dragging);
+        self.repaint_for_pending_overlays(ui.ctx());
+        self.repaint_while_mesh_indexing(ui.ctx());
+        self.paint_viewport_scene(ui, &response, &painter, scene);
+        self.paint_clipboard(&response, &painter);
+        self.end_snap_frame(ui.ctx());
+    }
+
+    /// What the pointer does over the viewport this frame: hover, clicks, the drags of the
+    /// tools and of the camera. A primary click that is `held` changes nothing.
+    pub(crate) fn viewport_pointer(
+        &mut self,
+        ui: &mut egui::Ui,
+        response: &egui::Response,
+        preserve_hover: bool,
+        held: bool,
+    ) -> bool {
         let camera_dragging = response.dragged_by(egui::PointerButton::Secondary)
             || response.dragged_by(egui::PointerButton::Middle)
             || (response.dragged_by(egui::PointerButton::Primary)
@@ -1595,7 +1246,9 @@ impl KetchupApp {
         let click = response.hovered() && (primary_press.is_some() || primary_release);
         // A click waits for snaps still being built; a hover never does.
         self.start_snap_frame(click && !camera_dragging && !preserve_hover);
+        self.hold_way(ui);
         if camera_dragging {
+            self.gesture.directions.hide();
             self.hover.pick = None;
             self.hover.target = None;
             self.hover.snap = None;
@@ -1605,21 +1258,22 @@ impl KetchupApp {
         }
 
         let placing = self.clipboard.pending.is_some();
-        if !placing
+        let (placing, held) = (placing && !held, placing || held);
+        if !held
             && response.hovered()
             && let Some(pointer) = primary_press
         {
-            self.viewport_primary_press(ui, &response, pointer);
+            self.viewport_primary_press(ui, response, pointer);
         }
-        if !placing {
-            self.viewport_tool_drags(ui, &response);
+        if !held {
+            self.viewport_tool_drags(ui, response);
         }
         let camera_before = self.camera_view_state();
-        self.viewport_camera_drag(ui, &response, camera_dragging);
+        self.viewport_camera_drag(ui, response, camera_dragging);
         if placing && response.clicked() {
-            self.place_clipboard(&response);
+            self.place_clipboard(response);
         } else {
-            self.viewport_release_and_hover(ui, &response, primary_release && !placing);
+            self.viewport_release_and_hover(ui, response, primary_release && !held);
         }
         if self.camera_view_state() != camera_before {
             // The hover above was picked with the old camera; without another
@@ -1627,12 +1281,7 @@ impl KetchupApp {
             // longer under the pointer.
             ui.ctx().request_repaint();
         }
-        let scene = self.project_viewport_scene(response.rect, camera_dragging);
-        self.repaint_for_pending_overlays(ui.ctx());
-        self.repaint_while_mesh_indexing(ui.ctx());
-        self.paint_viewport_scene(ui, &response, &painter, scene);
-        self.paint_clipboard(&response, &painter);
-        self.end_snap_frame(ui.ctx());
+        camera_dragging
     }
 
     /// A primary press in the viewport: starts a zoom window, places a sketch
@@ -1646,39 +1295,27 @@ impl KetchupApp {
                 start: pointer,
                 cursor: pointer,
             });
-        } else if self.gesture.sketch.armed {
-            let point = if self.uses_drawing_plane() {
-                self.drawing_input_point(pointer, response.rect)
-            } else {
-                let plane_z = self.gesture.sketch.start.map_or_else(
-                    || self.rectangle_plane_z(pointer, response.rect),
-                    |start| start.z,
-                );
-                self.sketch_point_at_screen(pointer, response.rect, plane_z)
-            };
-            if let Some(point) = point {
+        } else if self.draws_shape() {
+            if self.gesture.sketch.start.is_none() {
+                self.begin_shape_plane(pointer, response.rect);
+            }
+            if let Some(point) = self.sketch_point_at_screen(pointer, response.rect) {
                 self.gesture.sketch.dragging_first_point = self.gesture.sketch.start.is_none();
                 self.place_sketch_point(point);
+            } else {
+                self.digest = self.catalog.text("digest-plane-edge-on");
             }
         } else if self.active_tool == ActiveTool::Revolve {
-            if let Some(plane_z) = self
-                .solid_tools
-                .revolve
-                .as_ref()
-                .map(|tool| tool.source.plane_z)
-                && let Some(point) = self.viewport_point_at_screen(pointer, response.rect, plane_z)
-            {
+            if let Some(point) = self.revolve_axis_point_at_screen(pointer, response.rect) {
                 self.add_revolve_axis_point(point);
             }
         } else if self.active_tool == ActiveTool::Select && self.underlay_grip_taken() {
             // A grip taken up by a click is put down where this click lets go; it picks
             // nothing.
         } else if self.active_tool == ActiveTool::Select
-            && self.pick_annotation_at(ui.ctx(), pointer, response.rect)
+            && self.pick_mark_at(ui, pointer, response.rect)
         {
-            // An annotation drawn over the model is picked before what lies under it.
-            self.hover.presses = [self.hover.presses[1].take(), None];
-            self.hover.press_points = [self.hover.press_points[1].take(), None];
+            // What is drawn over the model is picked before what lies under it.
         } else if self.active_tool == ActiveTool::Select {
             let grip = self.underlay_grip_at_screen(pointer, response.rect);
             let pressed = self
@@ -1689,74 +1326,8 @@ impl KetchupApp {
             self.hover.presses = [self.hover.presses[1].take(), pressed];
             self.hover.press_points = [self.hover.press_points[1].take(), Some(pointer)];
             let additive = ui.input(|input| input.modifiers.shift);
-            let target = self
-                .hover
-                .snap
-                .as_ref()
-                .filter(|_| self.hover.overlap_index == 0)
-                .filter(|snap| {
-                    matches!(
-                        snap.reference.element,
-                        ElementId::Edge(_) | ElementId::EdgeMidpoint(_)
-                    ) || (matches!(snap.reference.element, ElementId::TopologicalEdge { .. })
-                        && matches!(
-                            snap.kind,
-                            SnapKind::Edge | SnapKind::Midpoint | SnapKind::Center
-                        )
-                        && self
-                            .project(snap.position_mm, response.rect)
-                            .distance(pointer)
-                            <= 3.0
-                        && (snap.kind != SnapKind::Center
-                            || self.hover.target.as_ref().is_some_and(|hit| {
-                                hit.instance_path == snap.reference.instance_path
-                            })))
-                        || (matches!(snap.reference.element, ElementId::Snap { .. })
-                            && self.hover.target.as_ref().is_none_or(|hit| {
-                                hit.instance_path != snap.reference.instance_path
-                            }))
-                        // A line of an underlay where no part is under the pointer.
-                        || (matches!(snap.reference.element, ElementId::Underlay { .. })
-                            && self.hover.target.is_none())
-                })
-                .map(|snap| snap.reference.clone())
-                .or_else(|| self.hover.target.clone());
-            if target.is_none() {
-                self.gesture.drag.open(SelectionWindowDrag {
-                    start: pointer,
-                    cursor: pointer,
-                    additive,
-                });
-            } else {
-                let topological = target.as_ref().and_then(|selection| {
-                    self.topological_selection_at_screen(pointer, response.rect, selection)
-                });
-                match (target, topological) {
-                    (Some(target), Some(topological))
-                        if !additive
-                            || self.selection.occurrences.is_empty()
-                            || !self.selection.topological.is_empty() =>
-                    {
-                        let same_topological_scope = self
-                            .selection
-                            .topological
-                            .first()
-                            .is_some_and(|(current, _)| {
-                                current.definition_id == target.definition_id
-                                    && current.instance_path == target.instance_path
-                            });
-                        if !self
-                            .selection
-                            .select_topological(target.clone(), topological, additive)
-                            && !same_topological_scope
-                        {
-                            self.select_part_from_viewport(target, additive);
-                        }
-                    }
-                    (Some(target), Some(_)) => self.select_part_from_viewport(target, additive),
-                    (target, _) => self.select_from_viewport(target, additive),
-                }
-            }
+            let target = self.clicked_by_select(pointer, response.rect);
+            self.press_with_select(target, pointer, response.rect, additive);
             self.press_underlay_grip(grip);
         } else if matches!(
             self.active_tool,
@@ -1771,74 +1342,25 @@ impl KetchupApp {
                 self.active_tool == ActiveTool::SolidTrim || ui.input(|input| input.modifiers.ctrl);
             self.select_solid_tool_occurrence(selection, keep_tool);
         } else if self.active_tool == ActiveTool::PushPull {
-            if let Some(anchor) = self
-                .gesture
-                .drag
-                .remove::<PushPullAnchor>()
-                .map(|anchor| anchor.0)
-            {
-                if self.update_push_pull_gesture(&anchor, pointer)
-                    && (self.has_preview()
-                        || self.has_occurrence_operation_preview()
-                        || self.has_drawn_shape_preview())
-                {
-                    self.confirm_push_pull_preview();
-                } else if self.push_pull_gesture_is_current(&anchor) {
-                    self.gesture.drag.open(PushPullAnchor(anchor));
-                }
-            } else {
-                if let Some(target) = self.push_pull_pointer_target() {
-                    self.select_push_pull_target(target, pointer, response.rect);
-                }
-                if self.push_pull_face_selected()
-                    && let Some(selection) = self.selection.primary.clone()
-                    && let Some((screen_normal, pixels_per_mm)) =
-                        self.push_pull_screen_projection(&selection, pointer, response.rect)
-                    && let Some(extent_start_mm) = self.selected_face_extent_mm()
-                {
-                    let snapshot = self.document.current();
-                    self.push_pull.distance_input = "0".to_owned();
-                    self.value_box.input = "0".to_owned();
-                    self.gesture.drag.open(PushPullDrag {
-                        source_document_id: snapshot.document_id(),
-                        source_revision: snapshot.revision_id(),
-                        source_digest: snapshot.canonical_digest(),
-                        selection,
-                        pointer_start: pointer,
-                        extent_start_mm,
-                        screen_normal,
-                        pixels_per_mm,
-                    });
-                }
-            }
+            self.press_push_pull(ui, pointer, response.rect);
+        } else if self.finish_kind().is_some() {
+            self.press_finish_tool(pointer, response.rect);
         } else if self.active_tool == ActiveTool::Move {
             if let Some(mut anchor) = self.take_move_session(Some(ToolSessionPhase::Anchor)) {
                 if !self.move_preview_is_current(&anchor) {
                     self.commit_move_drag(&anchor);
-                } else {
-                    if TransformInputInterpreter::interpret_pointer_copy(
-                        ui.input(|input| input.modifiers.command),
-                    ) == Some(TransformInputEvent::CopyRequested)
-                    {
-                        anchor.copy = anchor.group_id.is_none();
-                        self.gesture.transform.move_copy = anchor.copy;
-                    }
-                    self.advance_move(
-                        &mut anchor,
-                        pointer,
-                        response.rect,
-                        ui.input(|input| input.modifiers.shift),
-                    );
+                } else if self.leaves_copy(ui, &anchor.objects, &mut anchor.copy) {
+                    self.advance_move(&mut anchor, pointer, response.rect);
                     if length(anchor.delta_mm) >= 0.01 {
                         self.commit_move_drag(&anchor);
                     } else {
                         self.set_move_session(ToolSessionPhase::Anchor, anchor);
                     }
+                } else {
+                    self.set_move_session(ToolSessionPhase::Anchor, anchor);
                 }
             } else {
-                let copy_requested = TransformInputInterpreter::interpret_pointer_copy(
-                    ui.input(|input| input.modifiers.command),
-                ) == Some(TransformInputEvent::CopyRequested);
+                let copy_requested = ui.input(|input| input.modifiers.command);
                 self.begin_move_drag_at(
                     pointer,
                     response.rect,
@@ -1847,24 +1369,15 @@ impl KetchupApp {
             }
         } else if self.active_tool == ActiveTool::Rotate {
             if let Some(mut anchor) = self.take_rotate_session(Some(ToolSessionPhase::Anchor)) {
-                if TransformInputInterpreter::interpret_pointer_copy(
-                    ui.input(|input| input.modifiers.command),
-                ) == Some(TransformInputEvent::CopyRequested)
-                {
-                    anchor.copy = anchor.group_id.is_none();
-                    self.gesture.transform.rotate_copy = anchor.copy;
-                }
                 if !self.rotate_preview_is_current(&anchor) {
                     self.commit_rotate_drag(&anchor);
+                } else if !self.leaves_copy(ui, &anchor.objects, &mut anchor.copy) {
+                    self.set_rotate_session(ToolSessionPhase::Anchor, anchor);
                 } else if anchor.reference_mm.is_none() {
+                    let (centre, axis) = (anchor.centre_mm, anchor.axis);
                     anchor.reference_mm = self
-                        .screen_to_rotation_plane(
-                            pointer,
-                            response.rect,
-                            anchor.centre_mm,
-                            anchor.axis,
-                        )
-                        .map(|point| point - anchor.centre_mm)
+                        .rotation_arm_at_screen(pointer, response.rect, centre, axis)
+                        .map(|(arm, _)| arm)
                         .filter(|arm| length(*arm) >= ROTATION_MIN_ARM_MM);
                     self.set_rotate_session(ToolSessionPhase::Gesture, anchor);
                 } else {
@@ -1881,14 +1394,12 @@ impl KetchupApp {
                     }
                 }
             } else {
-                let copy_requested = TransformInputInterpreter::interpret_pointer_copy(
-                    ui.input(|input| input.modifiers.command),
-                ) == Some(TransformInputEvent::CopyRequested);
+                let copy_requested = ui.input(|input| input.modifiers.command);
                 self.begin_rotate_drag_at(pointer, response.rect, copy_requested);
             }
         } else if self.active_tool == ActiveTool::Scale {
             if let Some(mut anchor) = self.take_scale_session(Some(ToolSessionPhase::Anchor)) {
-                Self::advance_scale(&mut anchor, pointer);
+                self.advance_scale(&mut anchor, pointer);
                 self.commit_scale_drag(&anchor);
             } else {
                 self.begin_scale_drag_at(
@@ -1909,21 +1420,9 @@ impl KetchupApp {
         } else if self.active_tool == ActiveTool::Draft {
             self.draft_at_screen(pointer, response.rect);
         } else if self.active_tool == ActiveTool::PlanarOffset {
-            if self.value_box.input.trim().is_empty() {
-                self.gesture.planar_offset_mm =
-                    self.planar_offset_distance_at_screen(pointer, response.rect);
-            }
-            if self.refresh_planar_offset_preview() {
-                self.confirm_planar_offset_preview();
-            }
+            self.click_planar_offset(pointer, response.rect);
         } else if self.active_tool == ActiveTool::Measure {
-            let plane_z = self.measure_anchor().map_or_else(
-                || self.rectangle_plane_z(pointer, response.rect),
-                |start| start.z,
-            );
-            if let Some(point) = self.measurement_point_at_screen(pointer, response.rect, plane_z) {
-                self.add_measured_point(point);
-            }
+            self.press_with_measure(ui, pointer, response.rect);
         } else if self.active_tool == ActiveTool::FitUnderlay {
             self.pick_underlay_fit_point(pointer, response.rect);
         } else if matches!(
@@ -1943,17 +1442,23 @@ impl KetchupApp {
     /// Drags of the Select, Move, Rotate and Push/Pull tools.
     fn viewport_tool_drags(&mut self, ui: &egui::Ui, response: &egui::Response) {
         self.double_click_on_drawing(response);
+        self.repeat_push_pull(response);
         if self.active_tool == ActiveTool::Select
             && response.double_clicked()
             && let Some(target) = self.hover.target.clone()
-            // Not a click on an annotation, then one on the part under it.
+            // Not a click on an annotation, then one on the part under it. A guide has no
+            // double click of its own, so one on it opens the part under it.
             && self
                 .hover
                 .presses
                 .iter()
-                .all(|press| press.as_ref() == Some(&target.instance_path))
+                .all(|press| {
+                    press.as_ref().is_some_and(|press| {
+                        self.object_of(press) == self.object_of(&target.instance_path)
+                    })
+                })
         {
-            self.enter_occurrence_context(target.instance_path);
+            self.enter_clicked(&target.instance_path);
         }
 
         if self.active_tool == ActiveTool::Move
@@ -1964,12 +1469,7 @@ impl KetchupApp {
             && let Some(pointer) = response.hover_pos()
         {
             let shown = (anchor.delta_mm, anchor.copy);
-            self.advance_move(
-                &mut anchor,
-                pointer,
-                response.rect,
-                ui.input(|input| input.modifiers.shift),
-            );
+            self.advance_move(&mut anchor, pointer, response.rect);
             let distance = length(anchor.delta_mm);
             let delta_mm = anchor.delta_mm;
             let copy = anchor.copy;
@@ -2128,15 +1628,12 @@ impl KetchupApp {
                 }
             } else if self.active_tool == ActiveTool::Pan {
                 self.camera.pan += pointer_delta;
-            } else if self.gesture.sketch.armed {
-                if let (Some(start), Some(pointer)) =
-                    (self.gesture.sketch.start, response.interact_pointer_pos())
+            } else if self.draws_shape() {
+                if self.gesture.sketch.start.is_some()
+                    && let Some(pointer) = response.interact_pointer_pos()
                 {
-                    self.gesture.sketch.cursor = if self.uses_drawing_plane() {
-                        self.drawing_input_point(pointer, response.rect)
-                    } else {
-                        self.sketch_point_at_screen(pointer, response.rect, start.z)
-                    };
+                    self.gesture.sketch.cursor =
+                        self.sketch_point_at_screen(pointer, response.rect);
                 }
             } else if let (Some(mut drag), Some(pointer)) = (
                 self.move_session().and_then(|(drag, phase)| {
@@ -2144,12 +1641,7 @@ impl KetchupApp {
                 }),
                 response.interact_pointer_pos(),
             ) {
-                self.advance_move(
-                    &mut drag,
-                    pointer,
-                    response.rect,
-                    ui.input(|input| input.modifiers.shift),
-                );
+                self.advance_move(&mut drag, pointer, response.rect);
                 let distance = length(drag.delta_mm);
                 let delta_mm = drag.delta_mm;
                 let copy = drag.copy;
@@ -2234,7 +1726,7 @@ impl KetchupApp {
             let placed_first_point = std::mem::take(&mut self.gesture.sketch.dragging_first_point);
             if dragged
                 && placed_first_point
-                && self.gesture.sketch.armed
+                && self.draws_shape()
                 && let (Some(start), Some(cursor)) =
                     (self.gesture.sketch.start, self.gesture.sketch.cursor)
                 && length(cursor - start) > limits::MIN_LENGTH_MM
@@ -2255,14 +1747,9 @@ impl KetchupApp {
                     self.status_key = "status-ready";
                 }
             } else if let Some(mut drag) = self.take_move_session(Some(ToolSessionPhase::Gesture)) {
-                if TransformInputInterpreter::interpret_pointer_copy(
-                    ui.input(|input| input.modifiers.command),
-                ) == Some(TransformInputEvent::CopyRequested)
-                {
-                    drag.copy = drag.group_id.is_none();
-                    self.gesture.transform.move_copy = drag.copy;
-                }
-                if !self.move_preview_is_current(&drag) || length(drag.delta_mm) >= 0.01 {
+                if !self.leaves_copy(ui, &drag.objects, &mut drag.copy) {
+                    self.set_move_session(ToolSessionPhase::Anchor, drag);
+                } else if !self.move_preview_is_current(&drag) || length(drag.delta_mm) >= 0.01 {
                     self.commit_move_drag(&drag);
                 } else {
                     self.set_move_session(ToolSessionPhase::Anchor, drag);
@@ -2290,80 +1777,7 @@ impl KetchupApp {
                 self.finish_push_pull_drag(drag);
             }
         }
-        if self.gesture.sketch.armed
-            && self.gesture.sketch.start.is_some()
-            && response.hovered()
-            && let Some(pointer) = ui.input(|input| input.pointer.hover_pos())
-        {
-            self.gesture.sketch.cursor = if self.uses_drawing_plane() {
-                self.drawing_input_point(pointer, response.rect)
-            } else {
-                let plane_z = self.gesture.sketch.start.map_or(0.0, |start| start.z);
-                self.sketch_point_at_screen(pointer, response.rect, plane_z)
-            };
-            // Once the user starts typing, the value box owns the value: the
-            // focus request only takes effect next frame, so the freshly typed
-            // text would otherwise be overwritten by the hovered dimensions.
-            if !ui.ctx().wants_keyboard_input()
-                && !self.value_box.focus
-                && let (Some(start), Some(cursor)) =
-                    (self.gesture.sketch.start, self.gesture.sketch.cursor)
-            {
-                let reading = match self.active_tool {
-                    ActiveTool::Line => format_height(length(Vec3::new(
-                        cursor.x - start.x,
-                        cursor.y - start.y,
-                        cursor.z - start.z,
-                    ))),
-                    ActiveTool::Spline => self
-                        .gesture
-                        .sketch
-                        .chain_points
-                        .last()
-                        .map_or_else(String::new, |last| format_height(length(cursor - *last))),
-                    ActiveTool::Ellipse => self.gesture.sketch.end.map_or_else(
-                        || format_height(length(cursor - start)),
-                        |end| {
-                            self.ellipse_axes(start, end, cursor)
-                                .map_or_else(String::new, |(_, radius_y, _)| {
-                                    format_height(radius_y)
-                                })
-                        },
-                    ),
-                    ActiveTool::Circle | ActiveTool::Polygon => format_height(length(Vec3::new(
-                        cursor.x - start.x,
-                        cursor.y - start.y,
-                        cursor.z - start.z,
-                    ))),
-                    ActiveTool::Arc => self.gesture.sketch.end.map_or_else(
-                        || format_height(length(cursor - start)),
-                        |end| format_height(self.drawing_bulge(start, end, cursor).abs()),
-                    ),
-                    ActiveTool::Rectangle => {
-                        let frame = self.drawing_frame(Some(start));
-                        let frame_x = Vec3::new(frame.x_axis[0], frame.x_axis[1], frame.x_axis[2]);
-                        let frame_y = Vec3::new(frame.y_axis[0], frame.y_axis[1], frame.y_axis[2]);
-                        format!(
-                            "{};{}",
-                            format_height(dot(cursor - start, frame_x).abs()),
-                            format_height(dot(cursor - start, frame_y).abs())
-                        )
-                    }
-                    _ => format!(
-                        "{};{}",
-                        format_height((cursor.x - start.x).abs()),
-                        format_height((cursor.y - start.y).abs())
-                    ),
-                };
-                // As with Move and Rotate, a still pointer has nothing new to
-                // show, so a refused typed value stays until the pointer moves.
-                let shown = (start, reading);
-                if self.gesture.sketch.shown_reading.as_ref() != Some(&shown) {
-                    self.value_box.input.clone_from(&shown.1);
-                    self.gesture.sketch.shown_reading = Some(shown);
-                }
-            }
-        }
+        self.follow_drawing_pointer(ui, response);
         if self.active_tool == ActiveTool::Mirror
             && response.hovered()
             && let Some(pointer) = ui.input(|input| input.pointer.hover_pos())
@@ -2381,36 +1795,7 @@ impl KetchupApp {
                 self.refresh_planar_offset_preview();
             }
         }
-        if let Some(start) = self.measure_anchor()
-            && response.hovered()
-            && let Some(pointer) = ui.input(|input| input.pointer.hover_pos())
-            && let Some(cursor) = self.measurement_point_at_screen(pointer, response.rect, start.z)
-        {
-            self.gesture.measure.cursor = Some(cursor);
-            self.digest = self.measurement_text(start, cursor, "digest-measure-live");
-        }
-        self.gesture.measure.edge = (self.active_tool == ActiveTool::Measure
-            && response.hovered()
-            && ui.input(|input| input.modifiers.command))
-        .then(|| ui.input(|input| input.pointer.hover_pos()))
-        .flatten()
-        .and_then(|pointer| self.edge_at_screen(pointer, response.rect, 8.0));
-        if let Some((_, edge_length)) = &self.gesture.measure.edge {
-            self.digest = self.catalog.format(
-                "digest-measure-edge",
-                &BTreeMap::from([("length", format_height(*edge_length))]),
-            );
-        }
-        if let Some((start, end)) = self.measure_span()
-            && !ui.ctx().wants_keyboard_input()
-            && !self.value_box.focus
-        {
-            self.value_box.input = format_height(length(Vec3::new(
-                end.x - start.x,
-                end.y - start.y,
-                end.z - start.z,
-            )));
-        }
+        self.follow_measuring_pointer(ui, response, dragged || primary_release);
         if response.hovered() {
             let scroll = ui.input(|input| {
                 // egui routes the wheel to X while Shift is held for additive selection.
@@ -2463,36 +1848,27 @@ impl KetchupApp {
         let snapshot = self.document.current();
         self.rebind_exact_results(&snapshot);
         let move_transform_overrides = self.preview_transform_overrides();
-        let rotate_copies = self.rotation_preview_transforms(true);
-        let use_wgpu_scene = self.push_pull.face_offset_evaluation.is_none()
-            && self.render.wgpu_target_format.is_some()
+        let copies = self.copy_preview_transforms();
+        let use_wgpu_scene = self.render.wgpu_target_format.is_some()
             && !self.has_occurrence_operation_preview()
             && !(self.view.contains(ViewFlag::Xray) || self.alt_xray_paints_translucent())
             && !self.view.contains(ViewFlag::Wireframe)
             && !self.view.contains(ViewFlag::Monochrome)
             && !self.view.contains(ViewFlag::HiddenLine);
         self.refresh_interaction_projection_cache(&snapshot);
-        let mesh_copies = self.gpu_mesh_copies(&rotate_copies, use_wgpu_scene);
+        let mesh_copies = self.gpu_mesh_copies(&copies, use_wgpu_scene);
         // For a large selection the camera must not reproject every hole's edges.
         const CPU_SELECTION_LIMIT: usize = 32;
+        let reach = self.pick_reach(&snapshot);
+        let lit = self.lit_paths();
         let gpu_selection = use_wgpu_scene
-            && self.active_tool == ActiveTool::Select
-            && self.selection.occurrences.len() > CPU_SELECTION_LIMIT
+            && lit.len() > CPU_SELECTION_LIMIT
             && !self.view.contains(ViewFlag::DraftAnalysis);
         let scene_plan = if use_wgpu_scene {
-            let plan = match self.render.plan.as_ref() {
-                Some(plan)
-                    if plan.is_same_revision(&snapshot)
-                        && plan.matches_exact_results(&snapshot, &self.exact.results)
-                        && plan.face_colored() == self.view.contains(ViewFlag::DraftAnalysis)
-                        && !self.render_plan_misses_program() =>
-                {
-                    Arc::clone(plan)
-                }
-                _ => self.rebuild_render_plan(&snapshot),
-            };
-            let highlighted = if gpu_selection {
-                self.selection.occurrences.clone()
+            let plan = self.scene_plan(&snapshot);
+            // While turning, only the turned copy shows what is selected.
+            let highlighted = if gpu_selection && self.active_tool != ActiveTool::Rotate {
+                lit
             } else {
                 BTreeSet::new()
             };
@@ -2506,11 +1882,6 @@ impl KetchupApp {
             .as_ref()
             .expect("interaction cache was built")
             .exact;
-        let active_context_paths = self
-            .active_scene_query_for_snapshot(&snapshot)
-            .into_iter()
-            .map(|occurrence| occurrence.instance_path)
-            .collect::<BTreeSet<_>>();
         let occurrence_colors = snapshot
             .scene_query()
             .into_iter()
@@ -2522,36 +1893,25 @@ impl KetchupApp {
             .collect::<BTreeMap<_, _>>();
         let mut faces = Vec::new();
         let mut feedback_faces = Vec::new();
-        let mut edges = self
-            .open_profile_line_segments()
-            .into_iter()
-            .filter_map(|(selection, points_mm)| {
-                let points_mm = self.section_edge(points_mm)?;
-                Some(ProjectedEdge {
-                    selection,
-                    points: points_mm.map(|point| self.project(point, rect)),
-                    depth: points_mm
-                        .into_iter()
-                        .map(|point| point_depth(point, forward))
-                        .sum::<f64>()
-                        / 2.0,
-                    dominant_axis: dominant_edge_axis(points_mm),
-                })
-            })
-            .collect::<Vec<_>>();
+        let mut edges = (interaction_projection_cache.as_ref()).map_or_else(Vec::new, |cache| {
+            let view = (rect, forward);
+            self.projected_open_edges(&cache.open_edges, view, &move_transform_overrides, &copies)
+        });
         let viewport_boxes = self.viewport_boxes(&snapshot, exact_projection);
         let frame = ViewportProjectionFrame {
             rect,
             camera_dragging,
             forward,
             snapshot: &snapshot,
+            drawn: &self.drawn_preview(),
             interaction_projection_cache: &interaction_projection_cache,
             exact_projection,
             move_transform_overrides: &move_transform_overrides,
-            rotate_copies: &rotate_copies,
+            copies: &copies,
+            copy_motion: self.copy_preview().map(|(_, motion)| motion),
             use_wgpu_scene,
             gpu_selection,
-            active_context_paths: &active_context_paths,
+            reach: &reach,
             occurrence_colors: &occurrence_colors,
         };
         self.project_viewport_boxes(
@@ -2591,7 +1951,7 @@ impl KetchupApp {
         }
     }
 
-    /// Boxes (and their rotate-copy previews) projected to faces and edges.
+    /// Boxes (and the previews of their copies) projected to faces and edges.
     fn project_viewport_boxes(
         &self,
         frame: &ViewportProjectionFrame,
@@ -2605,23 +1965,24 @@ impl KetchupApp {
             camera_dragging,
             forward,
             snapshot,
+            drawn,
             interaction_projection_cache,
             move_transform_overrides,
-            rotate_copies,
+            copies,
             use_wgpu_scene,
-            active_context_paths,
+            reach,
             occurrence_colors,
             ..
         } = *frame;
         for (item, copy_transform) in viewport_boxes.iter().cloned().flat_map(|item| {
-            let copy = rotate_copies.get(&item.instance_path).copied();
+            let copy = copies.get(&item.instance_path).copied();
             std::iter::once((item.clone(), None))
                 .chain(copy.map(|transform| (item, Some(transform))))
         }) {
-            let item = self.render_box(item);
-            let proxy_preview = self.proxy_preview_is_active(&item);
+            let item = drawn.render_box(item);
+            let proxy_preview = drawn.is_proxy(&item);
             let occurrence_color = occurrence_colors.get(&item.instance_path).copied();
-            let out_of_context = !active_context_paths.contains(&item.instance_path);
+            let out_of_context = !reach.contains(&item.instance_path);
             let needs_cpu_overlay = !camera_dragging
                 && (self.selection.contains(&item.instance_path)
                     || self
@@ -2633,7 +1994,7 @@ impl KetchupApp {
             if use_wgpu_scene && !needs_cpu_overlay && !needs_cpu_fill {
                 continue;
             }
-            let profile_mesh = self.canonical_profile_viewport_mesh(snapshot, &item);
+            let profile_mesh = self.canonical_profile_viewport_mesh(snapshot, &item, proxy_preview);
             if let Some((local_positions, triangles)) = profile_mesh {
                 let Some(occurrence) = interaction_projection_cache
                     .as_ref()
@@ -2743,6 +2104,8 @@ impl KetchupApp {
                 }
                 continue;
             }
+            let motion = copy_transform.and(frame.copy_motion);
+            let item = motion.map_or_else(|| item.clone(), |motion| moved_box(&item, motion));
             let corners = box_corners(item.size_mm.x, item.size_mm.y, item.size_mm.z)
                 .map(|point| point + item.origin_mm);
             let projected = corners.map(|point| self.project(point, rect));
@@ -2803,8 +2166,7 @@ impl KetchupApp {
                         color: self
                             .section_face_color(front, occurrence_color.unwrap_or(face.color)),
                         depth,
-                        previewed: (self.has_preview()
-                            && self.push_pull_preview_definition() == Some(item.definition_id)
+                        previewed: (drawn.stretches(item.definition_id)
                             && matches!(
                                 face.element,
                                 ElementId::Face {
@@ -2812,16 +2174,7 @@ impl KetchupApp {
                                     side: Side::Maximum,
                                 }
                             ))
-                            || (self.has_occurrence_operation_preview()
-                                && item.instance_path.is_root()
-                                && self
-                                    .tool_preview
-                                    .get::<OccurrenceOperationPreview>()
-                                    .is_some_and(|preview| {
-                                        preview
-                                            .boxes
-                                            .contains_key(&item.instance_path.root_occurrence())
-                                    })),
+                            || drawn.replaces(&item.instance_path),
                         out_of_context,
                     });
                 }
@@ -2844,12 +2197,17 @@ impl KetchupApp {
             interaction_projection_cache,
             exact_projection,
             move_transform_overrides,
-            rotate_copies,
+            drawn,
+            copies,
             use_wgpu_scene,
-            active_context_paths,
+            reach,
             occurrence_colors,
             ..
         } = *frame;
+        let live_solid = self.live_preview_solid();
+        if live_solid.is_none() {
+            self.forget_previewed_overlays();
+        }
         for (occurrence, copy_transform) in interaction_projection_cache
             .as_ref()
             .expect("interaction cache was built")
@@ -2859,20 +2217,16 @@ impl KetchupApp {
             .filter(|occurrence| {
                 occurrence.visible
                     && exact_projection.contains_occurrence(&occurrence.instance_path)
-                    && !(self.has_occurrence_operation_preview()
-                        && occurrence.instance_path.is_root()
-                        && self
-                            .tool_preview
-                            .get::<OccurrenceOperationPreview>()
-                            .is_some_and(|preview| {
-                                let occurrence_id = occurrence.instance_path.root_occurrence();
-                                preview.boxes.contains_key(&occurrence_id)
-                                    || preview.hidden_occurrences.contains(&occurrence_id)
-                            }))
+                    && !(occurrence.instance_path.is_root()
+                        && drawn.operation.is_some_and(|preview| {
+                            let occurrence_id = occurrence.instance_path.root_occurrence();
+                            preview.boxes.contains_key(&occurrence.instance_path)
+                                || preview.hidden_occurrences.contains(&occurrence_id)
+                        }))
             })
             .flat_map(|occurrence| {
                 std::iter::once((occurrence, None)).chain(
-                    rotate_copies
+                    copies
                         .get(&occurrence.instance_path)
                         .copied()
                         .map(|transform| (occurrence, Some(transform))),
@@ -2880,7 +2234,8 @@ impl KetchupApp {
             })
         {
             let occurrence_color = occurrence_colors.get(&occurrence.instance_path).copied();
-            let out_of_context = !active_context_paths.contains(&occurrence.instance_path);
+            let out_of_context = !reach.contains(&occurrence.instance_path);
+            let dimmed = out_of_context && !self.selection.edit_context.is_empty();
             let needs_cpu_overlay = !camera_dragging
                 && ((!frame.gpu_selection && self.selection.contains(&occurrence.instance_path))
                     || self
@@ -2892,7 +2247,8 @@ impl KetchupApp {
             if use_wgpu_scene && !needs_cpu_overlay && !needs_cpu_fill {
                 continue;
             }
-            let preview_package = self.face_offset_preview_package(occurrence.body.definition_id);
+            let preview_package =
+                live_solid.and_then(|solid| solid.package(occurrence.body.definition_id));
             let previewed = preview_package.is_some();
             let Some(package) = preview_package.or_else(|| {
                 match exact_projection.render_packages(occurrence.body.definition_id) {
@@ -2924,9 +2280,9 @@ impl KetchupApp {
                 edges.extend_from_slice(&projected);
             }
             let draft_colors = self.draft_face_colors(&package);
-            let painted = [self.painted_hover_target(), self.selection.primary.as_ref()]
-                .into_iter()
-                .flatten()
+            let painted = (self.painted_hover_target().into_iter())
+                .chain(self.selection.primary.iter())
+                .chain(self.selection.topological.iter().map(|(picked, _)| picked))
                 .filter(|target| {
                     target.definition_id == occurrence.body.definition_id
                         && target.instance_path == occurrence.instance_path
@@ -2934,11 +2290,8 @@ impl KetchupApp {
                 .map(|target| &target.element)
                 .collect::<Vec<_>>();
             // Without a fill or a dimmed context only the hovered and the
-            // primary-selected element can be painted.
-            for triangle_index in overlay.triangles(
-                needs_cpu_fill || (out_of_context && !self.selection.edit_context.is_empty()),
-                &painted,
-            ) {
+            // selected elements can be painted.
+            for triangle_index in overlay.triangles(needs_cpu_fill || dimmed, &painted) {
                 let triangle = &package.triangles()[triangle_index];
                 let points_mm = triangle.vertex_indices.map(world_mm);
                 let normal = triangle_normal(points_mm);
@@ -2950,18 +2303,13 @@ impl KetchupApp {
                             && hovered.element == element
                     });
                 // An overlay-only face is painted by `paint_face_feedback` only
-                // when hovered, primary-selected or dimmed out of context;
+                // when hovered, selected or dimmed out of context;
                 // clipping every other triangle of a hovered 18k-face part cost
                 // ~9 ms per hover frame.
                 if !needs_cpu_fill
                     && !hovered
-                    && (previewed
-                        || !(out_of_context && !self.selection.edit_context.is_empty())
-                            && !self.selection.primary.as_ref().is_some_and(|primary| {
-                                primary.definition_id == occurrence.body.definition_id
-                                    && primary.instance_path == occurrence.instance_path
-                                    && primary.element == element
-                            }))
+                    && !dimmed
+                    && (previewed || !painted.contains(&&element))
                 {
                     continue;
                 }
@@ -3033,9 +2381,9 @@ impl KetchupApp {
             snapshot,
             interaction_projection_cache,
             move_transform_overrides,
-            rotate_copies,
+            copies,
             use_wgpu_scene,
-            active_context_paths,
+            reach,
             occurrence_colors,
             ..
         } = *frame;
@@ -3058,7 +2406,7 @@ impl KetchupApp {
             })
             .flat_map(|occurrence| {
                 std::iter::once((occurrence, None)).chain(
-                    rotate_copies
+                    copies
                         .get(&occurrence.instance_path)
                         .copied()
                         .map(|transform| (occurrence, Some(transform))),
@@ -3066,7 +2414,7 @@ impl KetchupApp {
             })
         {
             let occurrence_color = occurrence_colors.get(&occurrence.instance_path).copied();
-            let out_of_context = !active_context_paths.contains(&occurrence.instance_path);
+            let out_of_context = !reach.contains(&occurrence.instance_path);
             let needs_cpu_overlay = !camera_dragging
                 && (self.selection.contains(&occurrence.instance_path)
                     || self
@@ -3223,11 +2571,9 @@ impl KetchupApp {
                 egui::StrokeKind::Inside,
             );
         }
-        if let Some(&drag) = self
-            .gesture
-            .drag
+        if let Some(drag) = (self.gesture.drag)
             .get::<SelectionWindowDrag>()
-            .filter(|drag| drag.start.distance(drag.cursor) >= 4.0)
+            .filter(|drag| drag.is_drawn())
         {
             let window = Rect::from_two_pos(drag.start, drag.cursor).intersect(response.rect);
             let crossing = drag.cursor.x < drag.start.x;
@@ -3260,8 +2606,11 @@ impl KetchupApp {
             }
         }
 
-        self.paint_annotations(painter, response.rect);
+        self.paint_marks(painter, response.rect);
         self.paint_face_feedback(painter, faces.iter().chain(&feedback_faces));
+        self.paint_hovered_object(painter, response.rect);
+        self.paint_hovered_edge(painter, &edges);
+        self.paint_hovered_finish_pick(painter, response.rect);
         self.paint_projected_selection(painter, &edges);
         self.paint_selected_topological_edges(painter, response.rect);
         self.paint_picked_space(painter, response.rect);
@@ -3283,32 +2632,10 @@ impl KetchupApp {
         if let (Some(start), Some(cursor)) = (self.gesture.sketch.start, self.gesture.sketch.cursor)
         {
             if self.active_tool == ActiveTool::Line {
-                let from = self.project(start, response.rect);
-                let to = self.project(cursor, response.rect);
-                let color = super::measure_axis::axis_color(self.gesture.sketch.axis_lock)
-                    .unwrap_or(Color32::from_rgb(255, 199, 68));
-                painter.line_segment([from, to], Stroke::new(2.5_f32, color));
-                let axis_label = self
-                    .gesture
-                    .sketch
-                    .axis_lock
-                    .map(|axis| format!("{} · ", self.catalog.text(axis_name_key(axis))))
-                    .unwrap_or_default();
-                painter.text(
-                    from.lerp(to, 0.5) - Vec2::new(0.0, 14.0),
-                    egui::Align2::CENTER_CENTER,
-                    format!(
-                        "{axis_label}{} mm",
-                        format_height(length(Vec3::new(
-                            cursor.x - start.x,
-                            cursor.y - start.y,
-                            cursor.z - start.z,
-                        )))
-                    ),
-                    egui::FontId::proportional(14.0),
-                    Color32::WHITE,
-                );
+                let color = Color32::from_rgb(255, 199, 68);
+                self.paint_named_line(painter, response.rect, [start, cursor], color);
             } else if self.active_tool == ActiveTool::Arc {
+                self.paint_chord(painter, response.rect, start, cursor);
                 if let Some(end) = self.gesture.sketch.end
                     && let Some(arc) = self.drawing_arc(start, end, cursor)
                 {
@@ -3320,13 +2647,6 @@ impl KetchupApp {
                         })
                         .collect();
                     painter.add(egui::Shape::line(points, stroke));
-                    painter.line_segment(
-                        [
-                            self.project(start, response.rect),
-                            self.project(end, response.rect),
-                        ],
-                        Stroke::new(1.0_f32, Color32::from_rgb(160, 160, 170)),
-                    );
                     painter.text(
                         self.project(cursor, response.rect),
                         egui::Align2::CENTER_CENTER,
@@ -3418,10 +2738,14 @@ impl KetchupApp {
             ));
         }
 
+        self.paint_plane_mark(painter, response.hover_pos(), response.rect);
+        self.paint_move_line(painter, response.rect);
+        self.paint_level_guide(painter, response.rect);
         self.paint_origin_snap(painter, response.hover_pos(), response.rect);
         self.paint_rotation_guide(painter, response.rect);
         self.paint_scale_grips(painter, response.rect, response.hover_pos());
         self.paint_mirror_preview(painter, response.rect);
+        self.paint_planar_offset_preview(painter, response.rect);
         self.paint_received_comment(painter, response.rect);
 
         self.paint_measure_span(painter, response.rect);
@@ -3442,22 +2766,7 @@ impl KetchupApp {
                 Color32::WHITE,
             );
         }
-        let measure_vertex = (self.active_tool == ActiveTool::Measure)
-            .then(|| {
-                ui.input(|input| input.pointer.hover_pos())
-                    .and_then(|pointer| {
-                        self.scene_snap_at_screen(pointer, response.rect, 8.0, None)
-                            .map(|snap| snap.position_mm)
-                    })
-            })
-            .flatten();
-        if let Some(position) = measure_vertex.or_else(|| {
-            self.hover
-                .snap
-                .as_ref()
-                .filter(|snap| snap.kind != SnapKind::Face)
-                .map(|snap| snap.position_mm)
-        }) {
+        if let Some(position) = self.marked_point() {
             let centre = self.project(position, response.rect);
             let stroke = Stroke::new(1.5_f32, Color32::from_rgb(80, 206, 190));
             painter.circle_stroke(centre, 6.0, stroke);
@@ -3471,10 +2780,14 @@ impl KetchupApp {
             );
         }
         if self.right_click_picks(response)
+            && !self.right_click_mark(response)
             && let Some(target) = self.hover.target.clone()
-            && !self.selection.contains(&target.instance_path)
         {
-            self.select_from_viewport(Some(target), false);
+            if self.selection.contains(&target.instance_path) {
+                self.raise_face_pick_to_object();
+            } else {
+                self.select_from_viewport(Some(target), false);
+            }
         }
         if self.active_tool == ActiveTool::TrimUnderlayLine {
             if response.secondary_clicked() {
@@ -3487,77 +2800,6 @@ impl KetchupApp {
         }
         self.paint_face_offset_guide(painter, response.rect);
         self.viewport_overlays(ui, response.rect);
-    }
-
-    /// The viewport's right-click menu.
-    ///
-    /// Ordered the way SketchUp orders it: what the click landed on, then the
-    /// edits that apply to it, then the commands that only move the camera.
-    /// A right-click first selects whatever is under the pointer, so the menu
-    /// always acts on the thing the user pointed at.
-    pub(crate) fn show_viewport_context_menu(&mut self, ui: &mut egui::Ui) {
-        if self.selection_count() > 0 {
-            ui.label(
-                egui::RichText::new(self.catalog.format(
-                    "status-selected",
-                    &BTreeMap::from([("count", self.selection_count().to_string())]),
-                ))
-                .color(self.palette().faint)
-                .size(SHELL_SMALL_SIZE),
-            );
-            ui.separator();
-            if ui.button(self.catalog.text("context-edit")).clicked() {
-                if let Some(group_id) = self.selected_group_id() {
-                    self.enter_group_context(group_id);
-                } else if let Some(target) = self.selection.primary.clone() {
-                    self.enter_occurrence_context(target.instance_path);
-                }
-                ui.close();
-            }
-            self.menu_command(ui, AppCommand::Delete);
-            self.menu_command(ui, AppCommand::Hide);
-            self.menu_command(ui, AppCommand::HideOthers);
-            ui.separator();
-            self.menu_command(ui, AppCommand::Fillet);
-            self.menu_command(ui, AppCommand::Chamfer);
-            ui.separator();
-            self.menu_command_as(ui, AppCommand::Group, "context-create-group");
-            self.menu_command(ui, AppCommand::Ungroup);
-            self.menu_command(ui, AppCommand::MakeComponent);
-            self.menu_command(ui, AppCommand::MakeUnique);
-            self.menu_command(ui, AppCommand::ReplaceComponent);
-            self.menu_command(ui, AppCommand::SelectAllInstances);
-            self.menu_command(ui, AppCommand::AssignTag);
-            self.menu_command(ui, AppCommand::AlignOccurrences);
-            self.menu_command(ui, AppCommand::DistributeOccurrences);
-            self.menu_command(ui, AppCommand::LinearPattern);
-            self.menu_command(ui, AppCommand::RectangularPattern);
-            self.menu_command(ui, AppCommand::CircularPattern);
-            self.menu_command(ui, AppCommand::GroundOccurrence);
-            self.menu_command(ui, AppCommand::UngroundOccurrence);
-            ui.separator();
-            self.menu_command(ui, AppCommand::Copy);
-            self.menu_command(ui, AppCommand::Cut);
-            self.menu_command(ui, AppCommand::Duplicate);
-        }
-        self.menu_command(ui, AppCommand::Paste);
-        self.menu_command(ui, AppCommand::SelectAll);
-        self.menu_command(ui, AppCommand::InvertSelection);
-        self.menu_command(ui, AppCommand::Deselect);
-        self.menu_command(ui, AppCommand::Unhide);
-        self.menu_command(ui, AppCommand::UnhideAll);
-        if self.edit_context_depth() > 0 {
-            ui.separator();
-            if ui
-                .button(self.catalog.text("context-close-context"))
-                .clicked()
-            {
-                self.exit_edit_context();
-                ui.close();
-            }
-        }
-        self.context_menu_object_rows(ui);
-        self.context_menu_display_rows(ui);
     }
 
     pub(crate) fn pick_result_at_screen(
@@ -3617,22 +2859,11 @@ impl KetchupApp {
         .flatten()
         .fold(f64::INFINITY, f64::min);
         let coplanar_mm = DEFAULT_LINEAR_TOLERANCE_MM * nearest_mm.abs().max(1.0);
-        let is_flat_profile = |definition_id: DefinitionId| {
-            snapshot
-                .definition(definition_id)
-                .is_some_and(|definition| {
-                    definition.feature_ids().iter().all(|feature_id| {
-                        snapshot
-                            .feature(*feature_id)
-                            .is_some_and(|feature| !feature.kind().produces_body())
-                    })
-                })
-        };
         let flat_mesh = mesh_hits
             .iter()
             .find(|hit| {
                 hit.ray_distance_mm <= nearest_mm + coplanar_mm
-                    && is_flat_profile(hit.definition_id)
+                    && app::tool_snaps::is_flat_shape(&snapshot, hit.definition_id)
             })
             .cloned();
         let flat_box_hit = box_pick
@@ -3643,7 +2874,10 @@ impl KetchupApp {
                     .iter()
                     .find(|hit| {
                         hit.ray_distance_mm <= nearest_mm + coplanar_mm
-                            && is_flat_profile(hit.reference.definition_id)
+                            && app::tool_snaps::is_flat_shape(
+                                &snapshot,
+                                hit.reference.definition_id,
+                            )
                     })
                     .cloned()
             });
@@ -3930,7 +3164,7 @@ impl KetchupApp {
                             instance_path: selection.instance_path.clone(),
                             producer_feature_id,
                             kind: TopologicalElementKind::Edge,
-                            ordinal: u32::from(ordinal),
+                            ordinal,
                         },
                     )
                     .ok()
@@ -3945,6 +3179,9 @@ impl KetchupApp {
     }
 
     pub(crate) fn update_viewport_inference(&mut self, pointer: Option<Pos2>, rect: Rect) {
+        if let Some(pointer) = pointer {
+            self.follow_face_plane(pointer, rect);
+        }
         // The pick's snap and hover's own, from one search of a large scene's
         // snap geometry instead of two.
         let mut scene_snaps = pointer
@@ -3956,59 +3193,12 @@ impl KetchupApp {
             }
             None => self.pick_result_at_screen(pointer, rect, 12.0),
         });
-        if let Some(pick) = pick.as_mut() {
-            self.prioritize_push_pull_profile_pick(pick);
-        }
-        let previous = self.hover.pick.as_ref().map(overlap_signature);
-        let current = pick.as_ref().map(overlap_signature);
+        let profile_in_front = pick
+            .as_mut()
+            .is_some_and(|pick| self.prioritize_push_pull_profile_pick(pick));
         let pointer_moved = self.hover.pointer != pointer;
         self.hover.pointer = pointer;
-        if pointer_moved {
-            // A deliberate non-front choice stays attached to that face while
-            // the moving pointer still intersects it; leaving it resets to front.
-            // A choice made with Alt lasts only while Alt is held.
-            self.hover.overlap_index = if self.hover.overlap_index == 0
-                || (self.hover.alt_choice && !self.face_workflow.alt_pick_through_held())
-            {
-                0
-            } else {
-                self.hover
-                    .target
-                    .as_ref()
-                    .and_then(|chosen| {
-                        current
-                            .as_ref()?
-                            .iter()
-                            .position(|candidate| candidate == chosen)
-                    })
-                    .unwrap_or(0)
-            };
-        } else if previous != current {
-            let index = republished_overlap_index(
-                self.hover.target.as_ref(),
-                self.hover.overlap_index,
-                previous.as_deref(),
-                current.as_deref(),
-            );
-            // Orbit can reorder the same faces under a stationary pointer. Keep a
-            // coplanar tie, but never turn a front hover into a pick-through.
-            self.hover.overlap_index = if self.hover.overlap_index == 0
-                && index != 0
-                && pick.as_ref().is_some_and(|pick| {
-                    pick.overlapping[index].ray_distance_mm
-                        > pick.primary.ray_distance_mm + DEFAULT_LINEAR_TOLERANCE_MM
-                }) {
-                0
-            } else {
-                index
-            };
-            if current.is_none() {
-                self.face_workflow.set_xray_preview(false);
-            }
-        }
-        if self.hover.overlap_index == 0 {
-            self.hover.alt_choice = false;
-        }
+        self.follow_overlap_choice(pick.as_ref(), profile_in_front, pointer_moved);
         let on_before = self.hovered_references();
         self.hover.snap = pointer.and_then(|pointer| {
             if self.uses_drawing_plane() {
@@ -4032,17 +3222,18 @@ impl KetchupApp {
         });
         self.hover.pick = pick;
         self.refresh_hover_choice();
+        self.hover.snap = self.snap_for_tool(rect);
         let moved = pointer_moved || on_before != self.hovered_references();
         self.update_underlay_preselection(pointer, rect, moved);
+        self.infer_way(pointer, rect);
     }
 
     pub(crate) fn refresh_hover_choice(&mut self) {
-        self.hover.target = self
-            .hover
-            .pick
-            .as_ref()
-            .and_then(|pick| pick.overlap_choice(self.hover.overlap_index))
-            .map(|hit| hit.reference.clone());
+        let choice = (self.hover.pick.as_ref())
+            .and_then(|pick| pick.overlap_choice(self.hover.overlap_index));
+        self.hover.target =
+            (self.hovered_open_edge()).or_else(|| choice.map(|hit| hit.reference.clone()));
+        self.hover.object = self.hovered_object();
         if self.active_tool == ActiveTool::Select
             && self.face_workflow.snaps_enabled()
             && let (Some(pointer), Some(rect)) = (self.hover.pointer, self.camera.viewport_rect)
@@ -4065,21 +3256,22 @@ impl KetchupApp {
     }
 
     pub fn cycle_hover_overlap(&mut self) -> bool {
-        let Some(count) = self
-            .hover
-            .pick
-            .as_ref()
-            .map(|pick| pick.overlapping.len())
-            .filter(|count| *count > 1)
-        else {
-            return false;
+        let choices = match self.hover.pick.as_ref() {
+            Some(pick) => self.overlap_choices(pick),
+            None => return false,
         };
-        self.hover.overlap_index = (self.hover.overlap_index + 1) % count;
+        let count = choices.len();
+        if count < 2 {
+            return false;
+        }
+        let rank = (self.overlap_rank(&choices) + 1) % count;
+        self.hover.overlap_index = choices[rank];
+        self.hover.kept_tie = false;
         self.refresh_hover_choice();
         self.digest = self.catalog.format(
             "digest-overlap-choice",
             &BTreeMap::from([
-                ("index", (self.hover.overlap_index + 1).to_string()),
+                ("index", (rank + 1).to_string()),
                 ("count", count.to_string()),
             ]),
         );
@@ -4110,7 +3302,7 @@ impl KetchupApp {
         if let Some(point) = self.underlay_draw_point_at_screen(pointer, rect) {
             return point;
         }
-        if self.uses_drawing_plane() {
+        if self.uses_drawing_plane() || self.active_tool == ActiveTool::Line {
             return self.drawing_input_point(pointer, rect);
         }
         if !self.face_workflow.snaps_enabled()
@@ -4123,21 +3315,14 @@ impl KetchupApp {
         self.scene_snap_at_screen(pointer, rect, 8.0, None)
             .map(|snap| snap.position_mm)
             .or_else(|| {
-                self.datum_snap_at_screen(
-                    pointer,
-                    rect,
-                    if self.active_tool == ActiveTool::Line {
-                        None
-                    } else {
-                        Some(WorkplaneFrame {
-                            origin_mm: [0.0, 0.0, plane_z],
-                            x_axis: [1.0, 0.0, 0.0],
-                            y_axis: [0.0, 1.0, 0.0],
-                            normal: [0.0, 0.0, 1.0],
-                        })
-                    },
-                )
-                .map(|(point, _)| point)
+                let level = WorkplaneFrame {
+                    origin_mm: [0.0, 0.0, plane_z],
+                    x_axis: [1.0, 0.0, 0.0],
+                    y_axis: [0.0, 1.0, 0.0],
+                    normal: [0.0, 0.0, 1.0],
+                };
+                self.datum_snap_at_screen(pointer, rect, Some(level))
+                    .map(|(point, _)| point)
             })
             .or_else(|| self.screen_to_plane(pointer, rect, plane_z))
     }
@@ -4353,63 +3538,6 @@ pub(crate) fn exact_face_element(role: ExactFaceRole) -> Option<ElementId> {
     }
 }
 
-/// The overlap choice after a background recompute republished the stack under an
-/// unmoved pointer. An exact result replacing a box or mesh stand-in gives a body new
-/// face references and can reorder coplanar faces, so the hovered body is kept by its
-/// instance path while it is still under the pointer: the next click must act on the
-/// highlighted solid. Only a body new to the stack in front of it (a profile just
-/// drawn on a face) takes the front when nothing was cycled to.
-fn republished_overlap_index(
-    chosen: Option<&SelectionId>,
-    overlap_index: usize,
-    previous: Option<&[SelectionId]>,
-    current: Option<&[SelectionId]>,
-) -> usize {
-    let (Some(chosen), Some(current)) = (chosen, current) else {
-        return 0;
-    };
-    let front_is_new = current.first().is_some_and(|front| {
-        previous.is_none_or(|previous| {
-            !previous
-                .iter()
-                .any(|old| old.instance_path == front.instance_path)
-        })
-    });
-    if overlap_index == 0 && front_is_new {
-        return 0;
-    }
-    // Renamed faces (box faces replaced by exact ones) keep their place among
-    // the faces of their part: the line through the model enters and leaves
-    // each part, and a choice of the face it leaves stays on that face.
-    let same_part = |candidate: &&SelectionId| candidate.instance_path == chosen.instance_path;
-    let rank = previous
-        .and_then(|previous| {
-            let index = previous.iter().position(|candidate| candidate == chosen)?;
-            Some(previous[..index].iter().filter(same_part).count())
-        })
-        .unwrap_or(0);
-    current
-        .iter()
-        .position(|candidate| candidate == chosen)
-        .or_else(|| {
-            let faces = current
-                .iter()
-                .enumerate()
-                .filter(|(_, candidate)| same_part(candidate))
-                .map(|(index, _)| index)
-                .collect::<Vec<_>>();
-            faces.get(rank).or(faces.first()).copied()
-        })
-        .unwrap_or(0)
-}
-
-fn overlap_signature(pick: &PickResult) -> Vec<SelectionId> {
-    pick.overlapping
-        .iter()
-        .map(|hit| hit.reference.clone())
-        .collect()
-}
-
 pub(crate) fn point_depth(point: Vec3, forward: Vec3) -> f64 {
     point.x * forward.x + point.y * forward.y + point.z * forward.z
 }
@@ -4479,7 +3607,7 @@ fn projected_bounds(points: &[Vec3], project: impl Fn(Vec3) -> Pos2) -> Rect {
         .unwrap_or(Rect::ZERO)
 }
 
-fn arc_polyline(arc: ArcGeometry, segments: usize) -> Vec<Vec3> {
+pub(crate) fn arc_polyline(arc: ArcGeometry, segments: usize) -> Vec<Vec3> {
     let radius = length(arc.start - arc.center);
     let start_angle = (arc.start.y - arc.center.y).atan2(arc.start.x - arc.center.x);
     let end_angle = (arc.end.y - arc.center.y).atan2(arc.end.x - arc.center.x);
@@ -4512,13 +3640,16 @@ struct ViewportProjectionFrame<'a> {
     camera_dragging: bool,
     forward: Vec3,
     snapshot: &'a Snapshot,
+    drawn: &'a crate::app::drawn_preview::DrawnPreview<'a>,
     interaction_projection_cache: &'a Option<InteractionProjectionCache>,
     exact_projection: &'a ExactInteractionProjection,
     move_transform_overrides: &'a BTreeMap<InstancePath, Transform>,
-    rotate_copies: &'a BTreeMap<InstancePath, Transform>,
+    copies: &'a BTreeMap<InstancePath, Transform>,
+    /// How each of `copies` lies to its original.
+    copy_motion: Option<Transform>,
     use_wgpu_scene: bool,
     gpu_selection: bool,
-    active_context_paths: &'a BTreeSet<InstancePath>,
+    reach: &'a BTreeSet<InstancePath>,
     occurrence_colors: &'a BTreeMap<InstancePath, Color32>,
 }
 

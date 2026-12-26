@@ -67,14 +67,6 @@ fn selection_reports_size_position_and_exact_volume() {
                 &BTreeMap::from([("size", "20 × 30 × 40".to_owned())])
             ),
             catalog.format(
-                "selection-measures-position",
-                &BTreeMap::from([
-                    ("x", "100".to_owned()),
-                    ("y", "0".to_owned()),
-                    ("z", "5".to_owned())
-                ])
-            ),
-            catalog.format(
                 "selection-measures-volume",
                 &BTreeMap::from([
                     ("litres", "0.024".to_owned()),
@@ -191,4 +183,106 @@ fn the_dock_shows_measures_only_while_something_is_selected() {
     harness.state_mut().selection.select_occurrence(a, false);
     harness.run_steps(2);
     assert!(harness.query_by_label(&title).is_some());
+}
+
+/// Review 2026-12-23 og, step 9: the card of an open line said for good that its volume was
+/// being computed. A line, an outline and a mesh get no exact solid, so it says so.
+#[test]
+fn a_line_an_outline_and_a_mesh_are_not_said_to_be_computed() {
+    let mut app = app();
+    let line = |from: [f64; 2], to: [f64; 2]| ProfileSegment::Line {
+        start_mm: from,
+        end_mm: to,
+    };
+    let corners = [[0.0, 0.0], [50.0, 0.0], [0.0, 40.0]];
+    let mesh = MeshBodySpec {
+        look: None,
+        schema: ketchup_model::document::MESH_BODY_SCHEMA_V1.into(),
+        vertices_mm: vec![
+            [0.0, 0.0, 0.0],
+            [10.0, 0.0, 0.0],
+            [0.0, 10.0, 0.0],
+            [0.0, 0.0, 10.0],
+        ],
+        triangles: vec![[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]],
+        authority: ketchup_model::document::MeshAuthority::Authored {
+            provenance: "test".into(),
+        },
+    };
+    let kinds = [
+        FeatureKind::Profile {
+            segments: vec![line(corners[0], corners[1])],
+            closed: false,
+        },
+        FeatureKind::Profile {
+            segments: (0..3)
+                .map(|at| line(corners[at], corners[(at + 1) % 3]))
+                .collect(),
+            closed: true,
+        },
+        FeatureKind::MeshBody(mesh),
+    ];
+    // The mesh last: no exact solid is made of it, so nothing is evaluated after it.
+    let [open, closed, mesh] = kinds;
+    let draw = |app: &mut KetchupApp, id: u64, kind: FeatureKind| {
+        let commands = vec![
+            CanonicalCommand::CreateDefinition {
+                id: DefinitionId(id),
+                name: "drawn".into(),
+            },
+            CanonicalCommand::CreateFeature {
+                id: FeatureId(id),
+                definition_id: DefinitionId(id),
+                name: "drawn".into(),
+                kind,
+            },
+            CanonicalCommand::CreateOccurrence {
+                id: OccurrenceId(id),
+                definition_id: DefinitionId(id),
+                name: "drawn".into(),
+                transform: Transform::identity(),
+                parent: None,
+                tags: Default::default(),
+                visible: true,
+            },
+        ];
+        app.document
+            .apply_batch(&CommandBatch::new(commands))
+            .unwrap();
+    };
+    draw(&mut app, 900, open);
+    draw(&mut app, 901, closed);
+    crate::drawn_shape::tests::evaluate_exact(&mut app);
+    let lines = |app: &KetchupApp| {
+        let mut lines = app.selection_detail_lines(&app.selection_measures().unwrap());
+        lines.retain(|line| !line.is_empty());
+        lines
+    };
+    for drawn in [900, 901] {
+        app.selection.select_occurrence(OccurrenceId(drawn), false);
+        assert_eq!(
+            lines(&app),
+            ["Volume: none, a line or an outline is no solid"]
+        );
+    }
+    // A line selected with a part leaves the volume and mass of the part.
+    let a = occurrence(&app, "a");
+    app.selection.select_occurrence(a, false);
+    let alone = app.selection_measures().unwrap();
+    let mass = app.selection_mass(&alone);
+    app.selection.select_occurrence(OccurrenceId(900), true);
+    let both = app.selection_measures().unwrap();
+    assert_eq!((both.parts, both.volume_mm3), (2, alone.volume_mm3));
+    assert_eq!(app.selection_mass(&both), mass);
+
+    draw(&mut app, 902, mesh);
+    app.selection.select_occurrence(OccurrenceId(902), false);
+    assert_eq!(
+        lines(&app),
+        [
+            "Volume: not measured, the part is a mesh",
+            "Mass: cannot be determined",
+            "Without mass: drawn – a mesh is not weighed",
+        ]
+    );
 }

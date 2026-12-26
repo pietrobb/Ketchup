@@ -7,7 +7,7 @@ use ketchup_model::import::{DxfImportOptions, read_dxf_underlay, write_edited_dx
 use ketchup_model::persistence;
 use ketchup_model::underlay::drawn::DrawnShape;
 use ketchup_model::underlay::edits::{
-    UnderlayObjectError, plan_underlay_drawing, plan_underlay_edit_discard,
+    ObjectTransform, UnderlayObjectError, plan_underlay_drawing, plan_underlay_edit_discard,
     plan_underlay_object_transform,
 };
 use ketchup_model::underlay::hatch_pattern::{parse_pat, standard_patterns};
@@ -181,11 +181,10 @@ fn a_hatch_of_a_drawing_takes_a_pattern_in_one_undo_step_and_moves_with_it() {
     let batch = plan_underlay_object_transform(
         &document.current(),
         id,
-        &read,
         &drawn(&document),
         &[hatch],
         &turn,
-        false,
+        ObjectTransform::Move { known: &[] },
     )
     .unwrap();
     document.apply_batch(&batch).unwrap();
@@ -206,11 +205,10 @@ fn a_hatch_of_a_drawing_takes_a_pattern_in_one_undo_step_and_moves_with_it() {
     let batch = plan_underlay_object_transform(
         &document.current(),
         id,
-        &read,
         &drawn(&document),
         &[hatch],
         &scale,
-        true,
+        ObjectTransform::Copy { read: &read },
     )
     .unwrap();
     document.apply_batch(&batch).unwrap();

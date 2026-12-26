@@ -570,14 +570,14 @@ impl ExactWorkerClient {
         output_path: &Path,
         part_index: Option<u32>,
         cancelled: &AtomicBool,
-    ) -> Result<StepImportMesh, WorkerError> {
+    ) -> Result<ImportedBodyMesh, WorkerError> {
         let request = WorkerRequest::TessellateIgesPart {
             source: source_file(source_sha256, path),
             part_index,
             output: output_path.to_owned(),
         };
         match self.call_exchange(&request, cancelled)? {
-            WorkerReply::Mesh(receipt) => self.verified_mesh(
+            WorkerReply::Mesh(receipt) => self.verified_imported_mesh(
                 receipt,
                 result_fingerprint,
                 output_path,
@@ -595,14 +595,14 @@ impl ExactWorkerClient {
         output_path: &Path,
         part_index: Option<u32>,
         cancelled: &AtomicBool,
-    ) -> Result<StepImportMesh, WorkerError> {
+    ) -> Result<ImportedBodyMesh, WorkerError> {
         let request = WorkerRequest::TessellateStepPart {
             source: source_file(source_sha256, path),
             part_index,
             output: output_path.to_owned(),
         };
         match self.call_exchange(&request, cancelled)? {
-            WorkerReply::Mesh(receipt) => self.verified_mesh(
+            WorkerReply::Mesh(receipt) => self.verified_imported_mesh(
                 receipt,
                 result_fingerprint,
                 output_path,
@@ -610,6 +610,23 @@ impl ExactWorkerClient {
             ),
             reply => self.unexpected(reply),
         }
+    }
+
+    /// The verified mesh of an imported body with its measured faces and edges.
+    fn verified_imported_mesh(
+        &mut self,
+        mut receipt: MeshReceipt,
+        result_fingerprint: &str,
+        output_path: &Path,
+        label: &str,
+    ) -> Result<ImportedBodyMesh, WorkerError> {
+        let faces = std::mem::take(&mut receipt.faces);
+        let edges = std::mem::take(&mut receipt.edges);
+        Ok(ImportedBodyMesh {
+            mesh: self.verified_mesh(receipt, result_fingerprint, output_path, label)?,
+            faces: faces.into_iter().map(Into::into).collect(),
+            edges: edges.into_iter().map(Into::into).collect(),
+        })
     }
 
     /// Binds a display mesh file to its receipt and the committed result fingerprint.

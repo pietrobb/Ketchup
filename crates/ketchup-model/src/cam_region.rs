@@ -760,7 +760,7 @@ fn segments_of(path: &CamPath2d) -> Result<Vec<Segment>, CamPlannerError> {
         segments.push(piece);
     }
     if distance(current, path.start_mm) > LOOP_TOLERANCE_MM
-        || crate::cam_offset::self_intersects(&segments)
+        || crate::cam_offset::self_intersects(&segments, 0.0)
     {
         return Err(refused());
     }

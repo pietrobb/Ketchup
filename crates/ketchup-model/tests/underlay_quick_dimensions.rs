@@ -49,7 +49,7 @@ fn the_picked_objects_give_their_corners_ends_and_centres_and_the_chain_measures
     let underlay = document.current().underlay(id).unwrap().clone();
     let lines = read.lines.clone().edited(&underlay.edits, &underlay.layers);
     let index = ObjectIndex::new(&lines);
-    let points = |object| dimensioned_points(&index, &underlay.edits, object);
+    let points = |object| dimensioned_points(&index, &lines, &underlay.edits, object);
 
     let wall = points(0);
     assert_eq!(wall.len(), 2, "{wall:?}");

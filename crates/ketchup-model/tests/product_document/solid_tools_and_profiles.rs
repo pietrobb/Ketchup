@@ -1,4 +1,5 @@
 use super::*;
+use ketchup_model::document::closed_spline_segments;
 
 #[test]
 fn separate_occurrence_union_keep_tool_preserves_both_occurrence_identities() {
@@ -51,6 +52,72 @@ fn separate_occurrence_union_keep_tool_preserves_both_occurrence_identities() {
     assert!(reopened.snapshot().occurrence(OccurrenceId(302)).is_some());
     assert_eq!(document.undo().unwrap().canonical_digest(), before);
     assert_eq!(document.redo().unwrap().canonical_digest(), applied);
+}
+
+/// A tool is deleted by the tool it is used in: a dimension of one joined to the target goes
+/// on measuring it there, one of a tool cut with says that its part is gone.
+#[test]
+fn a_dimension_of_a_tool_goes_on_with_a_union_and_is_lost_with_a_cut() {
+    use ketchup_model::annotation::anchor::{DimensionAnchors, anchor_at};
+    use ketchup_model::annotation::follow::{DimensionState, LostWhy, followed};
+    use ketchup_model::annotation::{Annotation, AnnotationMark};
+    use ketchup_model::exact_product::ExactResultRegistry;
+    let nothing = ExactResultRegistry::default();
+    for operation in [BooleanOperation::Union, BooleanOperation::Cut] {
+        let mut document = seed_separate_solid_tool_document(70.0, 0.0, 80.0);
+        let snapshot = document.current();
+        let annotations = [(301, 0.0), (302, 70.0)].map(|(id, x)| {
+            let part = InstancePath::root(OccurrenceId(id));
+            let anchor = |point| anchor_at(&snapshot, &nothing, &part, point).ok();
+            let (from_mm, to_mm) = ([x, 0.0, 0.0], [x + 80.0, 0.0, 0.0]);
+            Annotation {
+                name: format!("of {id}"),
+                tags: Default::default(),
+                mark: AnnotationMark::Dimension {
+                    from_mm,
+                    to_mm,
+                    offset_mm: 40.0,
+                    height_mm: 2.5,
+                    across: None,
+                    anchors: Some(Box::new(DimensionAnchors {
+                        from: anchor(from_mm),
+                        to: anchor(to_mm),
+                    })),
+                },
+            }
+        });
+        document
+            .apply_batch(&CommandBatch::new(vec![
+                CanonicalCommand::SetAnnotations {
+                    annotations: annotations.to_vec(),
+                },
+                CanonicalCommand::ApplySolidTool(separate_solid_tool_plan(operation, false)),
+            ]))
+            .unwrap();
+        let followed = followed(&document.current(), &nothing);
+        assert_eq!(followed.state("of 301"), Some(&DimensionState::Unchecked));
+        let state = followed.state("of 302");
+        if operation == BooleanOperation::Union {
+            assert_eq!(state, Some(&DimensionState::Unchecked));
+            let snapshot = document.current();
+            let AnnotationMark::Dimension {
+                anchors: Some(anchors),
+                ..
+            } = &snapshot.annotations()[1].mark
+            else {
+                panic!("the dimension lost its anchors");
+            };
+            for (end, x) in anchors.ends().zip([70.0, 150.0]) {
+                assert_eq!(end.part, Some(InstancePath::root(OccurrenceId(301))));
+                assert_eq!((end.local_mm, end.body), ([x, 0.0, 0.0], None));
+            }
+        } else {
+            let Some(DimensionState::Lost(lost)) = state else {
+                panic!("{state:?}");
+            };
+            assert_eq!(lost.why, LostWhy::PartDeleted);
+        }
+    }
 }
 
 #[test]
@@ -2047,5 +2114,69 @@ fn a_spatial_sweep_up_persists_and_enters_the_digest() {
             document_with(Some(up)),
             Err(CanonicalError::InvalidSweep)
         ));
+    }
+}
+
+/// A drawn spline is stored as cubics every solid operation takes; it used to be
+/// one spline segment no solid could be made from (review R1223og-PP-2).
+#[test]
+fn a_closed_spline_runs_smoothly_through_every_point_whichever_is_first() {
+    let points = [
+        [0.0, 0.0],
+        [40.0, -5.0],
+        [55.0, 20.0],
+        [30.0, 24.0],
+        [5.0, 40.0],
+    ];
+    let curve = |points: &[[f64; 2]]| {
+        closed_spline_segments(points)
+            .into_iter()
+            .map(|segment| match segment {
+                ProfileSegment::CubicBezier {
+                    start_mm,
+                    control_1_mm,
+                    control_2_mm,
+                    end_mm,
+                } => [start_mm, control_1_mm, control_2_mm, end_mm],
+                other => panic!("a cubic per point, got {other:?}"),
+            })
+            .collect::<Vec<_>>()
+    };
+    let near = |left: [f64; 2], right: [f64; 2]| {
+        assert!(
+            (0..2).all(|axis| (left[axis] - right[axis]).abs() < 1e-9),
+            "{left:?} {right:?}"
+        );
+    };
+    let cubics = curve(&points);
+    assert_eq!(cubics.len(), points.len());
+    for (index, cubic) in cubics.iter().enumerate() {
+        let next = cubics[(index + 1) % cubics.len()];
+        assert_eq!(cubic[0], points[index]);
+        assert_eq!(cubic[3], next[0]);
+        // Slope and curvature per millimetre of chord go on through the point.
+        let chord =
+            |cubic: [[f64; 2]; 4]| (cubic[3][0] - cubic[0][0]).hypot(cubic[3][1] - cubic[0][1]);
+        let (before, after) = (chord(*cubic), chord(next));
+        near(
+            [0, 1].map(|axis| (cubic[3][axis] - cubic[2][axis]) / before),
+            [0, 1].map(|axis| (next[1][axis] - next[0][axis]) / after),
+        );
+        near(
+            [0, 1].map(|axis| {
+                (cubic[3][axis] - 2.0 * cubic[2][axis] + cubic[1][axis]) / before.powi(2)
+            }),
+            [0, 1]
+                .map(|axis| (next[2][axis] - 2.0 * next[1][axis] + next[0][axis]) / after.powi(2)),
+        );
+    }
+    let mut turned = points;
+    turned.rotate_left(2);
+    let mut expected = cubics;
+    expected.rotate_left(2);
+    for (left, right) in curve(&turned).iter().zip(&expected) {
+        for (left, right) in left.iter().zip(right) {
+            near(*left, *right);
+        }
     }
 }

@@ -173,6 +173,30 @@ fn every_structure_change_plans_without_change_and_commits_one_undo_step() {
             }),
         ),
         (
+            // The component made by the first change is numbered after the parts.
+            vec![
+                Change::MakeComponent {
+                    group_id: FILLED.0,
+                    name: "Leg assembly".to_owned(),
+                },
+                Change::ExplodeComponent {
+                    occurrence_id: loose.0.max(grouped.0) + 1,
+                    group_id: 60,
+                },
+            ],
+            Box::new(move |snapshot| {
+                let group = snapshot.group(GroupId(60)).unwrap();
+                assert_eq!(group.name(), "Leg assembly");
+                let part = snapshot
+                    .occurrences()
+                    .find(|part| part.parent() == Some(group.id()))
+                    .expect("the part of the exploded component");
+                assert_eq!(part.definition_id(), grouped_definition);
+                assert_eq!(*part.tags(), BTreeSet::from([USED_TAG]));
+                assert_eq!(snapshot.definitions().count(), 2);
+            }),
+        ),
+        (
             vec![Change::ReplaceDefinition {
                 occurrence_id: loose.0,
                 definition_id: grouped_definition.0,
@@ -298,6 +322,15 @@ fn structure_changes_the_document_does_not_allow_are_refused_without_a_change() 
     refused(Change::MakeComponent {
         group_id: 999,
         name: "Missing".to_owned(),
+    });
+    // A single part is no component, and the number of the group must be free.
+    refused(Change::ExplodeComponent {
+        occurrence_id: loose.0,
+        group_id: 60,
+    });
+    refused(Change::ExplodeComponent {
+        occurrence_id: loose.0,
+        group_id: FILLED.0,
     });
     refused(Change::ReplaceDefinition {
         occurrence_id: grouped.0,

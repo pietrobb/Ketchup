@@ -1,13 +1,28 @@
 //! The parts a CAD edit program names by id must be ones the window lets the
-//! AI select.
+//! AI select. The window's own edit may also name parts of a group, which the
+//! user picked in it (review R1223og-MV-14).
 use super::*;
+use crate::EditContext;
+use ketchup_model::document::GroupId;
 
 impl LiveBridge {
-    pub(super) fn program_scope(
+    /// `program` as it is planned: refused when it names what it may not, and with the
+    /// groups and parts the user selected named where it copies or deletes the selection.
+    pub(super) fn scoped_program(
         app: &KetchupApp,
-        program: &AssistantCadEditProgram,
-    ) -> Result<(), &'static str> {
+        program: AssistantCadEditProgram,
+        requester: busy::Requester,
+    ) -> Result<AssistantCadEditProgram, &'static str> {
         for operation in &program.operations {
+            // As Delete of the window: nobody loses what neither they nor the client see.
+            if let AssistantCadEditOperation::Delete {
+                selector: AssistantCadEntitySelector::CurrentSelection {},
+                ..
+            } = operation
+                && app.hidden_selected_count() > 0
+            {
+                return Err("selection_hidden");
+            }
             let selector = match operation {
                 AssistantCadEditOperation::Delete { selector, .. }
                 | AssistantCadEditOperation::Transform { selector, .. }
@@ -59,10 +74,52 @@ impl LiveBridge {
                 | AssistantCadEditOperation::DeleteDimension { .. }
                 | AssistantCadEditOperation::SetEvaluatorInput { .. } => None,
             };
-            if let Some(AssistantCadEntitySelector::Occurrences { occurrence_ids }) = selector {
-                Self::root_ids(app, occurrence_ids)?;
+            let (occurrence_ids, group_ids) = match selector {
+                Some(AssistantCadEntitySelector::Occurrences { occurrence_ids }) => {
+                    (occurrence_ids, &[][..])
+                }
+                Some(AssistantCadEntitySelector::Roots {
+                    occurrence_ids,
+                    group_ids,
+                }) => (occurrence_ids, &group_ids[..]),
+                Some(AssistantCadEntitySelector::CurrentSelection {}) | None => continue,
+            };
+            match requester {
+                busy::Requester::Client { .. } => Self::root_ids(app, occurrence_ids)?,
+                busy::Requester::Window => Self::visible_root_ids(app, occurrence_ids)?,
+            }
+            for id in group_ids.iter().copied().map(GroupId) {
+                if app.document.current().group(id).is_none() {
+                    return Err("entity_not_found");
+                }
+                if !Self::group_in_context(app, id) {
+                    return Err("unsupported_selection_scope");
+                }
             }
         }
-        Ok(())
+        Ok(app.with_selection_named(program))
+    }
+
+    /// Whether a group lies directly in the open context, or there in groups that
+    /// only keep parts together to be found. What is hidden in it is copied too.
+    fn group_in_context(app: &KetchupApp, id: GroupId) -> bool {
+        let open = match app.selection.edit_context.last() {
+            None => None,
+            Some(EditContext::Group(open)) => Some(*open),
+            Some(EditContext::Definition { .. }) => return false,
+        };
+        let snapshot = app.document.current();
+        let mut parent = snapshot.group(id).and_then(|group| group.parent());
+        while parent != open {
+            match parent.and_then(|id| snapshot.group(id)) {
+                Some(group) if group.logical() => parent = group.parent(),
+                _ => return false,
+            }
+        }
+        true
     }
 }
+
+#[cfg(test)]
+#[path = "program_scope_tests.rs"]
+mod tests;

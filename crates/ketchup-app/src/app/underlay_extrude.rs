@@ -26,6 +26,16 @@ pub(crate) struct ChosenArea {
     left_out: Option<LeftOut>,
 }
 
+/// Where a part pulled from a closed area goes.
+#[derive(Clone, Copy)]
+pub(crate) enum AreaPlace {
+    /// Into the group the user has open, as everything drawn by hand.
+    OpenedGroup,
+    /// Beside the groups: an MCP client does not know which group is open and could not
+    /// change a part in it.
+    Model,
+}
+
 /// What pulling an area up made: the name of its data or part, whether the program keeps
 /// it bound to the drawing, and the holes of the room it left out.
 pub(crate) struct PulledArea {
@@ -233,7 +243,7 @@ impl KetchupApp {
                 return;
             }
         };
-        self.digest = match self.pull_underlay_area(&area, height_mm) {
+        self.digest = match self.pull_underlay_area(&area, height_mm, AreaPlace::OpenedGroup) {
             Ok(pulled) => {
                 let mut digest = self.catalog.format(
                     if pulled.bound {
@@ -257,7 +267,10 @@ impl KetchupApp {
                 digest
             }
             Err(AreaPullError::Height) => self.catalog.text("digest-underlay-extrude-height"),
-            Err(AreaPullError::Program(error)) => error.rejection().reason_text().to_owned(),
+            Err(AreaPullError::Program(error)) => {
+                let refusal = self.program_refusal(error.rejection());
+                refusal.reason_text().to_owned()
+            }
             Err(error) => self.catalog.format(
                 "digest-underlay-extrude-refused",
                 &BTreeMap::from([("reason", error.to_string())]),
@@ -332,11 +345,13 @@ impl KetchupApp {
         }))
     }
 
-    /// Extrudes `area` up `height_mm` from the ground, as one Undo step.
+    /// Extrudes `area` up `height_mm` from the ground, as one Undo step; a part of its own
+    /// goes to `place`.
     pub(crate) fn pull_underlay_area(
         &mut self,
         area: &ChosenArea,
         height_mm: f64,
+        place: AreaPlace,
     ) -> Result<PulledArea, AreaPullError> {
         if !(height_mm.is_finite() && height_mm > limits::MIN_LENGTH_MM) {
             return Err(AreaPullError::Height);
@@ -359,7 +374,7 @@ impl KetchupApp {
                 .map_err(AreaPullError::Program)?;
         } else {
             let batch = self
-                .area_part_batch(area, height_mm, &name)
+                .area_part_batch(area, height_mm, &name, place)
                 .ok_or(AreaPullError::Height)?;
             self.apply_batch_with_work_recovery(&batch)
                 .map_err(AreaPullError::Part)?;
@@ -378,6 +393,7 @@ impl KetchupApp {
         area: &ChosenArea,
         height_mm: f64,
         name: &str,
+        place: AreaPlace,
     ) -> Option<CommandBatch> {
         let snapshot = self.document.current();
         let definition_id = DefinitionId(
@@ -477,12 +493,16 @@ impl KetchupApp {
         let transform = snapshot
             .underlay(area.underlay)
             .map_or_else(Transform::identity, |underlay| underlay.view.transform());
+        let (parent, transform) = match place {
+            AreaPlace::OpenedGroup => self.placed_in_open_group(transform)?,
+            AreaPlace::Model => (None, transform),
+        };
         commands.push(CanonicalCommand::CreateOccurrence {
             id: occurrence_id,
             definition_id,
             name: name.to_owned(),
             transform,
-            parent: None,
+            parent,
             tags: Default::default(),
             visible: true,
         });

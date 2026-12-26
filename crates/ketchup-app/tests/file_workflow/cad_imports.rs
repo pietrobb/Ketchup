@@ -1028,7 +1028,7 @@ fn file_import_exact_step_preserves_a_real_nested_repeated_xde_assembly_offscree
         .app()
         .project_to_screen(Vec3::new(45.0, 60.0, 15.0), shell.viewport_rect());
     shell.click_at(screen);
-    assert_eq!(shell.app().selected_occurrence_count(), 1);
+    assert_eq!(shell.app().selected_occurrence_count(), 3, "one group");
 
     shell.click_menu_command("menu-edit", AppCommand::Undo);
     assert_eq!(shell.app().canonical_digest(), before.digest);
@@ -1639,8 +1639,9 @@ fn file_import_transformed_multi_solid_step_round_trips_through_save_open_and_oc
     shell.click_at(screen);
     assert_eq!(
         shell.app().selected_occurrence_count(),
-        1,
-        "a reopened multi-solid STEP body must be pickable where it is painted"
+        2,
+        "a reopened multi-solid STEP body must be pickable where it is painted, both \
+         occurrences as their one group"
     );
 
     let before_export = canonical_state(&shell);
@@ -2189,7 +2190,7 @@ fn file_import_dxf_edit_context_navigation_invalidates_review() {
     let history = reachable_history_digests(&mut shell);
 
     shell.click_import(AppCommand::ImportDrawingDxf);
-    shell.press_key(Key::Escape);
+    shell.click_button_label(&shell.catalog().text("viewport-context-up"));
     assert_eq!(shell.app().edit_context_depth(), 0);
     shell.click_button_label(&shell.catalog().text("dialog-import-dxf-confirm"));
 

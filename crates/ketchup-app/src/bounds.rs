@@ -2,7 +2,7 @@
 //! a box a normal points out of (any normal, or one long enough to tell), and a model's
 //! point moved into the world.
 
-use crate::{Axis, ElementId, ROUNDING, Side, Transform, Vec3};
+use crate::{Axis, ElementId, ExactBodyPackage, ROUNDING, Side, Transform, Vec3};
 
 /// `point` of a model moved by `transform` into the world.
 pub(crate) fn transform_model_point(transform: Transform, point: Vec3) -> Vec3 {
@@ -105,4 +105,12 @@ pub(crate) fn exact_surface_element(normal: Vec3) -> Option<ElementId> {
             Side::Minimum
         },
     })
+}
+
+/// The volume the exact worker measured of a body.
+pub(crate) fn body_volume_mm3(package: &ExactBodyPackage) -> f64 {
+    match package {
+        ExactBodyPackage::Graph(graph) => graph.volume_mm3,
+        ExactBodyPackage::Imported(imported) => imported.volume_mm3,
+    }
 }

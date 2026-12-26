@@ -1,23 +1,29 @@
 //! The Polygon tool: a regular polygon about a centre, drawn into the model or, when
 //! the tools draw into a drawing, into that drawing.
 
+use super::new_outline::ShapeRefusal;
 use crate::*;
 
 impl KetchupApp {
-    /// Arms a sketch tool: its first-point hint, the Polygon's corner count, and drawing
-    /// into the drawing document when that is where it draws. Whether drawing into the
-    /// drawing started.
-    pub(crate) fn arm_sketch_tool(&mut self, tool: ActiveTool) -> bool {
-        self.gesture.sketch.armed = true;
-        self.status_key = match tool {
+    /// What the tool chosen waits for with no shape begun.
+    pub(crate) fn first_point_status(&self) -> &'static str {
+        match self.active_tool {
             ActiveTool::Line => "status-line-start",
+            ActiveTool::Rectangle => "status-sketch-first-point",
             ActiveTool::Circle => "status-circle-center",
             ActiveTool::Arc => "status-arc-start",
             ActiveTool::Polygon => "status-polygon-center",
             ActiveTool::Ellipse => "status-ellipse-center",
             ActiveTool::Spline => "status-spline-start",
-            _ => "status-sketch-first-point",
-        };
+            _ => "status-ready",
+        }
+    }
+
+    /// Starts a sketch tool just chosen: its first-point hint, the Polygon's corner count, and drawing
+    /// into the drawing document when that is where it draws. Whether drawing into the
+    /// drawing started.
+    pub(crate) fn arm_sketch_tool(&mut self, tool: ActiveTool) -> bool {
+        self.status_key = self.first_point_status();
         if tool == ActiveTool::Polygon {
             self.value_box.input = self.gesture.sketch.polygon_sides().to_string();
         }
@@ -53,7 +59,7 @@ impl KetchupApp {
         direction: Vec3,
     ) -> bool {
         if !radius_mm.is_finite() || radius_mm <= limits::MIN_LENGTH_MM {
-            return false;
+            return self.refuse_shape(ShapeRefusal::TooSmall);
         }
         let sides = self.gesture.sketch.polygon_sides();
         let corners = self.polygon_corners(center, radius_mm, direction);
@@ -73,10 +79,9 @@ impl KetchupApp {
             "model-polygon-profile",
         );
         if created {
-            self.gesture.sketch.armed = self.uses_drawing_plane();
             self.gesture.sketch.start = None;
             self.gesture.sketch.cursor = None;
-            self.value_box.input = sides.to_string();
+            self.value_box.input = format_height(radius_mm);
             self.status_key = "status-polygon-created";
             self.digest = self.catalog.format(
                 "digest-exact-polygon",

@@ -5,11 +5,10 @@
 
 use super::ViewFrame;
 use ketchup_geometry::linalg::dot;
-use ketchup_model::annotation::{
-    Annotation, AnnotationMark, DecimalMark, DimensionLayout, dimension_text_with, paper,
-};
+use ketchup_model::annotation::follow::{FollowedAnnotations, UNKNOWN_VALUE};
+use ketchup_model::annotation::{Annotation, AnnotationMark, DecimalMark, DimensionLayout, paper};
 use ketchup_model::sheet_pdf::{Anchor, Mark, Page, Stroke};
-use ketchup_model::tolerance::{MIN_DIMENSION_MM, ROUNDING};
+use ketchup_model::tolerance::{APPROXIMATION, MIN_DIMENSION_MM, ROUNDING};
 use ketchup_model::underlay::text::LINE_PITCH_PER_HEIGHT;
 use serde::Serialize;
 
@@ -27,16 +26,32 @@ pub struct AnnotationCounts {
     /// Dimensions measured straight up or down: they have no length in plan and
     /// are left out.
     pub outside_plan: usize,
+    /// Dimensions drawn with `?`, by name, because what they measured is gone or not
+    /// evaluated.
+    pub lost: Vec<String>,
 }
 
 impl AnnotationCounts {
-    /// These and `other` together: the annotations of a sheet with several views.
+    fn dimension(&mut self, name: &str, value: &str) {
+        self.dimensions += 1;
+        if value == UNKNOWN_VALUE {
+            self.lost.push(name.to_owned());
+        }
+    }
+
+    /// These and `other` together: the annotations of a sheet with several views, or of
+    /// several sheets.
     pub(super) fn add(&mut self, other: &Self) {
         self.texts += other.texts;
         self.dimensions += other.dimensions;
         self.leaders += other.leaders;
         self.lines += other.lines;
         self.outside_plan += other.outside_plan;
+        for name in &other.lost {
+            if !self.lost.contains(name) {
+                self.lost.push(name.clone());
+            }
+        }
     }
 }
 
@@ -76,22 +91,26 @@ impl PlanAnnotations {
     /// written with `separator` before the decimal.
     pub(super) fn project(
         frame: &ViewFrame,
-        annotations: &[Annotation],
+        annotations: &FollowedAnnotations,
         separator: DecimalMark,
     ) -> Self {
         let mut counts = AnnotationCounts::default();
-        let mut marks = Vec::with_capacity(annotations.len());
-        for annotation in annotations {
+        let mut marks = Vec::new();
+        for annotation in annotations.iter() {
             // The view places every point, so only a dimension without length in plan
-            // is left out.
-            let Some(mark) = projected(annotation, |point| Some(frame.project(point)), separator)
-            else {
+            // is left out, and one standing upright, which an elevation draws.
+            let value = annotations.text(annotation, separator);
+            let mark = projected(annotation, value, |point| Some(frame.project(point)));
+            let upright = annotation
+                .dimension()
+                .is_some_and(|layout| layout.stands_upright());
+            let Some(mark) = mark.filter(|_| !upright) else {
                 counts.outside_plan += 1;
                 continue;
             };
-            match mark {
+            match &mark {
                 Projected::Text { .. } => counts.texts += 1,
-                Projected::Dimension { .. } => counts.dimensions += 1,
+                Projected::Dimension { value, .. } => counts.dimension(&annotation.name, value),
                 Projected::Leader { .. } => counts.leaders += 1,
                 Projected::Line { .. } => counts.lines += 1,
             }
@@ -100,29 +119,32 @@ impl PlanAnnotations {
         Self { marks, counts }
     }
 
-    /// The dimensions a section or an elevation draws (Měchenice MECH-6): those
-    /// with a height that lie parallel to the view, which shows their true length,
-    /// and in a section only those at or beyond the cut. A plan leaves a vertical
+    /// The dimensions a section or an elevation draws (Měchenice MECH-6): those with a
+    /// height or set off upright that lie parallel to the view, which shows their true
+    /// length, and in a section only those at or beyond the cut. A plan leaves a vertical
     /// one out. Its offset, along −x as [`DimensionLayout`] sets it, has no length
     /// in a view along x: the line is set off to the left in the view there.
     pub(super) fn project_upright(
         frame: &ViewFrame,
-        annotations: &[Annotation],
+        annotations: &FollowedAnnotations,
         centre: [f64; 3],
         separator: DecimalMark,
     ) -> Self {
         let mut marks = Vec::new();
-        for annotation in annotations {
+        let mut counts = AnnotationCounts::default();
+        for annotation in annotations.iter() {
             let AnnotationMark::Dimension {
                 from_mm,
                 to_mm,
                 offset_mm,
                 height_mm,
+                across,
+                ..
             } = &annotation.mark
             else {
                 continue;
             };
-            let layout = DimensionLayout::new(*from_mm, *to_mm, *offset_mm);
+            let layout = DimensionLayout::new(*from_mm, *to_mm, *offset_mm, *across);
             // Upright and parallel to the view within the shortest length a
             // drawing gives (review 2026-11-04: a rounding tolerance on a unit
             // vector dropped one a hundred-thousandth of a mm off upright from
@@ -135,7 +157,9 @@ impl PlanAnnotations {
             // view looking along +x or +y.
             let own_half = near < -MIN_DIMENSION_MM
                 || (near <= MIN_DIMENSION_MM && frame.depth[0] + frame.depth[1] > 0.0);
-            if run([0.0, 0.0, 1.0]) <= MIN_DIMENSION_MM
+            let upright = layout.stands_upright();
+            if (run([0.0, 0.0, 1.0]) <= MIN_DIMENSION_MM && !upright)
+                || (upright && dot(layout.across, frame.depth).abs() > APPROXIMATION)
                 || run(frame.depth) > MIN_DIMENSION_MM
                 || frame
                     .cut
@@ -156,17 +180,16 @@ impl PlanAnnotations {
                     point[1] + across[1] * offset_mm,
                 ]
             });
+            let value = annotations.text(annotation, separator);
+            let value = value.unwrap_or_else(|| UNKNOWN_VALUE.to_owned());
+            counts.dimension(&annotation.name, &value);
             marks.push(Projected::Dimension {
                 measured,
                 line,
-                value: dimension_text_with(layout.value_mm, separator),
+                value,
                 height_mm: *height_mm,
             });
         }
-        let counts = AnnotationCounts {
-            dimensions: marks.len(),
-            ..AnnotationCounts::default()
-        };
         Self { marks, counts }
     }
 
@@ -191,22 +214,24 @@ impl PlanAnnotations {
 }
 
 /// The marks one annotation draws where `project` places its points in page
-/// millimetres (y down): the plan of a sheet, or a window's view of the model. Text
+/// millimetres (y down): the plan of a sheet, or a window's view of the model, a dimension
+/// with the text `value`. Text
 /// heights and the marks of a dimension are millimetres of that page. `None` when
 /// `project` has no place for a point, or a dimension has no length there.
 pub fn annotation_marks(
     annotation: &Annotation,
+    value: Option<String>,
     project: impl Fn([f64; 3]) -> Option<[f64; 2]>,
 ) -> Option<Vec<Mark>> {
     let mut page = Page::default();
-    projected(annotation, project, DecimalMark::Point)?.draw(&mut page, &|point| point);
+    projected(annotation, value, project)?.draw(&mut page, &|point| point);
     Some(page.marks)
 }
 
 fn projected(
     annotation: &Annotation,
+    value: Option<String>,
     project: impl Fn([f64; 3]) -> Option<[f64; 2]>,
-    separator: DecimalMark,
 ) -> Option<Projected> {
     Some(match &annotation.mark {
         AnnotationMark::Text {
@@ -223,8 +248,10 @@ fn projected(
             to_mm,
             offset_mm,
             height_mm,
+            across,
+            ..
         } => {
-            let layout = DimensionLayout::new(*from_mm, *to_mm, *offset_mm);
+            let layout = DimensionLayout::new(*from_mm, *to_mm, *offset_mm, *across);
             let line = [project(layout.line[0])?, project(layout.line[1])?];
             if distance(line[0], line[1]) < MIN_DIMENSION_MM {
                 return None;
@@ -232,7 +259,7 @@ fn projected(
             Projected::Dimension {
                 measured: [project(*from_mm)?, project(*to_mm)?],
                 line,
-                value: dimension_text_with(layout.value_mm, separator),
+                value: value.unwrap_or_else(|| UNKNOWN_VALUE.to_owned()),
                 height_mm: *height_mm,
             }
         }
@@ -375,10 +402,16 @@ mod tests {
                 to_mm: [0.0, 0.0, 2000.0],
                 offset_mm: 400.0,
                 height_mm: 2.5,
+                across: None,
+                anchors: None,
             },
         };
-        let drawn =
-            PlanAnnotations::project_upright(&side, &[vertical], [500.0; 3], DecimalMark::Point);
+        let drawn = PlanAnnotations::project_upright(
+            &side,
+            &vec![vertical].into(),
+            [500.0; 3],
+            DecimalMark::Point,
+        );
         let Some(Projected::Dimension { measured, line, .. }) = drawn.marks.first() else {
             panic!("the vertical dimension is drawn");
         };
@@ -412,13 +445,20 @@ mod tests {
                 to_mm: [0.0, y + lean, 2000.0],
                 offset_mm: 400.0,
                 height_mm: 2.5,
+                across: None,
+                anchors: None,
             },
         };
         let centre = [2000.0, 500.0, 1000.0];
         let count = |frame: &ViewFrame, annotation: Annotation| {
-            PlanAnnotations::project_upright(frame, &[annotation], centre, DecimalMark::Point)
-                .counts
-                .dimensions
+            PlanAnnotations::project_upright(
+                frame,
+                &vec![annotation].into(),
+                centre,
+                DecimalMark::Point,
+            )
+            .counts
+            .dimensions
         };
         for lean in [0.0, 1.0e-5] {
             assert_eq!(count(&front, vertical(0.0, lean)), 1, "{lean}");
@@ -433,5 +473,44 @@ mod tests {
         );
         // Leaning a millimetre towards the viewer, it is no true length.
         assert_eq!(count(&front, vertical(0.0, 1.0)), 0);
+    }
+
+    /// SN-4: the width dimensioned in the front view stands over the part: the front
+    /// elevation draws it there and the plan, which would draw it over the edge, does not.
+    #[test]
+    fn a_width_set_off_upright_is_drawn_on_the_elevation_and_not_on_the_plan() {
+        let front = ViewFrame {
+            right: [1.0, 0.0, 0.0],
+            up: [0.0, 0.0, 1.0],
+            depth: [0.0, 1.0, 0.0],
+            cut: None,
+        };
+        let plan = ViewFrame {
+            right: [1.0, 0.0, 0.0],
+            up: [0.0, 1.0, 0.0],
+            depth: [0.0, 0.0, -1.0],
+            cut: None,
+        };
+        let width: FollowedAnnotations = vec![Annotation {
+            name: "width".to_owned(),
+            tags: std::collections::BTreeSet::new(),
+            mark: AnnotationMark::Dimension {
+                from_mm: [0.0, 0.0, 100.0],
+                to_mm: [300.0, 0.0, 100.0],
+                offset_mm: 30.0,
+                height_mm: 2.5,
+                across: Some([0.0, 0.0, 1.0]),
+                anchors: None,
+            },
+        }]
+        .into();
+        let drawn =
+            PlanAnnotations::project_upright(&front, &width, [150.0; 3], DecimalMark::Point);
+        let Some(Projected::Dimension { line, .. }) = drawn.marks.first() else {
+            panic!("the front elevation draws the width");
+        };
+        assert_eq!(*line, [[0.0, 130.0], [300.0, 130.0]]);
+        let drawn = PlanAnnotations::project(&plan, &width, DecimalMark::Point);
+        assert_eq!((drawn.marks.len(), drawn.counts.outside_plan), (0, 1));
     }
 }

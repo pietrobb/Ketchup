@@ -7,6 +7,7 @@ use crate::*;
 use ketchup_manufacturing::viewer_export::{
     DefinitionMetadata, OccurrenceMetadata, ViewerExport, ViewerExportData, model_viewer_export,
 };
+use ketchup_model::annotation::follow::FollowedAnnotations;
 use ketchup_model::document::SavedViewId;
 
 impl KetchupApp {
@@ -85,6 +86,7 @@ impl KetchupApp {
         Ok(ViewerExportInput {
             snapshot,
             results: self.exact.results.clone(),
+            annotations: self.annotations_to_export()?,
             evaluated,
             saved_views: saved_views.to_vec(),
             viewport,
@@ -200,6 +202,7 @@ pub(super) struct ViewerExportInput {
     pub(super) snapshot: Snapshot,
     pub(super) settings: ViewerSettings,
     results: ExactResultRegistry,
+    annotations: Arc<FollowedAnnotations>,
     evaluated: Option<Arc<ketchup_program::Evaluated>>,
     saved_views: Vec<SavedViewId>,
     viewport: Rect,
@@ -253,7 +256,7 @@ impl ViewerExportInput {
                 occurrence: &body.occurrence,
             })
             .collect::<Vec<_>>();
-        let mut export = model_viewer_export(&self.snapshot, &instances, &data)?;
+        let mut export = model_viewer_export(&self.snapshot, &self.annotations, &instances, &data)?;
         export.loss_report.push_str("viewer_geometry=display tessellation, not manufacturing CAD; all shared body occurrences, including hidden components; scene visibility is not removal of confidential geometry\n");
         if !self.settings.excluded_roots.is_empty() {
             use std::fmt::Write;

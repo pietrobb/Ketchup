@@ -112,6 +112,12 @@ wall), `on_face` (what `on(part, target, face=...)` takes), and the picked
 point and outward normal in the part's frame and in the world. An edge gives
 `edge`: the two faces that meet there, as `fillet`/`chamfer` `edges=` take.
 
+A click in the window selects a whole group or component. `selected_context`
+then has `selected_group_ids`, `selected_group_names` and `selected_group_id`
+when it is one group, `open` with the names of the opened groups and
+components, and `clicked`: the `name` of the part under the pointer and its
+face in the same `program` terms, for "this face" of a closed group.
+
 ## Builtins (Rust, generic)
 
 | Builtin | Purpose |
@@ -135,7 +141,7 @@ point and outward normal in the part's frame and in the world. An edge gives
 | `copy(part, name)`, `mirror(part, axis="x", name=)` | an identical new part; the solid reflected across its own middle plane, faces keeping their names |
 | `move(part, by=)`, `rotate(part, axis=, angle=, pivot=)`, `place(part, origin=, z=, x=)` | a shift by a world vector, a turn in degrees, a new frame of the part |
 | `reach(part, direction)`, `material_along(part, point, direction, radius=0)`, `distance(a, b)`, `nearest(part, among=None)` | how far a part reaches along a world direction; mm of material from a point, cuts and pockets taken out, with `radius` the least on the axis and rim of a drill that wide (`None` if unknown); `distance`, `overlap`, `touching` and `direction` to another part or to the closest one (`None` without one), on each part's box in its own frame |
-| `group(name, members, grounded=False)`, `component(name, members)`, `instance(name, component, at=, x=, z=)`, `continue_part(part, was=)` | groups in the document tree, a shared assembly and its instances, a renamed part keeping its ID. `group(..., kind="logical")` groups parts only to be found, shown and hidden together (kerbs, doors, technology of a site) and is never checked for contact; an assembly group inside it still is. The default `kind="assembly"` reports members that do not touch. `at`/`x`/`z` place the whole component about the program origin; `instance(name, component, matrix=[16 numbers])` instead takes any invertible affine map, row-major (scaled or mirrored block copies); a map that is not rigid needs members that are planar profiles without solid operations, joints or motion. A copied part is read as `"<instance>/<part>"` |
+| `group(name, members, grounded=False)`, `add_to_group(group, members)`, `component(name, members)`, `instance(name, component, at=, x=, z=)`, `continue_part(part, was=)` | groups in the document tree, a shared assembly and its instances, a renamed part keeping its ID. `group(..., kind="logical")` groups parts only to be found, shown and hidden together (kerbs, doors, technology of a site) and is never checked for contact; an assembly group inside it still is. The default `kind="assembly"` reports members that do not touch. `add_to_group` puts parts or groups that are in no group yet into one declared before, until a `component()` takes it. `at`/`x`/`z` place the whole component about the program origin; `instance(name, component, matrix=[16 numbers])` instead takes any invertible affine map, row-major (scaled or mirrored block copies); a map that is not rigid needs members that are planar profiles without solid operations, joints or motion. A copied part is read as `"<instance>/<part>"` |
 | `profile_part(name, points=[(x, y), ...], closed=False)` | a planar run of lines with no thickness, e.g. the outline of a room traced from a drawing: shown and snapped to, but not a solid, so never in the cut list, collisions or mass; `closed=True` adds the closing edge |
 | `floor(z)`, `alternatives(tags)` | the support plane (z = 0 without it); tags that show the same thing in different detail, whose parts may overlap |
 | `slide(axis, min, max)`, `rotate_motion(axis, min, max, pivot=)`, `assembly_step(motion, start=, end=)`, `tool_access(name, envelope=, motion=, start=, end=)` | a motion for `joint(kind="motion")` in mm or degrees; an insertion in source order; a tool envelope's approach, checked by the `assembly_path` and `tool_access` validators |
@@ -742,13 +748,16 @@ again or repair a separated joint; contact validation still reports that separat
 - Program apply/patch retains the parametrically owned source and reconciles surviving
   parts. Editing a part the program makes, in the window or by a typed edit, is written
   into the source: a move edits a literal `at=` or adds `move()`, a turn adds `rotate()`,
-  delete removes the creating call, a colour sets `color=` in it, rename changes the name
-  and adds `continue_part()`, mirror adds `mirrored()`, Push/Pull, fillet and chamfer add
+  delete removes the creating call, for a whole group every line that makes only its parts
+  with its `group()` line and its name in other lists, a colour sets `color=` in it, rename changes the name
+  and adds `continue_part()`, mirror adds `mirrored()` with the copy in the group of its original
+  by `add_to_group()`, a mirrored group is a new `group()` of mirrored parts, Push/Pull, fillet and chamfer add
   their call, and a panel value one `param()` drives becomes that parameter's override.
   A part made in a loop or by the program's own function, a part another line uses, or a
-  value written in the source is refused with the line to change. Other edits (scaling,
-  components and their copies, new geometry) detach the program, the window says why, and
-  Undo restores ownership.
+  value written in the source is refused with the line to change; a whole group the program
+  cannot lose alone is deleted in the document, which detaches the program. Other edits (scaling,
+  copies the window makes other than mirrored ones, components, new geometry) detach the
+  program, the window says why, and Undo restores ownership.
 - Preserve the user's requested simple joints: do not replace dowels with screws or
   brackets without approval. Check transport envelope, access and assembly order early;
   offer a modular alternative, do not impose it. Contact/support checks do not establish

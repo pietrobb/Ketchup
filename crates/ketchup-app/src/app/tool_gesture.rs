@@ -6,8 +6,13 @@
 //! typed value go through. Whether a gesture still stands, what ends it and
 //! which tool a typed value is for are decided once, not once per tool.
 
+use super::copy_selection::{Copied, CopyArray};
+use super::live_exact_preview::LivePreviewState;
 use super::underlay_grips::UnderlayGripDrag;
-use crate::length_input::DecimalSeparator;
+use crate::app::hole::hole_spec;
+use crate::app::outline_offset::PlanarOffsetPreview;
+use crate::gesture::DrawingCopyCorrection;
+use crate::length_input::{DecimalSeparator, is_point, parse_angle_degrees, parse_point};
 use crate::*;
 
 /// A tool that can have a gesture in progress and takes typed values.
@@ -31,7 +36,7 @@ pub(crate) trait ToolGesture: Sync {
 }
 
 /// Every tool with a gesture, in the order a typed value is offered to them.
-pub(crate) static GESTURES: [&dyn ToolGesture; 13] = [
+pub(crate) static GESTURES: [&dyn ToolGesture; 14] = [
     &UnderlayGripTool,
     &DrawTool,
     &ScaleTool,
@@ -45,6 +50,7 @@ pub(crate) static GESTURES: [&dyn ToolGesture; 13] = [
     &SweepTool,
     &LoftTool,
     &HelixTool,
+    &PointsTool,
 ];
 
 struct DrawTool;
@@ -60,6 +66,9 @@ struct FinishTool;
 struct SweepTool;
 struct LoftTool;
 struct HelixTool;
+/// The points clicked for something not in the document yet: a measurement, a dimension,
+/// a leader, a line to offset, mirror or fit by, a window to print.
+struct PointsTool;
 /// A grip of a picked object of a drawing, dragged by Select (Peťo 2026-12-08, bod 5).
 struct UnderlayGripTool;
 
@@ -80,14 +89,22 @@ impl ToolGesture for DrawTool {
         app.cancel_rectangle_sketch();
     }
 
-    /// A line chain's Undo takes back its last committed segment and ends the chain.
+    /// Each line and arc of a chain is a step already, in the model as in a drawing: Undo
+    /// takes back the last one and ends the chain. An arc whose end is placed is dropped
+    /// first.
     fn holds_undo(&self, app: &KetchupApp) -> bool {
-        self.is_current(app) && app.gesture.sketch.chain_items.is_empty()
+        let sketch = &app.gesture.sketch;
+        let drew_edges = matches!(app.active_tool, ActiveTool::Line | ActiveTool::Arc)
+            && sketch.chain_points.len() > 1
+            && sketch.end.is_none();
+        self.is_current(app) && !drew_edges
     }
 
     fn takes_typed(&self, app: &KetchupApp) -> bool {
-        app.gesture.sketch.armed
-            && (app.gesture.sketch.start.is_some() || app.active_tool == ActiveTool::Polygon)
+        app.draws_shape()
+            && (app.gesture.sketch.start.is_some()
+                || app.active_tool == ActiveTool::Polygon
+                || app.shape_on_offer().is_some())
     }
 
     fn apply_typed(&self, app: &mut KetchupApp) -> bool {
@@ -106,8 +123,7 @@ impl ToolGesture for ScaleTool {
                 drag.source_document_id,
                 drag.source_revision,
                 &drag.selection,
-                &drag.occurrence_paths,
-                drag.group_id,
+                &drag.objects,
             )
         })
     }
@@ -136,8 +152,7 @@ impl ToolGesture for RotateTool {
                 drag.source_document_id,
                 drag.source_revision,
                 &drag.selection,
-                &drag.occurrence_paths,
-                drag.group_id,
+                &drag.objects,
             )
         })
     }
@@ -263,11 +278,17 @@ impl ToolGesture for RevolveTool {
     }
 
     fn apply_typed(&self, app: &mut KetchupApp) -> bool {
+        let axis = app.solid_tools.revolve.as_ref();
+        if axis.is_some_and(|tool| tool.axis_start_mm.is_none() || tool.axis_end_mm.is_none()) {
+            // The axis is clicked first.
+            app.digest = app.catalog.text(app.status_key);
+            return false;
+        }
         app.refresh_revolve_preview() && app.confirm_revolve_preview()
     }
 }
 
-/// The exact preview of the face offset by the typed distance.
+/// The outline at the typed distance from the selected one.
 impl ToolGesture for PlanarOffsetTool {
     fn is_open(&self, app: &KetchupApp) -> bool {
         app.tool_preview.get::<PlanarOffsetPreview>().is_some()
@@ -276,9 +297,7 @@ impl ToolGesture for PlanarOffsetTool {
     fn is_current(&self, app: &KetchupApp) -> bool {
         app.tool_preview
             .get::<PlanarOffsetPreview>()
-            .is_some_and(|preview| {
-                app.planar_offset_source_plan().as_ref() == Some(&preview.plan.source)
-            })
+            .is_some_and(|preview| app.planar_offset_source().as_ref() == Some(&preview.source))
     }
 
     fn cancel(&self, app: &mut KetchupApp) {
@@ -294,19 +313,15 @@ impl ToolGesture for PlanarOffsetTool {
     }
 }
 
-/// The exact preview of a Shell, Fillet or Chamfer by the typed amount.
+/// The edges or faces picked in Shell, Fillet or Chamfer, and the exact preview of the typed
+/// amount.
 impl ToolGesture for FinishTool {
     fn is_open(&self, app: &KetchupApp) -> bool {
-        app.tool_preview.get::<GeneralFinishPreview>().is_some()
+        app.finish_picks_open() || app.tool_preview.get::<GeneralFinishPreview>().is_some()
     }
 
     fn is_current(&self, app: &KetchupApp) -> bool {
-        app.tool_preview
-            .get::<GeneralFinishPreview>()
-            .is_some_and(|preview| {
-                let source = &preview.plan.source;
-                app.general_finish_source_plan(source.kind).as_ref() == Some(source)
-            })
+        app.finish_preview_stands()
     }
 
     fn cancel(&self, app: &mut KetchupApp) {
@@ -314,13 +329,14 @@ impl ToolGesture for FinishTool {
     }
 
     fn takes_typed(&self, app: &KetchupApp) -> bool {
-        matches!(
-            app.active_tool,
-            ActiveTool::Shell | ActiveTool::Fillet | ActiveTool::Chamfer
-        )
+        app.finish_kind().is_some()
     }
 
     fn apply_typed(&self, app: &mut KetchupApp) -> bool {
+        if !app.finish_picks_open() {
+            app.digest = app.catalog.text(app.finish_asks_for_key());
+            return false;
+        }
         let applied = app.refresh_general_finish_preview() && app.confirm_general_finish_preview();
         app.await_program_if_planning();
         applied
@@ -404,6 +420,43 @@ impl ToolGesture for HelixTool {
     }
 }
 
+impl ToolGesture for PointsTool {
+    fn is_open(&self, app: &KetchupApp) -> bool {
+        let clicked = &app.gesture;
+        // A finished measurement is only a reading.
+        app.measure_anchor().is_some()
+            || !clicked.underlay_dimension.is_empty()
+            || !clicked.underlay_angle_lines.is_empty()
+            || !clicked.underlay_leader.is_empty()
+            || clicked.underlay_quick_points.is_some()
+            // Once a mark is drawn from it, Undo takes the mark back.
+            || (clicked.underlay_elevation_datum)
+                .is_some_and(|datum| app.undo_step_count() <= datum.undo_steps)
+            || clicked.underlay_circle.is_some()
+            || clicked.underlay_offset.is_some()
+            || clicked.underlay_mirror_from.is_some()
+            || clicked.underlay_fit.from.is_some()
+            || clicked.print_window_from.is_some()
+    }
+
+    /// The lines picked to fit a drawing by may be gone after another edit.
+    fn is_current(&self, app: &KetchupApp) -> bool {
+        (app.gesture.underlay_fit).is_current(app.document_revision())
+    }
+
+    fn cancel(&self, app: &mut KetchupApp) {
+        app.clear_clicked_points();
+    }
+
+    fn takes_typed(&self, _app: &KetchupApp) -> bool {
+        false
+    }
+
+    fn apply_typed(&self, _app: &mut KetchupApp) -> bool {
+        false
+    }
+}
+
 impl ToolGesture for UnderlayGripTool {
     fn is_open(&self, app: &KetchupApp) -> bool {
         app.gesture.drag.get::<UnderlayGripDrag>().is_some()
@@ -435,6 +488,45 @@ impl ToolGesture for UnderlayGripTool {
 }
 
 impl KetchupApp {
+    /// Forgets every point clicked for something not in the document yet.
+    pub(crate) fn clear_clicked_points(&mut self) {
+        self.clear_measurement();
+        self.gesture.underlay_fit.clear_points();
+        self.gesture.underlay_offset = None;
+        self.gesture.underlay_mirror_from = None;
+        self.gesture.underlay_dimension.clear();
+        self.gesture.underlay_angle_lines.clear();
+        self.gesture.underlay_circle = None;
+        self.gesture.underlay_leader.clear();
+        self.gesture.underlay_elevation_datum = None;
+        self.gesture.underlay_quick_points = None;
+        self.gesture.print_window_from = None;
+    }
+
+    /// Confirms what the tool shows, as Enter does with nothing typed.
+    pub(crate) fn confirm_shown_preview(&mut self) -> bool {
+        if self.active_tool == ActiveTool::TrimUnderlayLine {
+            self.confirm_trim();
+            true
+        } else if self.active_tool == ActiveTool::Spline {
+            self.complete_spline()
+        } else if self.has_preview() || self.has_drawn_shape_preview() {
+            self.confirm_preview()
+        } else if self.has_occurrence_operation_preview() {
+            self.confirm_push_pull_preview()
+        } else if self.tool_preview.get::<SweepPreview>().is_some() {
+            self.confirm_sweep_preview()
+        } else if self.tool_preview.get::<LoftPreview>().is_some() {
+            self.confirm_loft_preview()
+        } else {
+            // The value these offer is what a typed one replaces (R1223og-PP-8).
+            let offered = self.finish_kind().is_some()
+                || self.tool_preview.get::<PlanarOffsetPreview>().is_some()
+                || self.tool_preview.get::<RevolvePreview>().is_some();
+            offered && self.apply_value_input()
+        }
+    }
+
     /// A gesture is in progress in any tool, current or not.
     pub(crate) fn gesture_open(&self) -> bool {
         GESTURES.iter().any(|tool| tool.is_open(self))
@@ -468,6 +560,39 @@ impl KetchupApp {
     /// never lands on another part or along a way nobody showed. Confirming
     /// it again applies it to what is selected now.
     pub(crate) fn apply_value_input(&mut self) -> bool {
+        let before = std::mem::take(&mut self.digest);
+        let refused_before = self.value_box.refusal.take().as_ref() == Some(&before);
+        let applied = self.apply_value_box();
+        self.confirming_typed_value();
+        // What was said of the value before is no answer to this one.
+        if self.digest.is_empty() {
+            if !applied {
+                self.digest = self.catalog.text("digest-nothing-to-apply");
+            } else if refused_before {
+                self.say_active_tool();
+            } else {
+                self.digest = before;
+            }
+        }
+        self.value_box.refusal = (!applied).then(|| self.digest.clone());
+        applied
+    }
+
+    /// Once a tool goes on, the status line no longer says why a value before was refused.
+    pub(crate) fn forget_refused_value(&mut self) {
+        if self.value_box.refusal.take().as_ref() == Some(&self.digest) {
+            self.say_active_tool();
+        }
+    }
+
+    pub(crate) fn say_active_tool(&mut self) {
+        self.digest = self.catalog.format(
+            "digest-tool-active",
+            &BTreeMap::from([("tool", self.catalog.text(self.active_tool.label_key()))]),
+        );
+    }
+
+    fn apply_value_box(&mut self) -> bool {
         if self.drop_stale_gestures() {
             self.digest = self.catalog.text("error-preview-stale");
             return false;
@@ -493,22 +618,6 @@ impl KetchupApp {
             return tool.apply_typed(self);
         }
         self.apply_typed_without_gesture()
-    }
-
-    fn apply_typed_drawing(&mut self) -> bool {
-        if self.gesture.sketch.start.is_none() {
-            // Polygon armed: the value is the next polygon's corner count.
-            return self.set_polygon_sides_from_value_box();
-        }
-        match self.active_tool {
-            ActiveTool::Line => self.complete_exact_line(),
-            ActiveTool::Circle => self.complete_exact_circle(),
-            ActiveTool::Arc => self.complete_exact_arc(),
-            ActiveTool::Polygon => self.complete_exact_polygon(),
-            ActiveTool::Ellipse => self.complete_exact_ellipse(),
-            ActiveTool::Spline => self.complete_exact_spline(),
-            _ => self.complete_exact_rectangle(),
-        }
     }
 
     fn apply_typed_scale(&mut self) -> bool {
@@ -537,8 +646,11 @@ impl KetchupApp {
     }
 
     fn apply_typed_rotate(&mut self) -> bool {
+        if let Some(applied) = self.apply_typed_copy_array() {
+            return applied;
+        }
         let Some(angle_degrees) =
-            super::commands::parse_angle_degrees(&self.value_box.input, self.window.decimal)
+            crate::length_input::parse_angle_degrees(&self.value_box.input, self.window.decimal)
                 .filter(|angle| angle.abs() <= 360.0)
         else {
             self.digest = self.catalog.text("digest-rotate-invalid-angle");
@@ -579,14 +691,19 @@ impl KetchupApp {
         // An unreadable value is refused before the gesture or the Push/Pull
         // it would correct is touched. Zero is refused too, except as a
         // correction, which returns the face where it was, as with Rotate.
-        let corrects_last = self.current_last_push_pull().is_some_and(|last| {
-            self.selection
-                .primary
-                .as_ref()
-                .is_none_or(|primary| *primary == last.selection)
-        });
+        let corrected = (self.current_last_push_pull())
+            .filter(|last| match &self.selection.primary {
+                Some(primary) => *primary == last.selection,
+                // Another part selected as a whole is the one to push or pull.
+                None => (self.selected_instance_paths().iter())
+                    .all(|path| *path == last.selection.instance_path),
+            })
+            .cloned();
+        // A pocket used its outline up, so no face is there to return to.
+        let returns_face = (corrected.as_ref())
+            .is_some_and(|last| self.occurrence_in_active_context(&last.selection.instance_path));
         if parse_distance_mm(&self.value_box.input, self.window.decimal)
-            .is_none_or(|distance| !corrects_last && distance.abs() <= limits::MIN_LENGTH_MM)
+            .is_none_or(|distance| !returns_face && distance.abs() <= limits::MIN_LENGTH_MM)
         {
             self.digest = self.catalog.text("digest-push-pull-invalid-distance");
             return false;
@@ -594,18 +711,12 @@ impl KetchupApp {
         // A value typed right after an exact-face Push/Pull corrects that
         // face, whether the selection was cleared or still holds the pushed
         // face (re-bound by Undo and Redo, so its recorded binding is used).
-        if let Some(last) = self.current_last_push_pull().cloned().filter(|last| {
-            self.selection
-                .primary
-                .as_ref()
-                .is_none_or(|primary| *primary == last.selection)
-        }) {
+        if let Some(last) = corrected {
             self.selection.primary = Some(last.selection);
             self.selection.topological = last.topological;
         }
         let Some(selection) = self.selection.primary.clone() else {
-            self.status_key = "error-push-pull-selection-required";
-            self.digest = self.catalog.text("error-push-pull-selection-required");
+            self.refuse_push_pull_without_face();
             return false;
         };
         // A value typed straight after a Push/Pull is planned as an absolute
@@ -624,18 +735,22 @@ impl KetchupApp {
         // A shape on a part whose exact solid is still being evaluated parks
         // the value below for the frame that publishes the solid, as a drag
         // does: waiting here froze the window for the whole evaluation.
-        if self.start_preview_for(planning) && self.confirm_push_pull_preview() {
-            self.digest = self.catalog.format(
-                "digest-exact-value-applied",
-                &BTreeMap::from([(
-                    "value",
-                    parse_distance_mm(&self.value_box.input, self.window.decimal)
-                        .map_or_else(String::new, format_signed_mm),
-                )]),
-            );
+        let started = self.start_preview_for(planning);
+        let changed = self.push_pull_changed_shape();
+        // What a drawn shape is cut into, and what it is not, is said by its own edit.
+        let drawn = self.has_drawn_shape_preview();
+        if started && self.confirm_push_pull_preview() {
+            if let Some(distance) =
+                parse_distance_mm(&self.value_box.input, self.window.decimal).filter(|_| !drawn)
+            {
+                self.digest = self.exact_value_digest(distance);
+            }
+            if let Some(definition_id) = changed {
+                self.note_changed_copies_of([&definition_id]);
+            }
             return true;
         }
-        if self.face_offset_failed() {
+        if matches!(self.exact.live.state(), LivePreviewState::Refused(_)) {
             // The status line already names why the exact offset failed.
             return false;
         }
@@ -644,33 +759,44 @@ impl KetchupApp {
         false
     }
 
-    fn apply_typed_move(&mut self) -> bool {
+    /// A typed `x3` or `/3`, which makes the copies of the last copying Move or Rotate again;
+    /// nothing for any other value.
+    fn apply_typed_copy_array(&mut self) -> Option<bool> {
         let value = self.value_box.input.trim();
-        if is_move_copy_array(value) {
-            let limit = MAX_CAD_GENERATED_OCCURRENCES.to_string();
-            let Some((mode, count)) = parse_move_copy_array(value, self.window.decimal) else {
-                self.digest = self.catalog.format(
-                    "digest-copy-array-invalid",
-                    &BTreeMap::from([("limit", limit)]),
-                );
-                return false;
-            };
-            // The limit counts every new part, so ×N repeats each selected part N times.
-            if let Some((_, previous)) = self.current_move_copy_correction() {
-                let copies = count.saturating_mul(previous.source_occurrence_ids.len());
-                if copies > MAX_CAD_GENERATED_OCCURRENCES {
-                    self.digest = self.catalog.format(
-                        "digest-copy-array-limit-exceeded",
-                        &BTreeMap::from([("copies", copies.to_string()), ("limit", limit)]),
-                    );
-                    return false;
-                }
+        if !is_copy_array(value) {
+            return None;
+        }
+        let Some(array) = parse_copy_array(value, self.window.decimal) else {
+            self.digest = self.catalog.format(
+                "digest-copy-array-invalid",
+                &BTreeMap::from([("limit", MAX_CAD_GENERATED_OCCURRENCES.to_string())]),
+            );
+            return Some(false);
+        };
+        if let Some(previous) = self.current_drawing_copy() {
+            return Some(
+                self.copy_drawing_objects_again(DrawingCopyCorrection { array, ..previous }),
+            );
+        }
+        if self.active_tool == ActiveTool::Rotate {
+            if let Some((_, mut turn)) = self.current_rotate_correction()
+                && let Some(copied) = turn.copied.take()
+            {
+                return Some(self.apply_rotate_copy(Copied { array, ..copied }, turn));
             }
-            if self.apply_current_move_copy_array(mode, count) {
-                return true;
-            }
-            self.digest = self.catalog.text("digest-copy-array-unavailable");
-            return false;
+        } else if let Some((_, MoveCopyCorrection { copied, delta_mm })) =
+            self.current_move_copy_correction()
+        {
+            let copied = Copied { array, ..copied };
+            return Some(self.apply_move_copy(MoveCopyCorrection { copied, delta_mm }));
+        }
+        self.digest = self.catalog.text("digest-copy-array-unavailable");
+        Some(false)
+    }
+
+    fn apply_typed_move(&mut self) -> bool {
+        if let Some(applied) = self.apply_typed_copy_array() {
+            return applied;
         }
         match self.typed_move() {
             Some(TypedMove::AlongAxis {
@@ -682,20 +808,48 @@ impl KetchupApp {
                 false
             }
             Some(TypedMove::Vector(delta_mm)) => self.apply_typed_move_vector(delta_mm, true),
+            Some(TypedMove::To(delta_mm)) => self.apply_typed_move_to(delta_mm),
             Some(TypedMove::Distance { distance_mm, .. }) => {
                 self.apply_typed_move_distance(distance_mm)
             }
             None => {
-                self.digest = self.catalog.text("digest-nothing-to-apply");
+                let read = parse_point(&self.value_box.input, self.window.decimal).is_some();
+                self.digest = self.catalog.text(if read {
+                    "digest-nothing-to-apply"
+                } else {
+                    "digest-move-invalid"
+                });
                 false
             }
         }
+    }
+
+    /// Moves by `delta_mm` to a typed point, measured from where the part is now: with no
+    /// gesture it is a move of its own, never a correction of the last one.
+    fn apply_typed_move_to(&mut self, delta_mm: Vec3) -> bool {
+        if length(delta_mm) < limits::MIN_LENGTH_MM {
+            self.digest = self.catalog.text("digest-move-already-there");
+            return false;
+        }
+        if self.move_session().is_none() {
+            self.end_transform_correction();
+        }
+        self.apply_typed_move_vector(delta_mm, true)
     }
 
     /// What the text in the Move field does, read once for both the move and
     /// the preview above the field.
     pub(crate) fn typed_move(&self) -> Option<TypedMove> {
         let input = &self.value_box.input;
+        if is_point(input) {
+            let ([x, y], z) = parse_point(input, self.window.decimal)?;
+            let from = match self.move_session() {
+                Some((drag, _)) => drag.pointer_start_world,
+                None => Vec3::from(self.selection_measures()?.world_min_mm),
+            };
+            let to = Vec3::new(x, y, z.unwrap_or(from.z));
+            return Some(TypedMove::To(to - from));
+        }
         let way = self.typed_move_way();
         // A pinned axis turns a plain number into travel along that axis,
         // which is how a part gets set down exactly 25 mm higher. It goes
@@ -739,6 +893,9 @@ impl KetchupApp {
             }
             return drag.pinned_way;
         }
+        if let Some(previous) = self.current_drawing_copy() {
+            return Some(previous.delta_mm);
+        }
         let session = self
             .transform_tool
             .correction
@@ -749,7 +906,9 @@ impl KetchupApp {
             CorrectionOperation::MoveCopy(previous) => {
                 (length(previous.delta_mm) > 0.0).then_some(previous.delta_mm)
             }
-            CorrectionOperation::Rotate(_) | CorrectionOperation::Scale(_) => None,
+            CorrectionOperation::Rotate(_)
+            | CorrectionOperation::Scale(_)
+            | CorrectionOperation::Shape(_) => None,
         }
     }
 
@@ -770,10 +929,14 @@ impl KetchupApp {
             return false;
         }
         if self.current_move_copy_correction().is_some() {
-            if self.correct_move_copy_delta(delta_mm) {
-                return self.move_applied(applied);
-            }
-            self.end_transform_correction();
+            return self.correct_move_copy_delta(delta_mm) && self.move_applied(applied);
+        }
+        if let Some(previous) = self.current_drawing_copy() {
+            let copied = DrawingCopyCorrection {
+                delta_mm,
+                ..previous
+            };
+            return self.copy_drawing_objects_again(copied) && self.move_applied(applied);
         }
         // A distance along the pinned axis corrects any Move; a vector only
         // one typed as a vector.
@@ -818,14 +981,19 @@ impl KetchupApp {
         }
         if let Some((_, previous)) = self.current_move_copy_correction() {
             let previous_distance_mm = length(previous.delta_mm);
-            if previous_distance_mm > 0.0
-                && self.correct_move_copy_delta(
-                    previous.delta_mm * (distance_mm / previous_distance_mm),
-                )
-            {
-                return self.move_applied(applied);
+            if previous_distance_mm > 0.0 {
+                let delta_mm = previous.delta_mm * (distance_mm / previous_distance_mm);
+                return self.correct_move_copy_delta(delta_mm) && self.move_applied(applied);
             }
             self.end_transform_correction();
+        }
+        if let Some(previous) = self.current_drawing_copy() {
+            let delta_mm = previous.delta_mm * (distance_mm / length(previous.delta_mm));
+            let copied = DrawingCopyCorrection {
+                delta_mm,
+                ..previous
+            };
+            return self.copy_drawing_objects_again(copied) && self.move_applied(applied);
         }
         let previous = self.current_move_correction();
         if self.transform_tool.correction.is_some() && previous.is_none() {
@@ -851,27 +1019,47 @@ impl KetchupApp {
         false
     }
 
-    fn move_applied(&mut self, value: String) -> bool {
+    /// Says that the typed `value` was applied; of a drawing whose followed areas are found
+    /// first, the status line keeps saying that until they are.
+    pub(super) fn move_applied(&mut self, value: String) -> bool {
+        if let Some(awaited) = &mut self.solid_tools.drawing_edit_awaits_regions {
+            awaited.typed = Some(value);
+            return true;
+        }
         self.digest = self.catalog.format(
             "digest-exact-move-applied",
             &BTreeMap::from([("value", value)]),
-        );
+        ) + &self.corrected_copy_note();
         true
     }
 
-    /// A typed value for a tool without a gesture: Hole and Draft.
+    /// A typed value for a tool without a gesture: Hole, Draft and the Dimension tools.
     fn apply_typed_without_gesture(&mut self) -> bool {
         match self.active_tool {
             ActiveTool::Hole => {
                 // The size is typed first; the hole lands where the face is clicked.
-                self.digest = self.catalog.text("status-hole-face");
+                let read = hole_spec(&self.value_box.input, self.window.decimal);
+                let says = read.map_or("digest-hole-invalid-size", |_| "status-hole-face");
+                self.digest = self.catalog.text(says);
                 false
             }
             ActiveTool::Draft => {
                 // The angle is typed first; the draft is sent when the neutral face is clicked.
-                self.digest = self.catalog.text("status-draft-neutral");
+                let read = parse_angle_degrees(&self.value_box.input, self.window.decimal);
+                let says = read.map_or("digest-draft-invalid-angle", |_| "status-draft-neutral");
+                self.digest = self.catalog.text(says);
                 false
             }
+            ActiveTool::OffsetUnderlayLine if self.gesture.underlay_offset.is_some() => {
+                // The distance is typed first; the side is clicked.
+                let read = parse_distance_mm(&self.value_box.input, self.window.decimal)
+                    .filter(|distance| *distance > 0.0);
+                let says = read.map_or("digest-sketch-invalid-length", |_| self.status_key);
+                self.digest = self.catalog.text(says);
+                false
+            }
+            ActiveTool::Measure => self.apply_typed_guide(),
+            _ if self.places_dimension_line() => self.apply_typed_dimension_line(),
             _ => {
                 self.digest = self.catalog.text("digest-nothing-to-apply");
                 false
@@ -882,17 +1070,14 @@ impl KetchupApp {
 
 const MULTIPLY_MARKS: [char; 4] = ['x', 'X', '*', '×'];
 
-/// Whether typed Move text is a copy array count: `x5`, `5x`, `/4` or `4/`.
-pub(crate) fn is_move_copy_array(input: &str) -> bool {
+/// Whether text typed in Move or Rotate is a copy array count: `x5`, `5x`, `/4` or `4/`.
+pub(crate) fn is_copy_array(input: &str) -> bool {
     let marks = ['x', 'X', '*', '×', '/'];
     let trimmed = input.trim();
     trimmed.starts_with(marks) || trimmed.ends_with(marks)
 }
 
-fn parse_move_copy_array(
-    input: &str,
-    decimal: DecimalSeparator,
-) -> Option<(MoveCopyArrayMode, usize)> {
+fn parse_copy_array(input: &str, decimal: DecimalSeparator) -> Option<CopyArray> {
     let trimmed = input.trim();
     // Before or after the count, as SketchUp takes both: `x5` and `5x`.
     let marked = |marks: &[char]| {
@@ -900,19 +1085,18 @@ fn parse_move_copy_array(
             .strip_prefix(marks)
             .or_else(|| trimmed.strip_suffix(marks))
     };
-    let (mode, count) = if let Some(count) = marked(&MULTIPLY_MARKS) {
-        (MoveCopyArrayMode::Multiply, count)
-    } else {
-        (MoveCopyArrayMode::Divide, marked(&['/'])?)
+    let array: (fn(usize) -> CopyArray, _) = match marked(&MULTIPLY_MARKS) {
+        Some(count) => (CopyArray::Multiply, count),
+        None => (CopyArray::Divide, marked(&['/'])?),
     };
-    let count = crate::length_input::read_whole::<usize>(count, decimal).ok()?;
+    let count = crate::length_input::read_whole::<usize>(array.1, decimal).ok()?;
     // The limit is checked against the number of new parts, which the
     // caller knows.
-    (count >= 1).then_some((mode, count))
+    (count >= 1).then(|| array.0(count))
 }
 
-/// A typed Move value: a distance along the pinned axis, a vector, or a
-/// distance the way the gesture points.
+/// A typed Move value: a distance along the pinned axis, a vector, a point to
+/// go to, or a distance the way the gesture points.
 /// `delta_mm` is where a distance goes, once a way to go is known.
 pub(crate) enum TypedMove {
     AlongAxis {
@@ -921,6 +1105,9 @@ pub(crate) enum TypedMove {
         distance_mm: f64,
     },
     Vector(Vec3),
+    /// How far the point typed is from the corner taken, or from the lowest
+    /// corner of the selection while nothing is taken.
+    To(Vec3),
     Distance {
         delta_mm: Option<Vec3>,
         distance_mm: f64,

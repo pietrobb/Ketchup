@@ -94,6 +94,8 @@ def sheet_feature_control_frame(name, sheet, view, line, characteristic, toleran
 #     Members are existing parts/groups (or their names), each with one parent.
 #     kind="logical" groups only to find/show/hide together, never checked for contact.
 #     Declare children before parents; names are unique across parts and groups.
+#     add_to_group(group, members) puts parts or groups in no group yet into one declared
+#     before, until a component() takes it.
 #     Group names preserve document IDs across apply, including membership edits.
 #     Reports warn about disconnected sets of members, even when grounded. Contact outside the
 #     group and joint declarations cannot hide separation; non-box contacts require exact verification.

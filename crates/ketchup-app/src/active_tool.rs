@@ -1,6 +1,58 @@
-//! The label and hint keys of each tool.
+//! The tools of the window, and the label and hint keys of each.
 
-use crate::ActiveTool;
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ActiveTool {
+    Select,
+    Line,
+    Rectangle,
+    Circle,
+    Arc,
+    Polygon,
+    Ellipse,
+    Spline,
+    Mirror,
+    SolidSubtract,
+    SolidTrim,
+    SolidUnion,
+    SolidIntersect,
+    SolidSplit,
+    PlanarOffset,
+    Helix,
+    Sweep,
+    Loft,
+    Revolve,
+    Shell,
+    Fillet,
+    Chamfer,
+    Hole,
+    Draft,
+    PushPull,
+    Move,
+    Rotate,
+    Scale,
+    Measure,
+    FitUnderlay,
+    TrimUnderlayLine,
+    ExtendUnderlayLine,
+    OffsetUnderlayLine,
+    UnderlayText,
+    UnderlayDimension,
+    UnderlayAlignedDimension,
+    UnderlayContinuedDimension,
+    UnderlayBaselineDimension,
+    UnderlayAngularDimension,
+    UnderlayRadiusDimension,
+    UnderlayDiameterDimension,
+    UnderlayElevationMark,
+    UnderlayQuickDimension,
+    UnderlayLeader,
+    UnderlayHatch,
+    ExtrudeUnderlayArea,
+    Orbit,
+    Pan,
+    ZoomWindow,
+    PrintWindow,
+}
 
 impl ActiveTool {
     pub(crate) const fn label_key(self) -> &'static str {
@@ -42,6 +94,7 @@ impl ActiveTool {
             Self::UnderlayDimension => "tool-dimension-into-underlay",
             Self::UnderlayAlignedDimension => "tool-aligned-dimension-into-underlay",
             Self::UnderlayContinuedDimension => "tool-continued-dimension-into-underlay",
+            Self::UnderlayBaselineDimension => "tool-baseline-dimension-into-underlay",
             Self::UnderlayAngularDimension => "tool-angular-dimension-into-underlay",
             Self::UnderlayRadiusDimension => "tool-radius-dimension-into-underlay",
             Self::UnderlayDiameterDimension => "tool-diameter-dimension-into-underlay",
@@ -55,6 +108,39 @@ impl ActiveTool {
             Self::ZoomWindow => "view-zoom-window",
             Self::PrintWindow => "tool-print-window",
         }
+    }
+
+    /// Whether the status `key` is a step this tool waits for, which its hint card then says
+    /// (R1223og-UL-11). A result, such as an undone change, is none, and neither is a step
+    /// left from another tool.
+    pub(crate) fn asks_for(self, key: &str) -> bool {
+        let steps: &[&str] = match self {
+            Self::Mirror => &["status-underlay-mirror-"],
+            Self::FitUnderlay => &["status-fit-underlay-"],
+            Self::TrimUnderlayLine => &["status-trim-boundaries", "status-underlay-trim"],
+            Self::ExtendUnderlayLine => &["status-underlay-extend"],
+            Self::OffsetUnderlayLine => &["status-underlay-offset-"],
+            Self::UnderlayText => &["status-underlay-text-"],
+            Self::UnderlayDimension
+            | Self::UnderlayAlignedDimension
+            | Self::UnderlayContinuedDimension
+            | Self::UnderlayBaselineDimension => &[
+                "status-underlay-dimension-",
+                "status-underlay-aligned-dimension-",
+            ],
+            Self::UnderlayAngularDimension => &["status-underlay-angular-"],
+            Self::UnderlayRadiusDimension | Self::UnderlayDiameterDimension => {
+                &["status-underlay-radial-"]
+            }
+            Self::UnderlayElevationMark => &["status-underlay-elevation-"],
+            Self::UnderlayQuickDimension => &["status-underlay-quick-dimension-"],
+            Self::UnderlayLeader => &["status-underlay-leader-"],
+            Self::UnderlayHatch => &["status-underlay-hatch"],
+            Self::ExtrudeUnderlayArea => &["status-underlay-extrude"],
+            Self::PrintWindow => &["status-print-window-"],
+            _ => &[],
+        };
+        steps.iter().any(|step| key.starts_with(step))
     }
 
     pub(crate) const fn hint_key(self) -> &'static str {
@@ -96,6 +182,7 @@ impl ActiveTool {
             Self::UnderlayDimension => "hint-dimension-into-underlay",
             Self::UnderlayAlignedDimension => "hint-aligned-dimension-into-underlay",
             Self::UnderlayContinuedDimension => "hint-continued-dimension-into-underlay",
+            Self::UnderlayBaselineDimension => "hint-baseline-dimension-into-underlay",
             Self::UnderlayAngularDimension => "hint-angular-dimension-into-underlay",
             Self::UnderlayRadiusDimension => "hint-radius-dimension-into-underlay",
             Self::UnderlayDiameterDimension => "hint-diameter-dimension-into-underlay",

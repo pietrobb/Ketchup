@@ -235,7 +235,7 @@ fn contradicted(
             (f64::from(row.structural_mm) - NEAR_FLOOR_MM..=f64::from(row.finished_floor_mm))
                 .contains(&floor)
         });
-        if let Some(whole) = whole_mm(floor).filter(|_| !covered) {
+        if let Some(whole) = whole_floor(floor).filter(|_| !covered) {
             found.push(StoreyTableError {
                 storey: index + 1,
                 levels: StoreyLevels {
@@ -263,9 +263,9 @@ fn storey_floors(standing: &[StandingLevel]) -> Vec<f64> {
         .collect()
 }
 
-/// A floor in whole millimetres, as the faces are found; none past i32.
-fn whole_mm(mm: f64) -> Option<i32> {
-    format!("{mm:.0}").parse::<i32>().ok()
+/// A floor in whole millimetres, as the sheet's dimensions write it; none past i32.
+fn whole_floor(mm: f64) -> Option<i32> {
+    super::whole_mm(mm).parse::<i32>().ok()
 }
 
 /// The floors of a model as found from its faces, kept to find its ground
@@ -340,7 +340,7 @@ impl ModelFloors {
         storeys_on(&self.storey_floors_mm, self.top_mm, above_floor_mm)
             .iter()
             .filter_map(|Storey { floor_mm, .. }| {
-                let floor = floor_mm.and_then(whole_mm)?;
+                let floor = floor_mm.and_then(whole_floor)?;
                 Some(StoreyLevels {
                     finished_floor_mm: floor,
                     structural_mm: floor,

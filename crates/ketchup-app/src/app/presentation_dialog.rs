@@ -79,7 +79,7 @@ impl KetchupApp {
         let mut save = false;
         let mut cancel = false;
         egui::Window::new(self.catalog.text("presentation-title"))
-            .id(egui::Id::new("presentation-image"))
+            .id(egui::Id::new(crate::app::dialog_keys::PRESENTATION))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
@@ -105,7 +105,7 @@ impl KetchupApp {
                 }
                 ui.horizontal(|ui| {
                     save = ui.button(self.catalog.text("presentation-save")).clicked();
-                    cancel = ui.button(self.catalog.text("dialog-cancel")).clicked();
+                    cancel = ui.button(self.catalog.text("action-cancel")).clicked();
                 });
             });
         if save {
