@@ -824,6 +824,11 @@ impl KetchupApp {
         self.value_box.focus &= !typing_elsewhere(context);
     }
 
+    /// Whether what is typed goes into the value box, now or from this frame on.
+    pub(crate) fn value_box_has_the_keyboard(&self, context: &egui::Context) -> bool {
+        self.value_box.focus || focused_field(context) == Some(value_field())
+    }
+
     /// Whether this frame's keys belong to something other than the model and its value box.
     pub(crate) fn keys_belong_elsewhere(&self, context: &egui::Context) -> bool {
         !self.exact.waiting.replaying

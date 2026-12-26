@@ -166,8 +166,10 @@ pub(crate) struct MeasureGesture {
     pub(crate) from: Option<crate::app::guide_tool::GuideFrom>,
     /// The button that placed the first point is still held.
     pub(crate) dragging: bool,
-    /// The value box is being typed into.
+    /// A distance is being typed over the reading.
     pub(crate) typing: bool,
+    /// The reading as the value box was given it.
+    pub(crate) reading: String,
     /// The guide just placed, whose distance a typed value corrects.
     pub(crate) placed: Option<crate::app::guide_tool::PlacedGuide>,
 }

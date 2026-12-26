@@ -329,3 +329,33 @@ fn a_guide_and_its_correction_leave_the_program_in_charge() {
     assert!(program_owns_the_document(&shell));
     assert_eq!(shell.app().occurrence_count(), 1);
 }
+
+/// A finished measurement is what was clicked, whichever field is typed into then, and a value
+/// typed or confirmed after it sets out no guide.
+#[test]
+fn a_finished_measurement_stays_as_clicked_while_a_field_is_typed_into() {
+    let mut shell = measuring();
+    click(&mut shell, ON_EDGE);
+    click(&mut shell, v(70.0, 26.0, 40.0));
+    let (from, to) = shell.app().measured_points().unwrap();
+    let reading = shell.app().value_input().to_owned();
+    assert!(reading.starts_with("47."), "{reading}");
+    let shown = |shell: &Shell| {
+        shell.paints_text(&format!("{reading} mm"))
+            && dashes(shell, [v(10.0, 47.7, 40.0), v(90.0, 47.7, 40.0)]).is_empty()
+    };
+    assert!(shown(&shell));
+    let undo = shell.app().undo_step_count();
+    let field = shell.catalog().text("value-label-distance");
+    shell.focus_text_input(&field);
+    shell.settle();
+    assert!(shown(&shell), "{}", shell.app().value_input());
+    shell.press_key(Key::Enter);
+    idle(&mut shell);
+    assert!(guides(&shell).is_empty());
+    typed(&mut shell, "50");
+    assert!(guides(&shell).is_empty());
+    said(&shell, "digest-guide-needs-start");
+    assert_eq!(shell.app().undo_step_count(), undo);
+    assert_eq!(shell.app().measured_points(), Some((from, to)));
+}

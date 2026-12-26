@@ -149,7 +149,13 @@ impl KetchupApp {
         let distance = parse_distance_mm(&self.value_box.input, self.window.decimal)
             .ok_or_else(|| GuideRefusal::NoLength(self.value_box.input.trim().to_owned()))?;
         if let Some(way) = self.guide_way() {
-            return self.place_guide(way?, distance);
+            let (way, at_pointer) = way?;
+            // Confirmed as it is, a reading that is not taken square to the edge gives the
+            // guide through the point it was read at.
+            let measure = &self.gesture.measure;
+            let untouched =
+                !measure.typing && !measure.dragging && self.value_box.input == measure.reading;
+            return self.place_guide(way, if untouched { at_pointer } else { distance });
         }
         let source = self.guide_source();
         let placed = (self.gesture.measure.placed)
@@ -168,18 +174,16 @@ impl KetchupApp {
         (snapshot.document_id(), snapshot.revision_id())
     }
 
-    /// The way of the guide being set out; `None` when no measurement is open.
-    fn guide_way(&self) -> Option<Result<GuideWay, GuideRefusal>> {
+    /// The way of the guide being set out, with its length to the pointer; `None` when no
+    /// measurement is open.
+    fn guide_way(&self) -> Option<Result<(GuideWay, f64), GuideRefusal>> {
+        let start = self.measure_anchor()?;
         let measure = &self.gesture.measure;
-        let start = measure.start?;
         Some(match measure.from {
             None => Err(GuideRefusal::NeedsStart),
             Some(GuideFrom::Curve) => Err(GuideRefusal::Curved),
-            Some(from) => measure
-                .end
-                .or(measure.cursor)
+            Some(from) => (measure.cursor)
                 .and_then(|cursor| GuideWay::to(from, start, cursor))
-                .map(|(way, _)| way)
                 .ok_or(GuideRefusal::NoWay),
         })
     }
@@ -282,8 +286,7 @@ impl KetchupApp {
         if !(measure.dragging || measure.typing) {
             return None;
         }
-        let from = measure.from?;
-        let (way, distance) = GuideWay::to(from, measure.start?, measure.end.or(measure.cursor)?)?;
+        let (way, distance) = self.guide_way()?.ok()?;
         let typed = (measure.typing)
             .then(|| parse_distance_mm(&self.value_box.input, self.window.decimal))
             .flatten();

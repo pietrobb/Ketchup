@@ -60,7 +60,8 @@ impl KetchupApp {
         let measure = &self.gesture.measure;
         let start = measure.start?;
         let end = measure.end.or(measure.cursor)?;
-        let from = measure.from.filter(|_| measure.dragging || measure.typing);
+        let from = (measure.from)
+            .filter(|_| measure.end.is_none() && (measure.dragging || measure.typing));
         Some((from.map_or(start, |from| from.foot(start, end)), end))
     }
 
@@ -76,6 +77,7 @@ impl KetchupApp {
             self.gesture.measure.cursor = Some(point);
             self.gesture.measure.end = None;
             self.value_box.input.clear();
+            self.gesture.measure.reading.clear();
             self.status_key = "status-measure-second-point";
         }
     }
@@ -153,8 +155,11 @@ impl KetchupApp {
         let hovered = (response.hovered())
             .then(|| ui.input(|input| input.pointer.hover_pos()))
             .flatten();
-        let typing = self.value_box_is_being_typed_into(ui.ctx());
-        let was_typing = std::mem::replace(&mut self.gesture.measure.typing, typing);
+        // The value box may have the keyboard and nothing typed over the reading yet.
+        let was_typing = self.gesture.measure.typing;
+        let typing = self.value_box_has_the_keyboard(ui.ctx())
+            && (was_typing || self.value_box.input != self.gesture.measure.reading);
+        self.gesture.measure.typing = typing;
         let before = self.measure_span();
         if let Some(start) = self.measure_anchor()
             && let Some(pointer) = hovered
@@ -182,6 +187,7 @@ impl KetchupApp {
             && !typing
         {
             self.value_box.input = format_height(length(end - start));
+            (self.gesture.measure.reading).clone_from(&self.value_box.input);
         }
         if let_go && std::mem::take(&mut self.gesture.measure.dragging) {
             self.let_go_of_measure(response.drag_stopped_by(egui::PointerButton::Primary));
