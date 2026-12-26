@@ -91,8 +91,10 @@ impl Snapshot {
         let base_revision = revision_id
             .checked_sub(1)
             .ok_or(CanonicalError::RevisionExhausted)?;
-        let mut candidate =
-            DocumentStore::from_product(base_revision, self.product.as_ref().clone())?;
+        let mut candidate = DocumentStore::from_snapshot(&Self {
+            revision_id: base_revision,
+            product: Arc::clone(&self.product),
+        })?;
         candidate.apply_batch(batch)?;
         Ok(candidate.current())
     }

@@ -326,8 +326,9 @@ impl DocumentStore {
     }
 
     /// A store whose one revision is `snapshot`, sharing its product instead of
-    /// copying or re-reading it: what an exact evaluation of a preview
-    /// publishes into.
+    /// copying or re-reading it: what an edit is previewed in and an exact
+    /// evaluation of a preview publishes into. The snapshot passed validation when
+    /// it was made; an edit of it is validated as one of the document is.
     pub fn from_snapshot(snapshot: &Snapshot) -> Result<Self, CanonicalError> {
         let next_revision_id = snapshot
             .revision_id
@@ -1167,9 +1168,7 @@ impl DocumentStore {
     }
 
     pub fn preview_batch(&self, batch: &CommandBatch) -> Result<Snapshot, CanonicalError> {
-        let snapshot = self.current();
-        let mut candidate =
-            Self::from_product(snapshot.revision_id(), snapshot.product.as_ref().clone())?;
+        let mut candidate = Self::from_snapshot(&self.current())?;
         candidate.apply_batch(batch)?;
         Ok(candidate.current())
     }
@@ -1178,9 +1177,7 @@ impl DocumentStore {
         &self,
         batch: &CommandBatch,
     ) -> Result<Snapshot, CanonicalError> {
-        let snapshot = self.current();
-        let mut candidate =
-            Self::from_product(snapshot.revision_id(), snapshot.product.as_ref().clone())?;
+        let mut candidate = Self::from_snapshot(&self.current())?;
         candidate.apply_batch_with_origin_and_validation(
             batch,
             RevisionOrigin::Principal(ProposalPrincipal::ManualClient),
