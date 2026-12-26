@@ -987,22 +987,129 @@ box(\"crate\", (1000, 1000, 200), at=(1000, 50, 1240), material=\"mystery\", tag
 ";
     let whole = format!("{base}{second}");
     let edited = whole.replace("[\"c\", \"c2\"]", "[\"c\"]");
-    let unread = "deck2 is neither a load_path() member nor a carrier, nor on the ground: what rests on it is not looked at";
-    let (there, back) = (between(&whole, &edited), between(&edited, &whole));
-    for (changes, open) in [(&there, false), (&back, true)] {
-        let row = of(&changes.statics, &["beam2"]);
-        assert_eq!(row.change, ChangeKind::NotComparable, "{row:#?}");
-        let open = if open { &row.before } else { &row.after };
-        let state = open.as_ref().unwrap();
-        assert_eq!(state["missing"], json!([unread]), "{row:#?}");
-        // What its posts take is as open as it was, with the same number.
-        let borne = (changes.statics.iter()).find(|change| change.parts.len() == 2);
-        assert_eq!(borne, None);
+    for source in [&whole, &edited] {
+        let report = report(source);
+        let beam2 = report.loads.members.iter().find(|m| m.part == "beam2");
+        assert_eq!(beam2.unwrap().missing, [weight]);
+        let check = report.design.members.iter().find(|m| m.part == "beam2");
+        assert_eq!(json!(check.unwrap().status), "not_verified");
     }
+    // It is as open as it was, with the same numbers.
+    assert_eq!(between(&whole, &edited).statics, []);
+    assert_eq!(between(&edited, &whole).statics, []);
 
     // A crate that is taken away leaves nothing open.
     let changes = between(&whole, &whole.replace("box(\"crate\"", "#"));
     assert_eq!(of(&changes.statics, &["beam2"]).change, ChangeKind::Changed);
+}
+
+/// Review run 1770: a crate on the decks of two beams, of which one carries
+/// nothing, was all told to the other, and the beam below that one passed.
+#[test]
+fn a_load_shared_with_what_carries_nothing_leaves_the_beam_below_it_open() {
+    let base = BEAM
+        .replace("only=[\"f\"]", "only=[\"f\"], carriers=[\"c\", \"c2\"]")
+        .replace("self_weight([\"f\"])", "self_weight([\"f\", \"g\"])")
+        + "material_weight(\"heavy\", kg_m3=11340, source=\"test\")
+box(\"a2\", (100, 100, 1000), at=(0, 1000, 0), grounded=True, material=\"C24\")
+box(\"b2\", (100, 100, 1000), at=(2900, 1000, 0), grounded=True, material=\"C24\")
+box(\"beam2\", (3000, 100, 200), at=(0, 1000, 1000), material=\"C24\", tags=[\"f\"])
+";
+    let decks = "box(\"deck\", (3000, 600, 40), at=(0, -50, 1200), material=\"C24\", tags=[\"c\"])
+box(\"deck2\", (3000, 550, 40), at=(0, 550, 1200), material=\"C24\", tags=[\"c2\"])
+";
+    let crate_ = "box(\"crate\", (1000, 1000, 200), at=(1000, 50, 1240), material=\"heavy\", tags=[\"g\"])\n";
+    let told = |source: &str| {
+        let report = report(source);
+        ["beam", "beam2"].map(|beam| {
+            let load = report.loads.members.iter().find(|m| m.part == beam);
+            let check = report.design.members.iter().find(|m| m.part == beam);
+            (
+                load.unwrap().missing.clone(),
+                json!(check.unwrap().status).as_str().unwrap().to_owned(),
+            )
+        })
+    };
+    let one = |source: &str| source.replace("[\"c\", \"c2\"]", "[\"c\"]");
+    let whole = format!("{base}{decks}{crate_}");
+    for (missing, _) in told(&whole) {
+        assert_eq!(missing, [""; 0]);
+    }
+    let shared = "crate also stands on deck2, which is neither a load_path() member nor a carrier; what of its 22.25 kN goes there is not counted";
+    let [beam, beam2] = told(&one(&whole));
+    assert_eq!(beam.0, [""; 0]);
+    assert_eq!(beam2, (vec![shared.to_owned()], "not_verified".to_owned()));
+    let there = between(&whole, &one(&whole));
+    let back = between(&one(&whole), &whole);
+    for (row, open) in [
+        (of(&there.statics, &["beam2"]), true),
+        (of(&back.statics, &["beam2"]), false),
+    ] {
+        let state = if open { &row.after } else { &row.before };
+        assert_eq!(state.as_ref().unwrap()["status"], "not_verified");
+    }
+    for on in ["a2", "b2"] {
+        let row = of(&there.statics, &["beam2", on]);
+        assert_eq!(row.change, ChangeKind::NotComparable, "{row:#?}");
+    }
+
+    // So it is through a pallet, and where the beam below hangs in a joint.
+    let pallet = "box(\"pallet\", (1000, 400, 40), at=(1000, 600, 1240), material=\"C24\")
+box(\"foot\", (1000, 400, 40), at=(1000, 50, 1240), material=\"C24\", tags=[\"c\"])
+";
+    let raised = crate_.replace("1240", "1280");
+    let [beam, beam2] = told(&one(&format!("{base}{decks}{pallet}{raised}")));
+    assert_eq!(beam.0, [""; 0]);
+    assert_eq!(beam2.0, [shared.replace("deck2", "pallet")]);
+    let joint = "joint(\"beam2\", \"a2\", kind=\"screw\", bearing=True)\n";
+    let jointed = report(&one(&format!("{whole}{joint}")));
+    let load = jointed.loads.joints.values().next().unwrap();
+    assert_eq!(load.missing, [shared]);
+
+    // A ledger screwed to the side of the other beam carries too.
+    let ledger = "box(\"ledger\", (3000, 50, 100), at=(0, 950, 1100), material=\"C24\")
+joint(\"ledger\", \"beam2\", kind=\"screw\")
+box(\"deck\", (3000, 1050, 40), at=(0, -50, 1200), material=\"C24\", tags=[\"c\"])
+";
+    let aside = crate_.replace("(1000, 1000, 200)", "(1000, 500, 200)");
+    let [beam, beam2] = told(&one(&format!("{base}{ledger}{aside}")));
+    assert_eq!(beam.0, [""; 0]);
+    let [reason] = &beam2.0[..] else {
+        panic!("{beam2:?}")
+    };
+    assert!(
+        reason.starts_with("deck also stands on ledger, "),
+        "{reason}"
+    );
+
+    // Nothing is open where the crate stands on the carrier alone, where all it
+    // stands on rests on the same beam or hangs from what lies on the other, or
+    // below a frame that a beam on its own posts touches.
+    let infill = "box(\"infill\", (3000, 40, 40), at=(0, 60, 1200), material=\"C24\")
+box(\"deck\", (3000, 110, 40), at=(0, -50, 1200), material=\"C24\", tags=[\"c\"])
+";
+    let on_both = crate_.replace("(1000, 1000, 200)", "(1000, 50, 200)");
+    let ceiling = "box(\"ceiling\", (2800, 800, 12), at=(100, 150, 1188), material=\"C24\")
+box(\"deck\", (3000, 600, 40), at=(0, -50, 1200), material=\"C24\", tags=[\"c\"])
+box(\"deck3\", (3000, 550, 40), at=(0, 550, 1200), material=\"C24\", tags=[\"c\"])
+joint(\"deck\", \"ceiling\", kind=\"screw\")
+joint(\"deck3\", \"ceiling\", kind=\"screw\")
+";
+    let frame = "box(\"frame\", (2800, 100, 200), at=(100, 0, 800), material=\"C24\")
+box(\"sill\", (2800, 100, 100), at=(100, 0, 700), material=\"C24\", tags=[\"f\"])
+joint(\"sill\", \"a\", kind=\"screw\", bearing=True)
+joint(\"sill\", \"b\", kind=\"screw\", bearing=True)
+";
+    for source in [
+        format!("{base}{decks}{aside}"),
+        format!("{base}{infill}{on_both}"),
+        format!("{base}{ceiling}{aside}"),
+        format!("{base}{frame}"),
+    ] {
+        for member in report(&one(&source)).loads.members {
+            assert_eq!(member.missing, [""; 0], "{} in {source}", member.part);
+        }
+    }
 }
 
 #[test]

@@ -2533,6 +2533,8 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
     let unknown: BTreeSet<String> = missing.iter().flatten().cloned().collect();
     // Loads that reach no member, by the part they only touch or may rest on.
     let mut lost: Vec<(usize, String)> = Vec::new();
+    // Parts below what carries nothing beside a support that counts, and why.
+    let mut shared: Vec<(usize, String)> = Vec::new();
     for (reasons, doubts) in missing.iter_mut().zip(doubted) {
         for (on, reason) in doubts {
             reasons.insert(reason.clone());
@@ -2584,14 +2586,13 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
     while let Some(item) = queue.pop() {
         done[item] = true;
         let list = &supports[item];
+        let newtons: f64 = patches[item]
+            .iter()
+            .flat_map(|patch| patch.loads_n.values())
+            .filter(|value| **value > 0.0)
+            .sum();
+        let unsized_loads: Vec<String> = missing[item].intersection(&unknown).cloned().collect();
         if list.is_empty() {
-            let newtons: f64 = patches[item]
-                .iter()
-                .flat_map(|patch| patch.loads_n.values())
-                .filter(|value| **value > 0.0)
-                .sum();
-            let unsized_loads: Vec<String> =
-                missing[item].intersection(&unknown).cloned().collect();
             if !sink[item] && (newtons > 0.0 || !unsized_loads.is_empty()) {
                 let reason = lost::unsupported(&parts[item], &touches[item], parts);
                 if !member[item] {
@@ -2618,6 +2619,13 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
             }
             continue;
         }
+        shared.extend(lost::shared_with(
+            item,
+            parts,
+            &bearings,
+            newtons,
+            &unsized_loads,
+        ));
         // What each support takes, in pieces with where they act on the supporter
         // (None: along the whole bearing).
         let mut lifted = Vec::new();
@@ -2797,8 +2805,11 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
             }
         }
     }
-    open_loads.extend(lost.iter().map(|(_, reason)| reason.clone()));
+    open_loads.extend(lost.iter().chain(&shared).map(|(_, reason)| reason.clone()));
     lost::pass_down(lost, &bearings, &mut missing, &mut report.joints);
+    for (item, reason) in shared {
+        lost::leave_open(item, &reason, &bearings, &mut missing, &mut report.joints);
+    }
     report.doubtful_supports = (parts.iter().zip(doubted))
         .flat_map(|(part, doubts)| {
             doubts.iter().map(|(on, reason)| DoubtfulSupport {

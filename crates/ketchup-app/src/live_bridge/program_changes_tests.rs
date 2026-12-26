@@ -648,6 +648,40 @@ box(\"crate\", (1000, 100, 200), at=(1000, 0, 1240), material=\"mystery\", tags=
     );
 }
 
+/// Review run 1770: a crate on the decks of two beams, of which one carries
+/// nothing: the beam below that one passed, with nothing to compare it with.
+#[test]
+fn a_load_shared_with_a_deck_that_carries_nothing_is_no_pass() {
+    let source = "load_path(only=[\"f\"], carriers=[\"c\"])
+self_weight([\"f\", \"g\"])
+timber_design({\"C24\": \"C24\"})
+box(\"a\", (100, 100, 1000), grounded=True, material=\"C24\")
+box(\"b\", (100, 100, 1000), at=(2900, 0, 0), grounded=True, material=\"C24\")
+box(\"beam\", (3000, 100, 200), at=(0, 0, 1000), material=\"C24\", tags=[\"f\"])
+box(\"a2\", (100, 100, 1000), at=(0, 1000, 0), grounded=True, material=\"C24\")
+box(\"b2\", (100, 100, 1000), at=(2900, 1000, 0), grounded=True, material=\"C24\")
+box(\"beam2\", (3000, 100, 200), at=(0, 1000, 1000), material=\"C24\", tags=[\"f\"])
+box(\"deck\", (3000, 600, 40), at=(0, -50, 1200), material=\"C24\", tags=[\"c\"])
+box(\"deck2\", (3000, 550, 40), at=(0, 550, 1200), material=\"C24\", tags=[\"c2\"])
+box(\"crate\", (1000, 1000, 200), at=(1000, 50, 1240), material=\"C24\", tags=[\"g\"])
+";
+    let both = source.replace("[\"c\"])", "[\"c\", \"c2\"])");
+    let mut wire = Wire::new();
+    for (source, new) in [(source, true), (&both, false)] {
+        let applied = wire
+            .call_within(apply(source, new), Duration::from_secs(60))
+            .result
+            .unwrap();
+        let checked = &applied["validation"]["load_capacity"];
+        let open = checked["not_verified"].as_u64().unwrap_or(0);
+        assert_eq!(open, u64::from(new), "{checked:#}");
+        assert_eq!(checked["state"] == "incomplete", new, "{checked:#}");
+        if !applied["exact_collisions"].is_null() {
+            settled_exact_check(&mut wire, &applied);
+        }
+    }
+}
+
 /// Review run 1766: how two posts side by side share the end of a beam is an
 /// estimate, told as such with the load of each.
 #[test]

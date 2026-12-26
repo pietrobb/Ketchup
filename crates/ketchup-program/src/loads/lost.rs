@@ -104,6 +104,86 @@ pub(super) fn told_below(
     told
 }
 
+/// What of part `item`'s load goes to a part it stands on that carries nothing,
+/// beside its supports that count, is all told to those: the parts only the
+/// former leads down to do not know it (review run 1770: a crate on two decks,
+/// one of them no carrier, and the member below that one passed). A
+/// member is left out: load_path() checks that it rests on what is declared to
+/// carry it, and a window frame it touches below is not meant to.
+pub(super) fn shared_with(
+    item: usize,
+    parts: &[Part],
+    bearings: &Bearings,
+    newtons: f64,
+    unsized_loads: &[String],
+) -> Vec<(usize, String)> {
+    let stands_on = &bearings.stands_on[item];
+    if bearings.member[item] || stands_on.is_empty() || (newtons <= 0.0 && unsized_loads.is_empty())
+    {
+        return Vec::new();
+    }
+    let counted = below(item, bearings, false);
+    let mut told = Vec::new();
+    for &under in stands_on {
+        let mut reasons = unsized_loads.to_vec();
+        if newtons > 0.0 {
+            reasons.push(format!(
+                "{} also stands on {}, which is neither a load_path() member nor a carrier; what of its {:.2} kN goes there is not counted",
+                parts[item].name,
+                parts[under].name,
+                newtons / 1000.0
+            ));
+        }
+        for part in below(under, bearings, true).difference(&counted) {
+            told.extend(reasons.iter().map(|reason| (*part, reason.clone())));
+        }
+    }
+    told
+}
+
+/// `from` and every part its supports lead down to; with `uncounted` also what a
+/// part that is no member stands on, but nothing below a part held from above (a
+/// ceiling takes the insulation on it to no post its edge is screwed to).
+fn below(from: usize, bearings: &Bearings, uncounted: bool) -> BTreeSet<usize> {
+    let mut open = vec![from];
+    let mut seen = BTreeSet::new();
+    while let Some(part) = open.pop() {
+        if !seen.insert(part) {
+            continue;
+        }
+        let supporters = bearings.supports[part].iter().map(|on| on.supporter);
+        if uncounted {
+            let hangs = |on: usize| bearings.stands_on[on].contains(&part);
+            if supporters.clone().any(hangs) {
+                continue;
+            }
+            if !bearings.member[part] {
+                open.extend(&bearings.stands_on[part]);
+            }
+        }
+        open.extend(supporters);
+    }
+    seen
+}
+
+/// Leaves part `item` and the bearing joints that carry it open for `reason`.
+pub(super) fn leave_open(
+    item: usize,
+    reason: &str,
+    bearings: &Bearings,
+    missing: &mut [BTreeSet<String>],
+    joints: &mut BTreeMap<String, JointLoad>,
+) {
+    missing[item].insert(reason.to_owned());
+    for support in &bearings.supports[item] {
+        if let Some(load) = (support.joint.as_ref()).and_then(|joint| joints.get_mut(joint))
+            && !load.missing.iter().any(|known| known == reason)
+        {
+            load.missing.push(reason.to_owned());
+        }
+    }
+}
+
 /// Leaves open every part and bearing joint below the parts in `lost`, for the
 /// reason given with each. A touched part may have passed its loads down before
 /// the part touching it came up, so this comes after all loads went down.
@@ -120,19 +200,9 @@ pub(super) fn pass_down(
             if !seen.insert(item) {
                 continue;
             }
-            missing[item].insert(reason.clone());
+            leave_open(item, &reason, bearings, missing, joints);
             let supports = &bearings.supports[item];
-            for support in supports {
-                if let Some(load) = support
-                    .joint
-                    .as_ref()
-                    .and_then(|joint| joints.get_mut(joint))
-                    && !load.missing.contains(&reason)
-                {
-                    load.missing.push(reason.clone());
-                }
-                below.push(support.supporter);
-            }
+            below.extend(supports.iter().map(|support| support.supporter));
             below.extend(bearings.doubted[item].iter().filter_map(|(on, _)| *on));
             if supports.is_empty() && !bearings.sink[item] {
                 below.extend(&bearings.stands_on[item]);
