@@ -33,7 +33,7 @@ fn finished(source: &str, command: AppCommand, picks: &[Vec3], value: &str) -> (
     }
     let shown = program.shell.wait_until(|shell| {
         shell.settle();
-        shell.app().live_preview_volume_mm3().is_some()
+        shell.app().live_preview_is_ready()
     });
     assert!(shown, "{}", program.said());
     let shown = program.shell.app().live_preview_volume_mm3().unwrap();

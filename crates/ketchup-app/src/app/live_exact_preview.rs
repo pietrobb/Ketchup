@@ -190,6 +190,13 @@ impl KetchupApp {
         self.exact.live.running.is_some()
     }
 
+    /// Whether the solid of the value typed or dragged last is there; until then the one
+    /// before stays shown.
+    #[must_use]
+    pub fn live_preview_is_ready(&self) -> bool {
+        self.live_preview_stands() && matches!(self.exact.live.state(), LivePreviewState::Ready)
+    }
+
     /// The volume of the solid drawn in place of the committed one.
     #[must_use]
     pub fn live_preview_volume_mm3(&self) -> Option<f64> {

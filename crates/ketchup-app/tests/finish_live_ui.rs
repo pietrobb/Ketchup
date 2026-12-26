@@ -135,7 +135,7 @@ fn a_fillet_is_picked_in_the_tool_and_seen_before_enter() {
 
 /// The key that deletes a part outside the tool edits the value the box shows for the edge.
 #[test]
-fn backspace_with_an_edge_picked_edits_the_value_and_deletes_nothing() {
+fn backspace_in_a_finish_edits_the_value_and_deletes_nothing() {
     let mut shell = tool(boxed(), AppCommand::Fillet);
     let undo = shell.app().undo_step_count();
     click(&mut shell, FRONT);
@@ -146,9 +146,10 @@ fn backspace_with_an_edge_picked_edits_the_value_and_deletes_nothing() {
     shell.press_key(Key::Enter);
     idle(&mut shell);
     assert_eq!(shell.app().undo_step_count(), undo + 1);
-    // The next edge starts from the last value.
-    click(&mut shell, BACK);
+    // The next edge starts from the last value, which can be edited before it is picked.
     shell.press_key(Key::Backspace);
+    assert_eq!(shell.app().value_input(), "1");
+    click(&mut shell, BACK);
     let one_more = BOX_MM3 - rounded_mm3(12.0) - rounded_mm3(1.0);
     shows(&mut shell, one_more);
     shell.press_key(Key::Enter);
