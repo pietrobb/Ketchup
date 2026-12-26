@@ -357,6 +357,14 @@ impl KetchupApp {
         Some((fraction, text))
     }
 
+    /// The document is being saved, or will be in the next frame.
+    pub(crate) fn save_is_on_its_way(&self) -> bool {
+        let next = self.file.activity.pending.as_ref();
+        self.native_save_in_progress()
+            || next
+                .is_some_and(|next| matches!(next.command, AppCommand::Save | AppCommand::SaveAs))
+    }
+
     pub(crate) fn file_write_in_progress(&self) -> bool {
         self.native_save_is_writing() || self.viewer_export_is_writing()
     }
@@ -386,23 +394,26 @@ impl KetchupApp {
             return;
         };
         let estimate = self.drawing_read_estimate();
-        let response = egui::Modal::new(egui::Id::new("file-activity")).show(context, |ui| {
-            // The spinner keeps frames coming, so the finished worker is
-            // picked up without waiting for unrelated input.
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(label);
-            });
-            if let Some((fraction, text)) = estimate {
-                ui.add(egui::ProgressBar::new(fraction).desired_width(320.0));
-                ui.label(text);
-            }
-            ui.add_enabled(
-                !self.file_write_in_progress(),
-                egui::Button::new(self.catalog.text("action-cancel")),
-            )
-            .clicked()
-        });
+        let response = egui::Modal::new(egui::Id::new(super::dialog_keys::FILE_ACTIVITY)).show(
+            context,
+            |ui| {
+                // The spinner keeps frames coming, so the finished worker is
+                // picked up without waiting for unrelated input.
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(label);
+                });
+                if let Some((fraction, text)) = estimate {
+                    ui.add(egui::ProgressBar::new(fraction).desired_width(320.0));
+                    ui.label(text);
+                }
+                ui.add_enabled(
+                    !self.file_write_in_progress(),
+                    egui::Button::new(self.catalog.text("action-cancel")),
+                )
+                .clicked()
+            },
+        );
         if (response.inner || response.should_close()) && !self.file_write_in_progress() {
             self.file.activity.pending = None;
             self.file.activity.opening = None;

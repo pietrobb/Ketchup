@@ -38,7 +38,7 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 
 **Window**
 
-- Esc closes the open menu or dialog first and keeps the selection; letters typed into a dialog or an open menu no longer start a tool. Beside an open review, such as CAM or strength, the tool keys and Ctrl+Z work over the model and Esc there leaves the review open. Name fields are ready to type in, and Enter confirms.
+- Esc closes the open menu or dialog first and keeps the selection; letters typed into a dialog or an open menu no longer start a tool. Beside an open review, such as CAM or strength, the tool keys and Ctrl+Z work over the model and Esc there leaves the review open. Name fields are ready to type in, and Enter confirms. Keys pressed right after Ctrl+S are no longer lost.
 - A selection window can start on a part, such as a floor. Drawn over a drawing and parts, it takes the parts. With **Draw into drawing** on it takes the drawing. It no longer takes parts the section hides.
 - The eye of an Outliner row shows or hides that part, and a hidden part can be selected there. If its layer is off, the status names the layer. A click on a part inside a closed component selects the component.
 - Every menu scrolls on a low screen, so its last item can be reached. What the view shows is switched under **View > Display**, also in the right-click menu, and the switches that are on are marked.

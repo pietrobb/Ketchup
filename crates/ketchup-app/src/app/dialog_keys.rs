@@ -16,6 +16,8 @@ const REVIEWS: [&str; 7] = [
     MESH_PROGRESS,
     MESH_REVIEW,
 ];
+/// The notice over the window while a file is written or read.
+pub(crate) const FILE_ACTIVITY: &str = "file-activity";
 pub(crate) const CAM: &str = "cam-review-export";
 pub(crate) const FEA: &str = "static-fea-review";
 pub(crate) const THERMAL: &str = "steady-thermal-review";
@@ -72,9 +74,20 @@ impl KetchupApp {
     pub(crate) fn dialog_takes_keys(&self, context: &egui::Context) -> bool {
         (self.modal.is_some() && !matches!(self.modal, Some(Modal::Linetype(_))))
             || self.live.plugin_menu.asks()
-            || menu_or_question_open(context)
+            || (menu_or_question_open(context) && !self.file_activity_just_ended(context))
             || window_under_pointer(context)
                 .is_some_and(|window| REVIEWS.iter().any(|review| window == egui::Id::new(review)))
+    }
+
+    /// Whether what lies over the model is only the notice of a file being written or read
+    /// that is done since the last frame: a key pressed now is not meant for it.
+    fn file_activity_just_ended(&self, context: &egui::Context) -> bool {
+        let notice = egui::Id::new(FILE_ACTIVITY);
+        self.file_activity_idle()
+            && !egui::Popup::is_any_open(context)
+            && context
+                .memory(|memory| memory.top_modal_layer())
+                .is_some_and(|layer| layer.id == notice)
     }
 
     /// Esc for what lies over the model: it closes the topmost of an open menu, a dialog

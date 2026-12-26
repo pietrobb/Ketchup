@@ -3,7 +3,8 @@
 //! behind the blocked window; now the window goes on and they wait here. Esc, Undo and
 //! looking around do not wait. When the edit is not made, what was meant for its result (the
 //! next tool, a click, a typed value) is left out and the status line says so; saving,
-//! exporting, opening and closing are done all the same.
+//! exporting, opening and closing are done all the same. Keys pressed while the document is
+//! being saved wait here too.
 use super::file_activity::runs_on_files;
 use crate::*;
 use egui::response::Flags;
@@ -252,7 +253,9 @@ impl KetchupApp {
 
     /// Keeps the value typed after something that waits, and gives the keys their turn.
     pub(crate) fn typed_in_order(&mut self, context: &egui::Context) {
-        if self.input_waits() && !self.exact.waiting.queue.is_empty() {
+        if self.save_is_on_its_way() {
+            self.keep_keys_for_after_the_save(context);
+        } else if self.input_waits() && !self.exact.waiting.queue.is_empty() {
             self.hold_typed_value(context);
         }
         if let Some(Waiting::Typed(events)) =
@@ -260,6 +263,35 @@ impl KetchupApp {
         {
             context.input_mut(|input| input.events.extend(events));
         }
+    }
+
+    /// Keeps the keys pressed while the document is being saved, as Ctrl+Z or a tool right
+    /// after Ctrl+S: the notice lies over the window meanwhile and they were lost. Esc is the
+    /// notice's, and the keys that work while typing wait or not on their own.
+    fn keep_keys_for_after_the_save(&mut self, context: &egui::Context) {
+        if self.exact.waiting.replaying
+            || context.input(|input| input.key_pressed(egui::Key::Escape))
+            || context.input_mut(|input| keymap::pressed(input, true).is_some())
+        {
+            return;
+        }
+        self.hold_typed_value(context);
+        let pasted = context.input(|input| {
+            input.events.iter().find_map(|event| match event {
+                egui::Event::Paste(text) if text.len() <= super::clipboard::MAX_BYTES => {
+                    Some(text.clone())
+                }
+                _ => None,
+            })
+        });
+        let command = context.input_mut(|input| keymap::pressed(input, false));
+        let input = match (command, pasted) {
+            (Some(AppCommand::Paste), Some(text)) => Waiting::Paste(text),
+            (Some(AppCommand::Paste), None) => Waiting::Paste(String::new()),
+            (Some(command), _) => Waiting::Command(command),
+            (None, _) => return,
+        };
+        self.exact.waiting.queue.push_back(input);
     }
 
     fn hold_typed_value(&mut self, context: &egui::Context) {

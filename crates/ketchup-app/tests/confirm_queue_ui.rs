@@ -3,7 +3,7 @@
 //! clicks and typed values.
 #![cfg(unix)]
 
-use crate::harness;
+use crate::harness::{self, ctrl};
 use crate::solids_by_hand::{
     assert_close, at, boxed_with, click, gated_worker, idle, point_at, solids, typed, v,
 };
@@ -351,4 +351,35 @@ fn closing_and_saving_wait_for_a_hole_being_checked() {
             assert!(held.volumes()[0] < BOX_MM3 - 1.0);
         }
     }
+}
+
+/// Keys pressed right after Ctrl+S, while the document is being written, are done once it is:
+/// Undo comes after the save, and the tool and its value after Undo.
+#[test]
+fn keys_pressed_while_the_document_is_saved_are_done_after_it() {
+    let mut held = Held::new();
+    let shell = &mut held.shell;
+    shell.press_key(Key::R);
+    click(shell, v(115.0, 20.0, 0.0));
+    typed(shell, "30;20");
+    shell.press_key(Key::Space);
+    let steps = shell.app().undo_step_count();
+    assert!(shell.app().is_dirty());
+    for key in [Key::S, Key::Z] {
+        shell.key_once(key, ctrl());
+    }
+    shell.press_key_once(Key::R);
+    assert!(shell.wait_until(|shell| {
+        shell.step();
+        shell.app().file_activity_idle() && shell.app().undo_step_count() < steps
+    }));
+    idle(shell);
+    assert_eq!(shell.app().undo_step_count(), steps - 1);
+    assert_eq!(shell.app().tool_hint_key(), "hint-rectangle");
+    let saved = held.file();
+    let copy = held.directory.path().join("read.ketchup");
+    std::fs::copy(saved, &copy).unwrap();
+    let mut again = Shell::new();
+    assert!(again.app_mut().open_document_path(&copy));
+    assert!(again.app().document_snapshot().occurrences().count() > 1);
 }
