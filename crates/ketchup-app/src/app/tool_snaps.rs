@@ -216,8 +216,8 @@ impl KetchupApp {
                 guide_of(reference).is_none()
                     || (self.gesture.drag.get::<UnderlayGripDrag>()).is_some()
             }
-            // The faces of Shell are pointed at, not snapped to.
-            ActiveTool::Shell => false,
+            // The faces of Shell and Offset are pointed at, not snapped to.
+            ActiveTool::Shell | ActiveTool::PlanarOffset => false,
             ActiveTool::Fillet | ActiveTool::Chamfer => {
                 kind == SnapKind::Edge
                     && matches!(reference.element, ElementId::TopologicalEdge { .. })

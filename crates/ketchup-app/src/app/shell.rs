@@ -728,6 +728,7 @@ impl KetchupApp {
         self.gesture.underlay_text = None;
         self.gesture.mirror = None;
         self.gesture.planar_offset_mm = None;
+        self.gesture.offset = None;
         self.gesture.sweep = None;
     }
 

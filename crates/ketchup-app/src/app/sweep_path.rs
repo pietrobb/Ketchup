@@ -1,8 +1,8 @@
 //! What Sweep reads its section and its path from: a drawn outline, drawn lines and arcs,
 //! edges of solids and the borders of their flat faces, all as lines and arcs in the model,
 //! and why something cannot be one (R1223og-PP-G2).
+use super::picked_face::PickedBodyRefusal;
 use super::profile_source::{drawn_outline, holds_spline};
-use crate::planar_push_pull::element_ordinal;
 use crate::*;
 use ketchup_interaction::exact_projection::{
     SnapshotBoundTopologicalSelection, TopologicalPickError,
@@ -41,7 +41,7 @@ impl PathSource {
     }
 
     /// The same thing in `snapshot`, a later revision of the document.
-    fn carried_to(
+    pub(crate) fn carried_to(
         &self,
         snapshot: &Snapshot,
         results: &ExactResultRegistry,
@@ -131,6 +131,15 @@ impl SweepRefusal {
     }
 }
 
+impl From<PickedBodyRefusal> for SweepRefusal {
+    fn from(refusal: PickedBodyRefusal) -> Self {
+        match refusal {
+            PickedBodyRefusal::Pending => Self::Pending,
+            PickedBodyRefusal::Gone(error) => Self::Gone(error),
+        }
+    }
+}
+
 impl From<FaceOutlineRefusal> for SweepRefusal {
     fn from(refusal: FaceOutlineRefusal) -> Self {
         match refusal {
@@ -191,7 +200,7 @@ impl KetchupApp {
     }
 
     /// The seen part at `path`, which has to lie in what is open.
-    fn part_in_reach(
+    pub(crate) fn part_in_reach(
         &self,
         snapshot: &Snapshot,
         path: &InstancePath,
@@ -248,19 +257,11 @@ impl KetchupApp {
             PathSource::Edge(pick) => (pick, true),
             PathSource::Face(pick) => (pick, false),
         };
-        let results =
-            (self.topology_results_for_snapshot(snapshot)).ok_or(SweepRefusal::Pending)?;
-        let target = (pick.resolve_current(snapshot, results)).map_err(SweepRefusal::Gone)?;
-        // A part may show several bodies; the pick is of one of theirs.
-        let projection = self.exact_projection(snapshot);
-        let (package, ordinal) = (results.get_render(snapshot, part.definition_id).into_iter())
-            .chain(projection.render_packages(part.definition_id))
-            .find_map(|package| Some((package, element_ordinal(package, &target.reference)?)))
-            .ok_or(SweepRefusal::Pending)?;
+        let (package, ordinal) = self.picked_body(snapshot, part.definition_id, pick)?;
         let pieces = if reads_edge {
-            edge_pieces(package, ordinal)?
+            edge_pieces(&package, ordinal)?
         } else {
-            face_outline(package, ordinal)?.outer
+            face_outline(&package, ordinal)?.outer
         };
         (pieces.iter())
             .map(|piece| placed(piece, &part.transform))

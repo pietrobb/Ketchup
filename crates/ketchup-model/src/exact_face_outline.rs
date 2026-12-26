@@ -1,9 +1,9 @@
 //! The outline of a flat face of an exact body as lines and arcs, and which B-rep edge a
 //! side of a body's mesh belongs to.
-use crate::document::SpatialPathSegment;
+use crate::document::{SpatialPathSegment, Transform};
 use crate::exact_product::{ExactBRepGraphEdgeEvidence, ExactBodyPackage};
 use crate::mesh_topology::at;
-use crate::path_chain::arc_between;
+use crate::path_chain::{self, arc_between};
 use crate::tolerance::{
     ACCUMULATED_ROUNDING, APPROXIMATION, DEFAULT_LINEAR_TOLERANCE_MM, PICK_MATCH_MM,
 };
@@ -19,6 +19,32 @@ pub struct FaceOutline {
     pub outer: Vec<SpatialPathSegment>,
     /// The outlines of its holes, clockwise seen from outside.
     pub holes: Vec<Vec<SpatialPathSegment>>,
+}
+
+impl FaceOutline {
+    /// The outlines where `placement` puts the body; `None` when it stretches one of their
+    /// arcs to none. In a mirror they run round the other way.
+    #[must_use]
+    pub fn placed(&self, placement: &Transform) -> Option<Self> {
+        let across = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+            .map(|axis| cross(self.normal, axis))
+            .into_iter()
+            .max_by(|a, b| length(*a).total_cmp(&length(*b)))?;
+        let [x, y, out] = [across, cross(self.normal, across), self.normal]
+            .map(|way| placement.transform_vector(way));
+        let normal = normalize(cross(x, y))?;
+        let turned = dot(normal, out) < 0.0;
+        let placed = |pieces: &[SpatialPathSegment]| {
+            (pieces.iter())
+                .map(|piece| path_chain::placed(piece, placement))
+                .collect::<Option<Vec<_>>>()
+        };
+        Some(Self {
+            normal: if turned { scale(normal, -1.0) } else { normal },
+            outer: placed(&self.outer)?,
+            holes: (self.holes.iter().map(|hole| placed(hole))).collect::<Option<_>>()?,
+        })
+    }
 }
 
 /// Why a face has no outline of lines and arcs.
@@ -483,6 +509,33 @@ mod tests {
         assert_eq!(outline.outer.len(), 4);
         assert!(outline.holes.is_empty());
         assert_eq!(perimeter(&outline.outer), 320.0);
+    }
+
+    /// Stretched, turned and mirrored the normal still points out of the body; a round end
+    /// stretched along one way is round no more.
+    #[test]
+    fn a_placed_outline_keeps_facing_out() {
+        let stretched = |x: f64| {
+            // The z of the face is the x of the model, its x the y and its y the z.
+            let rows = [
+                [0.0, 0.0, 1.0, 0.0],
+                [x, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+            ];
+            let rows = [rows.as_flattened(), &[0.0, 0.0, 0.0, 1.0]].concat();
+            Transform::from_matrix(rows.try_into().unwrap()).unwrap()
+        };
+        let flat = outline_of_mesh(&fan(&BOX), FACE, &sides(&BOX)).unwrap();
+        for x in [1.0, -1.0, 2.0] {
+            let placed = flat.placed(&stretched(x)).unwrap();
+            assert_eq!(placed.normal, [1.0, 0.0, 0.0], "{x}");
+            assert_eq!(perimeter(&placed.outer), 200.0 * x.abs() + 120.0);
+        }
+        let ring = turn([0.0, 0.0], 25.0, 0.0, 360.0);
+        let evidence = [round(3, &ring, [0.0, 0.0], 25.0)];
+        let round = outline_of_mesh(&fan(&ring[..16]), FACE, &evidence).unwrap();
+        assert!(round.placed(&stretched(-1.0)).is_some());
+        assert_eq!(round.placed(&stretched(2.0)), None);
     }
 
     #[test]

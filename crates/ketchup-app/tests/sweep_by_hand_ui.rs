@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
 /// A part placed with its local x along `x` and y along `y`.
-fn placed(origin: [f64; 3], x: [f64; 3], y: [f64; 3]) -> Transform {
+pub(crate) fn placed(origin: [f64; 3], x: [f64; 3], y: [f64; 3]) -> Transform {
     let z = cross(x, y);
     let mut matrix = *Transform::identity().matrix();
     for row in 0..3 {
@@ -39,11 +39,11 @@ fn across_x(origin: [f64; 3]) -> Transform {
     placed(origin, [0.0, 1.0, 0.0], [0.0, 0.0, 1.0])
 }
 
-fn line(start_mm: [f64; 2], end_mm: [f64; 2]) -> ProfileSegment {
+pub(crate) fn line(start_mm: [f64; 2], end_mm: [f64; 2]) -> ProfileSegment {
     ProfileSegment::Line { start_mm, end_mm }
 }
 
-fn arc(start_mm: [f64; 2], end_mm: [f64; 2], center_mm: [f64; 2]) -> ProfileSegment {
+pub(crate) fn arc(start_mm: [f64; 2], end_mm: [f64; 2], center_mm: [f64; 2]) -> ProfileSegment {
     ProfileSegment::CircularArc {
         start_mm,
         end_mm,
@@ -52,22 +52,22 @@ fn arc(start_mm: [f64; 2], end_mm: [f64; 2], center_mm: [f64; 2]) -> ProfileSegm
     }
 }
 
-fn polygon(points: &[[f64; 2]]) -> Vec<ProfileSegment> {
+pub(crate) fn polygon(points: &[[f64; 2]]) -> Vec<ProfileSegment> {
     let ends = points.iter().cycle().skip(1);
     points.iter().zip(ends).map(|(a, b)| line(*a, *b)).collect()
 }
 
-fn rectangle([x0, y0]: [f64; 2], [x1, y1]: [f64; 2]) -> Vec<ProfileSegment> {
+pub(crate) fn rectangle([x0, y0]: [f64; 2], [x1, y1]: [f64; 2]) -> Vec<ProfileSegment> {
     polygon(&[[x0, y0], [x1, y0], [x1, y1], [x0, y1]])
 }
 
-fn circle(radius: f64) -> Vec<ProfileSegment> {
+pub(crate) fn circle(radius: f64) -> Vec<ProfileSegment> {
     let (left, right) = ([-radius, 0.0], [radius, 0.0]);
     vec![arc(right, left, [0.0, 0.0]), arc(left, right, [0.0, 0.0])]
 }
 
 /// A 100 x 60 outline with corners of radius 10.
-fn rounded() -> Vec<ProfileSegment> {
+pub(crate) fn rounded() -> Vec<ProfileSegment> {
     vec![
         line([10.0, 0.0], [90.0, 0.0]),
         arc([90.0, 0.0], [100.0, 10.0], [90.0, 10.0]),
@@ -81,7 +81,7 @@ fn rounded() -> Vec<ProfileSegment> {
 }
 
 /// Adds a part with `kinds` as its features, numbered from the id it is given.
-fn add(
+pub(crate) fn add(
     shell: &mut Shell,
     parent: Option<GroupId>,
     transform: Transform,
@@ -124,7 +124,7 @@ fn apply(shell: &mut Shell, commands: Vec<CanonicalCommand>) {
 }
 
 /// Draws `segments` as they lie in the plane of `transform`.
-fn draw(
+pub(crate) fn draw(
     shell: &mut Shell,
     transform: Transform,
     segments: Vec<ProfileSegment>,
@@ -133,7 +133,7 @@ fn draw(
     draw_in(shell, None, transform, segments, closed)
 }
 
-fn draw_in(
+pub(crate) fn draw_in(
     shell: &mut Shell,
     parent: Option<GroupId>,
     transform: Transform,
@@ -146,7 +146,7 @@ fn draw_in(
 }
 
 /// A solid 20 mm high over `segments`.
-fn solid(shell: &mut Shell, transform: Transform, segments: Vec<ProfileSegment>) {
+pub(crate) fn solid(shell: &mut Shell, transform: Transform, segments: Vec<ProfileSegment>) {
     add(shell, None, transform, |first| {
         vec![
             FeatureKind::Profile {
@@ -182,7 +182,7 @@ fn assert_picks(shell: &Shell, picks: Option<usize>) {
 
 /// The status line and the hint card say `key`, a reason nothing was taken.
 #[track_caller]
-fn assert_refused(shell: &Shell, key: &str, arguments: &[(&'static str, &str)]) {
+pub(crate) fn assert_refused(shell: &Shell, key: &str, arguments: &[(&'static str, &str)]) {
     let arguments = arguments
         .iter()
         .map(|(name, value)| (*name, (*value).to_owned()));

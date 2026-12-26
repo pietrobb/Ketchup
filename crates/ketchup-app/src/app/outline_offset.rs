@@ -1,21 +1,34 @@
-//! The Offset tool: new outlines at a distance from a drawn one, which stays
-//! (review R1223og-PP-9, R1223og-PP-15).
+//! The Offset tool: new outlines at a distance from a drawn one, or from the border of a flat
+//! face of a solid; what they are offset from stays (R1223og-PP-9, PP-15, PP-G5).
+use super::picked_face::plane_of_outline;
 use super::profile_extrusion::placed_direction;
+use super::profile_source::{drawn_outline, holds_spline};
+use super::push_pull_gesture::lands_again;
+use super::sweep_path::{PathSource, SweepRefusal};
+use super::sweep_tool::{Basis, PICKED};
+use super::tool_snaps::holds_a_solid;
 use crate::app::new_outline::NewOutlines;
 use crate::*;
+use ketchup_interaction::exact_projection::TopologicalPickError;
+use ketchup_model::exact_face_outline::face_outline;
 use ketchup_model::profile_offset::{ProfileOffsetRefusal, offset_profile};
 
 /// The outline to offset, as the document has it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct OffsetSource {
-    document_id: DocumentId,
-    revision: u64,
-    path: InstancePath,
+    basis: Basis,
+    of: PathSource,
     segments: Vec<ProfileSegment>,
     /// Where the outline stands in the model, and in its group.
     world: Transform,
     transform: Transform,
     parent: Option<GroupId>,
+}
+
+/// What was clicked in the tool, and when and where: a double click only takes it.
+pub(crate) struct OffsetPick {
+    source: OffsetSource,
+    pressed: Option<(f64, Pos2)>,
 }
 
 /// The outlines the tool draws when it is confirmed, the largest first: several where the
@@ -70,6 +83,10 @@ impl OffsetSource {
         even.then_some((frame, scale))
     }
 
+    fn placed(&self, [x, y]: [f64; 2]) -> Vec3 {
+        Vec3::from(self.world.transform_point([x, y, 0.0]))
+    }
+
     fn offset(&self, distance_mm: f64) -> Result<Vec<Vec<ProfileSegment>>, OffsetRefusal> {
         if distance_mm.abs() <= APPROXIMATION {
             return Err(OffsetRefusal::ZeroDistance);
@@ -87,28 +104,217 @@ fn traced(segments: &[ProfileSegment]) -> Option<Vec<[f64; 2]>> {
     Some(lines.collect::<Option<Vec<_>>>()?.concat())
 }
 
+/// Why nothing can be offset from what was clicked, in the user's language.
+fn pick_refusal(refusal: &SweepRefusal, catalog: &LocaleCatalog) -> Rejection {
+    catalog.refusal(match refusal {
+        SweepRefusal::OpenSection => "error-offset-open",
+        SweepRefusal::Spline => "error-offset-spline",
+        SweepRefusal::FaceNotFlat => "error-offset-face-curved",
+        SweepRefusal::CurvedPath => "error-offset-face-edge",
+        _ => return refusal.rejection(catalog),
+    })
+}
+
 impl KetchupApp {
+    /// What is offset: the face or outline clicked, else the outline selected.
     pub(crate) fn planar_offset_source(&self) -> Option<OffsetSource> {
+        let snapshot = self.document.current();
+        if let Some(pick) = &self.gesture.offset {
+            let stands = pick.source.basis == self.pick_basis(&snapshot);
+            return stands.then(|| pick.source.clone());
+        }
         let selection = self.selected_outline_face()?;
         if !selection.instance_path.is_root() || (self.profile_unavailable_key()).is_some() {
             return None;
         }
-        let snapshot = self.document.current();
-        let (segments, _) = profile_source::drawn_outline(&snapshot, selection.definition_id)?;
+        let (segments, _) = drawn_outline(&snapshot, selection.definition_id)?;
         let occurrence = snapshot.occurrence(selection.instance_path.root_occurrence())?;
         Some(OffsetSource {
-            document_id: snapshot.document_id(),
-            revision: snapshot.revision_id(),
+            basis: self.pick_basis(&snapshot),
             segments: segments.to_vec(),
             world: snapshot.world_transform_for_occurrence(occurrence.id())?,
             transform: occurrence.transform(),
             parent: occurrence.parent(),
-            path: selection.instance_path,
+            of: PathSource::Outline(selection.instance_path),
         })
     }
 
-    /// How far the pointer is from the selected profile's outline in the
-    /// profile's plane: negative inside, positive outside.
+    /// Whether there is an outline or a face to offset.
+    pub(crate) fn holds_an_offset_source(&self, snapshot: &Snapshot) -> bool {
+        holds_a_solid(snapshot)
+            || self.holds_a_sweep_section()
+            || self.planar_offset_source().is_some()
+    }
+
+    /// Whether a click takes what is offset.
+    fn picks_offset(&self) -> bool {
+        self.active_tool == ActiveTool::PlanarOffset && self.planar_offset_source().is_none()
+    }
+
+    /// Starts the tool just chosen with the outline or the one face selected, or asks for one.
+    pub(crate) fn begin_offset_tool(&mut self) {
+        if self.picks_offset()
+            && let [(_, face)] = &self.selection.topological[..]
+            && face.target().reference.kind == TopologicalElementKind::Face
+        {
+            let source = PathSource::Face(Box::new(face.clone()));
+            match self.read_offset_source(&self.document.current(), source) {
+                Ok(source) => self.take_offset_source(source, None),
+                // Another face may be clicked instead.
+                Err(refusal) => {
+                    ketchup_rejection::log!("the selected face is not offset: {refusal:?}");
+                }
+            }
+        }
+        self.refresh_planar_offset_preview();
+    }
+
+    fn ask_for_the_offset_pick(&mut self) {
+        self.status_key = "status-planar-offset-pick";
+        self.digest = self.catalog.text(self.status_key);
+    }
+
+    /// The outline of `of`, which may be drawn on a face of a part in a component: what is
+    /// made of it belongs where something drawn there does.
+    fn read_offset_source(
+        &self,
+        snapshot: &Snapshot,
+        of: PathSource,
+    ) -> Result<OffsetSource, SweepRefusal> {
+        let part = self.part_in_reach(snapshot, of.part())?;
+        let gone = SweepRefusal::Gone(TopologicalPickError::OccurrenceUnavailable);
+        let (segments, world) = match &of {
+            PathSource::Face(pick) => {
+                let (body, ordinal) = self.picked_body(snapshot, part.definition_id, pick)?;
+                let outline = face_outline(&body, ordinal)?
+                    .placed(&part.transform)
+                    .ok_or(SweepRefusal::PartStretched {
+                        part: part.occurrence_name,
+                    })?;
+                let (axes, world) = plane_of_outline(&outline).ok_or(SweepRefusal::FaceNotFlat)?;
+                let segments = outline.outer.iter().map(|piece| axes.flattened(piece));
+                (segments.collect(), world)
+            }
+            PathSource::Outline(_) => {
+                let (segments, closed) =
+                    drawn_outline(snapshot, part.definition_id).ok_or_else(|| gone.clone())?;
+                if !closed {
+                    return Err(SweepRefusal::OpenSection);
+                }
+                if holds_spline(segments) {
+                    return Err(SweepRefusal::Spline);
+                }
+                (segments.to_vec(), part.transform)
+            }
+            PathSource::Lines(_) | PathSource::Edge(_) => return Err(SweepRefusal::OpenSection),
+        };
+        let own = (of.part().is_root() && matches!(of, PathSource::Outline(_)))
+            .then(|| snapshot.occurrence(of.part().root_occurrence()))
+            .flatten();
+        let (parent, transform) = match own {
+            Some(outline) => (outline.parent(), outline.transform()),
+            None => self.placed_in_open_group(world).ok_or(gone)?,
+        };
+        Ok(OffsetSource {
+            basis: self.pick_basis(snapshot),
+            of,
+            segments,
+            world,
+            transform,
+            parent,
+        })
+    }
+
+    /// Takes what is under the pointer. A click that takes nothing says why.
+    fn press_offset_source(&mut self, pressed: Option<(f64, Pos2)>, pointer: Pos2, rect: Rect) {
+        self.drop_offset_pick();
+        self.end_transform_correction();
+        let source = self.closed_border_at(pointer, rect).or_else(|| {
+            let line = self.open_edge_at_screen(pointer, rect)?;
+            Some(PathSource::Lines(line.instance_path))
+        });
+        let Some(source) = source else {
+            self.ask_for_the_offset_pick();
+            if let Some(key) = (self.hover.target.as_ref()).and_then(|hit| self.unpickable_key(hit))
+            {
+                self.digest = self.catalog.text(key);
+            }
+            return;
+        };
+        match self.read_offset_source(&self.document.current(), source) {
+            Ok(source) if source.plane().is_none() => {
+                self.digest = OffsetRefusal::Stretched.text(&self.catalog);
+            }
+            Ok(source) => {
+                self.take_offset_source(source, pressed);
+                self.gesture.planar_offset_mm =
+                    self.planar_offset_distance_at_screen(pointer, rect);
+                self.refresh_planar_offset_preview();
+            }
+            Err(refusal) => {
+                let refusal = pick_refusal(&refusal, &self.catalog);
+                self.report_exact_refusal(&refusal);
+            }
+        }
+    }
+
+    fn take_offset_source(&mut self, source: OffsetSource, pressed: Option<(f64, Pos2)>) {
+        self.gesture.offset = Some(OffsetPick { source, pressed });
+        self.selection.clear();
+        self.status_key = "status-planar-offset-preview";
+    }
+
+    /// Drops what was clicked and its preview; false when nothing was. The tool asks for
+    /// another face or outline.
+    pub(crate) fn drop_offset_pick(&mut self) -> bool {
+        let picked = self.gesture.offset.take().is_some();
+        if picked {
+            self.gesture.planar_offset_mm = None;
+            self.tool_preview.close::<PlanarOffsetPreview>();
+            if self.active_tool == ActiveTool::PlanarOffset {
+                self.ask_for_the_offset_pick();
+            }
+        }
+        picked
+    }
+
+    /// Keeps what was clicked over a change of the document that left it as it was, and drops
+    /// it otherwise.
+    pub(crate) fn carry_offset_pick(&mut self, snapshot: &Snapshot) {
+        let basis = self.pick_basis(snapshot);
+        let Some(pick) = (self.gesture.offset.as_ref()).filter(|pick| pick.source.basis != basis)
+        else {
+            return;
+        };
+        let (was, pressed) = (pick.source.clone(), pick.pressed);
+        self.rebind_exact_results(snapshot);
+        let results =
+            (self.topology_results_for_snapshot(snapshot)).unwrap_or(&self.exact.topology_results);
+        let now = (was.of.carried_to(snapshot, results))
+            .map_err(SweepRefusal::Gone)
+            .and_then(|of| self.read_offset_source(snapshot, of));
+        // What the change says of itself stays in the status line.
+        let said = self.digest.clone();
+        match now {
+            Ok(source) if source.segments == was.segments && source.world == was.world => {
+                self.gesture.offset = Some(OffsetPick { source, pressed });
+                if self.tool_preview.get::<PlanarOffsetPreview>().is_some() {
+                    self.refresh_planar_offset_preview();
+                }
+            }
+            Ok(_) => {
+                self.drop_offset_pick();
+            }
+            Err(refusal) => {
+                ketchup_rejection::log!("what is offset ended with the edit: {refusal:?}");
+                self.drop_offset_pick();
+            }
+        }
+        self.digest = said;
+    }
+
+    /// How far the pointer is from the outline that is offset, in its plane:
+    /// negative inside, positive outside.
     pub(crate) fn planar_offset_distance_at_screen(
         &self,
         pointer: Pos2,
@@ -134,8 +340,32 @@ impl KetchupApp {
         parse_distance_mm(&self.value_box.input, self.window.decimal)
     }
 
-    /// Draws the outline at the typed distance, else through the clicked point.
-    pub(crate) fn click_planar_offset(&mut self, pointer: Pos2, rect: Rect) {
+    /// Previews the outline through the pointer until a distance is typed.
+    pub(crate) fn follow_offset_pointer(&mut self, ui: &egui::Ui, response: &egui::Response) {
+        if self.active_tool == ActiveTool::PlanarOffset
+            && self.value_box.input.trim().is_empty()
+            && response.hovered()
+            && let Some(pointer) = ui.input(|input| input.pointer.hover_pos())
+        {
+            let distance_mm = self.planar_offset_distance_at_screen(pointer, response.rect);
+            if distance_mm != self.gesture.planar_offset_mm {
+                self.gesture.planar_offset_mm = distance_mm;
+                self.refresh_planar_offset_preview();
+            }
+        }
+    }
+
+    /// Takes what is offset; then draws the outline at the typed distance, else through the
+    /// clicked point.
+    pub(crate) fn click_planar_offset(&mut self, ui: &egui::Ui, pointer: Pos2, rect: Rect) {
+        if self.picks_offset() {
+            let pressed = Some((ui.input(|input| input.time), pointer));
+            return self.press_offset_source(pressed, pointer, rect);
+        }
+        let pressed = self.gesture.offset.as_ref().and_then(|pick| pick.pressed);
+        if lands_again(ui, pressed, pointer) {
+            return;
+        }
         if self.value_box.input.trim().is_empty() {
             self.gesture.planar_offset_mm = self.planar_offset_distance_at_screen(pointer, rect);
         }
@@ -147,6 +377,7 @@ impl KetchupApp {
     pub(crate) fn refresh_planar_offset_preview(&mut self) -> bool {
         self.tool_preview.close::<PlanarOffsetPreview>();
         let Some(source) = self.planar_offset_source() else {
+            self.ask_for_the_offset_pick();
             return false;
         };
         let distance_mm = self.planar_offset_request().unwrap_or(0.0);
@@ -189,18 +420,29 @@ impl KetchupApp {
     /// The outlines shown, in the model.
     pub(crate) fn planar_offset_preview_outlines(&self) -> Option<Vec<Vec<Vec3>>> {
         let preview = self.tool_preview.get::<PlanarOffsetPreview>()?;
-        let world = preview.source.world;
-        let place = |[x, y]: [f64; 2]| Vec3::from(world.transform_point([x, y, 0.0]));
+        let place = |point| preview.source.placed(point);
         (preview.outlines.iter())
             .map(|outline| Some(traced(outline)?.into_iter().map(place).collect()))
             .collect()
     }
 
+    /// Draws what a click takes, or what was clicked and the outlines offset from it.
     pub(crate) fn paint_planar_offset_preview(&self, painter: &egui::Painter, rect: Rect) {
-        let stroke = Stroke::new(2.0_f32, Color32::from_rgb(255, 199, 68));
-        for outline in self.planar_offset_preview_outlines().into_iter().flatten() {
+        if self.picks_offset() {
+            let source =
+                (self.hover.pointer).and_then(|pointer| self.closed_border_at(pointer, rect));
+            self.paint_what_a_click_takes(painter, rect, source);
+        }
+        let taken = self.gesture.offset.as_ref().and_then(|pick| {
+            let outline = traced(&pick.source.segments)?.into_iter();
+            Some(outline.map(|point| pick.source.placed(point)).collect())
+        });
+        let stroke = Stroke::new(2.0_f32, PICKED);
+        for outline in
+            (taken.into_iter()).chain(self.planar_offset_preview_outlines().into_iter().flatten())
+        {
             let points = (outline.into_iter())
-                .map(|point| self.project(point, rect))
+                .map(|point: Vec3| self.project(point, rect))
                 .collect();
             painter.add(egui::Shape::line(points, stroke));
         }
@@ -224,6 +466,8 @@ impl KetchupApp {
         if !self.add_outlines(new, Vec::new()) {
             return false;
         }
+        self.gesture.offset = None;
+        self.gesture.planar_offset_mm = None;
         self.active_tool = ActiveTool::Select;
         self.value_box.input.clear();
         self.status_key = "status-ready";

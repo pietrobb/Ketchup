@@ -430,7 +430,11 @@ impl KetchupApp {
         if self.confirmation_running() {
             self.catalog.text("status-exact-calculating")
         } else if self.status_key == "digest-exact-refused"
-            && (self.tool_preview.is_some() || self.active_tool == ActiveTool::Sweep)
+            && (self.tool_preview.is_some()
+                || matches!(
+                    self.active_tool,
+                    ActiveTool::Sweep | ActiveTool::PlanarOffset
+                ))
         {
             self.digest.clone()
         } else {

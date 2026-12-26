@@ -25,6 +25,7 @@ mod drawing_tools_ui;
 mod edges_close_ui;
 mod exact_house_xray;
 mod explode_ui;
+mod face_offset_ui;
 mod face_workflow_ui;
 mod feature_history_ui;
 mod feature_history_ui_verifier;

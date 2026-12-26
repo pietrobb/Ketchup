@@ -110,7 +110,10 @@ impl KetchupApp {
             AppCommand::Hide if any_part => "command-unavailable-already-hidden",
             AppCommand::HideOthers if any_part => "command-unavailable-no-other-visible",
             AppCommand::Unhide => "command-unavailable-pick-hidden",
-            AppCommand::PlanarOffset | AppCommand::Revolve => self
+            AppCommand::PlanarOffset => self
+                .profile_unavailable_key()
+                .unwrap_or("command-unavailable-no-outline"),
+            AppCommand::Revolve => self
                 .profile_unavailable_key()
                 .unwrap_or("command-unavailable-pick-outline"),
             AppCommand::Sweep => "command-unavailable-no-outline",

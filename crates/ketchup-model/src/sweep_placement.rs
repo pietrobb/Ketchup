@@ -2,7 +2,9 @@
 //! or the place of the path it is square to, and its outline in the coordinates a sweep reads
 //! it in.
 use crate::document::{ProfileSegment, SpatialPathSegment};
-use crate::path_chain::{PathChain, directions_of, length_of, middle_of, split_at, turn_between};
+use crate::path_chain::{
+    PathChain, PlaneAxes, directions_of, length_of, middle_of, split_at, turn_between,
+};
 use crate::tolerance::{
     ACCUMULATED_ROUNDING, APPROXIMATION, DEFAULT_LINEAR_TOLERANCE_MM, ROUNDING, limits,
 };
@@ -75,7 +77,7 @@ pub fn place_section(
         return Err(SweepPlacementRefusal::TooLong { pieces: path.len() });
     }
     let up = bend_normal(&path);
-    let frame = path.first().and_then(|first| SectionFrame::at(first, up));
+    let frame = path.first().and_then(|first| section_plane(first, up));
     let frame = frame.ok_or(SweepPlacementRefusal::NotSquare)?;
     Ok(SweepPlacement {
         profile: (section.outline.iter())
@@ -289,72 +291,27 @@ fn bend_normal(path: &[SpatialPathSegment]) -> Option<Point> {
     flat.then(|| scale(normal, largest.signum()))
 }
 
-/// The plane a sweep reads its section in: square to the path where it starts.
-struct SectionFrame {
-    origin: Point,
-    u: Point,
-    v: Point,
-}
-
-impl SectionFrame {
-    fn at(first: &SpatialPathSegment, up: Option<Point>) -> Option<Self> {
-        let [along, _] = directions_of(first)?;
-        let (u, v) = if let Some(up) = up {
-            (normalize(cross(along, up))?, up)
+/// The plane a sweep reads its section in: square to the path where it starts, seen against
+/// the direction of the path.
+fn section_plane(first: &SpatialPathSegment, up: Option<Point>) -> Option<PlaneAxes> {
+    let [along, _] = directions_of(first)?;
+    let (x_axis, y_axis) = if let Some(up) = up {
+        (normalize(cross(along, up))?, up)
+    } else {
+        let level = cross(along, [0.0, 0.0, 1.0]);
+        let level = if length(level) <= ROUNDING {
+            cross(along, [0.0, 1.0, 0.0])
         } else {
-            let level = cross(along, [0.0, 0.0, 1.0]);
-            let level = if length(level) <= ROUNDING {
-                cross(along, [0.0, 1.0, 0.0])
-            } else {
-                level
-            };
-            let u = normalize(level)?;
-            (u, normalize(cross(u, along))?)
+            level
         };
-        Some(Self {
-            origin: first.start_mm(),
-            u,
-            v,
-        })
-    }
-
-    fn local(&self, point: Point) -> [f64; 2] {
-        let from = sub(point, self.origin);
-        [dot(from, self.u), dot(from, self.v)]
-    }
-
-    /// `piece` as it is seen against the direction of the path.
-    fn flattened(&self, piece: &SpatialPathSegment) -> ProfileSegment {
-        match *piece {
-            SpatialPathSegment::Line { start_mm, end_mm } => ProfileSegment::Line {
-                start_mm: self.local(start_mm),
-                end_mm: self.local(end_mm),
-            },
-            SpatialPathSegment::CircularArc {
-                start_mm,
-                end_mm,
-                center_mm,
-                normal,
-                clockwise,
-            } => ProfileSegment::CircularArc {
-                start_mm: self.local(start_mm),
-                end_mm: self.local(end_mm),
-                center_mm: self.local(center_mm),
-                clockwise: clockwise != (dot(normal, cross(self.u, self.v)) < 0.0),
-            },
-            SpatialPathSegment::CubicBezier {
-                start_mm,
-                control_1_mm,
-                control_2_mm,
-                end_mm,
-            } => ProfileSegment::CubicBezier {
-                start_mm: self.local(start_mm),
-                control_1_mm: self.local(control_1_mm),
-                control_2_mm: self.local(control_2_mm),
-                end_mm: self.local(end_mm),
-            },
-        }
-    }
+        let u = normalize(level)?;
+        (u, normalize(cross(u, along))?)
+    };
+    Some(PlaneAxes {
+        origin_mm: first.start_mm(),
+        x_axis,
+        y_axis,
+    })
 }
 
 #[cfg(test)]

@@ -14,7 +14,7 @@ use ketchup_model::sweep_placement::{
 };
 
 /// What is picked is drawn in this colour, as what is selected is.
-const PICKED: Color32 = Color32::from_rgb(255, 199, 68);
+pub(crate) const PICKED: Color32 = Color32::from_rgb(255, 199, 68);
 
 /// How near, in points, the pointer has to be to an edge of a solid to mean it and not the
 /// face it ends, as in Select.
@@ -24,8 +24,8 @@ const EDGE_REACH: f32 = 3.0;
 const CURVE_STEPS: u16 = 48;
 
 /// The document and the open group or component something was picked in.
-#[derive(Clone, PartialEq)]
-struct Basis {
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Basis {
     document_id: DocumentId,
     revision: u64,
     canonical_digest: String,
@@ -86,7 +86,7 @@ fn with_pick(path: &[PathPick], pick: PathPick) -> Result<Vec<PathPick>, SweepRe
 }
 
 impl KetchupApp {
-    fn sweep_basis(&self, snapshot: &Snapshot) -> Basis {
+    pub(crate) fn pick_basis(&self, snapshot: &Snapshot) -> Basis {
         Basis {
             document_id: snapshot.document_id(),
             revision: snapshot.revision_id(),
@@ -98,7 +98,7 @@ impl KetchupApp {
     /// Whether what is picked was picked in the document as it is now.
     pub(crate) fn sweep_pick_stands(&self) -> bool {
         (self.gesture.sweep.as_ref())
-            .is_some_and(|pick| pick.basis == self.sweep_basis(&self.document.current()))
+            .is_some_and(|pick| pick.basis == self.pick_basis(&self.document.current()))
     }
 
     /// Whether a click takes a part of the path, such as an edge of a solid.
@@ -190,7 +190,7 @@ impl KetchupApp {
         match self.read_sweep_section(&snapshot, &part) {
             Ok(section) => {
                 self.gesture.sweep = Some(SweepPick {
-                    basis: self.sweep_basis(&snapshot),
+                    basis: self.pick_basis(&snapshot),
                     section_of: part,
                     section,
                     path: Vec::new(),
@@ -470,7 +470,7 @@ impl KetchupApp {
     /// Keeps what is picked over a change of the document that left it as it was, such as
     /// hiding another part, and drops it otherwise.
     pub(crate) fn carry_sweep_pick(&mut self, snapshot: &Snapshot) {
-        let basis = self.sweep_basis(snapshot);
+        let basis = self.pick_basis(snapshot);
         let Some(pick) = (self.gesture.sweep.as_ref()).filter(|pick| pick.basis != basis) else {
             return;
         };
@@ -521,17 +521,36 @@ impl KetchupApp {
             .collect()
     }
 
+    /// The outline or the face Tab chose of those under the pointer.
+    fn chosen_border_at(&self, pointer: Pos2, rect: Rect) -> Option<PathSource> {
+        let chosen = self.hover.target.as_ref()?;
+        if drawn_outline(&self.document.current(), chosen.definition_id).is_some() {
+            return Some(PathSource::Outline(chosen.instance_path.clone()));
+        }
+        (self.topological_selection_at_screen(pointer, rect, chosen))
+            .map(|face| PathSource::Face(Box::new(face)))
+    }
+
+    fn face_border_at(&self, pointer: Pos2, rect: Rect) -> Option<PathSource> {
+        let hit = self.surface_hit_at_screen(pointer, rect)?;
+        Some(PathSource::Face(Box::new(hit.exact_face()?.clone())))
+    }
+
+    /// The drawn closed outline under the pointer, else the face of a solid; Tab chooses
+    /// another of them.
+    pub(crate) fn closed_border_at(&self, pointer: Pos2, rect: Rect) -> Option<PathSource> {
+        if self.hover.overlap_index != 0 {
+            return self.chosen_border_at(pointer, rect);
+        }
+        let outline = self.outlines_at(pointer, rect).into_iter().next();
+        (outline.map(PathSource::Outline)).or_else(|| self.face_border_at(pointer, rect))
+    }
+
     /// What a click at `pointer` takes: a drawn line, an outline, an edge of a solid the
     /// pointer is at, then the face it is over; Tab chooses another of the faces.
     fn sweep_source_at(&self, pointer: Pos2, rect: Rect) -> Option<PathSource> {
-        let snapshot = self.document.current();
         if self.hover.overlap_index != 0 {
-            let chosen = self.hover.target.as_ref()?;
-            if drawn_outline(&snapshot, chosen.definition_id).is_some() {
-                return Some(PathSource::Outline(chosen.instance_path.clone()));
-            }
-            return (self.topological_selection_at_screen(pointer, rect, chosen))
-                .map(|face| PathSource::Face(Box::new(face)));
+            return self.chosen_border_at(pointer, rect);
         }
         let mut outlines = self.outlines_at(pointer, rect);
         let section = self.gesture.sweep.as_ref().map(|pick| &pick.section_of);
@@ -553,9 +572,7 @@ impl KetchupApp {
         if let Some(section) = outlines.pop() {
             return Some(PathSource::Outline(section));
         }
-        let hit = self.surface_hit_at_screen(pointer, rect)?;
-        let face = hit.exact_face()?.clone();
-        Some(PathSource::Face(Box::new(face)))
+        self.face_border_at(pointer, rect)
     }
 
     /// The edge of a solid the pointer is at, of the edges and faces offered as snaps.
@@ -571,25 +588,36 @@ impl KetchupApp {
         })
     }
 
+    /// Draws lines and arcs of the model over it.
+    fn paint_pieces(
+        &self,
+        painter: &egui::Painter,
+        rect: Rect,
+        pieces: &[SpatialPathSegment],
+        stroke: Stroke,
+    ) {
+        let projector = self.screen_projector(rect);
+        for piece in pieces {
+            let steps = match piece {
+                SpatialPathSegment::Line { .. } => 1,
+                _ => CURVE_STEPS,
+            };
+            let points = (0..=steps)
+                .filter_map(|step| point_at(piece, f64::from(step) / f64::from(steps)))
+                .map(|point| {
+                    let point = Vec3::from(point);
+                    (point, projector.project(point))
+                });
+            let points = seen_points(points, rect);
+            let points = points.into_iter().map(|(_, at)| at).collect();
+            painter.add(egui::Shape::line(points, stroke));
+        }
+    }
+
     /// Draws what is picked and what a click takes now.
     fn paint_sweep(&self, painter: &egui::Painter, rect: Rect) {
         let paint = |pieces: &[SpatialPathSegment], stroke: Stroke| {
-            let projector = self.screen_projector(rect);
-            for piece in pieces {
-                let steps = match piece {
-                    SpatialPathSegment::Line { .. } => 1,
-                    _ => CURVE_STEPS,
-                };
-                let points = (0..=steps)
-                    .filter_map(|step| point_at(piece, f64::from(step) / f64::from(steps)))
-                    .map(|point| {
-                        let point = Vec3::from(point);
-                        (point, projector.project(point))
-                    });
-                let points = seen_points(points, rect);
-                let points = points.into_iter().map(|(_, at)| at).collect();
-                painter.add(egui::Shape::line(points, stroke));
-            }
+            self.paint_pieces(painter, rect, pieces, stroke);
         };
         if let Some(pick) = &self.gesture.sweep {
             paint(&pick.section.outline, Stroke::new(2.0_f32, PICKED));
@@ -597,24 +625,31 @@ impl KetchupApp {
                 paint(&part.pieces, Stroke::new(3.0_f32, PICKED));
             }
         }
-        let hovered = self.hovered_sweep_pieces(rect);
-        paint(&hovered, Stroke::new(3.0_f32, HOVERED_OUTLINE));
+        self.paint_what_a_click_takes(painter, rect, self.hovered_sweep_source(rect));
     }
 
-    /// The lines and arcs a click takes now, read again only for something else under the
-    /// pointer or another document: a chain asks every drawn line.
-    fn hovered_sweep_pieces(&self, rect: Rect) -> Vec<SpatialPathSegment> {
-        let source = (self.hover.pointer)
+    fn hovered_sweep_source(&self, rect: Rect) -> Option<PathSource> {
+        (self.hover.pointer)
             .and_then(|pointer| self.sweep_source_at(pointer, rect))
             .filter(|source| match &self.gesture.sweep {
                 None => matches!(source, PathSource::Outline(_)),
                 Some(pick) => source.part() != &pick.section_of,
-            });
+            })
+    }
+
+    /// Marks the lines and arcs of `source`, read again only for something else under the
+    /// pointer or another document: a chain asks every drawn line.
+    pub(crate) fn paint_what_a_click_takes(
+        &self,
+        painter: &egui::Painter,
+        rect: Rect,
+        source: Option<PathSource>,
+    ) {
         let Some(source) = source else {
-            return Vec::new();
+            return;
         };
         let snapshot = self.document.current();
-        let basis = self.sweep_basis(&snapshot);
+        let basis = self.pick_basis(&snapshot);
         let mut known = self.hover.sweep.borrow_mut();
         known.take_if(|known| known.basis != basis || known.source != source);
         let known = known.get_or_insert_with(|| HoveredSweep {
@@ -629,7 +664,8 @@ impl KetchupApp {
             basis,
             source,
         });
-        known.pieces.clone()
+        let stroke = Stroke::new(3.0_f32, HOVERED_OUTLINE);
+        self.paint_pieces(painter, rect, &known.pieces, stroke);
     }
 
     /// The solid previewed for the scene painted without the GPU, which draws the parts of

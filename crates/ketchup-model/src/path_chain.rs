@@ -408,6 +408,55 @@ pub fn drawn_piece(segment: &ProfileSegment, placement: &Transform) -> Option<Sp
     placed(&piece, placement)
 }
 
+/// A plane by a point of it and two directions in it, one square to the other.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlaneAxes {
+    pub origin_mm: [f64; 3],
+    pub x_axis: [f64; 3],
+    pub y_axis: [f64; 3],
+}
+
+impl PlaneAxes {
+    fn local(&self, point: [f64; 3]) -> [f64; 2] {
+        let from = sub(point, self.origin_mm);
+        [dot(from, self.x_axis), dot(from, self.y_axis)]
+    }
+
+    /// `piece`, which lies in the plane, as it is drawn there.
+    #[must_use]
+    pub fn flattened(&self, piece: &SpatialPathSegment) -> ProfileSegment {
+        match *piece {
+            SpatialPathSegment::Line { start_mm, end_mm } => ProfileSegment::Line {
+                start_mm: self.local(start_mm),
+                end_mm: self.local(end_mm),
+            },
+            SpatialPathSegment::CircularArc {
+                start_mm,
+                end_mm,
+                center_mm,
+                normal,
+                clockwise,
+            } => ProfileSegment::CircularArc {
+                start_mm: self.local(start_mm),
+                end_mm: self.local(end_mm),
+                center_mm: self.local(center_mm),
+                clockwise: clockwise != (dot(normal, cross(self.x_axis, self.y_axis)) < 0.0),
+            },
+            SpatialPathSegment::CubicBezier {
+                start_mm,
+                control_1_mm,
+                control_2_mm,
+                end_mm,
+            } => ProfileSegment::CubicBezier {
+                start_mm: self.local(start_mm),
+                control_1_mm: self.local(control_1_mm),
+                control_2_mm: self.local(control_2_mm),
+                end_mm: self.local(end_mm),
+            },
+        }
+    }
+}
+
 /// `piece` from `start` to `end`, which are where its ends are but for a hair.
 fn between(piece: &SpatialPathSegment, start: [f64; 3], end: [f64; 3]) -> SpatialPathSegment {
     if piece.start_mm() == start && piece.end_mm() == end {

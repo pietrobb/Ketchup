@@ -115,7 +115,7 @@ impl KetchupApp {
                         || self.select_all_source_plan().is_some()
                 }
                 AppCommand::InvertSelection => self.invert_selection_source_plan().is_some(),
-                AppCommand::PlanarOffset => self.planar_offset_source().is_some(),
+                AppCommand::PlanarOffset => self.holds_an_offset_source(&snapshot),
                 AppCommand::Sweep => self.holds_a_sweep_section(),
                 AppCommand::Revolve => self.selected_revolve_profile().is_some(),
                 AppCommand::Shell | AppCommand::Fillet | AppCommand::Chamfer => {
@@ -296,7 +296,7 @@ impl KetchupApp {
             }
             self.value_box.input.clear();
             if tool == ActiveTool::PlanarOffset {
-                self.refresh_planar_offset_preview();
+                self.begin_offset_tool();
             } else if tool == ActiveTool::Helix {
                 self.begin_helix_tool();
             } else if tool == ActiveTool::Sweep {

@@ -218,7 +218,7 @@ impl KetchupApp {
     /// The hovered target as the viewport paints it. Measure and the camera
     /// tools act on points or the view, not on the face under the pointer, so
     /// filling that face would only flicker from face to face while aiming. Fillet and
-    /// Chamfer take an edge, and Sweep marks the lines it takes.
+    /// Chamfer take an edge, and Sweep and Offset mark the lines they take.
     pub(crate) fn painted_hover_target(&self) -> Option<&SelectionId> {
         self.hover.target.as_ref().filter(|_| {
             self.hover.object.is_none()
@@ -227,6 +227,7 @@ impl KetchupApp {
                     self.active_tool,
                     ActiveTool::Measure
                         | ActiveTool::Sweep
+                        | ActiveTool::PlanarOffset
                         | ActiveTool::Orbit
                         | ActiveTool::Pan
                         | ActiveTool::ZoomWindow

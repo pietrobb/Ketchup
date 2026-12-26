@@ -28,9 +28,11 @@ pub(crate) struct Gesture {
     pub(crate) directions: crate::app::directions::Directions,
     /// The face plane under the pointer while the Mirror tool is active.
     pub(crate) mirror: Option<MirrorPlane>,
-    /// While the Offset tool is active: the pointer's distance from the selected
-    /// profile's outline in its plane, negative inside.
+    /// While the Offset tool is active: the pointer's distance from the outline
+    /// that is offset, in its plane, negative inside.
     pub(crate) planar_offset_mm: Option<f64>,
+    /// The face or outline clicked in Offset.
+    pub(crate) offset: Option<crate::app::outline_offset::OffsetPick>,
     /// The section and the path picked in Sweep.
     pub(crate) sweep: Option<crate::app::sweep_tool::SweepPick>,
     pub(crate) drag: Option<PointerDrag>,

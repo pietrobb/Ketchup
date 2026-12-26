@@ -286,19 +286,23 @@ impl ToolGesture for RevolveTool {
     }
 }
 
-/// The outline at the typed distance from the selected one.
+/// The outline at the typed distance from the selected one, or from the face or outline
+/// clicked.
 impl ToolGesture for PlanarOffsetTool {
     fn is_open(&self, app: &KetchupApp) -> bool {
-        app.tool_preview.get::<PlanarOffsetPreview>().is_some()
+        app.gesture.offset.is_some() || app.tool_preview.get::<PlanarOffsetPreview>().is_some()
     }
 
     fn is_current(&self, app: &KetchupApp) -> bool {
-        app.tool_preview
-            .get::<PlanarOffsetPreview>()
-            .is_some_and(|preview| app.planar_offset_source().as_ref() == Some(&preview.source))
+        let source = app.planar_offset_source();
+        match app.tool_preview.get::<PlanarOffsetPreview>() {
+            Some(preview) => source.as_ref() == Some(&preview.source),
+            None => source.is_some(),
+        }
     }
 
     fn cancel(&self, app: &mut KetchupApp) {
+        app.drop_offset_pick();
         app.tool_preview.close::<PlanarOffsetPreview>();
     }
 

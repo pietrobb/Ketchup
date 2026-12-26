@@ -1065,6 +1065,7 @@ impl KetchupApp {
         self.refresh_selected_groups(&snapshot);
         self.carry_finish_picks(&snapshot);
         self.carry_sweep_pick(&snapshot);
+        self.carry_offset_pick(&snapshot);
         if self.selection.primary.is_none()
             || self
                 .selection
@@ -1186,7 +1187,7 @@ impl KetchupApp {
         self.face_workflow.set_xray_preview(false);
         if self.feature_history_preview_pending() || self.feature_history_exact_running() {
             self.cancel_feature_history_preview();
-        } else if self.drop_finish_picks() || self.step_back_in_sweep() {
+        } else if self.drop_finish_picks() || self.step_back_in_sweep() || self.drop_offset_pick() {
             self.digest = self.catalog.text("digest-cancelled");
         } else if matches!(
             self.active_tool,

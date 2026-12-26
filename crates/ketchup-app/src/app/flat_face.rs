@@ -108,6 +108,15 @@ fn frame_facing(normal: Vec3, along: Option<Vec3>) -> WorkplaneFrame {
     }
 }
 
+/// The frame through `point` of a plane with this normal, turned to the direction most of
+/// `edges` run in.
+pub(crate) fn frame_along(normal: Vec3, edges: &[Vec3], point: Vec3) -> WorkplaneFrame {
+    WorkplaneFrame {
+        origin_mm: point.to_array(),
+        ..frame_facing(normal, direction_of_edges(normal, edges))
+    }
+}
+
 /// `frame` moved along its normal to pass through `point`.
 pub(crate) fn frame_through(mut frame: WorkplaneFrame, point: Vec3) -> WorkplaneFrame {
     let offset = dot(point, Vec3::from(frame.normal));

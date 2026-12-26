@@ -3,21 +3,23 @@
 
 use crate::*;
 
+/// Whether a press at `pointer` is the second one of a double click, whose first was
+/// `pressed`: it lands a pixel or two away, which is no distance meant.
+pub(crate) fn lands_again(ui: &egui::Ui, pressed: Option<(f64, Pos2)>, pointer: Pos2) -> bool {
+    let time = ui.input(|input| input.time);
+    let (delay, reach) = ui.ctx().options(|options| {
+        let clicks = &options.input_options;
+        (clicks.max_double_click_delay, clicks.max_click_dist)
+    });
+    pressed.is_some_and(|(at, from)| time - at < delay && from.distance(pointer) < reach)
+}
+
 impl KetchupApp {
     /// A press of Push/Pull: it confirms the open gesture, or takes the face pointed at.
     pub(crate) fn press_push_pull(&mut self, ui: &egui::Ui, pointer: Pos2, rect: Rect) {
         let anchor = self.gesture.drag.remove::<PushPullAnchor>();
         if let Some(PushPullAnchor(anchor)) = anchor {
-            // The second press of a double click lands a pixel or two away, which is no
-            // distance meant.
-            let time = ui.input(|input| input.time);
-            let (delay, reach) = ui.ctx().options(|options| {
-                let clicks = &options.input_options;
-                (clicks.max_double_click_delay, clicks.max_click_dist)
-            });
-            let again = (self.push_pull.pressed)
-                .is_some_and(|(at, from)| time - at < delay && from.distance(pointer) < reach);
-            if !again
+            if !lands_again(ui, self.push_pull.pressed, pointer)
                 && self.update_push_pull_gesture(&anchor, pointer)
                 && (self.has_preview()
                     || self.has_occurrence_operation_preview()

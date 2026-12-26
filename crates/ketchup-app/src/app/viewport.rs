@@ -1420,7 +1420,7 @@ impl KetchupApp {
         } else if self.active_tool == ActiveTool::Draft {
             self.draft_at_screen(pointer, response.rect);
         } else if self.active_tool == ActiveTool::PlanarOffset {
-            self.click_planar_offset(pointer, response.rect);
+            self.click_planar_offset(ui, pointer, response.rect);
         } else if self.active_tool == ActiveTool::Measure {
             self.press_with_measure(ui, pointer, response.rect);
         } else if self.active_tool == ActiveTool::FitUnderlay {
@@ -1784,17 +1784,7 @@ impl KetchupApp {
         {
             self.gesture.mirror = self.mirror_plane_at_screen(pointer, response.rect);
         }
-        if self.active_tool == ActiveTool::PlanarOffset
-            && self.value_box.input.trim().is_empty()
-            && response.hovered()
-            && let Some(pointer) = ui.input(|input| input.pointer.hover_pos())
-        {
-            let distance_mm = self.planar_offset_distance_at_screen(pointer, response.rect);
-            if distance_mm != self.gesture.planar_offset_mm {
-                self.gesture.planar_offset_mm = distance_mm;
-                self.refresh_planar_offset_preview();
-            }
-        }
+        self.follow_offset_pointer(ui, response);
         self.follow_measuring_pointer(ui, response, dragged || primary_release);
         if response.hovered() {
             let scroll = ui.input(|input| {
