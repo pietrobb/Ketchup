@@ -5,6 +5,7 @@ use crate::*;
 use ketchup_geometry::sketch::PrincipalPlane;
 use ketchup_interaction::exact_projection::SnapshotBoundTopologicalSelection;
 use ketchup_model::document::Transform;
+use ketchup_model::exact_face_outline::border_loops;
 use std::f64::consts::FRAC_PI_2;
 
 /// Below this sine of the angle between the view and the ground, some six degrees, the
@@ -147,23 +148,19 @@ fn flat_face(
     transform: Transform,
 ) -> Option<FlatFace> {
     let face = planar_push_pull::planar_face(package, reference, transform)?;
-    // The edges only one triangle of the face has are its outline.
-    let mut sides = BTreeMap::<[[u64; 3]; 2], (usize, [Vec3; 2])>::new();
-    for [a, b, c] in planar_push_pull::face_triangles(package, reference) {
-        for ends in [[a, b], [b, c], [c, a]] {
-            let mut key = ends.map(|end| end.to_array().map(f64::to_bits));
-            key.sort_unstable();
-            sides.entry(key).or_insert((0, ends)).0 += 1;
-        }
-    }
-    let edges = sides
-        .into_values()
-        .filter(|(count, _)| *count == 1)
-        .map(|(_, ends)| {
-            let [from, to] = ends.map(|end| transform_model_point(transform, end));
-            to - from
-        })
+    let triangles = planar_push_pull::face_triangles(package, reference)
+        .into_iter()
+        .map(|triangle| triangle.map(Vec3::to_array))
         .collect::<Vec<_>>();
+    let mut edges = Vec::new();
+    for mut corners in border_loops(&triangles) {
+        corners.extend(corners.first().copied());
+        let corners = corners
+            .into_iter()
+            .map(|corner| transform_model_point(transform, Vec3::from(corner)))
+            .collect::<Vec<_>>();
+        edges.extend(corners.windows(2).map(|side| side[1] - side[0]));
+    }
     Some(FlatFace {
         normal: face.normal,
         along: direction_of_edges(face.normal, &edges),

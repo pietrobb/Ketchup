@@ -2042,7 +2042,7 @@ pub fn is_valid_sweep_path(segments: &[ProfileSegment], tolerance_mm: f64) -> bo
 
 /// The length of one spatial segment and its unit tangents at start and end, or
 /// `None` when the segment is degenerate or out of range.
-fn spatial_segment_metrics(
+pub(crate) fn spatial_segment_metrics(
     segment: &SpatialPathSegment,
     tolerance_mm: f64,
 ) -> Option<(f64, [f64; 3], [f64; 3])> {

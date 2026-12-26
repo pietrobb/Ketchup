@@ -1,0 +1,408 @@
+//! Lines and arcs put in order to one path: which pieces hang together, one common point
+//! where two of them meet, a path gone the other way and a piece cut in two.
+use crate::document::{SpatialPathSegment, spatial_segment_metrics};
+use crate::edge_chain::{ChainStep, EdgeNet};
+use crate::tolerance::DEFAULT_LINEAR_TOLERANCE_MM;
+use ketchup_geometry::linalg::{Vec3, add, cross, dot, length, normalize, scale, sub};
+
+/// Pieces in the order they are gone along, each beginning where the one before it ends.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PathChain {
+    pub pieces: Vec<SpatialPathSegment>,
+    /// The last piece ends where the first begins.
+    pub closed: bool,
+}
+
+/// Why pieces are not one path.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ChainRefusal {
+    /// Some of them touch none of the others.
+    Disconnected,
+    /// More than two of them meet in one point.
+    Branches { at_mm: [f64; 3] },
+}
+
+impl PathChain {
+    #[must_use]
+    pub fn length_mm(&self) -> f64 {
+        self.pieces.iter().filter_map(length_of).sum()
+    }
+
+    /// The same path from its other end.
+    #[must_use]
+    pub fn reversed(&self) -> Self {
+        Self {
+            pieces: self.pieces.iter().rev().map(reversed).collect(),
+            closed: self.closed,
+        }
+    }
+}
+
+/// The length of a piece; `None` when it is none, such as an arc about a point its ends are
+/// not equally far from.
+#[must_use]
+pub fn length_of(piece: &SpatialPathSegment) -> Option<f64> {
+    spatial_segment_metrics(piece, DEFAULT_LINEAR_TOLERANCE_MM).map(|(length, ..)| length)
+}
+
+/// The directions a piece begins and ends in; `None` as in [`length_of`].
+#[must_use]
+pub fn directions_of(piece: &SpatialPathSegment) -> Option<[[f64; 3]; 2]> {
+    spatial_segment_metrics(piece, DEFAULT_LINEAR_TOLERANCE_MM).map(|(_, start, end)| [start, end])
+}
+
+/// The one path all `pieces` make, given in any order and direction. Ends no farther apart
+/// than `touch_mm` meet, and get one common point.
+///
+/// # Errors
+/// When the pieces are apart or branch.
+pub fn order_chain(
+    pieces: &[SpatialPathSegment],
+    touch_mm: f64,
+) -> Result<PathChain, ChainRefusal> {
+    let net = net_of(pieces, touch_mm);
+    let joints = (0..pieces.len()).flat_map(|piece| net.ends_of(piece));
+    if let Some(joint) = joints.clone().find(|joint| net.edges_at(*joint).len() > 2) {
+        return Err(ChainRefusal::Branches {
+            at_mm: net.point(joint).to_array(),
+        });
+    }
+    let end = joints.clone().find(|joint| net.edges_at(*joint).len() == 1);
+    let first = end.or_else(|| joints.clone().next());
+    let first = first.ok_or(ChainRefusal::Disconnected)?;
+    let steps = way_from(&net, first);
+    if steps.len() < pieces.len() {
+        return Err(ChainRefusal::Disconnected);
+    }
+    let along = |step: &ChainStep| {
+        let [start, end] = net.ends_of(step.edge).map(|joint| net.point(joint));
+        let piece = between(&pieces[step.edge], start.to_array(), end.to_array());
+        if step.reversed {
+            reversed(&piece)
+        } else {
+            piece
+        }
+    };
+    Ok(PathChain {
+        pieces: steps.iter().map(along).collect(),
+        closed: end.is_none(),
+    })
+}
+
+/// The pieces that go on from piece `from` to both sides, itself included, as far as no
+/// more than two meet.
+#[must_use]
+pub fn unbranched_chain(pieces: &[SpatialPathSegment], from: usize, touch_mm: f64) -> Vec<usize> {
+    let net = net_of(pieces, touch_mm);
+    let mut chain = vec![from];
+    for mut joint in net.ends_of(from) {
+        let mut last = from;
+        while let [one, other] = *net.edges_at(joint) {
+            let next = if one == last { other } else { one };
+            if chain.contains(&next) {
+                break;
+            }
+            chain.push(next);
+            let [start, end] = net.ends_of(next);
+            joint = if start == joint { end } else { start };
+            last = next;
+        }
+    }
+    chain
+}
+
+/// A piece gone along from its end to its start.
+#[must_use]
+pub fn reversed(piece: &SpatialPathSegment) -> SpatialPathSegment {
+    match *piece {
+        SpatialPathSegment::Line { start_mm, end_mm } => SpatialPathSegment::Line {
+            start_mm: end_mm,
+            end_mm: start_mm,
+        },
+        SpatialPathSegment::CircularArc {
+            start_mm,
+            end_mm,
+            center_mm,
+            normal,
+            clockwise,
+        } => SpatialPathSegment::CircularArc {
+            start_mm: end_mm,
+            end_mm: start_mm,
+            center_mm,
+            normal,
+            clockwise: !clockwise,
+        },
+        SpatialPathSegment::CubicBezier {
+            start_mm,
+            control_1_mm,
+            control_2_mm,
+            end_mm,
+        } => SpatialPathSegment::CubicBezier {
+            start_mm: end_mm,
+            control_1_mm: control_2_mm,
+            control_2_mm: control_1_mm,
+            end_mm: start_mm,
+        },
+    }
+}
+
+/// A line or an arc cut in two at `point`, which lies on it; an arc is cut in the direction
+/// of the point from its centre. A free curve is not cut.
+#[must_use]
+pub fn split_at(piece: &SpatialPathSegment, point: [f64; 3]) -> Option<[SpatialPathSegment; 2]> {
+    match *piece {
+        SpatialPathSegment::Line { start_mm, end_mm } => Some([
+            SpatialPathSegment::Line {
+                start_mm,
+                end_mm: point,
+            },
+            SpatialPathSegment::Line {
+                start_mm: point,
+                end_mm,
+            },
+        ]),
+        SpatialPathSegment::CircularArc {
+            start_mm,
+            end_mm,
+            center_mm,
+            normal,
+            clockwise,
+        } => {
+            let away = sub(point, center_mm);
+            let away = normalize(sub(away, scale(normal, dot(away, normal))))?;
+            let cut = add(center_mm, scale(away, length(sub(start_mm, center_mm))));
+            let part = |start_mm, end_mm| SpatialPathSegment::CircularArc {
+                start_mm,
+                end_mm,
+                center_mm,
+                normal,
+                clockwise,
+            };
+            Some([part(start_mm, cut), part(cut, end_mm)])
+        }
+        SpatialPathSegment::CubicBezier { .. } => None,
+    }
+}
+
+/// The middle of a line or an arc.
+#[must_use]
+pub fn middle_of(piece: &SpatialPathSegment) -> Option<[f64; 3]> {
+    match *piece {
+        SpatialPathSegment::Line { start_mm, end_mm } => Some(scale(add(start_mm, end_mm), 0.5)),
+        SpatialPathSegment::CircularArc {
+            start_mm,
+            center_mm,
+            normal,
+            clockwise,
+            ..
+        } => {
+            let from = sub(start_mm, center_mm);
+            let angle = length_of(piece)? / length(from) * 0.5;
+            let (sin, cos) = angle.sin_cos();
+            let ahead = scale(cross(normal, from), if clockwise { -sin } else { sin });
+            Some(add(center_mm, add(scale(from, cos), ahead)))
+        }
+        SpatialPathSegment::CubicBezier { .. } => None,
+    }
+}
+
+/// `piece` from `start` to `end`, which are where its ends are but for a hair.
+fn between(piece: &SpatialPathSegment, start: [f64; 3], end: [f64; 3]) -> SpatialPathSegment {
+    if piece.start_mm() == start && piece.end_mm() == end {
+        return piece.clone();
+    }
+    match *piece {
+        SpatialPathSegment::Line { .. } => SpatialPathSegment::Line {
+            start_mm: start,
+            end_mm: end,
+        },
+        SpatialPathSegment::CircularArc {
+            center_mm,
+            normal,
+            clockwise,
+            ..
+        } => arc_between(start, end, center_mm, normal, clockwise),
+        SpatialPathSegment::CubicBezier {
+            start_mm,
+            control_1_mm,
+            control_2_mm,
+            end_mm,
+        } => SpatialPathSegment::CubicBezier {
+            start_mm: start,
+            control_1_mm: add(control_1_mm, sub(start, start_mm)),
+            control_2_mm: add(control_2_mm, sub(end, end_mm)),
+            end_mm: end,
+        },
+    }
+}
+
+/// The arc from `start` to `end` about the point nearest `center` that is equally far from
+/// both, in the plane nearest the one square to `normal`.
+#[must_use]
+pub fn arc_between(
+    start_mm: [f64; 3],
+    end_mm: [f64; 3],
+    center: [f64; 3],
+    normal: [f64; 3],
+    clockwise: bool,
+) -> SpatialPathSegment {
+    let square = || {
+        let chord = normalize(sub(end_mm, start_mm))?;
+        let normal = normalize(sub(normal, scale(chord, dot(normal, chord))))?;
+        let to_center = sub(center, scale(add(start_mm, end_mm), 0.5));
+        let off = add(
+            scale(chord, dot(to_center, chord)),
+            scale(normal, dot(to_center, normal)),
+        );
+        Some((sub(center, off), normal))
+    };
+    let (center_mm, normal) = square().unwrap_or((center, normal));
+    SpatialPathSegment::CircularArc {
+        start_mm,
+        end_mm,
+        center_mm,
+        normal,
+        clockwise,
+    }
+}
+
+fn net_of(pieces: &[SpatialPathSegment], touch_mm: f64) -> EdgeNet {
+    let ends = pieces
+        .iter()
+        .map(|piece| [piece.start_mm(), piece.end_mm()].map(Vec3::from))
+        .collect::<Vec<_>>();
+    EdgeNet::new(&ends, touch_mm)
+}
+
+/// The way from `joint` over every piece that goes on, each once.
+fn way_from(net: &EdgeNet, mut joint: usize) -> Vec<ChainStep> {
+    let mut steps = Vec::<ChainStep>::new();
+    loop {
+        let unused = |piece: &&usize| steps.iter().all(|step| step.edge != **piece);
+        let Some(&edge) = net.edges_at(joint).iter().find(unused) else {
+            return steps;
+        };
+        let [start, end] = net.ends_of(edge);
+        let reversed = start != joint;
+        joint = if reversed { start } else { end };
+        steps.push(ChainStep { edge, reversed });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document::is_valid_spatial_sweep_path;
+    use std::f64::consts::PI;
+
+    const TOUCH: f64 = 0.001;
+
+    fn line(start: [f64; 2], end: [f64; 2]) -> SpatialPathSegment {
+        SpatialPathSegment::Line {
+            start_mm: [start[0], start[1], 0.0],
+            end_mm: [end[0], end[1], 0.0],
+        }
+    }
+
+    fn arc(start: [f64; 2], end: [f64; 2], center: [f64; 2]) -> SpatialPathSegment {
+        SpatialPathSegment::CircularArc {
+            start_mm: [start[0], start[1], 0.0],
+            end_mm: [end[0], end[1], 0.0],
+            center_mm: [center[0], center[1], 0.0],
+            normal: [0.0, 0.0, 1.0],
+            clockwise: false,
+        }
+    }
+
+    /// 100 along x, a quarter turn of radius 50 to the left, 30 along y.
+    fn hook() -> [SpatialPathSegment; 3] {
+        [
+            line([0.0, 0.0], [100.0, 0.0]),
+            arc([100.0, 0.0], [150.0, 50.0], [100.0, 50.0]),
+            line([150.0, 50.0], [150.0, 80.0]),
+        ]
+    }
+
+    #[test]
+    fn pieces_in_any_order_and_direction_make_one_path() {
+        let [foot, bend, top] = hook();
+        let shuffled = [reversed(&bend), top.clone(), reversed(&foot)];
+        let chain = order_chain(&shuffled, TOUCH).unwrap();
+        assert!(!chain.closed);
+        assert!((chain.length_mm() - (130.0 + 25.0 * PI)).abs() < 1.0e-9);
+        assert!(is_valid_spatial_sweep_path(
+            &chain.pieces,
+            DEFAULT_LINEAR_TOLERANCE_MM
+        ));
+        let there = [foot, bend, top];
+        assert!(chain.pieces == there || chain.reversed().pieces == there);
+    }
+
+    #[test]
+    fn ends_a_hair_apart_get_one_point_and_the_arc_stays_round() {
+        let [foot, bend, _] = hook();
+        let off = line([150.0004, 50.0003], [150.0, 80.0]);
+        let chain = order_chain(&[foot, off, bend], TOUCH).unwrap();
+        for pair in chain.pieces.windows(2) {
+            assert_eq!(pair[0].end_mm(), pair[1].start_mm());
+        }
+        assert_eq!(chain.pieces.iter().filter_map(length_of).count(), 3);
+        assert!((chain.length_mm() - (130.0 + 25.0 * PI)).abs() < 0.002);
+    }
+
+    #[test]
+    fn a_ring_is_closed_and_a_gap_or_a_branch_is_refused() {
+        let ring = [
+            line([0.0, 0.0], [10.0, 0.0]),
+            line([0.0, 10.0], [0.0, 0.0]),
+            line([10.0, 0.0], [10.0, 10.0]),
+            line([10.0, 10.0], [0.0, 10.0]),
+        ];
+        let chain = order_chain(&ring, TOUCH).unwrap();
+        assert!(chain.closed);
+        assert_eq!(chain.length_mm(), 40.0);
+        let apart = [ring[0].clone(), line([10.0, 0.01], [10.0, 10.0])];
+        assert_eq!(order_chain(&apart, TOUCH), Err(ChainRefusal::Disconnected));
+        assert_eq!(order_chain(&[], TOUCH), Err(ChainRefusal::Disconnected));
+        let tee = [
+            ring[0].clone(),
+            ring[2].clone(),
+            line([10.0, 0.0], [20.0, 0.0]),
+        ];
+        assert_eq!(
+            order_chain(&tee, TOUCH),
+            Err(ChainRefusal::Branches {
+                at_mm: [10.0, 0.0, 0.0]
+            })
+        );
+    }
+
+    #[test]
+    fn a_chain_runs_on_to_its_ends_and_stops_where_it_branches() {
+        let pieces = [
+            line([30.0, 0.0], [20.0, 0.0]),
+            line([0.0, 0.0], [10.0, 0.0]),
+            line([10.0, 0.0], [20.0, 0.0]),
+            line([30.0, 0.0], [40.0, 0.0]),
+            line([30.0, 0.0], [30.0, 10.0]),
+            line([90.0, 0.0], [95.0, 0.0]),
+        ];
+        let mut chain = unbranched_chain(&pieces, 2, TOUCH);
+        chain.sort_unstable();
+        assert_eq!(chain, [0, 1, 2]);
+        assert_eq!(unbranched_chain(&pieces, 4, TOUCH), [4]);
+        assert_eq!(unbranched_chain(&pieces, 5, TOUCH), [5]);
+    }
+
+    #[test]
+    fn lines_and_arcs_are_cut_in_two() {
+        let [foot, bend, _] = hook();
+        for piece in [foot, reversed(&bend), bend] {
+            let parts = split_at(&piece, middle_of(&piece).unwrap()).unwrap();
+            let [first, second] = parts.each_ref().map(|part| length_of(part).unwrap());
+            assert!((first - second).abs() < 1.0e-9);
+            assert!((first + second - length_of(&piece).unwrap()).abs() < 1.0e-9);
+            assert_eq!(parts[0].end_mm(), parts[1].start_mm());
+        }
+    }
+}
