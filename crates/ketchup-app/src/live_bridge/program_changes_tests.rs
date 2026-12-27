@@ -215,8 +215,42 @@ fn the_page_of_changes_follows_the_exact_solids() {
         .find(|row| row["about"] == "relation")
         .unwrap_or_else(|| panic!("{paged:#}"));
     assert_eq!(row["change"], "changed", "{paged:#}");
-    assert_eq!(row["before"]["gap_mm"], 28.3, "{paged:#}");
-    assert_eq!(row["after"]["gap_mm"], 14.1, "{paged:#}");
+    assert_eq!(row["before"]["gap_mm"], 28.284, "{paged:#}");
+    assert_eq!(row["after"]["gap_mm"], 14.142, "{paged:#}");
+}
+
+/// Review run 1826: a pin made thicker in its bore showed no change. A fit is
+/// no near gap, so its relation is where the clearance is read.
+#[test]
+fn a_changed_clearance_of_a_pin_in_its_bore_is_told() {
+    let source = |radius: f64| {
+        let (low, high) = (50.0 - radius, 50.0 + radius);
+        format!(
+            "board = box(\"board\", (100, 100, 18), grounded=True)
+hole(board, \"z+\", at=(50, 50), diameter=8, depth=18, through=True)
+pin = extrude(\"pin\", profile=[[\"a\", [{high}, 50], [{low}, 50], {{\"through\": (50, {high})}}], [\"b\", [{low}, 50], [{high}, 50], {{\"through\": (50, {low})}}]], distance=30, at=(0, 0, -5), grounded=True)
+"
+        )
+    };
+    let mut wire = Wire::new();
+    for (radius, new) in [(3.8, true), (3.84, false)] {
+        let applied = wire
+            .call_within(apply(&source(radius), new), Duration::from_secs(60))
+            .result
+            .unwrap();
+        settled(&mut wire, applied);
+    }
+    let request = page(wire.app.live_bridge_stamp(), 0);
+    let paged = wire
+        .answer_within(request, Duration::from_secs(60))
+        .result
+        .unwrap();
+    assert_eq!(paged["state"], "compared", "{paged:#}");
+    assert_eq!(
+        paged["rows"],
+        json!([{"change": "changed", "about": "relation", "parts": ["board", "pin"],
+            "before": {"kind": "gap", "gap_mm": 0.2}, "after": {"kind": "gap", "gap_mm": 0.16}}])
+    );
 }
 
 /// Review run 1759: a trim leaves the box of its part, so the gap of the boxes

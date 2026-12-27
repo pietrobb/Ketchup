@@ -14,6 +14,12 @@ use ketchup_model::tolerance::ROUNDING;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Attribute names starting with this belong to `describe()`.
+pub const CARD_NAMESPACE: &str = "card:";
+/// The part attribute holding its readable name.
+pub const CARD_TITLE: &str = "card:title";
+/// The part attribute holding what it is for.
+pub const CARD_NOTE: &str = "card:note";
 /// The part attribute naming the local axis ("x", "y" or "z") a bar's length
 /// runs along (library `member()`).
 pub const LENGTH_AXIS: &str = "length_axis";
@@ -899,6 +905,18 @@ impl Part {
     #[must_use]
     pub fn designation(&self) -> Option<&str> {
         self.attributes.get("designation").map(String::as_str)
+    }
+
+    /// The readable name `describe()` gave the part, beside its identity.
+    #[must_use]
+    pub fn title(&self) -> Option<&str> {
+        self.attributes.get(CARD_TITLE).map(String::as_str)
+    }
+
+    /// What the part is for, as `describe()` says.
+    #[must_use]
+    pub fn note(&self) -> Option<&str> {
+        self.attributes.get(CARD_NOTE).map(String::as_str)
     }
 
     /// The one bought item a designated part is a piece of (attribute

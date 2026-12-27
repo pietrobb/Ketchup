@@ -662,6 +662,10 @@ impl KetchupApp {
         let owned_before =
             (self.document.current_rule_program().is_some()).then(|| self.document.current());
         let noticed = self.revision_before_noticed_edit();
+        let by_hand = owned_before.is_none().then(|| {
+            self.keep_part_cards();
+            (self.document.current(), self.document.next_revision_id())
+        });
         let result = self.mutate_document_with_work_recovery(checkpoint, mutate);
         match result {
             Ok(((value, publication), publication_error)) => {
@@ -671,6 +675,12 @@ impl KetchupApp {
                 {
                     self.program_detach_notice = Some(self.program_detach_notice(&before, program));
                     self.program_detach_warned = true;
+                }
+                // Undo and Redo go to a revision made before.
+                if let Some((before, next)) = by_hand
+                    && self.document_revision() >= next
+                {
+                    self.part_cards_follow_edit(&before);
                 }
                 if noticed.is_some() {
                     self.keep_notice_of_corrected_edit(noticed);

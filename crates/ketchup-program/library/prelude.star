@@ -57,6 +57,10 @@ def sheet_feature_control_frame(name, sheet, view, line, characteristic, toleran
 #     whose fraction stops the program at param(), naming it
 #   box(name, size, at=, material=, color=, attributes=, tool=)  -> part
 #   board(name, size, at=, material=, grain=, edges=, color=)  -> a panel for the cut list
+#   describe(part, title="Board latch", note="Holds the circuit board in place.")
+#     A readable name and what the part is for, in the user's language: shown when the user
+#     clicks the part and in the Viewer. The part's name and ID stay. Describe every part
+#     whose purpose its name does not say; shared parts before component().
 #   Every body (box, extrude, revolve, sweep, loft) takes material=, color=
 #   (0-255 channels), attributes= (a dict of strings), tags= and grounded=False.
 #   tags= names document tags (layers), one name or a list, e.g. tags=["concept", "roof"].

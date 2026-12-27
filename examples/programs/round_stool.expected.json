@@ -114,7 +114,7 @@
     {
       "approx": true,
       "cut_in": "seat",
-      "depth_mm": 42.6,
+      "depth_mm": 42.618,
       "direction": [
         0.0,
         0.297,
@@ -130,7 +130,7 @@
     {
       "approx": true,
       "cut_in": "seat",
-      "depth_mm": 42.6,
+      "depth_mm": 42.618,
       "direction": [
         -0.257,
         -0.149,
@@ -146,7 +146,7 @@
     {
       "approx": true,
       "cut_in": "seat",
-      "depth_mm": 42.6,
+      "depth_mm": 42.618,
       "direction": [
         0.257,
         -0.149,
@@ -161,7 +161,7 @@
     },
     {
       "cut_in": "leg1",
-      "depth_mm": 28.3,
+      "depth_mm": 28.289,
       "direction": [
         -0.5,
         -0.866,
@@ -176,7 +176,7 @@
     },
     {
       "cut_in": "leg1",
-      "depth_mm": 28.3,
+      "depth_mm": 28.289,
       "direction": [
         0.5,
         -0.866,
@@ -191,7 +191,7 @@
     },
     {
       "cut_in": "leg2",
-      "depth_mm": 28.3,
+      "depth_mm": 28.289,
       "direction": [
         0.5,
         0.866,
@@ -206,7 +206,7 @@
     },
     {
       "cut_in": "leg2",
-      "depth_mm": 28.3,
+      "depth_mm": 28.289,
       "direction": [
         1.0,
         0.0,
@@ -221,7 +221,7 @@
     },
     {
       "cut_in": "leg3",
-      "depth_mm": 28.3,
+      "depth_mm": 28.289,
       "direction": [
         -1.0,
         0.0,
@@ -236,7 +236,7 @@
     },
     {
       "cut_in": "leg3",
-      "depth_mm": 28.3,
+      "depth_mm": 28.289,
       "direction": [
         -0.5,
         0.866,

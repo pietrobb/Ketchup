@@ -126,7 +126,7 @@ mod tests {
         );
         // The rest was built and measured on its solids.
         assert_eq!(checked["relations"][0]["parts"], json!(["seat", "leg"]));
-        assert_eq!(checked["relations"][0]["gap_mm"], 19.7, "{checked}");
+        assert_eq!(checked["relations"][0]["gap_mm"], 19.706, "{checked}");
         assert!(
             checked["issues"]
                 .as_array()

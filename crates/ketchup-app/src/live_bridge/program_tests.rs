@@ -1723,7 +1723,7 @@ fn applied_program_answers_box_overlaps_with_the_exact_solids() {
     // is (140 - 100) / sqrt(2) mm from the hypotenuse.
     let relations = settled_relations(&mut wire);
     assert_eq!(relations[0]["kind"], "gap", "{relations:#?}");
-    assert_eq!(relations[0]["gap_mm"], 28.3, "{relations:#?}");
+    assert_eq!(relations[0]["gap_mm"], 28.284, "{relations:#?}");
 
     // Moved onto the triangle's solid part, the same cube collides.
     let solid = format!("{TRIANGLE}c = box(\"c\", (20, 20, 20), at = (10, 10, 0))\n");
