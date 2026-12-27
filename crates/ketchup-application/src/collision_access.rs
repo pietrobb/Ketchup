@@ -127,7 +127,8 @@ fn check_access(
     });
     report["complete"] = json!(complete);
     report["not_evaluated"] = json!(reasons);
-    motion_program::summarize_pairs(&mut report, pairs);
+    report["pairs"] = Value::Array(pairs);
+    motion_program::summarize_pairs(&mut report);
     alternatives.report(&mut report);
     report
 }

@@ -1,7 +1,7 @@
 //! Settles the motion conditions a program states (`expect_motion()`) on the
 //! exact solids, as part of every exact check of the program.
 use super::motion_program::{
-    IMPORT_UNREAD, MotionRules, MotionScene, bodies, verify_motion_in_scene,
+    IMPORT_UNREAD, MotionRules, MotionScene, bodies, summarize_pairs, verify_motion_in_scene,
 };
 use super::*;
 use crate::program_isolation::CheckDeadline;
@@ -39,14 +39,21 @@ pub(crate) fn settle_motion_conditions(
                 Arc::clone(&cancelled),
             )
         } else {
-            json!({"state": "incomplete",
+            json!({"state": "incomplete", "pairs": [],
                 "not_evaluated": [{"reason": "motion_condition_limit", "limit": MAX_PROGRAM_DECLARATIONS}]})
         };
         match result["state"].as_str() {
             Some("passed") => {}
-            Some("failed") => issues.extend(blocked(covered, &result)),
+            Some("failed") => {
+                issues.extend(blocked(covered, &result));
+                // What else is in the way is not known, and is not free.
+                if leaves_open(&result) {
+                    issues.push(unverified(covered, &result));
+                }
+            }
             _ => issues.push(unverified(covered, &result)),
         }
+        summarize_pairs(&mut result);
         // The pairs that hold are only counted.
         if let Some(pairs) = result["pairs"].as_array_mut() {
             pairs.retain(|pair| pair["state"] != "passed");
@@ -158,6 +165,17 @@ fn blocked(covered: &CoveredMotion<'_>, result: &Value) -> Vec<Issue> {
         .collect()
 }
 
+/// A pair neither clear nor known to be in the way.
+fn open_pair(result: &Value) -> Option<&Value> {
+    (result["pairs"].as_array()?.iter()).find(|pair| pair["state"] == "incomplete")
+}
+
+/// Whether the check left a pair of the motion open, or did not get to it.
+fn leaves_open(result: &Value) -> bool {
+    let missed = result["not_evaluated"].as_array();
+    missed.is_some_and(|reasons| !reasons.is_empty()) || open_pair(result).is_some()
+}
+
 /// Most unread parts a message names; the issue lists them all.
 const NAMED_UNREAD_PARTS: usize = 5;
 
@@ -167,9 +185,7 @@ fn unverified(covered: &CoveredMotion<'_>, result: &Value) -> Issue {
             .as_str()
             .map(str::to_owned)
     };
-    let open = result["pairs"]
-        .as_array()
-        .and_then(|pairs| pairs.iter().find(|pair| pair["complete"] != true));
+    let open = open_pair(result);
     let mut parts = None;
     let unread: Vec<String> = (result["not_evaluated"].as_array().into_iter().flatten())
         .filter(|reason| reason["reason"] == IMPORT_UNREAD)

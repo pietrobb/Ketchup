@@ -189,7 +189,7 @@ mod tests {
                 "incomplete",
                 &["handle"],
             ),
-            // What is proven to be in the way stays an error.
+            // What is proven to be in the way stays an error, and the rest open.
             (
                 "post",
                 format!("{DOOR}{STOP}{POST}{door}"),
@@ -232,7 +232,7 @@ mod tests {
             let (post, open) = (json!(["door", "post"]), json!(unread));
             let expected = match state {
                 "passed" => vec![],
-                "failed" => vec![("motion_blocked", &post)],
+                "failed" => vec![("motion_blocked", &post), ("motion_unverified", &open)],
                 _ => vec![("motion_unverified", &open)],
             };
             assert_eq!(issues, expected, "{case}: {checked}");

@@ -7,7 +7,8 @@ use ketchup_application::{
 use ketchup_model::document::{
     CanonicalCommand, CommandBatch, OccurrenceId, RuleProgramSource, Transform,
 };
-use ketchup_program::Issue;
+use ketchup_program::changes::{Change, ChangeKind, Renames, ReportChanges};
+use ketchup_program::{Issue, Report};
 use serde_json::Value;
 use std::sync::{Arc, atomic::AtomicBool};
 use std::time::Duration;
@@ -32,8 +33,8 @@ fn program(source: String) -> RuleProgramSource {
     }
 }
 
-/// What the exact check says about the program the session holds now.
-fn checked(session: &DocumentSession) -> (Vec<Issue>, Value) {
+/// The report of the program the session holds now, settled on the exact solids.
+fn settled(session: &DocumentSession) -> (Report, Value) {
     let held = session.rule_program().expect("a program owns the document");
     let (evaluated, mut report) =
         ketchup_program::run(&held.file_name, &held.source, &held.overrides).unwrap();
@@ -52,10 +53,37 @@ fn checked(session: &DocumentSession) -> (Vec<Issue>, Value) {
         Arc::new(AtomicBool::new(false)),
     )
     .expect("a motion condition asks for the exact check");
+    (report, exact["motions"].clone())
+}
+
+/// What the exact check says about the motions of the program held now.
+fn checked(session: &DocumentSession) -> (Vec<Issue>, Value) {
+    let (report, motions) = settled(session);
     let issues = (report.issues.into_iter())
         .filter(|issue| issue.kind.starts_with("motion_"))
         .collect();
-    (issues, exact["motions"].clone())
+    (issues, motions)
+}
+
+/// The settled report of `source`.
+fn report_of(source: &str) -> Report {
+    let mut session = DocumentSession::new(SessionSettings::default());
+    session
+        .apply_rule_program(program(source.to_owned()), false)
+        .unwrap();
+    settled(&session).0
+}
+
+/// What the edit from one settled report to the other did to `kind`: the last
+/// part of each row and how it changed.
+fn changes_of(kind: &str, before: &Report, after: &Report) -> Vec<(String, ChangeKind)> {
+    let changes = ReportChanges::between(before, &Renames::new(), after);
+    assert_eq!(changes.incomplete, Vec::<&str>::new());
+    let row = |change: &Change| (change.parts.last().unwrap().clone(), change.change);
+    (changes.issues.iter())
+        .filter(|change| change.about == kind)
+        .map(row)
+        .collect()
 }
 
 fn check(source: String) -> (Vec<Issue>, Value) {
@@ -379,5 +407,102 @@ fn a_hidden_part_is_let_off_by_ignore_and_foreign_hidden_geometry_is_named() {
         );
         let state = if visible { "failed" } else { "passed" };
         assert_eq!(motions[0]["state"], state, "{name}: {issues:?} {motions}");
+    }
+}
+
+/// Review run 1800: of 17 parts in the way 16 were listed and nothing said that
+/// one was missing, so clearing one of them read as an edit that blocked it.
+#[test]
+fn every_part_in_the_way_is_listed_and_an_edit_is_blamed_for_none_of_the_others() {
+    let _turn = crate::integration_support::file_turn();
+    let pegs = |count: usize, away: bool| {
+        report_of(&format!(
+            "base=box('base',(400,50,100),at=(0,-200,0),grounded=True)
+drawer=box('drawer',(400,100,100))
+for i in range({count}):
+    box('p'+str(i),(10,10,100),at=(5+22*i,{} if i==0 else 250,0),grounded=True)
+joint(base,drawer,kind='motion',name='pull',motion=slide((0,1,0),0,400))
+expect_motion('pull')
+",
+            if away { 2000 } else { 250 }
+        ))
+    };
+    for count in [16, 17] {
+        let [before, after] = [false, true].map(|away| pegs(count, away));
+        for (report, listed) in [(&before, count), (&after, count - 1)] {
+            let blocking = (report.issues.iter())
+                .filter(|issue| issue.kind == "motion_blocked")
+                .map(|issue| issue.parts[1].as_str())
+                .collect::<std::collections::BTreeSet<_>>();
+            assert_eq!(blocking.len(), listed, "{count}: {blocking:?}");
+        }
+        let p0 = |change| vec![("p0".to_owned(), change)];
+        for (one, other, change) in [
+            (&before, &after, ChangeKind::Removed),
+            (&after, &before, ChangeKind::Added),
+        ] {
+            assert_eq!(changes_of("motion_blocked", one, other), p0(change));
+        }
+    }
+}
+
+/// A door hits one post while nobody knows whether it clears the other: both are
+/// told, so an edit that lets the second be measured is not blamed for it.
+#[test]
+fn a_blocked_motion_says_what_else_about_it_is_open() {
+    let _turn = crate::integration_support::file_turn();
+    // The door is measured at -55 degrees, where it meets the first post, and
+    // not between that and closed, where it meets the second.
+    let posts = "box('hit',(50,50,700),at=(230,-420,0),grounded=True)
+box('open',(50,50,700),at=(480,-260,0),grounded=True)
+";
+    let shell = "shell(door,thickness=2,open=['y-'])\n";
+    let known = report_of(&format!("{DOOR}{TWO_MM}{posts}"));
+    let unknown = report_of(&format!("{DOOR}{shell}{TWO_MM}{posts}"));
+    let motion = |report: &Report| {
+        (report.issues.iter())
+            .filter(|issue| issue.kind.starts_with("motion_"))
+            .map(|issue| (issue.kind, issue.parts[1].clone()))
+            .collect::<Vec<_>>()
+    };
+    let both = [("motion_blocked", "hit"), ("motion_blocked", "open")];
+    assert_eq!(
+        motion(&known),
+        both.map(|(kind, part)| (kind, part.to_owned()))
+    );
+    let told = motion(&unknown);
+    assert_eq!(told[0], ("motion_blocked", "hit".to_owned()), "{told:?}");
+    assert_eq!(
+        told.iter().map(|(kind, _)| *kind).collect::<Vec<_>>(),
+        ["motion_blocked", "motion_unverified"],
+        "{:?}",
+        unknown.issues
+    );
+    for (one, other) in [(&known, &unknown), (&unknown, &known)] {
+        assert_eq!(
+            changes_of("motion_blocked", one, other)
+                .into_iter()
+                .filter(|(part, _)| part == "open")
+                .collect::<Vec<_>>(),
+            [("open".to_owned(), ChangeKind::NotComparable)]
+        );
+    }
+
+    // Open alike before and after: a post moved into the way at -55 degrees may
+    // have been in it, while one that was not there was not.
+    let source = format!("{DOOR}{shell}{TWO_MM}{posts}");
+    let moved = report_of(&source.replace("(480,-260,0)", "(290,-460,0)"));
+    let third = "box('new',(50,50,700),at=(290,-460,0),grounded=True)\n";
+    let added = report_of(&format!("{source}{third}"));
+    for (after, part, change) in [
+        (&moved, "open", ChangeKind::NotComparable),
+        (&added, "new", ChangeKind::Added),
+    ] {
+        assert_eq!(
+            changes_of("motion_blocked", &unknown, after),
+            [(part.to_owned(), change)],
+            "{:?}",
+            after.issues
+        );
     }
 }

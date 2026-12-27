@@ -248,7 +248,7 @@ pub fn verify_rule_program_motion(
     cancelled: Arc<AtomicBool>,
 ) -> Value {
     let started = Instant::now();
-    verify_motion_in_scene(
+    let mut report = verify_motion_in_scene(
         snapshot,
         &bodies(snapshot, model, &cancelled),
         model,
@@ -261,7 +261,9 @@ pub fn verify_rule_program_motion(
         worker_path,
         timeout.saturating_sub(started.elapsed()),
         cancelled,
-    )
+    );
+    summarize_pairs(&mut report);
+    report
 }
 
 /// The result of a pair that convex enclosures already prove clear, so far
@@ -289,6 +291,8 @@ fn clear_of(
     })
 }
 
+/// The motion with every pair it was checked for; [`summarize_pairs`] shortens
+/// that to what a report lists.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn verify_motion_in_scene(
     snapshot: &Snapshot,
@@ -401,7 +405,7 @@ pub(super) fn verify_motion_in_scene(
         "incomplete"
     });
     report["complete"] = json!(complete);
-    summarize_pairs(&mut report, pairs);
+    report["pairs"] = Value::Array(pairs);
     alternatives.report(&mut report);
     report["not_evaluated"] = json!(unavailable);
     report
@@ -410,7 +414,10 @@ pub(super) fn verify_motion_in_scene(
 /// Most pairs a report lists in full, failed and incomplete pairs first.
 const REPORTED_PAIRS: usize = 16;
 
-pub(super) fn summarize_pairs(report: &mut Value, mut pairs: Vec<Value>) {
+pub(super) fn summarize_pairs(report: &mut Value) {
+    let Value::Array(mut pairs) = report["pairs"].take() else {
+        return;
+    };
     report["pairs_total"] = json!(pairs.len());
     report["pairs_truncated"] = json!(pairs.len() > REPORTED_PAIRS);
     pairs.sort_by_key(|p| {
@@ -433,5 +440,5 @@ pub(super) fn summarize_pairs(report: &mut Value, mut pairs: Vec<Value>) {
             }
         }
     }
-    report["pairs"] = json!(pairs);
+    report["pairs"] = Value::Array(pairs);
 }

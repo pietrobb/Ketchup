@@ -154,6 +154,9 @@ pub(super) fn issue_changes(
                 .is_none_or(|(side, kind)| !cut[side].contains(kind))
         })
         .partition(Row::is_open);
+    let came_or_went = |row: &Row<'_>| {
+        (row.about.parts.iter()).any(|part| present[0].contains(part) != present[1].contains(part))
+    };
     let mut told = BTreeSet::new();
     let mut changes = Vec::new();
     for row in settled {
@@ -161,7 +164,9 @@ pub(super) fn issue_changes(
             continue;
         };
         let mut sides = row.sides;
-        let not_comparable = if let Some(side) = row.missing() {
+        // A motion one report found blocked, while the other knew no such part.
+        let with_part = issue.kind == MOTION_BLOCKED && came_or_went(&row);
+        let not_comparable = if let Some(side) = row.missing().filter(|_| !with_part) {
             let kinds = open_kinds(issue.kind);
             for (index, other) in open.iter().enumerate() {
                 let left_open = other.sides[side].filter(|other| kinds.contains(&other.kind));
@@ -169,6 +174,13 @@ pub(super) fn issue_changes(
                     sides[side] = sides[side].or(left_open);
                     told.insert(index);
                 }
+            }
+            // Open alike in both reports, the check is in no row, and what blocks
+            // the motion in one may block it in the other.
+            if issue.kind == MOTION_BLOCKED {
+                let left_open = ([before, after][side].issues.iter())
+                    .find(|other| kinds.contains(&other.kind) && other.subject == issue.subject);
+                sides[side] = sides[side].or(left_open);
             }
             sides[side].is_some()
                 || (kinds.iter().any(|kind| cut[side].contains(kind))
@@ -199,9 +211,7 @@ pub(super) fn issue_changes(
             continue;
         }
         // The check of a part only one report has came or went with it.
-        let with_part = (row.about.parts.iter())
-            .any(|part| present[0].contains(part) != present[1].contains(part));
-        let change = if with_part && row.missing().is_some() {
+        let change = if came_or_went(row) && row.missing().is_some() {
             kind_of(row.sides[0].is_some(), row.sides[1].is_some())
         } else {
             ChangeKind::NotComparable
