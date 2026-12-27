@@ -238,3 +238,31 @@ fn a_group_is_found_by_its_name() {
     search(&mut harness, "plain");
     assert!(harness.query_by_label(&group).is_none());
 }
+
+/// The field takes no line of its own, which would push the last row under the card of the
+/// part, and has room beside the longest heading in the narrowest dock.
+#[test]
+fn the_field_stands_beside_the_heading_with_room_to_type_in_every_language() {
+    for language in crate::language::UiLanguage::ALL {
+        let mut app = app(PARTS);
+        app.set_ui_language(language);
+        let mut harness = window(app);
+        let narrowest = Rect::from_min_size(egui::pos2(1220.0, 0.0), Vec2::new(380.0, 1000.0));
+        harness.ctx.data_mut(|data| {
+            let state = egui::containers::panel::PanelState { rect: narrowest };
+            data.insert_persisted(egui::Id::new("right-dock"), state);
+        });
+        harness.run_steps(3);
+        let title = harness.state().catalog.text("dock-outliner").to_uppercase();
+        let title = harness.get_by_label(&title).rect();
+        let field = harness.get_by_label(&field_label(&harness)).rect();
+        assert!(title.left() >= 1220.0, "{language:?}: {title}");
+        assert!(field.y_range().contains(title.center().y), "{language:?}");
+        assert!(
+            field.left() >= title.right(),
+            "{language:?}: {title} {field}"
+        );
+        assert!(field.width() >= 120.0, "{language:?}: {field}");
+        assert!(field.right() <= 1600.0, "{language:?}: {field}");
+    }
+}

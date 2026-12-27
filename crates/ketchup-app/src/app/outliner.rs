@@ -51,11 +51,9 @@ impl KetchupApp {
         if self.window.panes.outliner_visible {
             let mut groups = self.outliner_groups();
             let mut entries = self.outliner_query();
-            section_header(ui, self.palette(), &self.catalog.text("dock-outliner"));
+            let searched = !entries.is_empty() || !groups.is_empty();
+            self.show_outliner_header(ui, searched);
             ui.separator();
-            if !entries.is_empty() || !groups.is_empty() {
-                self.show_part_search(ui);
-            }
             let search = self.part_search();
             if let Some(search) = &search {
                 groups.retain(|group| search.finds_text(&group.name));

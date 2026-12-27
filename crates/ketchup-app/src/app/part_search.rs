@@ -77,15 +77,27 @@ impl KetchupApp {
         })
     }
 
-    /// The search field over the list of parts.
-    pub(super) fn show_part_search(&mut self, ui: &mut egui::Ui) {
+    /// The heading of the list of parts, with the search field beside it when there is what
+    /// to search: on a line of its own it would take a row from the list.
+    pub(super) fn show_outliner_header(&mut self, ui: &mut egui::Ui, searched: bool) {
+        let (palette, title) = (self.palette(), self.catalog.text("dock-outliner"));
+        section_header_with(ui, palette, &title, |ui| {
+            if searched {
+                self.show_part_search(ui);
+            }
+        });
+    }
+
+    fn show_part_search(&mut self, ui: &mut egui::Ui) {
         let label = self.catalog.text("outliner-search");
-        let response = ui.add(
-            egui::TextEdit::singleline(&mut self.dock.part_search)
-                .id(field())
-                .hint_text(&label)
-                .desired_width(f32::INFINITY),
-        );
+        let response = ui
+            .add(
+                egui::TextEdit::singleline(&mut self.dock.part_search)
+                    .id(field())
+                    .hint_text(self.catalog.text("outliner-search-hint"))
+                    .desired_width(f32::INFINITY),
+            )
+            .on_hover_text(&label);
         response.widget_info(|| {
             egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, label.clone())
         });

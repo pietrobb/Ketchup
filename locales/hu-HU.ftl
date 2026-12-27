@@ -2671,6 +2671,7 @@ outliner-instance-grouped = { $name }    · Csoport: { $group }
 outliner-hide-part = { $name } elrejtése
 outliner-show-part = { $name } megjelenítése
 outliner-search = Alkatrész keresése név vagy megjegyzés szerint…
+outliner-search-hint = Keresés…
 outliner-search-empty = Nincs megfelelő alkatrész vagy csoport
 digest-part-hidden-by-layer = { $name } továbbra is rejtett, mert a(z) „{ $layer }” réteg ki van kapcsolva; kapcsold be a réteget
 visibility-shown = látható

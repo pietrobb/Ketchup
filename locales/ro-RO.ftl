@@ -2747,6 +2747,7 @@ outliner-instance-grouped = { $name }    · Grupul { $group }
 outliner-hide-part = Ascunde { $name }
 outliner-show-part = Afișează { $name }
 outliner-search = Căutați piese după nume sau notă…
+outliner-search-hint = Căutare…
 outliner-search-empty = Nicio piesă și niciun grup potrivit
 digest-part-hidden-by-layer = { $name } rămâne ascuns, deoarece stratul „{ $layer }” este oprit; porniți stratul
 visibility-shown = afișat

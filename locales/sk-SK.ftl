@@ -2621,6 +2621,7 @@ outliner-instance-grouped = { $name }    · Skupina { $group }
 outliner-hide-part = Skryť { $name }
 outliner-show-part = Zobraziť { $name }
 outliner-search = Hľadať diely podľa názvu či poznámky…
+outliner-search-hint = Hľadať…
 outliner-search-empty = Nezodpovedá žiadny diel ani skupina
 digest-part-hidden-by-layer = { $name } zostáva skrytý, lebo vrstva „{ $layer }“ je vypnutá; zapnite ju
 visibility-shown = zobrazené

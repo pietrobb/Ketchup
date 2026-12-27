@@ -2686,6 +2686,7 @@ outliner-instance-grouped = { $name }    · Gruppe { $group }
 outliner-hide-part = { $name } ausblenden
 outliner-show-part = { $name } einblenden
 outliner-search = Teile nach Name oder Notiz suchen…
+outliner-search-hint = Suchen…
 outliner-search-empty = Kein passendes Teil und keine passende Gruppe
 digest-part-hidden-by-layer = { $name } bleibt ausgeblendet, weil die Ebene „{ $layer }“ ausgeschaltet ist; schalten Sie die Ebene ein
 visibility-shown = eingeblendet
