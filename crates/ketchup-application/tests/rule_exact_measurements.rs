@@ -336,6 +336,14 @@ fn a_slip_inside_a_hollow_part_is_named_whichever_operation_hollowed_it() {
     let pocketed = format!("{tray}pocket(tray,'z+',rect=(5,5,195,195),depth=95)\n{block}");
     let half = "tray=revolve('tray',profile=[(100,0),(105,0),(105,100),(100,100)],axis=[(0,0),(0,1)],angle=180,grounded=True)\n";
     let turned = format!("{half}block=box('block',(20,40,20),at=(79.197,30,-10),grounded=True)\n");
+    // Right through the hollow, out at both ends (review run 1822): the ends of
+    // the box of a solid that is not followed are no walls to a bar in them.
+    let through =
+        format!("{half}block=box('block',(20,120,20),at=(79.197,-10,-10),grounded=True)\n");
+    let through_whole = through.replace("angle=180", "angle=360");
+    let channel = "channel=sweep('channel',profile=[(0,0),(50,0),(50,40),(45,40),(45,5),(5,5),(5,40),(0,40)],path=[(0,0,0),(0,0,200)],grounded=True)\n\
+                   rail=box('rail',(20,20,220),at=(-25.3,10,-10),grounded=True)\n"
+        .to_owned();
     // Fits: a lid's lip between the walls of the hollow, and a peg in a slot
     // through a wall, also of a solid that is not followed.
     let lip = format!(
@@ -359,6 +367,9 @@ fn a_slip_inside_a_hollow_part_is_named_whichever_operation_hollowed_it() {
         (&pocketed, true),
         (&shelled, true),
         (&turned, true),
+        (&through_whole, true),
+        (&through, true),
+        (&channel, true),
         (&lip, false),
         (&peg, false),
         (&turned_peg, false),

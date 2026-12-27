@@ -216,7 +216,8 @@ fn fitted(a: &Part, b: &Part) -> bool {
 /// a tube has them. Where a solid is not followed (`None`), it is no wall: a
 /// hollow one may be anywhere around the piece (capability review 1820). Only
 /// where a hole or cut-out in it ends has it a wall, and as a guest it reaches
-/// the sides of its own box.
+/// the sides of its own box, except where the host is: the two are apart, so a
+/// bar right through a hollow guest is no wall to it (capability review 1822).
 fn snug(
     host: &impl Fn([f64; 3]) -> Option<bool>,
     host_box: &Obb,
@@ -267,9 +268,9 @@ fn snug(
                 let play = |side: f64, out: f64| {
                     let end = dot(piece.centre, piece.axes[across]) + out * piece.half[across];
                     let own_side = (side - end).abs() <= CONTACT_FIT_MM;
-                    let surface = walk()
-                        .map(|depth| side - out * depth)
-                        .find(|u| guest(at(*u)).unwrap_or(own_side))?;
+                    let surface = walk().map(|depth| side - out * depth).find(|u| {
+                        guest(at(*u)).unwrap_or_else(|| own_side && host(at(*u)) != Some(true))
+                    })?;
                     let (play, wall) = walk()
                         .map(|play| (play, host(at(surface + out * play))))
                         .find(|(_, wall)| *wall != Some(false))?;
