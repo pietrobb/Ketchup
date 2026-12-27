@@ -5,6 +5,8 @@
 //! solid finished stays shown until a newer one is there. Enter commits the solid shown, or
 //! goes on waiting for the one being calculated, see `exact_confirmation`.
 use super::exact_candidate::ExactCandidate;
+use super::sweep_tool::SweepPreview;
+use crate::drawn_shape::DrawnShapePreview;
 use crate::*;
 use std::mem::Discriminant;
 use std::rc::Rc;
@@ -146,16 +148,23 @@ impl KetchupApp {
         if self.previews_face_offset() {
             return Ok(self.face_offset_edit());
         }
-        let Some(preview) = self.tool_preview.get::<GeneralFinishPreview>() else {
+        if let Some(preview) = self.tool_preview.get::<DrawnShapePreview>() {
+            return self.previewed_drawn_shape(preview);
+        }
+        let finish = (self.tool_preview.get::<GeneralFinishPreview>())
+            .map(|preview| (&preview.batch, preview.plan.source.definition_id));
+        let sweep = (self.tool_preview.get::<SweepPreview>())
+            .map(|preview| (&preview.batch, preview.definition_id));
+        let Some((batch, definition_id)) = finish.or(sweep) else {
             return Ok(None);
         };
         // Without a worker the edit is applied unchecked.
         if self.exact.worker_path.is_none() {
             return Ok(None);
         }
-        let snapshot = (self.document.preview_batch(&preview.batch))
+        let snapshot = (self.document.preview_batch(batch))
             .map_err(|error| failed("live_preview.edit", error))?;
-        Ok(Some((snapshot, preview.plan.source.definition_id)))
+        Ok(Some((snapshot, definition_id)))
     }
 
     fn live_preview_basis(&self) -> Basis {
@@ -237,10 +246,15 @@ impl KetchupApp {
             }
         }
         let live = &self.exact.live;
-        if live.running.is_some() {
-            context.request_repaint_after(POLL_INTERVAL);
-        } else if let Some(due) = live.due {
-            context.request_repaint_after(due.saturating_duration_since(Instant::now()));
+        let wait = if live.running.is_some() {
+            Some(POLL_INTERVAL)
+        } else {
+            (live.due).map(|due| due.saturating_duration_since(Instant::now()))
+        };
+        if let Some(wait) = wait {
+            // egui takes a frame off the delay; the interval alone would be now.
+            let frame = Duration::from_secs_f32(context.input(|input| input.predicted_dt));
+            context.request_repaint_after(frame + wait);
         }
     }
 
@@ -301,6 +315,7 @@ impl KetchupApp {
     /// meanwhile, such as why a click took nothing.
     fn report_live_state(&mut self) {
         let moves_a_face = self.previews_face_offset();
+        let names_distance = moves_a_face || self.has_drawn_shape_preview();
         let said_last = self.digest == self.exact.live.said;
         match self.exact.live.state() {
             LivePreviewState::Refused(refusal) => {
@@ -311,11 +326,11 @@ impl KetchupApp {
                     self.report_exact_refusal(&refusal);
                 }
             }
-            LivePreviewState::Calculating if !moves_a_face && said_last => {
+            LivePreviewState::Calculating if !names_distance && said_last => {
                 self.digest = self.catalog.text("status-exact-calculating");
             }
-            LivePreviewState::Ready if !moves_a_face && said_last => {
-                return self.report_previewed_finish();
+            LivePreviewState::Ready if !names_distance && said_last => {
+                return self.report_previewed_solid();
             }
             LivePreviewState::Calculating | LivePreviewState::Ready | LivePreviewState::Idle => {
                 return;
@@ -324,21 +339,28 @@ impl KetchupApp {
         self.exact.live.said.clone_from(&self.digest);
     }
 
-    /// Names the size of the fillet, chamfer or shell previewed, or says that nobody can show
-    /// or check it.
-    pub(crate) fn report_previewed_finish(&mut self) {
-        let Some(preview) = self.tool_preview.get::<GeneralFinishPreview>() else {
+    /// Names the size of the fillet, chamfer or shell or the length of the sweep previewed, or
+    /// says that nobody can show or check it.
+    pub(crate) fn report_previewed_solid(&mut self) {
+        let checked = self.exact.worker_path.is_some();
+        self.digest = if let Some(preview) = self.tool_preview.get::<GeneralFinishPreview>() {
+            let key = if checked {
+                "digest-general-finish-live"
+            } else {
+                "digest-general-finish-unchecked"
+            };
+            let amount = format_height(f64::from_bits(preview.plan.amount_mm_bits));
+            (self.catalog).format(key, &BTreeMap::from([("amount", amount)]))
+        } else if let Some(preview) = self.tool_preview.get::<SweepPreview>() {
+            let key = if checked {
+                "digest-sweep-live"
+            } else {
+                "digest-sweep-unchecked"
+            };
+            self.sweep_digest(key, preview.length_mm)
+        } else {
             return;
         };
-        let amount_mm = f64::from_bits(preview.plan.amount_mm_bits);
-        let key = if self.exact.worker_path.is_none() {
-            "digest-general-finish-unchecked"
-        } else {
-            "digest-general-finish-live"
-        };
-        self.digest = self
-            .catalog
-            .format(key, &BTreeMap::from([("amount", format_height(amount_mm))]));
         self.exact.live.said.clone_from(&self.digest);
     }
 

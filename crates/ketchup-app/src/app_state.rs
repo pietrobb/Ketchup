@@ -91,6 +91,8 @@ pub(crate) struct PushPullState {
     pub(crate) last: Option<LastPushPull>,
     /// How far the last Push/Pull went, which a double click does again to another face.
     pub(crate) repeats_mm: Option<f64>,
+    /// The text that tells of an outline which does not divide what was pushed last.
+    pub(crate) note: Option<&'static str>,
     /// When and where the press that began the open gesture was.
     pub(crate) pressed: Option<(f64, Pos2)>,
     /// The last re-planned preview and the command digest it re-planned to,
@@ -98,11 +100,10 @@ pub(crate) struct PushPullState {
     pub(crate) preview_check: std::cell::RefCell<Option<(PreviewCheckKey, Option<String>)>>,
 }
 
-/// Targets and typed inputs of the solid tools (revolve, loft, pocket editor).
+/// Targets and typed inputs of the solid tools (revolve, pocket editor).
 pub(crate) struct SolidToolInputs {
     pub(crate) target: Option<SelectionId>,
     pub(crate) revolve: Option<RevolveToolState>,
-    pub(crate) loft_input_sections: Option<(DefinitionId, Vec<LoftSection>)>,
     /// The value Fillet, Chamfer or Shell offers for what is picked next.
     pub(crate) finish_offer: String,
     pub(crate) pocket_editor_feature: Option<FeatureId>,
@@ -208,6 +209,9 @@ pub(crate) struct HoverState {
     pub(crate) pointer: Option<Pos2>,
     /// The face under the pointer as the drawing tools last read it.
     pub(crate) flat_face: RefCell<crate::app::flat_face::FlatFaceMemo>,
+    pub(crate) sweep: RefCell<Option<crate::app::sweep_tool::HoveredSweep>>,
+    /// What Push/Pull takes of the picked and of the hovered face or outline.
+    pub(crate) rings: Vec<drawn_shape::HoveredRing>,
     pub(crate) projection_cache: RefCell<Option<InteractionProjectionCache>>,
     /// The parts below the open context, asked for by every pick and every painted frame.
     pub(crate) reach: RefCell<Option<crate::app::object_pick::PickReachCache>>,
@@ -431,6 +435,10 @@ pub(crate) struct ExactState {
     pub(crate) topology_result_history: BTreeMap<ExactSource, ExactResultRegistry>,
     pub(crate) source: Option<ExactSource>,
     pub(crate) retry_at: Option<Instant>,
+    /// What no solid can be built of.
+    pub(crate) refused: BTreeSet<DefinitionId>,
+    /// Those of it the status line named last, and in which words.
+    pub(crate) named_refused: Option<(BTreeSet<DefinitionId>, String)>,
     /// Status-bar body and reference counts for (document, revision, exact
     /// contents): counting checks every package's freshness, too slow per frame.
     pub(crate) status_counts: std::cell::Cell<Option<(ExactCacheKey, usize, usize)>>,

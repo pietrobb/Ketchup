@@ -6,6 +6,7 @@
 //! thread: the frame right after an edit of the largest imported part spent
 //! ~22 ms on it.
 
+use super::exact_candidate::ExactCandidate;
 #[cfg(test)]
 use super::overlay_edges::{Held, held_back, let_through};
 use super::overlay_edges::{JobKey, OverlayEdgeJob, ProjectedEdge};
@@ -14,6 +15,7 @@ use crate::delivery::Deliver;
 use crate::*;
 use ketchup_interaction::projection::ProjectedOccurrence;
 use ketchup_model::exact_product::ExactResultKey;
+use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver};
 
 /// How many occurrences keep their overlay, and how many may be worked out
@@ -413,10 +415,15 @@ impl KetchupApp {
         }
     }
 
-    /// Drops the overlays of solids that were previewed: no frame shows them again.
-    pub(crate) fn forget_previewed_overlays(&self) {
-        let mut overlays = self.render.occurrence_overlays.borrow_mut();
-        overlays.retain(|key| !key.previewed);
+    /// The solid drawn in place of the committed one. Without one the overlays of those
+    /// previewed before are dropped: no frame shows them again.
+    pub(crate) fn previewed_solid_to_project(&self) -> Option<&Rc<ExactCandidate>> {
+        let solid = self.live_preview_solid();
+        if solid.is_none() {
+            let mut overlays = self.render.occurrence_overlays.borrow_mut();
+            overlays.retain(|key| !key.previewed);
+        }
+        solid
     }
 
     /// `occurrence`'s overlay from `package` placed by `transform`, and its

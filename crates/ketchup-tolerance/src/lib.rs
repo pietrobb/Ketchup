@@ -80,6 +80,13 @@ pub const CURVE_OFFSET_APPROXIMATION_MM: f64 = 1.0e-3;
 /// precision machining and far below printing.
 pub const NETWORK_SURFACE_APPROXIMATION_MM: f64 = 1.0e-3;
 
+/// Depth to which two parts of a swept solid may lie in each other and still only touch, as
+/// a share of the larger side of the section. A section square to a helix is slanted to the
+/// next turn, so the turns of a spring wound as close as its wire is thick lie 0.3 % of the
+/// wire in each other when the coil is four wires wide; half a per cent is no overlap anyone
+/// draws.
+pub const SWEPT_CONTACT_SHARE: f64 = 0.005;
+
 /// Growth of the box the collision check puts around a revolved or swept solid, in mm,
 /// before it lets two boxes apart skip the exact check. The kernel may fit such faces with
 /// surfaces a little off the exact ones; a tenth of a millimetre is far more than any

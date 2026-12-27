@@ -115,9 +115,8 @@ impl KetchupApp {
                         || self.select_all_source_plan().is_some()
                 }
                 AppCommand::InvertSelection => self.invert_selection_source_plan().is_some(),
-                AppCommand::PlanarOffset => self.planar_offset_source().is_some(),
-                AppCommand::Sweep => self.sweep_preview_candidate().is_some(),
-                AppCommand::Loft => self.loft_preview_candidate().is_some(),
+                AppCommand::PlanarOffset => self.holds_an_offset_source(&snapshot),
+                AppCommand::Sweep => self.holds_a_sweep_section(),
                 AppCommand::Revolve => self.selected_revolve_profile().is_some(),
                 AppCommand::Shell | AppCommand::Fillet | AppCommand::Chamfer => {
                     holds_a_solid(&snapshot)
@@ -258,6 +257,7 @@ impl KetchupApp {
             }
             self.cancel_rectangle_sketch();
             self.active_tool = tool;
+            self.status_key = "status-ready";
             self.raise_face_pick_to_object();
             if tool == ActiveTool::PushPull {
                 // A profile just drawn is pushed next, even when the pointer still
@@ -297,13 +297,11 @@ impl KetchupApp {
             }
             self.value_box.input.clear();
             if tool == ActiveTool::PlanarOffset {
-                self.refresh_planar_offset_preview();
+                self.begin_offset_tool();
             } else if tool == ActiveTool::Helix {
                 self.begin_helix_tool();
             } else if tool == ActiveTool::Sweep {
-                self.refresh_sweep_preview();
-            } else if tool == ActiveTool::Loft {
-                self.refresh_loft_preview();
+                self.begin_sweep_tool();
             } else if tool == ActiveTool::Revolve {
                 self.begin_revolve_tool();
             } else if self.finish_kind().is_some() {
@@ -356,7 +354,10 @@ impl KetchupApp {
                 self.selection.clear();
                 self.status_key = "status-solid-tool-target";
             }
-            self.say_active_tool();
+            // A tool that cannot take what is selected has said why.
+            if self.status_key != "digest-exact-refused" {
+                self.say_active_tool();
+            }
             return;
         }
         let camera_before = matches!(
@@ -579,7 +580,6 @@ impl KetchupApp {
             | AppCommand::PlanarOffset
             | AppCommand::Helix
             | AppCommand::Sweep
-            | AppCommand::Loft
             | AppCommand::Revolve
             | AppCommand::Shell
             | AppCommand::Fillet
@@ -712,7 +712,11 @@ impl KetchupApp {
             return false;
         };
         if awaited == self.awaited_value() {
-            self.apply_value_input();
+            if self.active_tool == ActiveTool::Sweep {
+                self.confirm_shown_preview();
+            } else {
+                self.apply_value_input();
+            }
             return true;
         }
         self.digest = self.catalog.format(

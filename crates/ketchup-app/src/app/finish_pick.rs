@@ -161,6 +161,12 @@ impl KetchupApp {
 
     /// Why a click on `hit` picks nothing.
     fn no_finish_pick_key(&self, hit: &SelectionId) -> &'static str {
+        self.unpickable_key(hit)
+            .unwrap_or_else(|| self.finish_asks_for_key())
+    }
+
+    /// Why the part of `hit` has no edges or faces to pick now; `None` when it has.
+    pub(crate) fn unpickable_key(&self, hit: &SelectionId) -> Option<&'static str> {
         let snapshot = self.document.current();
         let definition = snapshot.definition(hit.definition_id);
         let is_mesh = (definition.iter())
@@ -168,14 +174,12 @@ impl KetchupApp {
             .filter_map(|id| snapshot.feature(*id))
             .any(|feature| matches!(feature.kind(), FeatureKind::MeshBody(_)));
         if is_mesh {
-            return "error-finish-mesh";
+            return Some("error-finish-mesh");
         }
         let calculated = (self.topology_results_for_snapshot(&snapshot))
             .is_some_and(|results| results.get_render(&snapshot, hit.definition_id).is_some());
-        if definition.is_some() && !calculated && !is_flat_shape(&snapshot, hit.definition_id) {
-            return "status-exact-pending";
-        }
-        self.finish_asks_for_key()
+        (definition.is_some() && !calculated && !is_flat_shape(&snapshot, hit.definition_id))
+            .then_some("status-exact-pending")
     }
 
     /// What to click first.
@@ -439,7 +443,7 @@ impl KetchupApp {
         }
         self.status_key = "status-general-finish-preview";
         self.preview_changed();
-        self.report_previewed_finish();
+        self.report_previewed_solid();
         true
     }
 

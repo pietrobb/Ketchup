@@ -1210,14 +1210,14 @@ fn evaluation_report(session: &DocumentSession, report: &EvaluationReport) -> Va
 }
 
 fn status(s: &EvidenceStatus) -> Value {
-    match s {
-        EvidenceStatus::Current => json!({"status":"current"}),
-        EvidenceStatus::Evaluated => json!({"status":"evaluated"}),
-        EvidenceStatus::Failed { reason } => json!({"status":"failed","reason":reason}),
-        EvidenceStatus::NotEvaluated { reason } => {
-            json!({"status":"not_evaluated","reason":reason})
-        }
-    }
+    let status = match s {
+        EvidenceStatus::Current => "current",
+        EvidenceStatus::Evaluated => "evaluated",
+        EvidenceStatus::Failed { .. } | EvidenceStatus::Refused { .. } => "failed",
+        EvidenceStatus::NotEvaluated { .. } => "not_evaluated",
+    };
+    let plain = json!({"status":status});
+    (s.reason()).map_or(plain, |reason| json!({"status":status,"reason":reason}))
 }
 fn geometry(
     registry: &ExactResultRegistry,

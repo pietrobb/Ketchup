@@ -12,7 +12,7 @@ use ketchup_model::document::{
     BodyId, BooleanOperation, CanonicalCommand, CanonicalError, ChamferMode, DefinitionId,
     Dimension, EdgeFinishKind, EdgeRef, FaceRef, FeatureId, FeatureKind, LoftContinuity,
     LoftSection, ProfileEdgeReference, ProfileFaceReference, ProfileSegment, ShellDirection,
-    SpatialPathSegment, Transform,
+    Transform,
 };
 use ketchup_program::model::{
     Part, ProgramBoolean, ProgramBooleanKind, ProgramCut, ProgramEdgeFillet, ProgramEdgeFinishKind,
@@ -131,28 +131,7 @@ pub(crate) fn profile_segment(segment: &ProgramProfileSegment) -> ProfileSegment
 /// The canonical sweep path of a program path.
 pub(crate) fn spatial_path(path: &[ProgramPathSegment]) -> FeatureKind {
     FeatureKind::SpatialPath {
-        segments: path
-            .iter()
-            .map(|segment| match (segment.arc, segment.bezier) {
-                (None, None) => SpatialPathSegment::Line {
-                    start_mm: segment.start_mm,
-                    end_mm: segment.end_mm,
-                },
-                (None, Some([control_1_mm, control_2_mm])) => SpatialPathSegment::CubicBezier {
-                    start_mm: segment.start_mm,
-                    control_1_mm,
-                    control_2_mm,
-                    end_mm: segment.end_mm,
-                },
-                (Some(arc), _) => SpatialPathSegment::CircularArc {
-                    start_mm: segment.start_mm,
-                    end_mm: segment.end_mm,
-                    center_mm: arc.center_mm,
-                    normal: arc.normal,
-                    clockwise: false,
-                },
-            })
-            .collect(),
+        segments: ketchup_program::path::document_path(path).0,
     }
 }
 

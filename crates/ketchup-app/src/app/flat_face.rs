@@ -5,6 +5,7 @@ use crate::*;
 use ketchup_geometry::sketch::PrincipalPlane;
 use ketchup_interaction::exact_projection::SnapshotBoundTopologicalSelection;
 use ketchup_model::document::Transform;
+use ketchup_model::exact_face_outline::border_loops;
 use std::f64::consts::FRAC_PI_2;
 
 /// Below this sine of the angle between the view and the ground, some six degrees, the
@@ -31,6 +32,14 @@ impl SurfaceHit {
     /// Whether `point` is behind the face.
     pub(crate) fn hides(&self, point: Vec3) -> bool {
         dot(point - self.point, self.normal) < -DEFAULT_LINEAR_TOLERANCE_MM
+    }
+
+    /// The face hit; `None` on a mesh and where the exact body does not name it.
+    pub(crate) fn exact_face(&self) -> Option<&SnapshotBoundTopologicalSelection> {
+        match &self.face {
+            HitFace::Exact(face) => face.as_deref(),
+            HitFace::Facet => None,
+        }
     }
 }
 
@@ -99,6 +108,15 @@ fn frame_facing(normal: Vec3, along: Option<Vec3>) -> WorkplaneFrame {
     }
 }
 
+/// The frame through `point` of a plane with this normal, turned to the direction most of
+/// `edges` run in.
+pub(crate) fn frame_along(normal: Vec3, edges: &[Vec3], point: Vec3) -> WorkplaneFrame {
+    WorkplaneFrame {
+        origin_mm: point.to_array(),
+        ..frame_facing(normal, direction_of_edges(normal, edges))
+    }
+}
+
 /// `frame` moved along its normal to pass through `point`.
 pub(crate) fn frame_through(mut frame: WorkplaneFrame, point: Vec3) -> WorkplaneFrame {
     let offset = dot(point, Vec3::from(frame.normal));
@@ -147,23 +165,19 @@ fn flat_face(
     transform: Transform,
 ) -> Option<FlatFace> {
     let face = planar_push_pull::planar_face(package, reference, transform)?;
-    // The edges only one triangle of the face has are its outline.
-    let mut sides = BTreeMap::<[[u64; 3]; 2], (usize, [Vec3; 2])>::new();
-    for [a, b, c] in planar_push_pull::face_triangles(package, reference) {
-        for ends in [[a, b], [b, c], [c, a]] {
-            let mut key = ends.map(|end| end.to_array().map(f64::to_bits));
-            key.sort_unstable();
-            sides.entry(key).or_insert((0, ends)).0 += 1;
-        }
-    }
-    let edges = sides
-        .into_values()
-        .filter(|(count, _)| *count == 1)
-        .map(|(_, ends)| {
-            let [from, to] = ends.map(|end| transform_model_point(transform, end));
-            to - from
-        })
+    let triangles = planar_push_pull::face_triangles(package, reference)
+        .into_iter()
+        .map(|triangle| triangle.map(Vec3::to_array))
         .collect::<Vec<_>>();
+    let mut edges = Vec::new();
+    for mut corners in border_loops(&triangles) {
+        corners.extend(corners.first().copied());
+        let corners = corners
+            .into_iter()
+            .map(|corner| transform_model_point(transform, Vec3::from(corner)))
+            .collect::<Vec<_>>();
+        edges.extend(corners.windows(2).map(|side| side[1] - side[0]));
+    }
     Some(FlatFace {
         normal: face.normal,
         along: direction_of_edges(face.normal, &edges),

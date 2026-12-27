@@ -8,6 +8,7 @@ use super::{
     AssistantCadSurfaceBodySource, AssistantCadSurfaceSeam, assistant_cad_vector_is_bounded, loft,
 };
 use crate::request_invalid::{AssistantRequestInvalid, AssistantRequestProblem};
+use ketchup_geometry::linalg::normalize;
 use ketchup_model::graph::is_sha256_hex;
 use ketchup_model::tolerance::DEFAULT_LINEAR_TOLERANCE_MM;
 use ketchup_tolerance::limits;
@@ -55,6 +56,17 @@ fn length(value: f64, field: &str) -> Checked {
         value.is_finite() && (limits::MIN_LENGTH_MM..=super::MAX_COORDINATE_MM).contains(&value),
         field,
         "it must be a finite length from 0.01 mm to the coordinate limit",
+    )
+}
+
+pub(super) fn sweep([profile, path]: [u64; 2], up: Option<[f64; 3]>) -> Checked {
+    if profile == 0 || path == 0 || profile == path {
+        return Err(AssistantRequestInvalid::invalid(SUBJECT));
+    }
+    rule(
+        up.is_none_or(|up| normalize(up).is_some()),
+        "up",
+        "it must be a finite, nonzero direction",
     )
 }
 

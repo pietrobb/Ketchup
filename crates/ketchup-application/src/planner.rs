@@ -2155,7 +2155,7 @@ pub fn plan_assistant_cad_edit_program_with_outputs(
                         operation_name,
                         &document_target,
                         error.to_string(),
-                        "Use one to 64 finite, connected, non-degenerate 3D line, circular-arc, or cubic-Bezier segments.",
+                        "Use one to 64 finite, connected, non-degenerate 3D line, circular-arc, or cubic-Bezier segments; a flat path may turn sharply where two lines meet, for a sweep with up square to it.",
                     )
                 })?;
                 let (creation_commands, definition_id, feature_id) =

@@ -1343,8 +1343,8 @@ impl KetchupApp {
             self.select_solid_tool_occurrence(selection, keep_tool);
         } else if self.active_tool == ActiveTool::PushPull {
             self.press_push_pull(ui, pointer, response.rect);
-        } else if self.finish_kind().is_some() {
-            self.press_finish_tool(pointer, response.rect);
+        } else if self.collects_picks() {
+            self.press_collecting_tool(pointer, response.rect);
         } else if self.active_tool == ActiveTool::Move {
             if let Some(mut anchor) = self.take_move_session(Some(ToolSessionPhase::Anchor)) {
                 if !self.move_preview_is_current(&anchor) {
@@ -1420,7 +1420,7 @@ impl KetchupApp {
         } else if self.active_tool == ActiveTool::Draft {
             self.draft_at_screen(pointer, response.rect);
         } else if self.active_tool == ActiveTool::PlanarOffset {
-            self.click_planar_offset(pointer, response.rect);
+            self.click_planar_offset(ui, pointer, response.rect);
         } else if self.active_tool == ActiveTool::Measure {
             self.press_with_measure(ui, pointer, response.rect);
         } else if self.active_tool == ActiveTool::FitUnderlay {
@@ -1784,17 +1784,7 @@ impl KetchupApp {
         {
             self.gesture.mirror = self.mirror_plane_at_screen(pointer, response.rect);
         }
-        if self.active_tool == ActiveTool::PlanarOffset
-            && self.value_box.input.trim().is_empty()
-            && response.hovered()
-            && let Some(pointer) = ui.input(|input| input.pointer.hover_pos())
-        {
-            let distance_mm = self.planar_offset_distance_at_screen(pointer, response.rect);
-            if distance_mm != self.gesture.planar_offset_mm {
-                self.gesture.planar_offset_mm = distance_mm;
-                self.refresh_planar_offset_preview();
-            }
-        }
+        self.follow_offset_pointer(ui, response);
         self.follow_measuring_pointer(ui, response, dragged || primary_release);
         if response.hovered() {
             let scroll = ui.input(|input| {
@@ -1824,7 +1814,6 @@ impl KetchupApp {
         }
     }
 
-    /// Project the scene for this frame: instanced plan, CPU faces and edges.
     /// Projected faces and edges of one CPU-painted frame, for tests of what is shown.
     #[cfg(test)]
     pub(crate) fn projected_faces_and_edges(
@@ -1835,6 +1824,7 @@ impl KetchupApp {
         (scene.faces, scene.edges)
     }
 
+    /// Project the scene for this frame: instanced plan, CPU faces and edges.
     pub(crate) fn project_viewport_scene(
         &mut self,
         rect: Rect,
@@ -1847,6 +1837,7 @@ impl KetchupApp {
         );
         let snapshot = self.document.current();
         self.rebind_exact_results(&snapshot);
+        self.refresh_ring_marks(&snapshot);
         let move_transform_overrides = self.preview_transform_overrides();
         let copies = self.copy_preview_transforms();
         let use_wgpu_scene = self.render.wgpu_target_format.is_some()
@@ -1928,6 +1919,9 @@ impl KetchupApp {
             &mut edges,
         );
         self.project_viewport_mesh_occurrences(&frame, &mut faces, &mut feedback_faces, &mut edges);
+        if !use_wgpu_scene {
+            self.project_previewed_part(rect, forward, &mut faces);
+        }
         let hidden_ghost_corners = if self.view.contains(ViewFlag::HiddenObjects) {
             self.hidden_ghost_corners(
                 &snapshot,
@@ -2204,10 +2198,7 @@ impl KetchupApp {
             occurrence_colors,
             ..
         } = *frame;
-        let live_solid = self.live_preview_solid();
-        if live_solid.is_none() {
-            self.forget_previewed_overlays();
-        }
+        let live_solid = self.previewed_solid_to_project();
         for (occurrence, copy_transform) in interaction_projection_cache
             .as_ref()
             .expect("interaction cache was built")
@@ -2609,8 +2600,9 @@ impl KetchupApp {
         self.paint_marks(painter, response.rect);
         self.paint_face_feedback(painter, faces.iter().chain(&feedback_faces));
         self.paint_hovered_object(painter, response.rect);
+        self.paint_ring_marks(painter, response.rect);
         self.paint_hovered_edge(painter, &edges);
-        self.paint_hovered_finish_pick(painter, response.rect);
+        self.paint_collected_picks(painter, response.rect);
         self.paint_projected_selection(painter, &edges);
         self.paint_selected_topological_edges(painter, response.rect);
         self.paint_picked_space(painter, response.rect);
@@ -3193,9 +3185,7 @@ impl KetchupApp {
             }
             None => self.pick_result_at_screen(pointer, rect, 12.0),
         });
-        let profile_in_front = pick
-            .as_mut()
-            .is_some_and(|pick| self.prioritize_push_pull_profile_pick(pick));
+        let profile_in_front = self.prioritize_outline_pick(&mut pick, pointer, rect);
         let pointer_moved = self.hover.pointer != pointer;
         self.hover.pointer = pointer;
         self.follow_overlap_choice(pick.as_ref(), profile_in_front, pointer_moved);
@@ -3242,16 +3232,7 @@ impl KetchupApp {
             self.hover.snap = Some(center);
         }
         if self.active_tool == ActiveTool::PushPull {
-            self.hover.snap = self.push_pull_target_snap();
-            if let Some(drag) = self.gesture.drag.get::<PushPullDrag>().or(self
-                .gesture
-                .drag
-                .get::<PushPullAnchor>()
-                .map(|anchor| &anchor.0))
-                && self.push_pull_snap_distance(drag).is_none()
-            {
-                self.hover.snap = None;
-            }
+            self.hover.snap = self.push_pull_hover_snap();
         }
     }
 
@@ -3542,7 +3523,7 @@ pub(crate) fn point_depth(point: Vec3, forward: Vec3) -> f64 {
     point.x * forward.x + point.y * forward.y + point.z * forward.z
 }
 
-fn face_color_from_normal(normal: Vec3) -> Color32 {
+pub(crate) fn face_color_from_normal(normal: Vec3) -> Color32 {
     let element = face_element_from_normal(normal);
     box_faces()
         .into_iter()
@@ -3657,7 +3638,7 @@ struct ViewportProjectionFrame<'a> {
 pub(crate) struct ProjectedViewportScene {
     pub(crate) scene_plan: Option<Arc<InstancedRenderPlan>>,
     viewport_boxes: Vec<RenderBox>,
-    faces: Vec<ProjectedFace>,
+    pub(crate) faces: Vec<ProjectedFace>,
     pub(crate) feedback_faces: Vec<ProjectedFace>,
     pub(crate) edges: Vec<ProjectedEdge>,
     hidden_ghost_corners: Vec<[Vec3; 8]>,

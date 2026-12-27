@@ -101,6 +101,49 @@ fn a_boss_stands_out_of_each_of_the_six_faces() {
     }
 }
 
+/// `keep` leaves the inside of a pocket standing and the inside of a boss open, on every face
+/// and on a turned part.
+#[test]
+fn profiles_kept_inside_a_pocket_and_a_boss_stay_as_they_are() {
+    let mut worker = worker();
+    let keep = "keep=[[(25, 10), (35, 10), (35, 20), (25, 20)]], name=\"ring\"";
+    let turned = "rotate(block, axis=[1, 1, 0], angle=35)\n";
+    let ring = AREA - 100.0;
+    for face in ["x-", "x+", "y-", "y+", "z-", "z+"] {
+        for turn in ["", turned] {
+            for (call, change) in [
+                (
+                    format!("pocket_shape(block, \"{face}\", {TRIANGLE}, 6, {keep})"),
+                    -6.0,
+                ),
+                (
+                    format!("boss(block, \"{face}\", {TRIANGLE}, 8, {keep})"),
+                    8.0,
+                ),
+            ] {
+                let program = format!("{BLOCK}{turn}{call}");
+                assert_volume(
+                    volume(&mut worker, &program, "block"),
+                    A * B * C + ring * change,
+                );
+                // The box, 3 walls outside and 4 inside, the floor or the top, the island.
+                assert_eq!(face_count(&mut worker, &program, "block"), 15, "{program}");
+            }
+        }
+    }
+    // Two of them, and the names of the tools are free for the next ring.
+    let twice = format!(
+        "{BLOCK}pocket_shape(block, \"z+\", [(5, 5), (55, 5), (55, 35), (5, 35)], 6, name=\"a\", \
+         keep=[[(10, 10), (20, 10), (20, 20), (10, 20)], [(30, 10), (40, 10), (40, 20), (30, 20)]])\n\
+         pocket_shape(block, \"z-\", [(5, 5), (55, 5), (55, 35), (5, 35)], 6, name=\"b\", \
+         keep=[[(10, 10), (20, 10), (20, 20), (10, 20)]])"
+    );
+    assert_volume(
+        volume(&mut worker, &twice, "block"),
+        A * B * C - 6.0 * (1500.0 - 200.0) - 6.0 * (1500.0 - 100.0),
+    );
+}
+
 #[test]
 fn a_pocket_runs_off_an_edge_and_follows_a_rotated_part() {
     let mut worker = worker();

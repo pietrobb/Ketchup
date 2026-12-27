@@ -40,6 +40,7 @@ mod legacy_migration;
 mod mechanical_contract;
 mod mechanism_catalogue;
 mod mesh_recognition;
+mod mitred_sweep;
 mod native_persistence;
 mod occurrence_fork_impact;
 mod orthographic_drawing;

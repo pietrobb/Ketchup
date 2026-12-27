@@ -135,6 +135,15 @@ impl KetchupApp {
         Ok(())
     }
 
+    /// Applies `batch` as one undo step, as a drawing tool does: a program keeps the document.
+    /// Headless tests put outlines and solids into an open document with it.
+    #[cfg(feature = "testing")]
+    pub fn headless_apply_batch(&mut self, batch: &CommandBatch) -> bool {
+        let applied = self.apply_drawing_batch(batch, true);
+        self.reconcile_selection();
+        applied
+    }
+
     /// Runs the named validators (every validator when `validators` is empty)
     /// read-only, with the evidence MCP `validate` and the validator section in the dock read.
     #[cfg(feature = "testing")]

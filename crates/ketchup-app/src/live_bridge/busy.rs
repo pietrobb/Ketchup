@@ -94,14 +94,15 @@ pub(super) fn blockers(app: &KetchupApp, ui_busy: bool) -> Vec<Blocker> {
     #[rustfmt::skip]
     let conditions = [
         (app.finish_picks_open(), "tool", "finish_picks", "Edges or faces are picked in Fillet, Chamfer or Shell."),
-        (app.tool_preview.is_some() && !app.finish_picks_open(), "preview", "tool_preview", "An unfinished tool preview is retained."),
+        (app.gesture.sweep.is_some(), "tool", "sweep", "A section or a path is picked in Sweep."),
+        (app.gesture.offset.is_some(), "tool", "offset", "A face or an outline is picked in Offset."),
+        (app.tool_preview.is_some() && !app.finish_picks_open() && app.gesture.sweep.is_none() && app.gesture.offset.is_none(), "preview", "tool_preview", "An unfinished tool preview is retained."),
         (app.push_pull.smart_proposal.is_some(), "preview", "push_pull_proposal", "A Push/Pull proposal is awaiting review."),
         (app.push_pull.smart_planning.is_some(), "job", "push_pull_planning", "Push/Pull planning is running."),
         (app.confirmation_running(), "job", "exact_confirmation", "The exact solid of a confirmed edit is being calculated."),
         (app.solid_tools.target.is_some(), "tool", "solid_tool_target", "A solid tool has an unfinished target selection."),
         (app.solid_tools.revolve.is_some(), "tool", "revolve", "A Revolve session is unfinished."),
         (app.active_tool == ActiveTool::Helix, "tool", "helix", "The Helix tool session is active."),
-        (app.solid_tools.loft_input_sections.is_some(), "tool", "loft", "Loft input sections are retained."),
         // Property editors open with the selection; only a typed, unapplied value is human work.
         (app.solid_tools.pocket_editor_feature.is_some() && app.solid_tools.pocket_depth_input != app.solid_tools.pocket_depth_source, "editor", "pocket_editor", "The pocket depth editor has an unapplied typed value."),
         (app.parameter.editor_node.is_some() && app.parameter.expression_input != app.parameter.canonical_source, "editor", "parameter_editor", "The parameter expression editor has an unapplied typed expression."),

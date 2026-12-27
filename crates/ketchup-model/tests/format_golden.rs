@@ -1380,6 +1380,51 @@ fn a_dimension_set_off_upright_needs_format_135_and_reopens_as_saved() {
     }
 }
 
+/// Every Kečup that writes 139 takes a path with a sharp corner for damaged, so a document with
+/// one saves as 140, which it refuses as newer; a smooth path keeps the format it had.
+#[test]
+fn a_path_that_turns_sharply_needs_format_140_and_reopens_as_saved() {
+    use ketchup_model::document::SpatialPathSegment::{CircularArc, Line};
+    let line = |start_mm, end_mm| Line { start_mm, end_mm };
+    let run = line([0.0; 3], [100.0, 0.0, 0.0]);
+    let bend = CircularArc {
+        start_mm: [100.0, 0.0, 0.0],
+        end_mm: [150.0, 50.0, 0.0],
+        center_mm: [100.0, 50.0, 0.0],
+        normal: [0.0, 0.0, 1.0],
+        clockwise: false,
+    };
+    let corner = line([100.0, 0.0, 0.0], [100.0, 50.0, 0.0]);
+    for (next, format) in [(bend, 103), (corner, 140)] {
+        let mut document = DocumentStore::new();
+        let kind = FeatureKind::SpatialPath {
+            segments: vec![run.clone(), next],
+        };
+        document
+            .apply_batch(&CommandBatch::new(vec![
+                CanonicalCommand::CreateDefinition {
+                    id: DefinitionId(1),
+                    name: "Path".into(),
+                },
+                CanonicalCommand::CreateFeature {
+                    id: FeatureId(1),
+                    definition_id: DefinitionId(1),
+                    name: "Path".into(),
+                    kind: kind.clone(),
+                },
+            ]))
+            .unwrap();
+        let bytes = persistence::save(&document.current());
+        assert_eq!(u16::from_le_bytes([bytes[10], bytes[11]]), format);
+        let reopened = persistence::load(&bytes).unwrap().snapshot();
+        assert_eq!(reopened.feature(FeatureId(1)).unwrap().kind(), &kind);
+        assert_eq!(
+            reopened.canonical_digest(),
+            document.current().canonical_digest()
+        );
+    }
+}
+
 /// A Kečup that writes 138 does not know guides, so a document with them saves as 139 and
 /// reopens as saved. Once they are deleted it is the document, and the format, it was before.
 #[test]

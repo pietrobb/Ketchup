@@ -9,7 +9,7 @@
 
 use std::ops::{Add, AddAssign, Div, Mul, Neg, Sub, SubAssign};
 
-use ketchup_tolerance::NEGLIGIBLE;
+use ketchup_tolerance::{NEGLIGIBLE, ROUNDING};
 
 /// A matrix for which [`Mat3::is_singular`] holds has no inverse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -224,6 +224,41 @@ pub fn normalize_within<V: Vector3>(vector: V, min_length: f64) -> Option<V> {
     let vector = vector.into();
     let length = vector.length();
     (length.is_finite() && length > min_length).then(|| V::from(vector / length))
+}
+
+/// `vector` turned by `angle` radians about the unit direction `axis` (right hand).
+#[must_use]
+pub fn rotate<V: Vector3>(vector: V, axis: V, angle: f64) -> V {
+    let (sine, cosine) = angle.sin_cos();
+    add(
+        add(scale(vector, cosine), scale(cross(axis, vector), sine)),
+        scale(axis, dot(axis, vector) * (1.0 - cosine)),
+    )
+}
+
+/// The axes of a section whose path sets off in the unit direction `along` while nothing says
+/// what is up: `along × z`, or `along × y` when it runs along z, and the one square to both.
+/// `None` for no direction.
+#[must_use]
+pub fn level_axes(along: [f64; 3]) -> Option<[[f64; 3]; 2]> {
+    let level = [[0.0, 0.0, 1.0], [0.0, 1.0, 0.0]]
+        .map(|reference| cross(along, reference))
+        .into_iter()
+        .find(|level| length(*level) > ROUNDING)?;
+    let level = normalize(level)?;
+    Some([level, normalize(cross(level, along))?])
+}
+
+/// The share of the way from `start` to `end` at which their line comes nearest to `point`.
+#[must_use]
+pub fn nearest_share_of_segment<V: Vector3>(point: V, start: V, end: V) -> f64 {
+    let along = sub(end, start);
+    let squared = length_squared(along);
+    if squared > 0.0 {
+        (dot(sub(point, start), along) / squared).clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
 }
 
 /// The centre of the circle through `a`, `b` and `c`, or `None` when the
