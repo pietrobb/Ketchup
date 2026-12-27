@@ -192,6 +192,12 @@ impl Part {
         Box::new(move |at| test(at) != Some(false))
     }
 
+    /// As [`Part::solid_test`], but `None` for a point where the solid is not
+    /// followed (see [`Part::known_test`]).
+    pub(crate) fn known_solid(&self) -> KnownTest<'_> {
+        self.known_test(Voids::All)
+    }
+
     /// As [`Part::solid_test`] less what `voids` leaves out, but `None` for a
     /// point where the solid is not followed: in the box of a body that is
     /// neither an extrusion nor fully revolved, of a shell, or of a part with
@@ -348,7 +354,7 @@ impl Part {
 /// Whether a point is in a solid.
 pub(crate) type PointTest<'a> = Box<dyn Fn([f64; 3]) -> bool + 'a>;
 /// As [`PointTest`]; `None` where that is not known.
-type KnownTest<'a> = Box<dyn Fn([f64; 3]) -> Option<bool> + 'a>;
+pub(crate) type KnownTest<'a> = Box<dyn Fn([f64; 3]) -> Option<bool> + 'a>;
 
 /// What of a part counts as not there.
 #[derive(Clone, Copy, PartialEq)]
