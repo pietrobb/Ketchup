@@ -1,6 +1,7 @@
 //! The search over the list of parts: by the name, the readable title and the notes the card
 //! of a part shows, ignoring case and diacritics.
 use super::command_words::fold_for_search;
+use super::outliner::OutlinerDefinition;
 use super::part_card::ProgramCard;
 use crate::*;
 

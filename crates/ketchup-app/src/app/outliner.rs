@@ -46,6 +46,34 @@ impl OutlinerOccurrence {
     }
 }
 
+/// A component of the list with the parts made from it.
+#[derive(Clone)]
+pub(crate) struct OutlinerDefinition {
+    pub(crate) id: DefinitionId,
+    pub(crate) name: String,
+    pub(crate) specification: String,
+    /// How many parts it has, also when a search lists only some of them.
+    pub(crate) count: usize,
+    pub(crate) occurrences: Vec<OutlinerOccurrence>,
+}
+
+impl OutlinerDefinition {
+    pub(crate) fn of<'a>(
+        definition: &ketchup_model::document::Definition,
+        specification: String,
+        parts: impl Iterator<Item = &'a SceneOccurrence>,
+    ) -> Self {
+        let occurrences = parts.map(OutlinerOccurrence::of).collect::<Vec<_>>();
+        Self {
+            id: definition.id(),
+            name: definition.name().to_owned(),
+            specification,
+            count: occurrences.len(),
+            occurrences,
+        }
+    }
+}
+
 impl KetchupApp {
     pub(crate) fn show_outliner(&mut self, ui: &mut egui::Ui) {
         if self.window.panes.outliner_visible {
