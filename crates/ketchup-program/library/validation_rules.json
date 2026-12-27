@@ -41,5 +41,33 @@
   "passage_clearance": {
     "minimum_width_mm": 900.0,
     "minimum_headroom_mm": 2000.0
+  },
+  "snap_fit": {
+    "poisson_ratio": 0.38,
+    "single_use_share_of_break": 0.5,
+    "repeated_use_share": 0.6,
+    "source": "Bayer MaterialScience, Snap-Fit Joints for Plastics: about half the elongation at break for one joining, its rule for a material without a distinct yield point, and about 60 % of that for frequent separation and rejoining; never past tensile strength / modulus, where the linear calculation ends",
+    "plastics": {
+      "PC-FR": {
+        "xy": { "elastic_modulus_n_mm2": 1670.0, "tensile_strength_n_mm2": 60.0, "elongation_at_break_percent": 2.4 },
+        "z": { "elastic_modulus_n_mm2": 1450.0, "tensile_strength_n_mm2": 21.0, "elongation_at_break_percent": 1.5 },
+        "source": "Bambu Lab PC FR, Technical Data Sheet V1.0, ISO 527, printed specimens annealed and dried: https://wiki.bambulab.com/filament-acc/abs-asa-pc/4adf3c9827a0475d8777e9b8cfd11fbe.pdf"
+      },
+      "PC": {
+        "xy": { "elastic_modulus_n_mm2": 2110.0, "tensile_strength_n_mm2": 62.0, "elongation_at_break_percent": 3.8 },
+        "z": { "elastic_modulus_n_mm2": 1450.0, "tensile_strength_n_mm2": 56.0, "elongation_at_break_percent": 2.1 },
+        "source": "Bambu Lab PC, Technical Data Sheet V2.0, ISO 527, printed specimens annealed and dried: https://wiki.bambulab.com/filament-acc/abs-asa-pc/a52afdccddfd448583d119587122c8c5.pdf"
+      },
+      "PETG HF": {
+        "xy": { "elastic_modulus_n_mm2": 1810.0, "tensile_strength_n_mm2": 34.0, "elongation_at_break_percent": 8.6 },
+        "z": { "elastic_modulus_n_mm2": 1540.0, "tensile_strength_n_mm2": 23.0, "elongation_at_break_percent": 5.1 },
+        "source": "Bambu Lab PETG HF, Technical Data Sheet V1.0, ISO 527, printed specimens annealed and dried: https://store.bblcdn.com/3a230e260a3a47c2b0db0156e07eef91.pdf"
+      },
+      "ASA": {
+        "xy": { "elastic_modulus_n_mm2": 2450.0, "tensile_strength_n_mm2": 37.0, "elongation_at_break_percent": 9.2 },
+        "z": { "elastic_modulus_n_mm2": 2120.0, "tensile_strength_n_mm2": 31.0, "elongation_at_break_percent": 4.6 },
+        "source": "Bambu Lab ASA, Technical Data Sheet V3.0, ISO 527, printed specimens annealed and dried: https://wiki.bambulab.com/filament-acc/abs-asa-pc/6eaf4c432d1d4014a1975e55a55ed00b.pdf"
+      }
+    }
   }
 }

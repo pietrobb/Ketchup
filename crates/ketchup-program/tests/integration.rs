@@ -52,6 +52,7 @@ mod report_material;
 mod revolve_bounds;
 mod shop_golden;
 mod site;
+mod snap_fit;
 mod support;
 mod sweep_loft;
 mod takeoff_house;

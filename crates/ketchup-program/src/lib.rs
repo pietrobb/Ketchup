@@ -52,6 +52,7 @@ pub mod relations;
 pub mod sheet;
 pub mod shop_drawing;
 pub mod site;
+pub mod snap_fit;
 pub mod source_edit;
 pub mod source_statements;
 pub mod table;
