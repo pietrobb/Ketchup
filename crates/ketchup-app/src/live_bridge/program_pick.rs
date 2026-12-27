@@ -147,7 +147,7 @@ fn describe_face(
         );
     let holes = provenance::describe(model, part, sample);
     Some(
-        json!({"face": faces.named(ordinal), "holes": holes, "machining_provenance": {"state": if holes.is_empty() { "not_identified" } else { "surface_matches" }, "scope": "finished_hole_operations", "reason": if holes.is_empty() { json!("This face is not matched to a supported drilling operation; it may be an exterior, pocket or boolean surface. No ownership is inferred.") } else { Value::Null }},
+        json!({"face": faces.named(ordinal), "holes": holes, "machining_provenance": {"state": if holes.is_empty() { "not_identified" } else { "surface_matches" }, "scope": "finished_hole_operations", "reason": if holes.is_empty() { json!("This face is not matched to a supported drilling operation; it may be an exterior, pocket or boolean surface. No ownership is inferred from its shape; selected_context.card.feature names the described body the picked face comes from, when there is one.") } else { Value::Null }},
             "on_face": on_face,
             "point_local_mm": round(point),
             "normal_local": round(normal),

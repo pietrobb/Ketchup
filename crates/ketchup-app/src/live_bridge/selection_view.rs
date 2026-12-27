@@ -185,8 +185,28 @@ fn clicked_json(
     })})
 }
 
+/// What the window's card says about the part pointed at, or the one part selected, and about
+/// the body its picked face comes from. Unlike `program` it stays when an edit detaches the
+/// program.
+fn card_json(app: &KetchupApp) -> Value {
+    let paths = app.selected_instance_paths();
+    let path = match &app.selection.clicked {
+        Some((part, _)) => Some(&part.instance_path),
+        None if paths.len() == 1 && app.selection.single_group().is_none() => paths.first(),
+        None => None,
+    };
+    let Some(path) = path else {
+        return Value::Null;
+    };
+    let card = app.part_card(path);
+    let feature = app
+        .clicked_feature()
+        .map(|feature| json!({"body":feature.body,"title":feature.title,"note":feature.note}));
+    json!({"state":app.part_card_state(),"title":card.title,"notes":card.notes,"feature":feature})
+}
+
 impl LiveBridge {
-    pub(super) fn selected_context(app: &KetchupApp) -> Value {
+    pub(crate) fn selected_context(app: &KetchupApp) -> Value {
         let snapshot = app.document.current();
         let mut context = Self::selected_parts(app, &snapshot);
         let groups = &app.selection.groups;
@@ -199,6 +219,8 @@ impl LiveBridge {
         context["clicked"] = json!(
             (app.selection.clicked.as_ref()).map(|clicked| clicked_json(app, &snapshot, clicked))
         );
+        // Last: naming the picked face above waits for the program.
+        context["card"] = card_json(app);
         context
     }
 

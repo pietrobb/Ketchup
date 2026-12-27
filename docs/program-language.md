@@ -160,6 +160,14 @@ when it is one group, `open` with the names of the opened groups and
 components, and `clicked`: the `name` of the part under the pointer and its
 face in the same `program` terms, for "this face" of a closed group.
 
+`selected_context.card` is what the window's card says about the part under the
+pointer, or the one part selected: its `title` and `notes`, and `feature`, the
+body given a `describe()` that was cut out of the part or joined to it and made
+the picked face or edge: `body` (its name in the program), `title` and `note`.
+`feature` is `null` for a face of the part itself or of several bodies at once.
+`state` is `pending` while the descriptions are still being read and `failed`
+when they cannot be. The card stays when an edit by hand detaches the program.
+
 ## Builtins (Rust, generic)
 
 | Builtin | Purpose |

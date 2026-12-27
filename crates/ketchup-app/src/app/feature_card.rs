@@ -8,11 +8,12 @@ use crate::program_evaluation::Lookup;
 use crate::*;
 use ketchup_model::topology::TopologicalElementRef;
 
-/// The name and the note of the body a face comes from.
+/// The body a face comes from: its name in the program and what `describe()` says about it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FeatureCard {
-    name: String,
-    note: Option<String>,
+    pub(crate) body: String,
+    pub(crate) title: Option<String>,
+    pub(crate) note: Option<String>,
 }
 
 /// The answer for one face of one state of the document and its exact solids.
@@ -24,7 +25,7 @@ pub(crate) struct FeatureCache {
 impl KetchupApp {
     /// The described body the one clicked face comes from; nothing while the program or the
     /// solid is still being evaluated.
-    fn clicked_feature(&self) -> Option<FeatureCard> {
+    pub(crate) fn clicked_feature(&self) -> Option<FeatureCard> {
         let face = match (
             &self.selection.clicked,
             self.selection.topological.as_slice(),
@@ -59,7 +60,8 @@ impl KetchupApp {
         let read = |part: &ketchup_program::model::Part, as_built| {
             program_pick::feature(self, &snapshot, path, &target.reference, part, as_built).map(
                 |body| FeatureCard {
-                    name: body.title().unwrap_or(&body.name).to_owned(),
+                    body: body.name.clone(),
+                    title: body.title().map(str::to_owned),
                     note: body.note().map(str::to_owned),
                 },
             )
@@ -95,7 +97,7 @@ impl KetchupApp {
         };
         let line = self.catalog.format(
             "selection-clicked-feature",
-            &BTreeMap::from([("name", card.name)]),
+            &BTreeMap::from([("name", card.title.unwrap_or(card.body))]),
         );
         ui.add(egui::Label::new(egui::RichText::new(line).strong()).wrap());
         if let Some(note) = card.note {
@@ -107,6 +109,7 @@ impl KetchupApp {
 #[cfg(test)]
 mod tests {
     use crate::drawn_shape::tests::evaluate_exact;
+    use crate::live_bridge::LiveBridge;
     use crate::*;
     use egui_kittest::{Harness, kittest::Queryable as _};
     use ketchup_model::document::RuleProgramSource;
@@ -188,13 +191,15 @@ union(lid, lever)
         }
     }
 
-    /// Which of the described bodies the window names, title and note together.
+    /// Which of the described bodies the window names, title and note together. A connected
+    /// AI reads the same one.
     fn shown(app: &mut KetchupApp) -> Vec<&'static str> {
         let mut harness = Harness::builder()
             .with_size(Vec2::new(1600.0, 1000.0))
             .build_state(|context, app: &mut &mut KetchupApp| app.ui(context), app);
         harness.run_steps(3);
-        [SLOT, CABLE, LEVER, HOOK]
+        let read = LiveBridge::selected_context(harness.state())["card"]["feature"].clone();
+        let shown = [SLOT, CABLE, LEVER, HOOK]
             .into_iter()
             .filter_map(|[title, note]| {
                 let line = harness.state().catalog.format(
@@ -203,9 +208,33 @@ union(lid, lever)
                 );
                 let titled = harness.query_by_label(&line).is_some();
                 assert_eq!(titled, harness.query_by_label(note).is_some(), "{title}");
-                titled.then_some(title)
+                titled.then_some([title, note])
             })
-            .collect()
+            .collect::<Vec<_>>();
+        let read = (!read.is_null()).then(|| [&read["title"], &read["note"]]);
+        assert_eq!(
+            read.into_iter().collect::<Vec<_>>(),
+            shown,
+            "read by the AI"
+        );
+        shown.into_iter().map(|[title, _]| title).collect()
+    }
+
+    #[test]
+    fn a_connected_ai_reads_the_card_of_the_part_and_the_body_the_window_names() {
+        let mut app = app(PROGRAM);
+        let card = |app: &KetchupApp| LiveBridge::selected_context(app)["card"].clone();
+        assert!(card(&app).is_null(), "nothing is selected");
+        let slot = face(&app, [25.0, 20.0, 5.0], [0.0, 1.0, 0.0]);
+        assert!(app.select_topological_locator(slot));
+        let told = |feature: serde_json::Value| serde_json::json!({"state": "ready", "title": LID, "notes": [], "feature": feature});
+        assert_eq!(
+            card(&app),
+            told(serde_json::json!({"body": "strbina", "title": SLOT[0], "note": SLOT[1]}))
+        );
+        let side = face(&app, [50.0, 60.0, 5.0], [0.0, 1.0, 0.0]);
+        assert!(app.select_topological_locator(side));
+        assert_eq!(card(&app), told(serde_json::Value::Null));
     }
 
     #[test]
