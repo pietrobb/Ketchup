@@ -75,6 +75,22 @@ impl KetchupApp {
             ui.add(egui::Label::new(note).wrap());
         }
     }
+
+    /// The part a click on a group or component landed on, by name, with its title and
+    /// notes: the whole object is selected, the question is about that part.
+    pub(super) fn show_clicked_part_card(&self, ui: &mut egui::Ui) {
+        let Some((clicked, _)) = &self.selection.clicked else {
+            return;
+        };
+        let path = &clicked.instance_path;
+        let name = ketchup_application::rule_program_part_name(&self.document.current(), path)
+            .unwrap_or_else(|| self.object_name(&PickedObject::Occurrence(path.clone())));
+        let line = self
+            .catalog
+            .format("selection-clicked-part", &BTreeMap::from([("name", name)]));
+        ui.add(egui::Label::new(line).wrap());
+        self.show_part_card(ui, path);
+    }
 }
 
 #[cfg(test)]
@@ -137,6 +153,81 @@ mod tests {
         harness.run_steps(3);
         assert!(harness.query_by_label(TITLE).is_none());
         assert!(harness.query_by_label(NOTE).is_none());
+    }
+
+    fn clicked(name: &str) -> String {
+        KetchupApp::new().catalog.format(
+            "selection-clicked-part",
+            &BTreeMap::from([("name", name.to_owned())]),
+        )
+    }
+
+    /// Clicks the part named `name` in the viewport and gives what the card then shows.
+    fn click<'a>(app: &'a mut KetchupApp, name: &str) -> Harness<'a, &'a mut KetchupApp> {
+        let snapshot = app.document.current();
+        let part = (snapshot.scene_query().into_iter())
+            .find(|part| {
+                ketchup_application::rule_program_part_name(&snapshot, &part.instance_path)
+                    .as_deref()
+                    == Some(name)
+            })
+            .expect(name);
+        let target = SelectionId {
+            definition_id: part.definition_id,
+            instance_path: part.instance_path.clone(),
+            element: ElementId::Face {
+                axis: Axis::Z,
+                side: Side::Maximum,
+            },
+        };
+        app.select_from_viewport(Some(target), false);
+        let (clicked, _) = app.selection.clicked.as_ref().expect("a part of an object");
+        assert_eq!(clicked.instance_path, part.instance_path);
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(1600.0, 1000.0))
+            .build_state(|context, app: &mut &mut KetchupApp| app.ui(context), app);
+        harness.run_steps(3);
+        harness
+    }
+
+    #[test]
+    fn a_click_on_a_part_of_a_group_shows_its_title_and_note() {
+        let mut app = described(
+            "b = box(\"plain\", (20, 30, 40), at=(20, 0, 0))\ngroup(\"celok\", [a, b])\n",
+        );
+        let harness = click(&mut app, "zapadka_1");
+        let group = harness.state().selection.single_group().expect("group");
+        assert!(harness.query_by_label(&clicked("zapadka_1")).is_some());
+        assert!(harness.query_by_label(TITLE).is_some());
+        assert!(harness.query_by_label(NOTE).is_some());
+        drop(harness);
+        let mut harness = click(&mut app, "plain");
+        assert!(harness.query_by_label(&clicked("plain")).is_some());
+        assert!(harness.query_by_label(TITLE).is_none());
+        assert!(harness.query_by_label(NOTE).is_none());
+        // Selected from the list, no one part of the group was pointed at.
+        harness.state_mut().select_group(group);
+        harness.run_steps(3);
+        assert!(harness.query_by_label(&clicked("plain")).is_none());
+    }
+
+    #[test]
+    fn a_click_on_a_part_of_a_component_shows_its_title_and_note() {
+        let mut app = described(
+            "b = box(\"plain\", (20, 30, 40), at=(20, 0, 0))\n\
+             component(\"celok\", [a, b])\ninstance(\"druhy\", \"celok\", at=(100, 0, 0))\n",
+        );
+        let harness = click(&mut app, "druhy/zapadka_1");
+        assert!(
+            harness
+                .query_by_label(&clicked("druhy/zapadka_1"))
+                .is_some()
+        );
+        assert!(harness.query_by_label(TITLE).is_some());
+        assert!(harness.query_by_label(NOTE).is_some());
+        drop(harness);
+        let harness = click(&mut app, "druhy/plain");
+        assert!(harness.query_by_label(TITLE).is_none());
     }
 
     #[test]

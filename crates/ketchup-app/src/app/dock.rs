@@ -247,6 +247,7 @@ impl KetchupApp {
         {
             self.show_part_card(ui, path);
         }
+        self.show_clicked_part_card(ui);
         ui.add_space(4.0);
         let size = shown_size(&measures);
         ui.columns(3, |columns| {

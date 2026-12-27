@@ -728,6 +728,7 @@ selection-size-h = Ma
 selection-card-empty = Nincs kijelölve semmi. Kattints egy alkatrészre a nézetben vagy a listában.
 selection-measures-title = Kijelölés
 selection-measures-parts = Kijelölt alkatrészek: { $count }
+selection-clicked-part = Kattintott alkatrész: { $name }
 selection-measures-size = Méret X × Y × Z: { $size } mm
 selection-measures-own-size = Saját méret (elforgatott alkatrész): { $size } mm
 selection-measures-world-box = Befoglaló doboz X × Y × Z: { $size } mm
