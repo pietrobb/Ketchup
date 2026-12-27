@@ -68,13 +68,21 @@ impl KetchupApp {
         if words.is_empty() {
             return None;
         }
-        // Unreadable notes are said to be so on the card.
-        let settings = self.stored_viewer_settings().unwrap_or_default();
+        // Unreadable notes are said to be so under the search.
+        let (typed, shared) = self.stored_viewer_settings().ok().map_or_else(
+            || (BTreeMap::new(), BTreeMap::new()),
+            |settings| {
+                (
+                    settings.occurrence_notes.into_iter().collect(),
+                    settings.definition_notes.into_iter().collect(),
+                )
+            },
+        );
         Some(PartSearch {
             words,
             program: self.program_cards(),
-            typed: settings.occurrence_notes.into_iter().collect(),
-            shared: settings.definition_notes.into_iter().collect(),
+            typed,
+            shared,
         })
     }
 
@@ -105,7 +113,7 @@ impl KetchupApp {
     }
 
     /// What the list says while the search finds nothing, or cannot look into the program's
-    /// descriptions.
+    /// descriptions or the typed notes.
     pub(super) fn show_part_search_notice(&self, ui: &mut egui::Ui, nothing_found: bool) {
         let unread = match self.part_card_state() {
             "pending" => Some("part-card-pending"),
@@ -113,7 +121,8 @@ impl KetchupApp {
             _ => None,
         };
         let empty = nothing_found.then_some("outliner-search-empty");
-        for key in empty.into_iter().chain(unread) {
+        let notes = (self.stored_viewer_settings().is_err()).then_some("viewer-notes-unreadable");
+        for key in empty.into_iter().chain(unread).chain(notes) {
             ui.add(egui::Label::new(egui::RichText::new(self.catalog.text(key)).weak()).wrap());
         }
     }
