@@ -155,6 +155,41 @@ fn an_edit_of_many_parts_admits_what_its_answer_leaves_out_and_pages_it() {
     }
 }
 
+/// Industruino's box, 2026-12-27: a loop took over the axis of the rail. The AI is told so
+/// with the edit that brings it, also once the solids are measured, and the edit stands.
+#[test]
+fn an_edit_whose_loop_overwrites_a_variable_is_applied_and_says_so() {
+    let source = |name: &str| {
+        format!(
+            "LY = 60\nbase = box(\"base\", (200, 2 * LY, 5), grounded=True)\ncut(base, profile=[(5, 5), (9, 5), (5, 9)], through=True, name=\"notch\")\nfor x in (20, 30):\n    {name} = 81\n    box(\"led%d\" % x, (2, 2, 5), at=(x, {name}, 5))\nbox(\"rail\", (200, 27, 1), at=(0, LY - 13.5, 5))\n"
+        )
+    };
+    let told = |answer: &Value| {
+        (answer["report"]["issues"].as_array().unwrap().iter())
+            .filter(|issue| issue["kind"] == "loop_overwrites_variable")
+            .map(|issue| issue["message"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let (mut app, mut bridge) = setup();
+    let own = bridge
+        .execute(&mut app, apply(&source("LEDY"), true), false)
+        .unwrap();
+    assert_eq!(told(&own), Vec::<String>::new());
+    let edited = bridge
+        .execute(&mut app, apply(&source("LY"), false), false)
+        .unwrap();
+    assert_eq!(
+        told(&edited),
+        [
+            "LY is set at line 1, but the loop at line 4 gives it another value at line 5, and line 7 uses what the loop left in it"
+        ]
+    );
+    let brought = (edited["changes"]["issues"].as_array().unwrap().iter())
+        .find(|row| row["about"] == "loop_overwrites_variable")
+        .unwrap_or_else(|| panic!("{:#}", edited["changes"]));
+    assert_eq!(brought["change"], "added");
+}
+
 /// Past its limit the near-gap check lists only the first pairs: an edit that
 /// closes one of them moves another into the list.
 #[test]

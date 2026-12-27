@@ -31,6 +31,7 @@ use starlark::values::float::UnpackFloat;
 use starlark::values::none::NoneType;
 use starlark::values::structs::AllocStruct;
 use starlark::values::{Heap, UnpackValue, Value};
+use starlark_syntax::syntax::module::AstModuleFields;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -261,6 +262,9 @@ pub struct Evaluated {
     /// it was made from; the rest are its own (review 2026-10-24 WB-23).
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub inherited_sources: BTreeMap<String, Vec<SourceLines>>,
+    /// Variables a loop outside the functions gave another value by mistake.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub loop_overwrites: Vec<crate::LoopOverwrite>,
 }
 
 impl Evaluated {
@@ -2744,6 +2748,7 @@ fn evaluate_bounded(
             }
         })
         .map_err(|error| located_error("syntax_error", file_name, source, &error))?;
+    let loop_overwrites = crate::loop_overwrites::loop_overwrites(ast.codemap(), ast.statement());
     let state = std::rc::Rc::new(State {
         file_name: file_name.to_owned(),
         overrides: overrides.clone(),
@@ -2823,6 +2828,7 @@ fn evaluate_bounded(
         unused_overrides,
         part_sources,
         inherited_sources,
+        loop_overwrites,
     })
 }
 

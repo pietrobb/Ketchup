@@ -33,6 +33,7 @@ mod hand_calculation;
 mod joint_links;
 mod joint_ratings;
 mod load_path;
+mod loop_overwrites;
 mod material_hatch;
 mod member_design;
 mod member_loads;

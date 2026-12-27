@@ -710,6 +710,8 @@ pub struct EvaluatedProgram {
     part_sources: BTreeMap<String, Vec<SourceLines>>,
     #[serde(default)]
     inherited_sources: BTreeMap<String, Vec<SourceLines>>,
+    #[serde(default)]
+    loop_overwrites: Vec<ketchup_program::LoopOverwrite>,
 }
 
 impl From<Evaluated> for EvaluatedProgram {
@@ -721,6 +723,7 @@ impl From<Evaluated> for EvaluatedProgram {
             unused_overrides: evaluated.unused_overrides,
             part_sources: evaluated.part_sources,
             inherited_sources: evaluated.inherited_sources,
+            loop_overwrites: evaluated.loop_overwrites,
         }
     }
 }
@@ -734,6 +737,7 @@ impl From<EvaluatedProgram> for Evaluated {
             unused_overrides: program.unused_overrides,
             part_sources: program.part_sources,
             inherited_sources: program.inherited_sources,
+            loop_overwrites: program.loop_overwrites,
         }
     }
 }
