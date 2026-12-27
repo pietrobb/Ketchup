@@ -1,15 +1,20 @@
 //! Generic checks over an evaluated model. They report issues; they never
 //! reject the model. Production export decides whether issues block.
 
+use crate::certain_overlap::{certain_overlap_mm3, facing_mm2};
 use crate::connectivity::{join, root};
 use crate::contact::ContactFaces;
-use crate::exact::ExactShapes;
+use crate::exact::{ExactShapes, box_is_solid};
+use crate::expect::MEASURE_THE_SOLIDS;
 use crate::faces::FaceKind;
 use crate::frame::{self, Obb};
+use crate::load_path::{doubted_floor, on_floor};
 use crate::model::{
-    Part, ProgramBooleanKind, ProgramModel, ProgramPartBody, ProgramProfileSegment,
+    Part, ProgramBooleanKind, ProgramModel, ProgramOperation, ProgramPartBody,
+    ProgramProfileSegment,
 };
 use crate::near_pairs::near_pairs;
+use crate::workshop::{Exceptions, Miss};
 use ketchup_geometry::linalg::dot;
 use ketchup_model::tolerance::CONTACT_FIT_MM;
 use serde::{Deserialize, Serialize};
@@ -60,6 +65,8 @@ struct DeclaredIssue {
     where_mm: Option<([f64; 3], [f64; 3])>,
     hint: String,
     #[serde(default)]
+    subject: Option<String>,
+    #[serde(default)]
     source_lines: Vec<crate::SourceLines>,
 }
 
@@ -80,6 +87,7 @@ impl<'de> Deserialize<'de> for Issue {
             message: issue.message,
             where_mm: issue.where_mm,
             hint: issue.hint,
+            subject: issue.subject,
             source_lines: issue.source_lines,
         })
     }
@@ -99,6 +107,7 @@ pub(crate) fn report_issues<'de, D: serde::Deserializer<'de>>(
                 message: issue.message,
                 where_mm: issue.where_mm,
                 hint: issue.hint,
+                subject: issue.subject,
                 source_lines: issue.source_lines,
             })
         })
@@ -114,6 +123,11 @@ pub struct Issue {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub where_mm: Option<([f64; 3], [f64; 3])>,
     pub hint: String,
+    /// The name of the condition, motion or free space the issue is about, the
+    /// same whether its check found something or was left open; or the
+    /// operations of the part it is about, whatever was measured there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
     /// The program lines that define the issue's parts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub source_lines: Vec<crate::SourceLines>,
@@ -152,9 +166,17 @@ pub(crate) fn overlap(a: &Part, b: &Part) -> Option<([f64; 3], [f64; 3])> {
 }
 
 /// Smallest distance between two boxes (0 when they touch or overlap).
-fn gap(a: &Part, b: &Part) -> f64 {
+pub(crate) fn gap(a: &Part, b: &Part) -> f64 {
     let Some((b_min, b_max)) = in_frame_of(a, b) else {
-        return a.obb().separation(&b.obb()).max(0.0);
+        let (a, b) = (a.obb(), b.obb());
+        let separation = a.separation(&b).max(0.0);
+        // The separation is along one axis: past the contact fit two corners
+        // may be further apart than it says.
+        return if separation > CONTACT_FIT_MM {
+            a.distance(&b)
+        } else {
+            separation
+        };
     };
     let (a_min, a_max) = a.local_bounds();
     (0..3)
@@ -461,6 +483,7 @@ fn too_many_collisions(kind: &'static str, limit: usize) -> Issue {
     };
     Issue {
         source_lines: Vec::new(),
+        subject: None,
         severity,
         kind,
         parts: Vec::new(),
@@ -559,6 +582,7 @@ fn collision(
     if crate::imported::same_part_twice(a, b) {
         issues.push(Issue {
             source_lines: Vec::new(),
+            subject: None,
             severity: Severity::Error,
             kind: "collision",
             parts: vec![a.name.clone(), b.name.clone()],
@@ -581,6 +605,7 @@ fn collision(
             Some(pair) if pair.penetrating() && crate::imported::same_assembly_placement(a, b) => {
                 issues.push(Issue {
                     source_lines: Vec::new(),
+                    subject: None,
                     severity: Severity::Warning,
                     kind: PURCHASED_ASSEMBLY_CONTACT,
                     parts: vec![a.name.clone(), b.name.clone()],
@@ -600,6 +625,7 @@ fn collision(
             Some(pair) if pair.penetrating() => {
                 issues.push(Issue {
                     source_lines: Vec::new(),
+                    subject: None,
                     severity: Severity::Error,
                     kind: "collision",
                     parts: vec![a.name.clone(), b.name.clone()],
@@ -622,6 +648,7 @@ fn collision(
         if let Some(volume) = crate::certain_overlap::certain_overlap_mm3(a, b) {
             issues.push(Issue {
                 source_lines: Vec::new(),
+                subject: None,
                 severity: Severity::Error,
                 kind: "collision",
                 parts: vec![a.name.clone(), b.name.clone()],
@@ -644,6 +671,7 @@ fn collision(
         }
         issues.push(Issue {
             source_lines: Vec::new(),
+            subject: None,
             severity: Severity::Warning,
             kind: COLLISION_UNVERIFIED,
             parts: vec![a.name.clone(), b.name.clone()],
@@ -665,6 +693,7 @@ fn collision(
     }
     issues.push(Issue {
         source_lines: Vec::new(),
+        subject: None,
         severity: Severity::Error,
         kind: "collision",
         parts: vec![a.name.clone(), b.name.clone()],
@@ -684,143 +713,234 @@ fn collision(
     false
 }
 
-fn holes(model: &ProgramModel, issues: &mut Vec<Issue>) {
+fn holes(model: &ProgramModel, exceptions: &mut Exceptions<'_>, issues: &mut Vec<Issue>) {
     for part in &model.parts {
-        crate::opposing_holes::issues(part, issues);
-        // Only the faces' spans are read; trimming every hole out of every
-        // face first made a part with n holes cost O(n²) polygon booleans.
-        let faces = part.holes().next().map(|_| part.face_spans());
-        for (hole, (local_entry, local_inward)) in part.finished_holes() {
-            let radius = hole.diameter_mm / 2.0;
-            let entry = part.to_world(local_entry);
-            let inward = frame::apply(&part.rotation, local_inward);
-            let span = part.reach(inward) - dot(entry, inward);
-            // The hole's circle, in face coordinates, must lie on the face.
-            let fit = faces
-                .as_ref()
-                .and_then(|faces| faces.iter().find(|face| face.name == hole.face))
-                .map(|face| {
-                    let at = face.coordinates(local_entry);
-                    let reach = match face.kind {
-                        FaceKind::Planar => [radius, radius],
-                        FaceKind::Cylindrical { radius_mm } => {
-                            [(radius / radius_mm).to_degrees(), radius]
-                        }
-                    };
-                    let inside = (0..2).all(|i| {
-                        at[i] - reach[i] >= face.min[i] - CONTACT_FIT_MM
-                            && at[i] + reach[i] <= face.max[i] + CONTACT_FIT_MM
-                    });
-                    (inside, at, face)
+        let least = crate::workshop::wall_kept(model, part);
+        part_holes(part, least, exceptions, issues);
+    }
+}
+
+/// The hole checks of `part`, keeping `least` mm behind a blind hole and
+/// between holes from opposite sides, but for what `exceptions` accept.
+pub(crate) fn part_holes(
+    part: &Part,
+    least: f64,
+    exceptions: &mut Exceptions<'_>,
+    issues: &mut Vec<Issue>,
+) {
+    crate::opposing_holes::issues(part, least, exceptions, issues);
+    // Only the faces' spans are read; trimming every hole out of every
+    // face first made a part with n holes cost O(n²) polygon booleans.
+    let faces = part.holes().next().map(|_| part.face_spans());
+    // A rounded inner corner has material behind a hole that a sharp one lacks.
+    let finished = crate::workshop::drawn(part).part;
+    let mut unverified: Vec<(&str, [f64; 3])> = Vec::new();
+    for (hole, (local_entry, local_inward)) in part.finished_holes() {
+        let radius = hole.diameter_mm / 2.0;
+        let entry = part.to_world(local_entry);
+        let inward = frame::apply(&part.rotation, local_inward);
+        let span = part.reach(inward) - dot(entry, inward);
+        // The hole's circle, in face coordinates, must lie on the face.
+        let fit = faces
+            .as_ref()
+            .and_then(|faces| faces.iter().find(|face| face.name == hole.face))
+            .map(|face| {
+                let at = face.coordinates(local_entry);
+                let reach = match face.kind {
+                    FaceKind::Planar => [radius, radius],
+                    FaceKind::Cylindrical { radius_mm } => {
+                        [(radius / radius_mm).to_degrees(), radius]
+                    }
+                };
+                let inside = (0..2).all(|i| {
+                    at[i] - reach[i] >= face.min[i] - CONTACT_FIT_MM
+                        && at[i] + reach[i] <= face.max[i] + CONTACT_FIT_MM
                 });
-            let off_face = matches!(fit, Some((false, ..)));
-            // A blind hole ends in the material on its axis and rim, which a
-            // cut or pocket behind it can cut short (reviews PG-4, PG-11).
-            // Only up to a wall past the hole's end matters to the checks
-            // below. A rim already off the face is reported as such, not
-            // again as missing material.
-            let thickness = if hole.through {
-                span
-            } else {
-                let limit = span.min(hole.depth_mm + THIN_WALL_MM + 1.0);
-                let rim = if off_face { 0.0 } else { radius };
-                let material = part
-                    .material_along(local_entry, local_inward, rim, hole.depth_mm, limit)
-                    .unwrap_or(span);
-                // A hole that drills material and then runs into a pocket or
-                // cut-out of the same part ends there, inside the part: only
-                // leaving its outer surface breaks through (owner 2026-11-23,
-                // a fitting's pin hole into the pocket of its support unit).
-                if material > CONTACT_FIT_MM && hole.depth_mm >= material - CONTACT_FIT_MM {
-                    part.stock_along(local_entry, local_inward, rim, limit)
-                        .unwrap_or(material)
-                } else {
-                    material
-                }
-            };
-            if let Some((false, at, face)) = fit {
-                issues.push(Issue {
-                    source_lines: Vec::new(),
-                    severity: Severity::Error,
-                    kind: "hole_outside_face",
-                    parts: vec![part.name.clone()],
-                    message: format!(
-                        "hole {} (d{}) at ({}, {}) on face {} of {} does not fit on the face, which spans {} x {}",
-                        hole.id,
-                        hole.diameter_mm,
-                        round(at[0]),
-                        round(at[1]),
-                        hole.face,
-                        part.name,
-                        round(face.max[0] - face.min[0]),
-                        round(face.max[1] - face.min[1]),
-                    ),
-                    where_mm: Some((entry.map(round), entry.map(round))),
-                    hint: "Move the hole inside the face or enlarge the part.".to_owned(),
-                });
-            }
-            if hole.through && hole.depth_mm < thickness - CONTACT_FIT_MM {
-                issues.push(Issue {
-                    source_lines: Vec::new(),
-                    severity: Severity::Error,
-                    kind: "through_hole_too_shallow",
-                    parts: vec![part.name.clone()],
-                    message: format!(
-                        "through hole {} is {} mm deep but {} spans {} mm along the drilling direction",
-                        hole.id,
-                        round(hole.depth_mm),
-                        part.name,
-                        round(thickness),
-                    ),
-                    where_mm: Some((entry.map(round), entry.map(round))),
-                    hint: "Increase depth to cross the part, or use through=False for a blind hole."
-                        .to_owned(),
-                });
-            } else if !hole.through && hole.depth_mm >= thickness - CONTACT_FIT_MM {
-                issues.push(Issue {
-                    source_lines: Vec::new(),
-                    severity: Severity::Error,
-                    kind: "hole_breaks_through",
-                    parts: vec![part.name.clone()],
-                    message: format!(
-                        "hole {} is {} mm deep but {} is only {} mm thick there",
-                        hole.id,
-                        round(hole.depth_mm),
-                        part.name,
-                        round(thickness),
-                    ),
-                    where_mm: Some((entry.map(round), entry.map(round))),
-                    hint:
-                        "Reduce depth or increase thickness; use through=True only for an intentional through hole."
-                            .to_owned(),
-                });
-            } else if !hole.through && thickness - hole.depth_mm < THIN_WALL_MM - CONTACT_FIT_MM {
-                issues.push(Issue {
-                    source_lines: Vec::new(),
-                    severity: Severity::Warning,
-                    kind: "hole_wall_too_thin",
-                    parts: vec![part.name.clone()],
-                    message: format!(
-                        "hole {} is {} mm deep in {} mm of {}, leaving {} mm; keep at least {} mm",
-                        hole.id,
-                        round(hole.depth_mm),
-                        round(thickness),
-                        part.name,
-                        round(thickness - hole.depth_mm),
-                        THIN_WALL_MM,
-                    ),
-                    where_mm: Some((entry.map(round), entry.map(round))),
-                    hint: "Drill shallower (dowels() splits a dowel so a board's face keeps a third of its thickness) or use a thicker part."
-                        .to_owned(),
-                });
-            }
+                (inside, at, face)
+            });
+        let off_face = matches!(fit, Some((false, ..)));
+        // The hole ends in the material on its axis and rim, which a cut,
+        // pocket or boolean behind it can cut short (reviews PG-4, PG-11, run
+        // 1754). Only up to a wall past a blind hole's end matters to the
+        // checks below. A rim already off the face is reported as such, not
+        // again as missing material; one that a round face falls away from
+        // past the hole's end meets none.
+        let falls_away = matches!(fit, Some((_, _, face)) if matches!(
+            face.kind,
+            FaceKind::Cylindrical { radius_mm } if radius < radius_mm
+                && radius_mm - (radius_mm * radius_mm - radius * radius).sqrt() >= hole.depth_mm
+        ));
+        let rim = if off_face || falls_away { 0.0 } else { radius };
+        let depth = hole.depth_mm;
+        // What is not followed has at most the body's thickness, which can
+        // settle a hole on its own.
+        let thickness = if !hole.through {
+            let limit = span.min(depth + least + 1.0);
+            finished
+                .behind_blind(local_entry, local_inward, rim, depth, limit)
+                .map(|(material, _)| material)
+                .or_else(|| (span - depth < least - CONTACT_FIT_MM).then_some(span))
+        } else if depth >= span - CONTACT_FIT_MM {
+            Some(span)
+        } else {
+            finished.last_material(local_entry, local_inward, rim, depth, span)
+        };
+        if let Some((false, at, face)) = fit {
+            issues.push(Issue {
+                source_lines: Vec::new(),
+                subject: Some(hole.id.clone()),
+                severity: Severity::Error,
+                kind: "hole_outside_face",
+                parts: vec![part.name.clone()],
+                message: format!(
+                    "hole {} (d{}) at ({}, {}) on face {} of {} does not fit on the face, which spans {} x {}",
+                    hole.id,
+                    hole.diameter_mm,
+                    round(at[0]),
+                    round(at[1]),
+                    hole.face,
+                    part.name,
+                    round(face.max[0] - face.min[0]),
+                    round(face.max[1] - face.min[1]),
+                ),
+                where_mm: Some((entry.map(round), entry.map(round))),
+                hint: "Move the hole inside the face or enlarge the part.".to_owned(),
+            });
         }
+        let Some(thickness) = thickness else {
+            unverified.push((&hole.id, entry));
+            continue;
+        };
+        if hole.through && hole.depth_mm < thickness - CONTACT_FIT_MM {
+            issues.push(Issue {
+                source_lines: Vec::new(),
+                subject: Some(hole.id.clone()),
+                severity: Severity::Error,
+                kind: "through_hole_too_shallow",
+                parts: vec![part.name.clone()],
+                message: format!(
+                    "through hole {} is {} mm deep but {} spans {} mm along the drilling direction",
+                    hole.id,
+                    round(hole.depth_mm),
+                    part.name,
+                    round(thickness),
+                ),
+                where_mm: Some((entry.map(round), entry.map(round))),
+                hint: "Increase depth to cross the part, or use through=False for a blind hole."
+                    .to_owned(),
+            });
+        } else if !hole.through && hole.depth_mm >= thickness - CONTACT_FIT_MM {
+            issues.push(Issue {
+                source_lines: Vec::new(),
+                subject: Some(hole.id.clone()),
+                severity: Severity::Error,
+                kind: "hole_breaks_through",
+                parts: vec![part.name.clone()],
+                message: format!(
+                    "hole {} is {} mm deep but {} is only {} mm thick there",
+                    hole.id,
+                    round(hole.depth_mm),
+                    part.name,
+                    round(thickness),
+                ),
+                where_mm: Some((entry.map(round), entry.map(round))),
+                hint:
+                    "Reduce depth or increase thickness; use through=True only for an intentional through hole."
+                        .to_owned(),
+            });
+        } else if !hole.through && thickness - hole.depth_mm < least - CONTACT_FIT_MM {
+            let miss = Miss {
+                kind: HOLE_WALL_TOO_THIN,
+                operations: vec![hole.id.clone()],
+                side: None,
+                face: None,
+                measured_mm: thickness - hole.depth_mm,
+                limit_mm: Some(least),
+                assumes: None,
+            };
+            let Some(note) = exceptions.missed(&part.name, &miss, None) else {
+                continue;
+            };
+            issues.push(Issue {
+                source_lines: Vec::new(),
+                subject: Some(miss.subject()),
+                severity: Severity::Warning,
+                kind: HOLE_WALL_TOO_THIN,
+                parts: vec![part.name.clone()],
+                message: format!(
+                    "hole {} is {} mm deep in {} mm of {}, leaving {} mm; keep at least {} mm{note}",
+                    hole.id,
+                    round(hole.depth_mm),
+                    round(thickness),
+                    part.name,
+                    round(thickness - hole.depth_mm),
+                    round(least),
+                ),
+                where_mm: Some((entry.map(round), entry.map(round))),
+                hint: "Drill shallower (dowels() splits a dowel so a board's face keeps a third of its thickness) or use a thicker part."
+                    .to_owned()
+                    + &miss.offer(&part.name),
+            });
+        }
+    }
+    if let Some((_, first)) = unverified.first() {
+        issues.push(Issue {
+            source_lines: Vec::new(),
+            subject: None,
+            severity: Severity::Warning,
+            kind: HOLE_UNVERIFIED,
+            parts: vec![part.name.clone()],
+            message: format!(
+                "how thick {} is at {} is not known, so neither whether a blind hole breaks through or leaves {} mm, nor whether a through hole crosses it",
+                part.name,
+                first_named(unverified.iter().map(|(id, _)| *id)),
+                round(least),
+            ),
+            where_mm: Some((first.map(round), first.map(round))),
+            hint: "No finding against the holes: do not move or redrill them for this. Not followed are shell(), a push_pull() of a curved or already cut face, and swept, lofted, partly revolved and imported bodies and tools; trim(), split(), cut(), pocket() and booleans with boxes, extrusions and full revolves are."
+                .to_owned(),
+        });
+    }
+}
+
+/// `names` as a list that ends after the first eight.
+fn first_named<'a>(names: impl ExactSizeIterator<Item = &'a str>) -> String {
+    const MOST: usize = 8;
+    let more = names.len().saturating_sub(MOST);
+    let named = names.take(MOST).collect::<Vec<_>>().join(", ");
+    if more == 0 {
+        named
+    } else {
+        format!("{named} and {more} more")
     }
 }
 
 /// The least material a blind hole must leave behind it before the far
-/// side shows or breaks out (a 13 mm hinge cup in a 16 mm door leaves 3 mm).
+/// side shows or breaks out (a 13 mm hinge cup in a 16 mm door leaves 3 mm),
+/// unless the part's workshop keeps more.
 pub(crate) const THIN_WALL_MM: f64 = 3.0;
+/// How thick a part is at a hole is not known.
+pub const HOLE_UNVERIFIED: &str = "hole_unverified";
+/// Less than that is left behind a blind hole.
+pub(crate) const HOLE_WALL_TOO_THIN: &str = "hole_wall_too_thin";
+
+/// A joint whose parts' solids were not measured, and whose boxes do not tell
+/// whether it reaches from one to the other.
+pub const JOINT_UNVERIFIED: &str = "joint_unverified";
+
+/// Whether the solids of `a` and `b` are known to be as far apart as their
+/// boxes, or to overlap, without measuring them.
+pub(crate) fn boxes_settle(a: &Part, b: &Part) -> bool {
+    box_is_solid(a) && box_is_solid(b)
+        || facing_mm2(a, b).is_some()
+        || certain_overlap_mm3(a, b).is_some()
+}
+
+/// Whether the faces of `part` bound its finished solid: they follow its body
+/// and its holes.
+pub(crate) fn only_drilled(part: &Part) -> bool {
+    (part.operations.iter()).all(|operation| matches!(operation, ProgramOperation::Hole(_)))
+}
 
 fn joints<'a>(
     model: &'a ProgramModel,
@@ -836,8 +956,9 @@ fn joints<'a>(
         if a.unread_import().is_some() || b.unread_import().is_some() {
             continue;
         }
+        let answer = exact.decides(a, b);
         // `None`: apart by an unknown clearance above the contact tolerance.
-        let apart = match exact.decides(a, b) {
+        let apart = match answer {
             Some(pair) => match pair.gap_mm() {
                 Some(gap) => (gap > joint.max_gap_mm + CONTACT_FIT_MM).then_some(Some(gap)),
                 // Solids are no closer than their boxes, so the boxes' gap is
@@ -859,33 +980,69 @@ fn joints<'a>(
             }
         };
         let why = match apart {
-            Some(apart) => {
-                if apart.is_none() && joint.max_gap_mm > CONTACT_FIT_MM {
-                    continue;
-                }
-                apart.map_or("their solids do not touch".to_owned(), |gap| {
-                    format!("they are {} mm apart", round(gap))
-                })
+            // The boxes' gap is only a least one of cut or shaped solids
+            // (review run 1757: 4 mm said of solids 104 mm apart).
+            Some(Some(gap)) => {
+                let measured = answer.is_some_and(|pair| pair.gap_mm().is_some());
+                let least = if measured || boxes_settle(a, b) {
+                    ""
+                } else {
+                    "at least "
+                };
+                Some(format!("they are {least}{} mm apart", round(gap)))
+            }
+            Some(None) if boxes_settle(a, b) => continue,
+            Some(None) if joint.max_gap_mm <= CONTACT_FIT_MM => {
+                Some("their solids do not touch".to_owned())
             }
             // Boxes within the gap that share no face (R1126ac P3: two cubes
             // meeting at an edge passed as joined).
-            None if meet_without_face(a, b) => "they meet only at an edge or a corner".to_owned(),
-            None => continue,
+            None if meet_without_face(a, b) => {
+                Some("they meet only at an edge or a corner".to_owned())
+            }
+            // The boxes are within the gap, the solids perhaps not (review run
+            // 1755: a post trimmed 100 mm short of its mate passed as joined).
+            Some(None) => None,
+            None if answer.is_none()
+                && !boxes_settle(a, b)
+                && !(only_drilled(a) && only_drilled(b) && faces.contact(a, b).is_some()) =>
+            {
+                None
+            }
+            _ => continue,
+        };
+        let (severity, kind, message, hint) = match why {
+            Some(why) => (
+                Severity::Error,
+                "joint_without_contact",
+                format!(
+                    "joint {} connects {} and {}, but {why} (allowed gap {} mm)",
+                    joint.name, a.name, b.name, joint.max_gap_mm
+                ),
+                "Move the parts face to face or remove the joint.",
+            ),
+            None => (
+                Severity::Warning,
+                JOINT_UNVERIFIED,
+                format!(
+                    "joint {} connects {} and {}, but how far apart their solids are was not measured (allowed gap {} mm)",
+                    joint.name, a.name, b.name, joint.max_gap_mm
+                ),
+                MEASURE_THE_SOLIDS,
+            ),
         };
         issues.push(Issue {
             source_lines: Vec::new(),
-            severity: Severity::Error,
-            kind: "joint_without_contact",
+            subject: None,
+            severity,
+            kind,
             parts: joint.parts.to_vec(),
-            message: format!(
-                "joint {} connects {} and {}, but {why} (allowed gap {} mm)",
-                joint.name, a.name, b.name, joint.max_gap_mm
-            ),
+            message,
             where_mm: Some((
                 std::array::from_fn(|i| a.world_bounds().0[i].min(b.world_bounds().0[i])),
                 std::array::from_fn(|i| a.world_bounds().1[i].max(b.world_bounds().1[i])),
             )),
-            hint: "Move the parts face to face or remove the joint.".to_owned(),
+            hint: hint.to_owned(),
         });
     }
 }
@@ -894,7 +1051,7 @@ fn joints<'a>(
 /// axes: then they meet at most along an edge or at a corner, and no face of one
 /// can lie on a face of the other, whatever their solids inside the boxes are.
 /// Parts turned differently are not decided here.
-fn meet_without_face(a: &Part, b: &Part) -> bool {
+pub(crate) fn meet_without_face(a: &Part, b: &Part) -> bool {
     let Some((b_min, b_max)) = in_frame_of(a, b) else {
         return false;
     };
@@ -946,6 +1103,7 @@ fn params(model: &ProgramModel, issues: &mut Vec<Issue>) {
             };
             issues.push(Issue {
                 source_lines: Vec::new(),
+                subject: None,
                 severity: Severity::Error,
                 kind: "param_out_of_range",
                 parts: Vec::new(),
@@ -963,6 +1121,7 @@ fn params(model: &ProgramModel, issues: &mut Vec<Issue>) {
         if low || high {
             issues.push(Issue {
                 source_lines: Vec::new(),
+                subject: None,
                 severity: Severity::Error,
                 kind: "param_out_of_range",
                 parts: Vec::new(),
@@ -990,12 +1149,19 @@ fn support<'a>(
     let count = model.parts.len();
     let floor = model.floor_z_mm.unwrap_or(0.0);
     let grounded = model.grounded_parts();
-    let supported: Vec<bool> = model
+    // None: whether it stands on the floor is not known.
+    let supported: Vec<Option<bool>> = model
         .parts
         .iter()
-        .map(|part| grounded.contains(&part.name) || crate::load_path::on_floor(part, floor))
+        .map(|part| {
+            if grounded.contains(&part.name) {
+                Some(true)
+            } else {
+                on_floor(part, floor)
+            }
+        })
         .collect();
-    if model.floor_z_mm.is_none() && !supported.iter().any(|value| *value) {
+    if model.floor_z_mm.is_none() && supported.iter().all(|stands| *stands == Some(false)) {
         return;
     }
     // Which parts touch or are joined, through each other, as groups; a part
@@ -1019,11 +1185,13 @@ fn support<'a>(
         };
         let (part, other) = (&model.parts[left], &model.parts[right]);
         let reach = joint.max_gap_mm + CONTACT_FIT_MM;
-        if gap(part, other) <= reach
-            && exact
-                .decides(part, other)
-                .is_none_or(|pair| pair.gap_mm().is_some_and(|gap| gap <= reach))
-        {
+        // Solids known only to be apart are as far apart as their boxes where
+        // those settle it: a drilled door across its reveal.
+        let reaches = |pair: crate::exact::ExactPair| match pair.gap_mm() {
+            Some(gap) => gap <= reach,
+            None => boxes_settle(part, other),
+        };
+        if gap(part, other) <= reach && exact.decides(part, other).is_none_or(reaches) {
             join(&mut groups, left, right);
         }
     }
@@ -1049,8 +1217,12 @@ fn support<'a>(
         ControlFlow::Continue(())
     });
     let standing: std::collections::BTreeSet<usize> = (0..count)
-        .filter(|item| supported[*item])
+        .filter(|item| supported[*item] == Some(true))
         .map(|item| root(&groups, item))
+        .collect();
+    let unsure: std::collections::BTreeMap<usize, usize> = (0..count)
+        .filter(|item| supported[*item].is_none())
+        .map(|item| (root(&groups, item), item))
         .collect();
     // A bought part whose file is not read yet is a point: what it touches is
     // not known, which the statics and collisions say, not that it floats
@@ -1064,13 +1236,21 @@ fn support<'a>(
         if part.is_solid() && !any_unread && !standing.contains(&root(&groups, index)) {
             issues.push(Issue {
                 source_lines: Vec::new(),
+                subject: None,
                 severity: Severity::Warning,
                 kind: "floating_part",
                 parts: vec![part.name.clone()],
-                message: format!(
-                    "{} touches nothing anchored or resting on the floor (z = {floor})",
-                    part.name
-                ),
+                message: match unsure.get(&root(&groups, index)) {
+                    Some(stands) => format!(
+                        "{} may touch nothing anchored or resting on the floor (z = {floor}): {}",
+                        part.name,
+                        doubted_floor(&model.parts[*stands].name)
+                    ),
+                    None => format!(
+                        "{} touches nothing anchored or resting on the floor (z = {floor})",
+                        part.name
+                    ),
+                },
                 where_mm: {
                     let (min, max) = part.world_bounds();
                     Some((min.map(round), max.map(round)))
@@ -1090,6 +1270,7 @@ fn unread_imports(model: &ProgramModel, issues: &mut Vec<Issue>) {
         };
         issues.push(Issue {
             source_lines: Vec::new(),
+            subject: None,
             severity: Severity::Warning,
             kind: IMPORT_UNREAD,
             parts: vec![part.name.clone()],
@@ -1099,10 +1280,33 @@ fn unread_imports(model: &ProgramModel, issues: &mut Vec<Issue>) {
                 part.name
             ),
             where_mm: None,
-            hint: "Check the program from its file, or apply it, so Kečup reads the STEP file \
-                   next to it."
-                .to_owned(),
+            hint: crate::expect::READ_THE_FILE.to_owned(),
         });
+    }
+}
+
+/// The tags the parts carry.
+pub(crate) fn carried_tags(model: &ProgramModel) -> std::collections::BTreeSet<&str> {
+    (model.parts.iter())
+        .flat_map(|part| part.tags.iter().map(String::as_str))
+        .collect()
+}
+
+pub(crate) fn quoted(tags: &mut dyn Iterator<Item = &str>) -> String {
+    tags.map(|tag| format!("{tag:?}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// For a tag no part carries.
+pub(crate) fn carried_tags_hint(carried: &std::collections::BTreeSet<&str>) -> String {
+    if carried.is_empty() {
+        "No part carries a tag; give the parts theirs with tag().".to_owned()
+    } else {
+        format!(
+            "Check the spelling; the parts carry {}.",
+            quoted(&mut carried.iter().copied())
+        )
     }
 }
 
@@ -1111,21 +1315,11 @@ fn unread_imports(model: &ProgramModel, issues: &mut Vec<Issue>) {
 /// that carry none of its tags, which then reach no hardware list or bar
 /// schedule.
 fn production(model: &ProgramModel, issues: &mut Vec<Issue>) {
-    use std::collections::BTreeSet;
     alternatives_counted(model, issues);
     if model.production_scope.is_empty() {
         return;
     }
-    let carried = model
-        .parts
-        .iter()
-        .flat_map(|part| part.tags.iter().map(String::as_str))
-        .collect::<BTreeSet<_>>();
-    let quoted = |tags: &mut dyn Iterator<Item = &str>| {
-        tags.map(|tag| format!("{tag:?}"))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
+    let carried = carried_tags(model);
     let made_any = model.parts.iter().any(|part| model.in_production(part));
     let unused = quoted(
         &mut model
@@ -1152,15 +1346,9 @@ fn production(model: &ProgramModel, issues: &mut Vec<Issue>) {
                 )
             },
             where_mm: None,
-            hint: if carried.is_empty() {
-                "No part carries a tag; tag the parts that are made with tag().".to_owned()
-            } else {
-                format!(
-                    "Check the spelling; the parts carry {}.",
-                    quoted(&mut carried.iter().copied())
-                )
-            },
+            hint: carried_tags_hint(&carried),
             source_lines: Vec::new(),
+            subject: None,
         });
     }
     if !made_any {
@@ -1191,6 +1379,7 @@ fn production(model: &ProgramModel, issues: &mut Vec<Issue>) {
         hint: "Tag them with tag(parts, \"<tag>\") to order them, or leave them out on purpose."
             .to_owned(),
         source_lines: Vec::new(),
+        subject: None,
     });
 }
 
@@ -1228,6 +1417,7 @@ fn alternatives_counted(model: &ProgramModel, issues: &mut Vec<Issue>) {
             where_mm: None,
             hint: alternatives_hint(model, set, counted.first().copied().unwrap_or_default()),
             source_lines: Vec::new(),
+            subject: None,
         });
     }
 }
@@ -1315,14 +1505,19 @@ pub(crate) fn validate_with_faces<'a>(
     unread_imports(model, &mut issues);
     params(model, &mut issues);
     production(model, &mut issues);
+    crate::loads::unused_tags(model, &mut issues);
     crate::motion::issues(model, &mut issues);
     collisions(model, exact, &mut issues);
+    crate::near_gap::issues(model, exact, &mut issues);
     crate::clearance::issues(model, &mut issues);
-    holes(model, &mut issues);
+    let mut exceptions = Exceptions::of(model);
+    holes(model, &mut exceptions, &mut issues);
+    crate::workshop::issues(model, &mut exceptions, &mut issues);
+    exceptions.unused(model, &mut issues);
     joints(model, exact, &mut issues, faces);
     crate::connectivity::issues(model, exact, &mut issues);
     support(model, exact, &mut issues, faces);
-    crate::load_path::issues(model, &mut issues, faces);
+    crate::load_path::issues(model, exact, &mut issues, faces);
     crate::expect::check(model, exact, &mut issues);
     issues.sort_by_key(|issue| issue.severity);
     issues

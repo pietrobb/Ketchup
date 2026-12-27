@@ -5,12 +5,15 @@
 //! part through a joint declared `bearing=True`. Touching a part from the side
 //! carries nothing, and resting on one end only does not hold a beam.
 
-use crate::contact::ContactFaces;
+use crate::contact::{ContactFaces, doubted_rest};
+use crate::exact::ExactShapes;
 use crate::model::{Joint, Part, ProgramModel, ProgramPartBody};
 use crate::near_pairs::near_pairs;
-use crate::validate::{Issue, Severity};
+use crate::validate::{
+    Issue, Severity, boxes_settle, gap, is_box, meet_without_face, only_drilled,
+};
 use ketchup_geometry::linalg::cross2;
-use ketchup_model::tolerance::CONTACT_FIT_MM;
+use ketchup_model::tolerance::{CONTACT_FIT_MM, DEFAULT_LINEAR_TOLERANCE_MM};
 use ketchup_tolerance::ROUNDING;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -48,9 +51,13 @@ impl LoadPath {
 const RESTS_ON: f64 = -0.5;
 
 /// Where a part bears on one supporter, as world points.
-struct Bearing {
+struct Bearing<'a> {
     supporter: usize,
     points: Vec<[f64; 3]>,
+    /// Whether it bears there at all is not known ([`crate::contact::Contact::doubtful`]).
+    doubtful: bool,
+    /// The bearing joint it hangs by.
+    joint: Option<&'a str>,
 }
 
 /// Centre of the part's volume: the profile centroid of a straight-sided
@@ -139,6 +146,53 @@ fn over(p: [f64; 2], points: &[[f64; 3]]) -> bool {
     }
 }
 
+/// Whether a bearing joint reaches from the part it carries to the one that
+/// carries it; `None`: how far apart their finished solids are is not known.
+/// One across more than its allowed gap carries nothing (review run 1762: a
+/// beam went on hanging from a post cut off 100 mm under it). Shared by the
+/// load path and the load transfer; `exact` holds what was measured.
+pub(crate) fn joint_reaches<'a>(
+    joint: &Joint,
+    exact: &ExactShapes,
+    faces: &mut ContactFaces<'a>,
+    carried: &'a Part,
+    carrier: &'a Part,
+) -> Option<bool> {
+    // What a part read from a file not read yet touches is not known, which
+    // its own checks say.
+    if carried.unread_import().is_some() || carrier.unread_import().is_some() {
+        return Some(true);
+    }
+    let reach = joint.max_gap_mm + CONTACT_FIT_MM;
+    let measured = exact.decides(carried, carrier);
+    if let Some(gap) = measured.and_then(|pair| pair.gap_mm()) {
+        return Some(gap <= reach);
+    }
+    // Solids are no closer than their boxes.
+    if gap(carried, carrier) > reach || meet_without_face(carried, carrier) {
+        return Some(false);
+    }
+    if boxes_settle(carried, carrier) || !faces.contacts(carried, carrier).is_empty() {
+        return Some(true);
+    }
+    let near = [(carried, carrier), (carrier, carried)]
+        .map(|(part, other)| part.is_left_near(other, reach));
+    if near.contains(&Some(false)) {
+        return Some(false);
+    }
+    // Near the box of the other part is near its solid only where that is one.
+    let solid = |part: &Part| is_box(part) && only_drilled(part);
+    (near == [Some(true); 2] && (solid(carried) || solid(carrier))).then_some(true)
+}
+
+/// Why a joint of which [`joint_reaches`] is not known is not counted as
+/// carrying.
+pub(crate) fn doubted_joint(joint: &str, carried: &str, carrier: &str) -> String {
+    format!(
+        "whether joint {joint} reaches from {carried} to {carrier} is not verified: how far apart their finished solids are is not followed"
+    )
+}
+
 /// Where a bearing joint passes its load: at its fasteners, else on the
 /// contact of its parts, else over the overlap of their boxes (a hanger
 /// across a small gap). Shared by the load path and the load transfer.
@@ -175,15 +229,30 @@ fn corners((min, max): ([f64; 3], [f64; 3])) -> Vec<[f64; 3]> {
         .collect()
 }
 
-/// Whether `part` stands on the floor. Booleans (a trim at the floor) can end
-/// a part exactly at the floor although its uncut box reaches below.
-pub(crate) fn on_floor(part: &Part, floor: f64) -> bool {
+/// Whether `part` stands on the floor; `None`: what is left of it there is not
+/// known. Booleans (a trim at the floor) can end a part exactly at the floor
+/// although its uncut box reaches below, or take its foot away (review run
+/// 1761: a post cut off 100 mm above the floor still stood on it).
+pub(crate) fn on_floor(part: &Part, floor: f64) -> Option<bool> {
     let (min, max) = part.world_bounds();
-    if part.booleans().next().is_none() {
+    let reaches = if part.booleans().next().is_none() {
         (min[2] - floor).abs() <= CONTACT_FIT_MM
     } else {
         min[2] <= floor + CONTACT_FIT_MM && max[2] > floor + CONTACT_FIT_MM
+    };
+    if !reaches {
+        return Some(false);
     }
+    // Just above what still counts as touching the floor, within a thin part.
+    let above = floor + CONTACT_FIT_MM + 10.0 * DEFAULT_LINEAR_TOLERANCE_MM;
+    part.is_left_at(above.min((min[2].max(floor) + max[2]) / 2.0))
+}
+
+/// Why a part of which [`on_floor`] is not known is not counted as standing.
+pub(crate) fn doubted_floor(part: &str) -> String {
+    format!(
+        "whether {part} stands on the floor is not verified: it was cut there, and its section or that of the tool is not followed"
+    )
 }
 
 fn round(value: f64) -> f64 {
@@ -192,6 +261,7 @@ fn round(value: f64) -> f64 {
 
 pub(crate) fn issues<'a>(
     model: &'a ProgramModel,
+    exact: &ExactShapes,
     issues: &mut Vec<Issue>,
     faces: &mut ContactFaces<'a>,
 ) {
@@ -216,18 +286,22 @@ pub(crate) fn issues<'a>(
             if model.are_alternatives(a, b) {
                 return ControlFlow::Continue(());
             }
-            for contact in faces.contacts(a, b) {
+            for contact in faces.every_contact(a, b) {
                 if contact.normal[2] <= RESTS_ON {
                     bearings[left].push(Bearing {
                         supporter: right,
                         points: contact.points_mm,
+                        doubtful: contact.doubtful,
+                        joint: None,
                     });
                 } else if contact.normal[2] >= -RESTS_ON {
                     bearings[right].push(Bearing {
                         supporter: left,
                         points: contact.points_mm,
+                        doubtful: contact.doubtful,
+                        joint: None,
                     });
-                } else {
+                } else if !contact.doubtful {
                     beside[left].insert(right);
                     beside[right].insert(left);
                 }
@@ -235,24 +309,43 @@ pub(crate) fn issues<'a>(
             ControlFlow::Continue(())
         },
     );
+    // Joints too far from what they would hang a part on, to name them.
+    let mut away: Vec<BTreeSet<String>> = parts.iter().map(|_| BTreeSet::new()).collect();
     // A bearing joint carries its first part into its second, as `loads` reads it.
     for joint in model.joints.iter().filter(|joint| joint.bearing) {
         let (Some(carried), Some(carrier)) = (index(&joint.parts[0]), index(&joint.parts[1]))
         else {
             continue;
         };
+        let reaches = joint_reaches(joint, exact, faces, &parts[carried], &parts[carrier]);
+        if reaches == Some(false) {
+            away[carried].insert(format!(
+                "joint {} does not reach from it to {}",
+                joint.name, parts[carrier].name
+            ));
+            continue;
+        }
         let points = joint_points(joint, faces, &parts[carried], &parts[carrier]);
         bearings[carried].push(Bearing {
             supporter: carrier,
             points,
+            doubtful: reaches.is_none(),
+            joint: Some(&joint.name),
         });
     }
 
     let centres: Vec<_> = parts.iter().map(centre_of_mass).collect();
-    let mut carried: Vec<bool> = parts
+    let stands: Vec<Option<bool>> = parts
         .iter()
-        .map(|part| grounded.contains(&part.name) || on_floor(part, floor))
+        .map(|part| {
+            if grounded.contains(&part.name) {
+                Some(true)
+            } else {
+                on_floor(part, floor)
+            }
+        })
         .collect();
+    let mut carried: Vec<bool> = stands.iter().map(|stands| *stands == Some(true)).collect();
     // Windows, doors and finishes touching a member do not hold it up.
     let may_carry: Vec<bool> = parts
         .iter()
@@ -266,7 +359,12 @@ pub(crate) fn issues<'a>(
         })
         .collect();
     for list in &mut bearings {
-        list.retain(|bearing| may_carry[bearing.supporter]);
+        list.retain_mut(|bearing| {
+            // It carries only if it stands on the floor.
+            let unsure = !may_carry[bearing.supporter] && stands[bearing.supporter].is_none();
+            bearing.doubtful |= unsure;
+            may_carry[bearing.supporter] || unsure
+        });
     }
     for (item, set) in beside.iter_mut().enumerate() {
         if !may_carry[item] {
@@ -280,23 +378,36 @@ pub(crate) fn issues<'a>(
                     .any(|bearing| bearing.supporter == *other)
         });
     }
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for item in 0..parts.len() {
-            if carried[item] || !may_carry[item] {
-                continue;
-            }
-            let points: Vec<[f64; 3]> = bearings[item]
-                .iter()
-                .filter(|bearing| carried[bearing.supporter])
-                .flat_map(|bearing| bearing.points.iter().copied())
-                .collect();
-            if over([centres[item][0], centres[item][1]], &points) {
-                carried[item] = true;
-                changed = true;
+    let pass_down = |carried: &mut Vec<bool>, doubtful: bool| {
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for item in 0..parts.len() {
+                if carried[item] || !may_carry[item] {
+                    continue;
+                }
+                let points: Vec<[f64; 3]> = bearings[item]
+                    .iter()
+                    .filter(|bearing| carried[bearing.supporter] && (doubtful || !bearing.doubtful))
+                    .flat_map(|bearing| bearing.points.iter().copied())
+                    .collect();
+                if over([centres[item][0], centres[item][1]], &points) {
+                    carried[item] = true;
+                    changed = true;
+                }
             }
         }
+    };
+    pass_down(&mut carried, false);
+    // Those that would be carried if every doubtful bearing held and every
+    // part that may stand on the floor did.
+    let mut perhaps: Vec<bool> = carried
+        .iter()
+        .zip(&stands)
+        .map(|(carried, stands)| *carried || stands.is_none())
+        .collect();
+    if perhaps != carried || bearings.iter().flatten().any(|bearing| bearing.doubtful) {
+        pass_down(&mut perhaps, true);
     }
 
     // A bought part whose file is not read yet is a point: as a member it is
@@ -323,13 +434,13 @@ pub(crate) fn issues<'a>(
             let carrying = names(
                 &mut bearings[item]
                     .iter()
-                    .filter(|bearing| carried[bearing.supporter])
+                    .filter(|bearing| carried[bearing.supporter] && !bearing.doubtful)
                     .map(|bearing| bearing.supporter),
             );
             let uncarried = names(
                 &mut bearings[item]
                     .iter()
-                    .filter(|bearing| !carried[bearing.supporter])
+                    .filter(|bearing| !carried[bearing.supporter] && !bearing.doubtful)
                     .map(|bearing| bearing.supporter),
             );
             let sideways = names(&mut beside[item].iter().copied());
@@ -362,10 +473,34 @@ pub(crate) fn issues<'a>(
                     unread.join(", ")
                 ));
             }
+            for joint in &away[item] {
+                message.push_str("; ");
+                message.push_str(joint);
+            }
+            let doubted: BTreeSet<(usize, Option<&str>)> = bearings[item]
+                .iter()
+                .filter(|bearing| bearing.doubtful)
+                .map(|bearing| (bearing.supporter, bearing.joint))
+                .collect();
+            if stands[item].is_none() {
+                message.push_str("; ");
+                message.push_str(&doubted_floor(&part.name));
+            }
+            for (supporter, joint) in doubted {
+                message.push_str("; ");
+                message.push_str(&if stands[supporter].is_none() {
+                    doubted_floor(&parts[supporter].name)
+                } else if let Some(joint) = joint {
+                    doubted_joint(joint, &part.name, &parts[supporter].name)
+                } else {
+                    doubted_rest(&part.name, &parts[supporter].name)
+                });
+            }
             let (min, max) = bounds[item];
             issues.push(Issue {
                 source_lines: Vec::new(),
-                severity: if unread.is_empty() {
+                subject: None,
+                severity: if unread.is_empty() && !perhaps[item] {
                     Severity::Error
                 } else {
                     Severity::Warning

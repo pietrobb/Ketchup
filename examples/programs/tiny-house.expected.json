@@ -79,6 +79,9 @@
       }
     ],
     "machining": [],
+    "tools_unverified": {
+      "count": 105
+    },
     "total_parts": 754
   },
   "design": {
@@ -108,10 +111,11 @@
   },
   "errors": 0,
   "issues": {
-    "count": 805,
+    "count": 807,
     "kinds": {
       "collision_unverified": 795,
-      "group_contact_unverified": 10
+      "group_contact_unverified": 10,
+      "near_gap_unverified": 2
     }
   },
   "joints": {
@@ -121,6 +125,9 @@
     }
   },
   "loads": {
+    "estimated_reactions": {
+      "count": 258
+    },
     "joints": {
       "hanger:konštrukcia/strecha južná/výmena dolná+konštrukcia/strecha južná/krokva 5": {
         "loads_n": {
@@ -413,6 +420,30 @@
     },
     "members": {
       "count": 230
+    },
+    "open_loads": {
+      "count": 158
+    },
+    "own_weight": {
+      "left_out": [
+        {
+          "count": 32,
+          "parts": [
+            "schody/stupeň 13",
+            "podkrovie/zábradlie juh",
+            "podkrovie/zábradlie sever",
+            "podkrovie/zábradlie západ",
+            "komín/stropný prechod",
+            "dvere/frame head",
+            "dvere/frame left",
+            "dvere/frame right"
+          ],
+          "reason": "nábytok je v úžitkovom zaťažení; schody stoja na základovej doske; váha okien, dverí, zábradlia a prechodu komína závisí od výrobku a v kontrole nie je"
+        }
+      ]
+    },
+    "passed_on": {
+      "count": 499
     }
   },
   "log": [
@@ -489,5 +520,5 @@
     }
   },
   "unused_overrides": [],
-  "warnings": 805
+  "warnings": 807
 }

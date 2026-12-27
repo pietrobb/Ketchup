@@ -161,6 +161,11 @@
         ]
       }
     ],
+    "tools_unverified": [
+      "partition",
+      "left shelf",
+      "right shelf"
+    ],
     "total_parts": 3
   },
   "errors": 0,

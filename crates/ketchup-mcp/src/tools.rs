@@ -567,7 +567,10 @@ impl Tools {
         if action != "image" {
             return self.send(&action, args, DEFAULT_WAIT);
         }
-        args.retain(|_, value| is_set(value));
+        // A direction of zeros is a client's default, not a direction.
+        args.retain(|_, value| {
+            is_set(value) && !value.as_array().is_some_and(|v| !v.iter().any(is_set))
+        });
         let detail: Map<String, Value> = [
             ("detail_occurrence_id", "occurrence_id"),
             ("detail_kind", "kind"),
@@ -596,7 +599,12 @@ impl Tools {
             IMAGE_PROTOCOL_VERSION.into(),
         );
         args.entry("capture_mode").or_insert("offscreen".into());
-        args.entry("max_side_px").or_insert(512.into());
+        let side_px = if args.get("view").and_then(Value::as_str) == Some("four") {
+            1600
+        } else {
+            512
+        };
+        args.entry("max_side_px").or_insert(side_px.into());
         args.insert("framing".into(), framing.into());
         match self.request("image", args, DEFAULT_WAIT)? {
             Reply::Done { stamp, result } => Ok(image_output(stamp, result)),

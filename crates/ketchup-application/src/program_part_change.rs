@@ -556,7 +556,7 @@ fn listed(names: &[String]) -> String {
 /// Fields of a program model that hold names of something else than parts:
 /// parameters, materials, attributes, tags and annotations keep their names
 /// and texts in a rename.
-const NOT_PART_NAMES: [&str; 13] = [
+const NOT_PART_NAMES: [&str; 14] = [
     "annotations",
     "params",
     "material",
@@ -564,6 +564,7 @@ const NOT_PART_NAMES: [&str; 13] = [
     "tags",
     "material_weights",
     "weight_scope",
+    "weights_left_out",
     "production_scope",
     "strength_classes",
     "stock",

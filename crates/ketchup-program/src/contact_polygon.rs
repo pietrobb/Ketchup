@@ -13,7 +13,7 @@ fn sub(a: Point, b: Point) -> Point {
 fn near(a: Point, b: Point) -> bool {
     dot(sub(a, b), sub(a, b)) <= EPS * EPS
 }
-fn edges(rings: &Rings) -> impl Iterator<Item = (Point, Point)> + '_ {
+pub fn edges(rings: &Rings) -> impl Iterator<Item = (Point, Point)> + '_ {
     rings.iter().flat_map(|ring| {
         ring.iter()
             .copied()

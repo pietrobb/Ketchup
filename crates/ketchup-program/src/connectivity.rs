@@ -7,6 +7,11 @@ use ketchup_model::tolerance::CONTACT_FIT_MM;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 
+/// Issue kind of a group whose parts do not all touch.
+pub(crate) const DISCONNECTED_GROUP: &str = "disconnected_group";
+/// Issue kind of a group of which only the exact solids tell whether they do.
+pub(crate) const GROUP_CONTACT_UNVERIFIED: &str = "group_contact_unverified";
+
 /// Unknown is not contact: a non-box pair needs the native solids to settle it.
 fn touching(a: &Part, b: &Part, exact: &ExactShapes) -> Option<bool> {
     if let Some(pair) = exact.between(a, b) {
@@ -111,8 +116,9 @@ pub(crate) fn issues(model: &ProgramModel, exact: &ExactShapes, issues: &mut Vec
         );
         issues.push(Issue {
             source_lines: Vec::new(),
+            subject: None,
             severity: Severity::Warning,
-            kind: if detached { "disconnected_group" } else { "group_contact_unverified" },
+            kind: if detached { DISCONNECTED_GROUP } else { GROUP_CONTACT_UNVERIFIED },
             parts: leaves.into_iter().map(str::to_owned).collect(),
             message: format!(
                 "group {} has {} {}: {}",

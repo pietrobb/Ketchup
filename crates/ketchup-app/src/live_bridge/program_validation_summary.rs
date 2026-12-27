@@ -1,10 +1,13 @@
 //! Separate accepted edits, declared intent and exact evidence; absence is not a pass.
-use ketchup_program::{ProgramModel, Report};
+use ketchup_program::{Issue, ProgramModel, Report, Severity};
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 
-/// Member check counts and bearing joints by status; null for a program without them.
+/// Member check counts and bearing joints by status; null for a program without
+/// them and without declared loads.
 pub(super) fn statics_summary(report: &Report) -> Value {
-    if report.design.is_empty() && report.joints.is_empty() {
+    let uncalculated = &report.loads.uncalculated;
+    if report.design.is_empty() && report.joints.is_empty() && uncalculated.is_empty() {
         return Value::Null;
     }
     let joints_not_verified = report
@@ -17,18 +20,160 @@ pub(super) fn statics_summary(report: &Report) -> Value {
         "bearing_joints": report.joints.len(),
         "bearing_joints_not_verified": joints_not_verified,
         "unassigned_loads": &report.loads.unassigned,
+        "uncalculated": uncalculated,
         "loads_considered": "gravity_only",
         "not_checked": ketchup_program::member_check::NOT_CHECKED,
     })
 }
 
+/// Whether the tools of `workshop()` were checked against every made part, and
+/// under `walls` the parts whose walls no `min_wall` was given for and the edge
+/// finishes the walls were not measured to. A check that did not run, or has
+/// not yet, is never `checked`. Machining known not to keep to the workshop is
+/// `failed`, whatever else is open; what `accept_limit()` accepts of it is listed.
+pub(super) fn workshop_tools(report: &Report) -> Value {
+    let mut tools = tools_state(report);
+    let missed = &report.bom.limits_missed;
+    if !missed.is_empty() {
+        let parts = missed.values().flatten().collect::<BTreeSet<_>>();
+        let counts = (missed.iter())
+            .map(|(kind, parts)| (kind, parts.len()))
+            .collect::<BTreeMap<_, _>>();
+        tools["state"] = json!("failed");
+        tools["limits_missed"] = json!({
+            "issues": counts,
+            "part_count": parts.len(),
+            "parts": parts.iter().take(8).collect::<Vec<_>>(),
+            "details": "program action=report section=issues: the place, the measured value and the limit of each",
+        });
+    }
+    let accepted = &report.bom.limits_accepted;
+    if !accepted.is_empty() {
+        tools["limits_accepted"] = json!({
+            "count": accepted.len(),
+            "accepted": accepted.iter().take(8).collect::<Vec<_>>(),
+        });
+    }
+    let open = &report.bom.walls_unverified;
+    let finishes = &report.bom.finishes_unverified;
+    if open.is_empty() && finishes.is_empty() {
+        return tools;
+    }
+    let mut walls = json!({"state": "not_verified"});
+    if !open.is_empty() {
+        walls["part_count"] = json!(open.len());
+        walls["parts"] = json!(open.iter().take(8).collect::<Vec<_>>());
+        walls["missing"] = json!(
+            "No limit was given for the walls left beside, under and between the holes, pockets, cuts and inward outlines of these parts, so a thin one is not reported: give the workshop() that makes them min_wall=."
+        );
+    }
+    if !finishes.is_empty() {
+        walls["finish_count"] = json!(finishes.len());
+        walls["finishes"] = json!(finishes.iter().take(8).collect::<Vec<_>>());
+        walls["finishes_missing"] = json!(
+            "The walls to these chamfers and fillets were not measured, so a thin one is not reported. Measured are finishes of the edge between an end of an extruded part and a side of it or of a cut, and between two straight sides, unless the edge ends at an earlier finish (name edges that meet in one chamfer() or fillet() call) or machining runs out over it at a slant below 30 degrees (let it cross the edge more squarely)."
+        );
+    }
+    tools["walls"] = walls;
+    tools
+}
+
+fn tools_state(report: &Report) -> Value {
+    let open = &report.bom.tools_unverified;
+    let stopped =
+        (report.issues.iter()).any(|issue| issue.kind == ketchup_program::CHECKS_UNVERIFIED);
+    if open.is_empty() && !stopped && !report.checks_pending() {
+        return json!({"state": "checked",
+            "not_covered": "An outline of a part that only bulges out: how it is sawn or rounded."});
+    }
+    let missing = if open.is_empty() {
+        "The checks of the program have not finished."
+    } else {
+        "Declare the tools these parts are made with: workshop(drills=[(diameter, reach)], cutters=[(diameter, reach)]). A part changed by subtract(), intersect(), union(), shell() or push_pull() stays unverified: make its recesses with hole(), pocket() or cut(). So does one whose body is no extrusion, and one whose own outline turns inwards along more than the cutters reach: make that rebate or groove with pocket() in the side it is milled from. So does one with a fillet() or chamfer() of an inner corner beside a curve, of one piece (name#1) of a side, or too large for its sides: draw the arc in the profile instead."
+    };
+    json!({
+        "state": if report.checks_pending() { "pending" } else { "not_verified" },
+        "part_count": open.len(),
+        "parts": open.iter().take(8).collect::<Vec<_>>(),
+        "missing": missing,
+    })
+}
+
+/// Names in `validation` the declared motions whose travel was not checked from
+/// end to end: not by the conditions of the program, nor by `asked`, the motion
+/// the call itself checks. Not asked for, so named without a verdict.
+pub(super) fn name_unchecked_travel(
+    validation: &mut Value,
+    model: &ProgramModel,
+    asked: Option<&ketchup_application::ProgramMotionCheck>,
+) {
+    let open =
+        model.unchecked_travel(asked.map(|asked| (asked.name.as_str(), asked.from, asked.to)));
+    if let Some(left) = validation["not_assessed"].as_array_mut() {
+        left.retain(|name| name != "motion_travel");
+        if !open.is_empty() {
+            left.push(json!("motion_travel"));
+        }
+    }
+    validation["motion_travel"] = if open.is_empty() {
+        Value::Null
+    } else {
+        json!({
+            "state": "not_assessed",
+            "motion_count": open.len(),
+            "motions": open.iter().take(8).collect::<Vec<_>>(),
+            "missing": "Whether these motions hit anything on the way was not checked beyond the checked ranges: state expect_motion(name) in the program, which every check then settles, or validate with the motion argument over the whole travel.",
+        })
+    };
+}
+
+/// The verdict of the `thermal_check()` build-ups, and what the open ones miss;
+/// null for a program without them. One the report does not hold was not checked.
+fn thermal_summary(report: &Report, model: &ProgramModel) -> Value {
+    if model.thermal.is_empty() {
+        return Value::Null;
+    }
+    let checks = &report.thermal.buildups;
+    let failed = (checks.iter())
+        .filter(|check| check.status == "fail")
+        .map(|check| check.name.as_str())
+        .collect::<Vec<_>>();
+    let open = (model.thermal.iter())
+        .filter_map(
+            |buildup| match checks.iter().find(|c| c.name == buildup.name) {
+                Some(check) if check.status == "not_verified" => {
+                    Some(json!({"name": check.name, "missing": check.missing}))
+                }
+                Some(_) => None,
+                None => Some(json!({"name": buildup.name,
+                    "missing": ["The checks of the program have not finished."]})),
+            },
+        )
+        .collect::<Vec<_>>();
+    json!({
+        "state": if !failed.is_empty() { "failed" } else if !open.is_empty() { "incomplete" } else { "passed" },
+        "buildup_count": model.thermal.len(),
+        "failed_count": failed.len(),
+        "failed": failed.iter().take(8).collect::<Vec<_>>(),
+        "not_verified_count": open.len(),
+        "not_verified": open.iter().take(8).collect::<Vec<_>>(),
+        "details": "report.thermal: U, inner surface and condensation of each build-up",
+    })
+}
+
+/// Whether the issue says that a check is open, not that it found something. A
+/// member that only may not be carried is a warning.
+fn leaves_open(issue: &Issue) -> bool {
+    issue.kind.ends_with("_unverified")
+        || issue.kind == "import_unread"
+        || (issue.kind == "member_not_carried" && issue.severity == Severity::Warning)
+}
+
 pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Value>) -> Value {
     let has = |kind: &str| report.issues.iter().any(|issue| issue.kind == kind);
     let exact_complete = exact.is_some_and(|value| value["state"] == "verified");
-    let unverified = report
-        .issues
-        .iter()
-        .any(|issue| issue.kind.ends_with("_unverified"));
+    let unverified = report.issues.iter().any(leaves_open);
+    let thermal = thermal_summary(report, model);
     let distances = exact.map(|value| &value["distance_measurements_state"]);
     let distance_incomplete = distances.is_some_and(|value| value == "incomplete");
     let required_exact_distances = !ketchup_program::exact::measured_pairs(model).is_empty();
@@ -38,12 +183,17 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
         || report.truncated.is_some()
         || has(ketchup_program::REPORT_TRUNCATED)
         || has(ketchup_program::CHECKS_UNVERIFIED);
-    let dimensions = if model.expectations.is_empty() {
+    let intents = model.expectations.len() + model.motion_conditions.len();
+    let dimensions = if intents == 0 {
         "not_requested"
-    } else if has("expectation_failed") {
+    } else if has("expectation_failed")
+        || has(ketchup_program::motion::MOTION_BLOCKED)
+        || has("motion_condition_invalid")
+    {
         "failed"
     } else if partial
         || has("expectation_unverified")
+        || has(ketchup_program::motion::MOTION_UNVERIFIED)
         || (required_exact_distances && (!exact_complete || distance_incomplete))
     {
         "incomplete"
@@ -61,17 +211,34 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
         .map(|part| part.finished_holes().count())
         .sum::<usize>();
     let mut not_assessed = vec!["assembly_access", "machine_specific_export"];
+    // workshop() asks for the tool check: a part it does not cover is no pass.
+    let tools = if model.workshops.is_empty() {
+        not_assessed.push("workshop_tools");
+        Value::Null
+    } else {
+        workshop_tools(report)
+    };
+    let tools_open = !tools.is_null() && (tools["state"] != "checked" || !tools["walls"].is_null());
     let mut load_state = None;
-    let load_capacity = if report.design.is_empty() {
+    let uncalculated = &report.loads.uncalculated;
+    // As in Report::statics(): a bearing joint or a declared load asks for the
+    // check without members, and a load on no part leaves it open with them.
+    let load_capacity = if report.design.is_empty()
+        && report.joints.is_empty()
+        && report.loads.unassigned.is_empty()
+        && uncalculated.is_empty()
+    {
         not_assessed.insert(0, "load_capacity");
         Value::Null
     } else {
         let members = report.design.summary();
-        let joints_open = report
+        let open = report
             .joints
             .iter()
             .filter(|joint| joint.status == "not_verified")
-            .count();
+            .map(|joint| json!({"joint": joint.joint, "parts": joint.parts, "missing": joint.missing}))
+            .collect::<Vec<_>>();
+        let joints_open = open.len();
         let joints_failed = report
             .joints
             .iter()
@@ -80,7 +247,11 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
         let unassigned = report.loads.unassigned.len();
         let state = if members.fail > 0 || joints_failed > 0 {
             "failed"
-        } else if members.not_verified > 0 || joints_open > 0 || unassigned > 0 {
+        } else if members.not_verified > 0
+            || joints_open > 0
+            || unassigned > 0
+            || !uncalculated.is_empty()
+        {
             "incomplete"
         } else {
             "passed"
@@ -94,29 +265,40 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
             "not_checked": ketchup_program::member_check::NOT_CHECKED,
             "members": members.members, "fail": members.fail, "not_verified": members.not_verified,
             "bearing_joints_not_verified": joints_open,
+            "joints_open": open.iter().take(8).collect::<Vec<_>>(),
             "bearing_joints_failed": joints_failed,
-            "unassigned_loads": unassigned
+            "unassigned_loads": unassigned,
+            "uncalculated": uncalculated,
+            "own_weight_uncounted": &report.loads.own_weight.uncounted,
+            "own_weight_left_out": &report.loads.own_weight.left_out
         })
     };
-    // A requested load check is part of the verdict: an overloaded member fails it.
-    let state = if report.errors > 0 || load_state == Some("failed") {
+    // A requested load, tool or thermal check is part of the verdict: an
+    // overloaded member or a missed workshop limit fails it.
+    let state = if report.errors > 0
+        || load_state == Some("failed")
+        || tools["state"] == "failed"
+        || thermal["state"] == "failed"
+    {
         "failed"
     } else if !exact_complete
         || partial
         || unverified
         || distance_incomplete
+        || tools_open
+        || thermal["state"] == "incomplete"
         || load_state == Some("incomplete")
     {
         "incomplete"
     } else {
         "passed"
     };
-    json!({
+    let mut summary = json!({
         "load_capacity": load_capacity,
         "state": state,
         "program": {"state": "accepted", "method": "starlark_evaluation"},
         "declared_intent": {
-            "state": dimensions, "checks": model.expectations.len(),
+            "state": dimensions, "checks": intents,
             "method": "program_constraints_with_available_exact_evidence",
             "scope": "declared_expectations_only"
         },
@@ -132,20 +314,65 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
             "scope": "program_parts_and_requested_exact_pairs"
         },
         "joints_and_holes": {
-            "state": if report.checks_pending() { "pending" } else { "checked" },
+            "state": if report.checks_pending() { "pending" } else if has(ketchup_program::HOLE_UNVERIFIED) || has(ketchup_program::JOINT_UNVERIFIED) { "incomplete" } else { "checked" },
             "method": "declared_geometry_rules",
             "joints": model.joints.len(), "holes": holes,
             "scope": "declared_joints_and_machining_only",
             "exact_manufacturing_verification": "not_evaluated"
         },
+        "workshop_tools": tools,
+        "thermal": thermal,
         "not_assessed": not_assessed
-    })
+    });
+    name_unchecked_travel(&mut summary, model, None);
+    summary
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeMap;
+
+    /// Review run 1754: a hole through what a trim left failed no check, and
+    /// one in a part whose shape is not followed read as checked.
+    #[test]
+    fn a_hole_is_judged_on_the_finished_part_or_not_called_checked() {
+        let judged = |shaped: &str, depth: f64| {
+            let source = format!(
+                "p=box('p',(200,100,30),grounded=True)\n{shaped}\nhole(p,'z+',at=(100,50),diameter=8,depth={depth})\n"
+            );
+            let (evaluated, report) =
+                ketchup_program::run("hole.star", &source, &BTreeMap::new()).unwrap();
+            let exact = json!({"state":"verified"});
+            let said = summary(&report, &evaluated.model, Some(&exact));
+            [&said["state"], &said["joints_and_holes"]["state"]]
+                .map(|v| v.as_str().unwrap().to_owned())
+        };
+        let trim = "trim(p,(0,0,12),(0,0,-1))";
+        assert_eq!(judged(trim, 20.0), ["failed", "checked"]);
+        assert_eq!(judged(trim, 12.0), ["passed", "checked"]);
+        let shell = "shell(p,thickness=5,open=['z-'])";
+        assert_eq!(judged(shell, 12.0), ["incomplete", "incomplete"]);
+    }
+
+    /// Review run 1755: a joint whose parts' solids were not measured is not
+    /// among the checked ones.
+    #[test]
+    fn a_joint_the_solids_were_not_measured_for_is_not_called_checked() {
+        let judged = |cut: &str| {
+            let source = format!(
+                "post=box('post',(60,60,800),grounded=True)\n{cut}\nbeam=box('beam',(60,60,60),at=(0,0,802),grounded=True)\njoint(post,beam,kind='fixed',max_gap=3)\n"
+            );
+            let (evaluated, report) =
+                ketchup_program::run("joint.star", &source, &BTreeMap::new()).unwrap();
+            let exact = json!({"state":"verified"});
+            let said = summary(&report, &evaluated.model, Some(&exact));
+            [&said["state"], &said["joints_and_holes"]["state"]]
+                .map(|v| v.as_str().unwrap().to_owned())
+        };
+        assert_eq!(judged(""), ["passed", "checked"]);
+        let trim = "trim(post,(0,0,700),(0,0,1))";
+        assert_eq!(judged(trim), ["incomplete", "incomplete"]);
+    }
 
     #[test]
     fn accepted_program_is_not_exact_validation_and_incomplete_distance_is_not_pass() {
@@ -199,6 +426,548 @@ mod tests {
         }
     }
 
+    /// A program that names its tools asks for the tool check: a part it does
+    /// not cover leaves the summary incomplete, and says which part.
+    #[test]
+    fn a_part_the_declared_tools_were_not_checked_for_is_no_pass() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let summarized = |workshop: &str, recess: &str| {
+            let source = format!(
+                "{workshop}\np = box('plate', (200, 100, 18), at = (1000, 0, 0), material = 'MDF', grounded = True)\n{recess}"
+            );
+            let (evaluated, report) =
+                ketchup_program::run("tools.star", &source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.issues);
+            summary(&report, &evaluated.model, Some(&exact))
+        };
+        let tools =
+            "workshop(drills = [(5, 40), (8, 12)], cutters = [(8, 20), (12, 40)], min_wall = 4)";
+        let seat =
+            "subtract(p, box('t', (60, 40, 10), at = (1050, 30, 9), tool = True), name = 'seat')";
+        let bored = "hole(p, 'z+', at = (50, 50), diameter = 5, depth = 10)";
+
+        let open = summarized(tools, seat);
+        assert_eq!(open["state"], "incomplete", "{open:#}");
+        assert_eq!(open["workshop_tools"]["state"], "not_verified");
+        assert_eq!(open["workshop_tools"]["part_count"], 1);
+        assert_eq!(open["workshop_tools"]["parts"], json!(["plate"]));
+
+        let checked = summarized(tools, bored);
+        assert_eq!(checked["state"], "passed", "{checked:#}");
+        assert_eq!(checked["workshop_tools"]["state"], "checked");
+
+        // A check that did not run found no part unverified, and none checked.
+        let source = format!("{tools}\np = box('plate', (200, 100, 18), grounded = True)\n{bored}");
+        let (evaluated, _) = ketchup_program::run("tools.star", &source, &BTreeMap::new()).unwrap();
+        let stopped = ketchup_program::ProgramError {
+            code: "check_deadline",
+            message: "out of time".to_owned(),
+            location: None,
+        };
+        let report = ketchup_program::Report::unfinished(&evaluated, &stopped);
+        let stopped = summary(&report, &evaluated.model, Some(&exact));
+        assert_eq!(stopped["workshop_tools"]["state"], "not_verified");
+        assert_eq!(stopped["workshop_tools"]["part_count"], 0);
+
+        // Without workshop() the check was not asked for: no verdict, but named.
+        let unasked = summarized("", bored);
+        assert_eq!(unasked["state"], "passed", "{unasked:#}");
+        assert_eq!(unasked["workshop_tools"], Value::Null);
+        let left = unasked["not_assessed"].as_array().unwrap();
+        assert!(left.contains(&json!("workshop_tools")), "{unasked:#}");
+    }
+
+    /// Review run 1796: a slot too narrow for every cutter failed when `cut()`
+    /// made it, and passed when it was drawn in the outline.
+    #[test]
+    fn a_slot_in_the_outline_gets_the_verdict_of_the_same_cut() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let summarized = |part: &str| {
+            let source = format!(
+                "workshop(drills = [(5, 40)], cutters = [(8, 40)], corner_radius = 4, min_wall = 4)\n{part}"
+            );
+            let (evaluated, report) =
+                ketchup_program::run("slot.star", &source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.issues);
+            summary(&report, &evaluated.model, Some(&exact))
+        };
+        let plate = "p = box('plate', (200, 100, 18), grounded = True)\n";
+        let cut = format!(
+            "{plate}cut(p, profile = [(97, 60), (103, 60), (103, 101), (97, 101)], through = True, name = 'slot')\n"
+        );
+        let drawn = |distance: u32, right: u32| {
+            format!(
+                "extrude('plate', profile = [(0, 0), (200, 0), (200, 100), ({right}, 100), ({right}, 60), (97, 60), (97, 100), (0, 100)], distance = {distance}, grounded = True)\n"
+            )
+        };
+        for source in [cut, drawn(18, 103)] {
+            let failed = summarized(&source);
+            assert_eq!(failed["state"], "failed", "{failed:#}");
+            let tools = &failed["workshop_tools"];
+            assert_eq!(
+                tools["limits_missed"]["issues"],
+                json!({"cutter_too_wide": 1})
+            );
+        }
+        for source in [plate.to_owned(), drawn(18, 105)] {
+            let passed = summarized(&source);
+            assert_eq!(passed["state"], "passed", "{passed:#}");
+            assert_eq!(passed["workshop_tools"]["state"], "checked");
+        }
+        // Longer than the cutter reaches: not known how it is made, so no pass.
+        let open = summarized(&drawn(900, 105));
+        assert_eq!(open["state"], "incomplete", "{open:#}");
+        assert_eq!(open["workshop_tools"]["state"], "not_verified");
+        assert_eq!(open["workshop_tools"]["parts"], json!(["plate"]));
+    }
+
+    /// Review run 1798: an inner corner rounded to the cutter's radius with
+    /// `fillet()` failed, and passed when the same arc was drawn in the profile.
+    #[test]
+    fn a_filleted_inner_corner_gets_the_verdict_of_the_same_arc() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let summarized = |corner: &str, finish: &str| {
+            let source = format!(
+                "workshop(drills = [(5, 40)], cutters = [(8, 40)], min_wall = 4)
+p = extrude('plate', profile = [['a', (0, 0), (200, 0)], ['b', (200, 0), (200, 40)], {corner}, ['e', (60, 100), (0, 100)], ['f', (0, 100), (0, 0)]], distance = 18, grounded = True)
+{finish}"
+            );
+            let (evaluated, report) =
+                ketchup_program::run("corner.star", &source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.issues);
+            summary(&report, &evaluated.model, Some(&exact))
+        };
+        let sharp = "['c', (200, 40), (60, 40)], ['d', (60, 40), (60, 100)]";
+        let drawn = "['c', (200, 40), (64, 40)], ['r', (64, 40), (60, 44), {'center': (64, 44), 'clockwise': True}], ['d', (60, 44), (60, 100)]";
+        let fillet =
+            |radius: u32| format!("fillet(p, edges = [['c', 'd']], radius = {radius}, name = 'i')");
+        for (corner, finish) in [(drawn, String::new()), (sharp, fillet(4))] {
+            let passed = summarized(corner, &finish);
+            assert_eq!(passed["state"], "passed", "{passed:#}");
+            assert_eq!(passed["workshop_tools"]["state"], "checked");
+        }
+        for finish in [String::new(), fillet(2)] {
+            let failed = summarized(sharp, &finish);
+            assert_eq!(failed["state"], "failed", "{failed:#}");
+            assert_eq!(
+                failed["workshop_tools"]["limits_missed"]["issues"],
+                json!({"inner_corner_too_tight": 1})
+            );
+        }
+        let open = summarized(sharp, &fillet(4).replace("'c'", "'c#1'"));
+        assert_eq!(open["state"], "incomplete", "{open:#}");
+        assert_eq!(open["workshop_tools"]["state"], "not_verified");
+    }
+
+    /// Review run 1722: with tools but no `min_wall`, 0.5 mm left under a
+    /// pocket gave no warning and the summary passed.
+    #[test]
+    fn walls_without_a_declared_limit_are_no_pass() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let pocket = "pocket(p, 'z+', rect = (50, 30, 110, 70), depth = 17.5, id = 'seat')";
+        let bore = "hole(p, 'z+', at = (50, 50), diameter = 5, depth = 10)";
+        let summarized = |shops: &str, machining: &str| {
+            let source = format!(
+                "{shops}\np = box('plate', (200, 100, 18), material = 'MDF', grounded = True)\n{machining}"
+            );
+            let (evaluated, report) =
+                ketchup_program::run("walls.star", &source, &BTreeMap::new()).unwrap();
+            let thin = (report.issues.iter())
+                .filter(|issue| issue.kind == ketchup_program::workshop::WALL_TOO_THIN)
+                .map(|issue| issue.message.clone())
+                .collect::<Vec<_>>();
+            (summary(&report, &evaluated.model, Some(&exact)), thin)
+        };
+        let shop = |rest: &str| {
+            format!("workshop(drills = [(5, 40)], cutters = [(8, 20)], corner_radius = 4{rest})")
+        };
+        let others = shop(", min_wall = 4, materials = 'steel'");
+        for (shops, machining) in [
+            (shop(""), pocket),
+            (shop(""), bore),
+            // The limit of another material's workshop is not this part's.
+            (format!("{others}\n{}", shop("")), pocket),
+        ] {
+            let (open, thin) = summarized(&shops, machining);
+            assert_eq!(thin, Vec::<String>::new());
+            assert_eq!(open["state"], "incomplete", "{open:#}");
+            let tools = &open["workshop_tools"];
+            assert_eq!(tools["state"], "checked", "{open:#}");
+            assert_eq!(tools["walls"]["state"], "not_verified", "{open:#}");
+            assert_eq!(tools["walls"]["part_count"], 1);
+            assert_eq!(tools["walls"]["parts"], json!(["plate"]));
+            let missing = tools["walls"]["missing"].as_str().unwrap();
+            assert!(missing.contains("min_wall"), "{missing}");
+        }
+        // With the limit the thin floor is measured, and nothing is open.
+        let (given, thin) = summarized(&shop(", min_wall = 4"), pocket);
+        assert_eq!(thin.len(), 1, "{thin:?}");
+        assert!(thin[0].contains("0.5 mm") && thin[0].contains("at least 4 mm"));
+        assert_eq!(given["workshop_tools"]["walls"], Value::Null);
+        assert_eq!(given["state"], "failed", "{given:#}");
+        // A part without machining has no wall to ask about.
+        let (plain, _) = summarized(&shop(""), "");
+        assert_eq!(plain["state"], "passed", "{plain:#}");
+        assert_eq!(plain["workshop_tools"]["walls"], Value::Null);
+    }
+
+    /// Review run 1723: 0.7 mm left between a pocket and a chamfer passed.
+    #[test]
+    fn a_thin_wall_at_a_chamfer_is_reported_or_no_pass() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let summarized = |part: &str| {
+            let source = format!(
+                "workshop(drills = [(5, 40)], cutters = [(8, 20)], corner_radius = 4, min_wall = 4)\n{part}"
+            );
+            let (evaluated, report) =
+                ketchup_program::run("bevel.star", &source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.issues);
+            let thin = (report.issues.iter())
+                .filter(|issue| issue.kind == ketchup_program::workshop::WALL_TOO_THIN)
+                .map(|issue| issue.message.clone())
+                .collect::<Vec<_>>();
+            (summary(&report, &evaluated.model, Some(&exact)), thin)
+        };
+        let plate = "p = box('plate', (200, 100, 18), grounded = True)\n";
+        let seat = "pocket(p, 'z+', rect = (50, 6.5, 110, 40), depth = 13.5, id = 'seat')\n";
+        let bevel = "chamfer(p, edges = [['z-', 'y-']], distance = 10, name = 'bevel')\n";
+        let (measured, thin) = summarized(&format!("{plate}{bevel}{seat}"));
+        assert_eq!(thin.len(), 1, "{thin:?}");
+        assert!(thin[0].contains("seat and bevel") && thin[0].contains("0.707 mm"));
+        assert_eq!(measured["workshop_tools"]["walls"], Value::Null);
+        assert_eq!(measured["state"], "failed", "{measured:#}");
+        assert_eq!(
+            summarized(&format!("{plate}{seat}")).1,
+            Vec::<String>::new()
+        );
+
+        // Named on one side, a fillet runs on round smooth corners (run 1724).
+        let round = "p = extrude('plate', profile = round_corners([[0, 0], [200, 0], [200, 100], [0, 100]], 20), distance = 18, grounded = True)\nfillet(p, edges = [['end', 'segment1']], radius = 3, name = 'ease')\nhole(p, 'end', at = (192.5, 50), diameter = 5, depth = 9, id = 'h')\n";
+        let (_, thin) = summarized(round);
+        assert_eq!(thin.len(), 1, "{thin:?}");
+        assert!(thin[0].contains("h and ease in plate: 2 mm"), "{thin:?}");
+
+        // A groove open at the far side hid the wall at its end (run 1725).
+        for start in [20, -1] {
+            let groove = round.replace(
+                "hole(p, 'end', at = (192.5, 50), diameter = 5, depth = 9, id = 'h')",
+                &format!("pocket(p, 'end', rect = ({start}, 45, 195, 55), depth = 9, id = 'h')"),
+            );
+            let (failed, thin) = summarized(&groove);
+            assert_eq!(failed["state"], "failed", "{failed:#}");
+            assert_eq!(thin.len(), 1, "{thin:?}");
+            assert!(thin[0].contains("h and ease in plate: 2 mm"), "{thin:?}");
+        }
+
+        // An edge between a line and an arc: named, and no pass.
+        let half = "p = extrude('plate', profile = [['bow', [100, 0], [0, 0], {'center': (50, 0), 'clockwise': False}], ['flat', [0, 0], [100, 0]]], distance = 18, grounded = True)\nfillet(p, edges = [['bow', 'flat']], radius = 2, name = 'ease')\nhole(p, 'end', at = (50, 20), diameter = 5, depth = 9)\n";
+        let (open, _) = summarized(half);
+        assert_eq!(open["state"], "incomplete", "{open:#}");
+        let walls = &open["workshop_tools"]["walls"];
+        assert_eq!(walls["state"], "not_verified", "{open:#}");
+        assert_eq!(walls["finishes"], json!(["ease in plate"]));
+        assert_eq!(walls["parts"], Value::Null);
+    }
+
+    /// Review run 1726: 2 mm left where the workshop keeps 4 gave a warning,
+    /// `checked` tools and a passed summary.
+    #[test]
+    fn a_missed_workshop_limit_fails_the_summary() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let evaluate = |least: f64, machining: &str| {
+            let source = format!(
+                "workshop(drills = [(5, 12), (6, 40)], cutters = [(8, 6)], corner_radius = 1, min_wall = {least})\np = box('plate', (200, 100, 18), grounded = True)\n{machining}"
+            );
+            ketchup_program::run("missed.star", &source, &BTreeMap::new()).unwrap()
+        };
+        let bore = |at: &str, d: u32, depth: f64| {
+            format!("hole(p, 'z+', at = ({at}), diameter = {d}, depth = {depth})\n")
+        };
+        let pocket = |width: u32, depth: u32| {
+            format!(
+                "pocket(p, 'z+', rect = (50, 30, 90, {}), depth = {depth})\n",
+                30 + width
+            )
+        };
+        let facing = "hole(p, 'z+', at = (50, 50), diameter = 5, depth = 7.5)\nhole(p, 'z-', at = (50, 50), diameter = 5, depth = 7.5)\n";
+        // As wide as the plate, in 6 mm grooves (review run 1743).
+        let bent = "cut(p, profile = [(40, 20), (120, 20), (120, 26), (46, 26), (46, 80), (40, 80)], depth = 5, name = 'bent')\n";
+        // Out at both edges of the plate (review run 1744).
+        let across = "cut(p, profile = [(-1, 30), (201, 30), (201, 36), (-1, 36)], depth = 5, name = 'across')\n";
+        // Shorter in the plate than it is wide (review run 1745).
+        let notch = "pocket(p, 'z+', rect = (50, -1, 56, 3), depth = 5)\n";
+        for (least, machining, kind) in [
+            (4.0, bore("50, 4.5", 5, 10.0), "wall_too_thin"),
+            (4.0, bore("50, 50", 7, 10.0), "drill_missing"),
+            (4.0, bore("50, 50", 5, 13.0), "tool_too_short"),
+            (4.0, pocket(6, 5), "cutter_too_wide"),
+            (4.0, bent.to_owned(), "cutter_too_wide"),
+            (4.0, across.to_owned(), "cutter_too_wide"),
+            (4.0, notch.to_owned(), "cutter_too_wide"),
+            (4.0, pocket(40, 5), "inner_corner_too_tight"),
+            (7.0, bore("50, 50", 5, 12.0), "hole_wall_too_thin"),
+            (4.0, facing.to_owned(), "opposing_holes_wall_too_thin"),
+        ] {
+            let (evaluated, report) = evaluate(least, &machining);
+            assert_eq!(report.errors, 0, "{:?}", report.issues);
+            let failed = summary(&report, &evaluated.model, Some(&exact));
+            assert_eq!(failed["state"], "failed", "{kind}: {failed:#}");
+            let tools = &failed["workshop_tools"];
+            assert_eq!(tools["state"], "failed", "{kind}: {failed:#}");
+            assert_eq!(tools["limits_missed"]["issues"], json!({kind: 1}));
+            assert_eq!(tools["limits_missed"]["parts"], json!(["plate"]));
+            // A list cut short does not hide it.
+            let short = summary(&report.first(0, 0), &evaluated.model, Some(&exact));
+            assert_eq!(short["state"], "failed", "{kind}: {short:#}");
+        }
+        // 2.5 mm behind the hole is under the 3 mm kept without a workshop,
+        // but not under what this one declares; 1.5 mm is.
+        for (depth, state) in [(15.5, "passed"), (16.5, "failed")] {
+            let (evaluated, report) = evaluate(2.0, &bore("50, 50", 6, depth));
+            assert!(
+                (report.issues.iter()).any(|issue| issue.kind == "hole_wall_too_thin"),
+                "{:?}",
+                report.issues
+            );
+            let summary = summary(&report, &evaluated.model, Some(&exact));
+            assert_eq!(summary["state"], state, "{summary:#}");
+        }
+        // What is known to be wrong stands beside what is not known.
+        let seat = "subtract(p, box('t', (60, 40, 10), at = (120, 30, 9), tool = True))\n";
+        let (evaluated, report) = evaluate(4.0, &format!("{}{seat}", bore("50, 50", 7, 10.0)));
+        let mixed = summary(&report, &evaluated.model, Some(&exact));
+        assert_eq!(mixed["state"], "failed", "{mixed:#}");
+        assert_eq!(mixed["workshop_tools"]["parts"], json!(["plate"]));
+        assert_eq!(
+            mixed["workshop_tools"]["limits_missed"]["issues"],
+            json!({"drill_missing": 1})
+        );
+    }
+
+    /// Review run 1730: a thin wall that is meant kept the program failed for
+    /// good, unless the limit was given up for every part.
+    #[test]
+    fn an_accepted_limit_passes_and_hides_no_other() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let window = |part: &str, depth: f64| {
+            format!(
+                "pocket({part}, 'z+', rect = (50, 30, 110, 70), depth = {depth}, id = 'window')\n"
+            )
+        };
+        let accept = "accept_limit(panel, 'window', kind = 'wall_too_thin', side = 'under', value = 2, reason = 'light shines through')\n";
+        let summarized = |machining: &str| {
+            let source = format!(
+                "workshop(drills = [(5, 40)], cutters = [(8, 20)], corner_radius = 4, min_wall = 4)\npanel = box('panel', (200, 100, 18), material = 'MDF', grounded = True)\nother = box('other', (200, 100, 18), at = (0, 500, 0), material = 'MDF', grounded = True)\n{machining}"
+            );
+            let (evaluated, report) =
+                ketchup_program::run("meant.star", &source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.issues);
+            let kinds = (report.issues.iter())
+                .map(|issue| issue.kind)
+                .collect::<Vec<_>>();
+            (summary(&report, &evaluated.model, Some(&exact)), kinds)
+        };
+        let meant = window("panel", 16.0);
+        assert_eq!(summarized(&meant).0["state"], "failed");
+
+        let (passed, kinds) = summarized(&format!("{meant}{accept}"));
+        assert_eq!(kinds, Vec::<&str>::new());
+        assert_eq!(passed["state"], "passed", "{passed:#}");
+        let tools = &passed["workshop_tools"];
+        assert_eq!(tools["state"], "checked");
+        assert_eq!(
+            tools["limits_accepted"],
+            json!({"count": 1, "accepted": [{
+                "part": "panel", "operations": ["window"], "kind": "wall_too_thin",
+                "side": "under", "value_mm": 2.0, "reason": "light shines through",
+                "measured_mm": 2.0, "wall_to": "z-", "limit_mm": 4.0,
+            }]})
+        );
+
+        // Nor is a second wall beside a pocket with the first (review run 1803).
+        let beside = |right: f64| {
+            format!(
+                "pocket(panel, 'z+', rect = (1, 30, {right}, 70), depth = 10, id = 'window')\n{}",
+                accept
+                    .replace("'under'", "'beside'")
+                    .replace("value = 2", "value = 1")
+            )
+        };
+        assert_eq!(summarized(&beside(180.0)).0["state"], "passed");
+        let (failed, kinds) = summarized(&beside(198.5));
+        assert_eq!(kinds, ["wall_too_thin"]);
+        assert_eq!(failed["state"], "failed", "{failed:#}");
+        let tools = &failed["workshop_tools"];
+        assert_eq!(tools["limits_missed"]["parts"], json!(["panel"]));
+        assert_eq!(tools["limits_accepted"]["accepted"][0]["wall_to"], "x-");
+
+        // The same floor in the other part was not accepted.
+        let (failed, _) = summarized(&format!("{meant}{accept}{}", window("other", 16.0)));
+        assert_eq!(failed["state"], "failed", "{failed:#}");
+        let tools = &failed["workshop_tools"];
+        assert_eq!(tools["limits_missed"]["parts"], json!(["other"]));
+        assert_eq!(tools["limits_accepted"]["count"], 1);
+        // Nor is a thinner one in this part.
+        let (failed, _) = summarized(&format!("{}{accept}", window("panel", 16.5)));
+        assert_eq!(failed["state"], "failed", "{failed:#}");
+        assert_eq!(failed["workshop_tools"]["limits_accepted"], Value::Null);
+        // One that accepts nothing any more is told.
+        let (kept, kinds) = summarized(&format!("{}{accept}", window("panel", 10.0)));
+        assert_eq!(kinds, ["accepted_limit_unused"]);
+        assert_eq!(kept["state"], "passed", "{kept:#}");
+    }
+
+    /// Review run 1731: once a cutter's reach was accepted, sharp corners that
+    /// were never checked gave a passed summary.
+    #[test]
+    fn an_accepted_reach_does_not_pass_the_corners() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let summarized = |reach: u32, accept: &str| {
+            let source = format!(
+                "workshop(drills = [(5, 40)], cutters = [(8, {reach})], corner_radius = 1, min_wall = 4)\npanel = box('panel', (200, 100, 18), material = 'MDF', grounded = True)\npocket(panel, 'z+', rect = (50, 30, 110, 70), depth = 12, id = 'window')\n{accept}"
+            );
+            let (evaluated, report) =
+                ketchup_program::run("reach.star", &source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.issues);
+            summary(&report, &evaluated.model, Some(&exact))
+        };
+        let reach = "accept_limit(panel, 'window', kind = 'tool_too_short', value = 12, reason = 'long cutter borrowed')\n";
+        let corners = "accept_limit(panel, 'window', kind = 'inner_corner_too_tight', value = 4, reason = 'insert is rounded')\n";
+        for failed in [summarized(12, ""), summarized(10, reach)] {
+            assert_eq!(failed["state"], "failed", "{failed:#}");
+            assert_eq!(
+                failed["workshop_tools"]["limits_missed"]["issues"],
+                json!({"inner_corner_too_tight": 1})
+            );
+        }
+        let passed = summarized(10, &format!("{reach}{corners}"));
+        assert_eq!(passed["state"], "passed", "{passed:#}");
+        let accepted = &passed["workshop_tools"]["limits_accepted"];
+        assert_eq!(accepted["count"], 2);
+        assert_eq!(
+            accepted["accepted"][0]["assumes"],
+            "a d8 cutter that reaches 12 mm"
+        );
+    }
+
+    /// Review run 1728: 1 mm left between a face bore and an edge dowel gave no
+    /// warning and a passed summary.
+    #[test]
+    fn a_thin_wall_between_holes_at_an_angle_fails_the_summary() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let summarized = |across: f64| {
+            let source = format!(
+                "workshop(drills = [(5, 40), (8, 80)], cutters = [(8, 20)], corner_radius = 4, min_wall = 4)\np = box('plate', (200, 100, 18), grounded = True)\nhole(p, 'z+', at = (50, 50), diameter = 5, depth = 10, id = 'bore')\nhole(p, 'x-', at = ({across}, 9), diameter = 8, depth = 60, id = 'dowel')"
+            );
+            let (evaluated, report) =
+                ketchup_program::run("angle.star", &source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.issues);
+            let thin = (report.issues.iter())
+                .filter(|issue| issue.kind == ketchup_program::workshop::WALL_TOO_THIN)
+                .map(|issue| issue.message.clone())
+                .collect::<Vec<_>>();
+            (summary(&report, &evaluated.model, Some(&exact)), thin)
+        };
+        let (control, thin) = summarized(65.0);
+        assert_eq!(thin, Vec::<String>::new());
+        assert_eq!(control["state"], "passed", "{control:#}");
+        let (failed, thin) = summarized(57.5);
+        assert_eq!(failed["state"], "failed", "{thin:?} {failed:#}");
+        assert_eq!(failed["workshop_tools"]["state"], "failed", "{failed:#}");
+        assert_eq!(thin.len(), 1, "{thin:?}");
+        assert!(
+            thin[0].contains("bore and dowel in plate: 1 mm") && thin[0].contains("at least 4 mm"),
+            "{thin:?}"
+        );
+    }
+
+    /// Review run 1785: a `thermal_check()` without the outdoor temperature is
+    /// not verified, and the summary passed without a word of it.
+    #[test]
+    fn an_open_thermal_check_is_no_pass_and_says_what_is_missing() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let evaluate = |wool: u32, climate: &str| {
+            let source = format!(
+                "site('SK')
+box('block', (100, 100, 100), grounded = True)
+thermal_check('wall S', element = 'wall', layers = [
+    {{'name': 'plaster', 'thickness': 15, 'lambda': 0.75, 'mu': 10}},
+    {{'name': 'masonry', 'thickness': 240, 'lambda': 0.30, 'mu': 10}},
+    {{'name': 'wool', 'thickness': {wool}, 'lambda': 0.04, 'mu': 1}},
+], theta_i = 20, phi_i = 50, phi_e = 84{climate})"
+            );
+            ketchup_program::run("wall.star", &source, &BTreeMap::new()).unwrap()
+        };
+        let outside = ", theta_e = -15";
+        for (wool, climate, state) in [
+            (160, "", "incomplete"),
+            (160, outside, "passed"),
+            (20, outside, "failed"),
+        ] {
+            let (evaluated, report) = evaluate(wool, climate);
+            let said = summary(&report, &evaluated.model, Some(&exact));
+            assert_eq!(said["state"], state, "{said:#}");
+            let thermal = &said["thermal"];
+            assert_eq!(thermal["state"], state, "{said:#}");
+            assert_eq!(thermal["buildup_count"], 1);
+            if state == "incomplete" {
+                assert_eq!(thermal["not_verified"][0]["name"], "wall S");
+                let missing = thermal["not_verified"][0]["missing"].to_string();
+                assert!(missing.contains("theta_e"), "{missing}");
+            } else {
+                assert_eq!(thermal["not_verified"], json!([]));
+            }
+            // A list cut short does not hide it.
+            let short = summary(&report.first(0, 0), &evaluated.model, Some(&exact));
+            assert_eq!(short["thermal"], *thermal);
+        }
+
+        // Checks that stopped computed no build-up, and passed none.
+        let (evaluated, _) = evaluate(160, outside);
+        let stopped = ketchup_program::ProgramError {
+            code: "check_deadline",
+            message: "out of time".to_owned(),
+            location: None,
+        };
+        let report = ketchup_program::Report::unfinished(&evaluated, &stopped);
+        let said = summary(&report, &evaluated.model, Some(&exact));
+        assert_eq!(said["thermal"]["state"], "incomplete", "{said:#}");
+        assert_eq!(said["thermal"]["not_verified"][0]["name"], "wall S");
+
+        // Not asked for.
+        let (evaluated, report) =
+            ketchup_program::run("box.star", "box('a', (10, 10, 10))", &BTreeMap::new()).unwrap();
+        let said = summary(&report, &evaluated.model, Some(&exact));
+        assert_eq!(said["thermal"], Value::Null);
+        assert_eq!(said["state"], "passed", "{said:#}");
+    }
+
+    /// Open checks whose kind does not end in `_unverified`.
+    #[test]
+    fn a_warning_that_a_check_is_open_is_no_pass_whatever_its_name() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let (evaluated, mut report) =
+            ketchup_program::run("box.star", "box('a', (10, 10, 10))", &BTreeMap::new()).unwrap();
+        let mut state = |kind, severity| {
+            report.set_issues(vec![ketchup_program::Issue {
+                severity,
+                kind,
+                parts: vec!["a".to_owned()],
+                message: String::new(),
+                where_mm: None,
+                hint: String::new(),
+                source_lines: Vec::new(),
+                subject: None,
+            }]);
+            summary(&report, &evaluated.model, Some(&exact))["state"].clone()
+        };
+        use ketchup_program::Severity::{Error, Warning};
+        assert_eq!(state("import_unread", Warning), "incomplete");
+        assert_eq!(state("member_not_carried", Warning), "incomplete");
+        assert_eq!(state("member_not_carried", Error), "failed");
+        assert_eq!(state("floating_part", Warning), "passed");
+    }
+
     #[test]
     fn an_overloaded_member_fails_the_whole_summary() {
         let source = "load_path(only = ['frame'], carriers = ['deck'])
@@ -217,11 +986,241 @@ box('deck', (4000, 600, 20), at = (0, -270, 2100), material = 'OSB', tags = ['de
         assert_eq!(summary["state"], "failed");
     }
 
+    /// Review run 1788: the same beam without its `load_path()` line passed, and
+    /// nothing said that the declared load was used nowhere.
+    #[test]
+    fn a_declared_load_without_a_member_is_no_pass_and_says_what_is_missing() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let live =
+            "area_load('live', kind = 'imposed', kn_m2 = 2.0, on = ['deck'], source = 'test')\n";
+        let own = "self_weight(['frame'])\n";
+        let classes = "timber_design({'C24': 'C24'})\n";
+        let summarized = |declared: &str| {
+            let source = format!(
+                "{declared}box('post a', (100, 60, 2000), material = 'C24', grounded = True)
+box('post b', (100, 60, 2000), at = (3900, 0, 0), material = 'C24', grounded = True)
+box('beam', (4000, 60, 100), at = (0, 0, 2000), material = 'C24', tags = ['frame'])
+box('deck', (4000, 600, 20), at = (0, -270, 2100), material = 'OSB', tags = ['deck'])"
+            );
+            let (evaluated, mut report) =
+                ketchup_program::run("weak.star", &source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.issues);
+            let said = summary(&report, &evaluated.model, Some(&exact));
+            // A list cut short does not hide it, nor does the exact check.
+            let short = summary(&report.first(0, 0), &evaluated.model, Some(&exact));
+            assert_eq!(short["load_capacity"], said["load_capacity"]);
+            let issues = report.issues.clone();
+            report.apply_refined(ketchup_program::refine(
+                &evaluated.model,
+                &ketchup_program::ExactShapes::default(),
+            ));
+            assert_eq!(report.issues, issues);
+            let kinds = issues.iter().map(|issue| issue.kind).collect::<Vec<_>>();
+            (said, report.exit_code(), kinds)
+        };
+        let no_path = "the program has no load_path()";
+        let path = "load_path(only = ['frame'], carriers = ['deck'])\n";
+        // Review run 1789: with a member, a load on no part vanished alike.
+        let slip = format!("{path}{own}{}{classes}", live.replace("'deck'", "'dekc'"));
+        let light = live.replace("2.0", "0.1");
+        let unweighed = format!("{path}self_weight(['fraem'])\n{light}{classes}");
+        let spelling = "the parts carry \"deck\", \"frame\"";
+        let only = "load_path(only=[...])";
+        for (declared, named, missing, hint) in [
+            (
+                slip,
+                json!(["area_load(\"live\")"]),
+                "no part carries \"dekc\"",
+                spelling,
+            ),
+            (
+                unweighed,
+                json!(["self_weight()"]),
+                "no part carries \"fraem\"",
+                spelling,
+            ),
+            (
+                format!("{live}{classes}"),
+                json!(["area_load(\"live\")", "timber_design()"]),
+                no_path,
+                only,
+            ),
+            (own.to_owned(), json!(["self_weight()"]), no_path, only),
+            (
+                classes.to_owned(),
+                json!(["timber_design()"]),
+                no_path,
+                only,
+            ),
+            (
+                format!("load_path(only = ['fraem'])\n{own}"),
+                json!(["self_weight()"]),
+                "no part is a member of its load_path()",
+                only,
+            ),
+        ] {
+            let (open, code, kinds) = summarized(&declared);
+            assert_eq!(open["state"], "incomplete", "{declared}{open:#}");
+            assert_eq!(code, 3, "{declared}");
+            let loads = &open["load_capacity"];
+            assert_eq!(loads["state"], "incomplete", "{declared}{open:#}");
+            let [open] = loads["uncalculated"].as_array().unwrap().as_slice() else {
+                panic!("{declared}{loads:#}");
+            };
+            assert_eq!(
+                (&open["declared"], &open["missing"]),
+                (&named, &json!(missing))
+            );
+            assert!(open["hint"].as_str().unwrap().contains(hint), "{open:#}");
+            assert!(
+                kinds.contains(&ketchup_program::loads::LOADS_UNVERIFIED),
+                "{declared}{kinds:?}"
+            );
+        }
+
+        // Nothing declared, nothing asked for.
+        let (control, code, kinds) = summarized("");
+        assert_eq!(code, 0);
+        assert_eq!(kinds, Vec::<&str>::new());
+        assert_eq!(control["state"], "passed", "{control:#}");
+        assert_eq!(control["load_capacity"], Value::Null);
+        // With a member the check is made.
+        let (failed, code, _) = summarized(&format!("{path}{live}{classes}"));
+        assert_eq!((&failed["state"], code), (&json!("failed"), 1));
+        assert_eq!(failed["load_capacity"]["uncalculated"], json!([]));
+        // A load of zero is left out of nothing.
+        let own = format!("{own}weight_left_out(['deck'], reason = 'light')\n");
+        let none = live.replace("2.0", "0.0").replace("'deck'", "'dekc'");
+        let (passed, code, _) = summarized(&format!("{path}{own}{none}{classes}"));
+        assert_eq!((&passed["state"], code), (&json!("passed"), 0));
+        // One tag of two that no part carries is told and leaves the check made.
+        let one = light.replace("'deck'", "'deck', 'dekc'");
+        let (passed, code, kinds) = summarized(&format!("{path}{own}{one}{classes}"));
+        assert_eq!((&passed["state"], code), (&json!("passed"), 0));
+        assert_eq!(kinds, [ketchup_program::loads::LOAD_TAG_UNUSED]);
+    }
+
+    /// Review run 1790: a beam that its own weight takes over the limit passed
+    /// without it, and nothing said so. The deck on it weighs as much, also where
+    /// it is not named as a carrier (review run 1791), and so does a board on that.
+    #[test]
+    fn a_member_without_its_own_weight_is_no_pass_unless_that_is_meant() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let carried = "load_path(only = ['frame'], carriers = ['deck'])";
+        let bare = "load_path(only = ['frame'])";
+        let summarized_by = |path: &str, kn_m2: f64, declared: &str| {
+            let source = format!(
+                "{path}
+area_load('live', kind = 'imposed', kn_m2 = {kn_m2}, on = ['deck'], source = 'test')
+timber_design({{'C24': 'C24'}})
+{declared}
+box('post a', (100, 100, 2000), material = 'C24', grounded = True)
+box('post b', (100, 100, 2000), at = (3900, 0, 0), material = 'C24', grounded = True)
+box('beam', (4000, 100, 200), at = (0, 0, 2000), material = 'C24', tags = ['frame'])
+box('deck', (4000, 600, 20), at = (0, -250, 2200), material = 'OSB 3', tags = ['deck'])"
+            );
+            let (evaluated, mut report) =
+                ketchup_program::run("own.star", &source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.issues);
+            let said = summary(&report, &evaluated.model, Some(&exact));
+            // A list cut short does not hide it, nor does the exact check.
+            let short = summary(&report.first(0, 0), &evaluated.model, Some(&exact));
+            assert_eq!(short["load_capacity"], said["load_capacity"]);
+            let issues = report.issues.clone();
+            report.apply_refined(ketchup_program::refine(
+                &evaluated.model,
+                &ketchup_program::ExactShapes::default(),
+            ));
+            assert_eq!(report.issues, issues);
+            let kinds = issues.iter().map(|issue| issue.kind).collect::<Vec<_>>();
+            assert_eq!(said["state"], said["load_capacity"]["state"], "{said:#}");
+            (said["load_capacity"].clone(), report.exit_code(), kinds)
+        };
+        let summarized = |kn_m2: f64, declared: &str| summarized_by(carried, kn_m2, declared);
+        let told = [ketchup_program::loads::OWN_WEIGHT_UNCOUNTED];
+        // Without own weight the beam is used to 0.995, with it to 1.02.
+        for (declared, parts) in [
+            ("", json!(["beam", "deck"])),
+            ("self_weight(['frame'])", json!(["deck"])),
+            ("self_weight(['deck'])", json!(["beam"])),
+            (
+                "weight_left_out(['deck'], reason = 'in live')",
+                json!(["beam"]),
+            ),
+        ] {
+            let kn_m2 = if declared.starts_with("self") {
+                3.0
+            } else {
+                5.25
+            };
+            let (loads, code, kinds) = summarized(kn_m2, declared);
+            assert_eq!(
+                (&loads["state"], code),
+                (&json!("incomplete"), 3),
+                "{declared}{loads:#}"
+            );
+            assert_eq!(kinds, told, "{declared}");
+            let out = &loads["own_weight_uncounted"];
+            assert_eq!(out["parts"], parts, "{declared}");
+            assert_eq!(out["count"], parts.as_array().unwrap().len());
+            assert!(
+                out["hint"].as_str().unwrap().contains("self_weight([...])"),
+                "{out:#}"
+            );
+        }
+        // At 5.1 kN/m² the deck decides: 0.993 without its weight, 1.02 with it.
+        let (loads, code, kinds) = summarized_by(bare, 5.1, "self_weight(['frame'])");
+        assert_eq!((&loads["state"], code), (&json!("incomplete"), 3));
+        assert_eq!(loads["own_weight_uncounted"]["parts"], json!(["deck"]));
+        assert_eq!(kinds, told);
+        let (loads, code, _) = summarized_by(bare, 5.1, "self_weight(['frame', 'deck'])");
+        assert_eq!((&loads["state"], code), (&json!("failed"), 1), "{loads:#}");
+        // A board on that deck loads the beam too; one on the floor does not.
+        let board = |y: i32, z: i32| {
+            format!(
+                "self_weight(['frame', 'deck'])
+box('board', (500, 300, 18), at = (1000, {y}, {z}), material = 'OSB 3')"
+            )
+        };
+        let (loads, code, _) = summarized_by(bare, 3.0, &board(-100, 2220));
+        assert_eq!((&loads["state"], code), (&json!("incomplete"), 3));
+        assert_eq!(loads["own_weight_uncounted"]["parts"], json!(["board"]));
+        let (loads, code, _) = summarized_by(bare, 3.0, &board(2000, 0));
+        assert_eq!((&loads["state"], code), (&json!("passed"), 0), "{loads:#}");
+        // The deck shown a second time in other detail weighs nothing more.
+        let twice = "alternatives(['sketch', 'frame'])
+self_weight(['frame', 'deck'])
+box('sketch', (500, 300, 18), at = (1000, -100, 2220), material = 'OSB 3', tags = ['sketch'])";
+        let (loads, code, _) = summarized_by(bare, 3.0, twice);
+        assert_eq!((&loads["state"], code), (&json!("passed"), 0), "{loads:#}");
+        // What fails without it fails.
+        let (loads, code, _) = summarized(6.0, "");
+        assert_eq!((&loads["state"], code), (&json!("failed"), 1));
+        // Counted, it decides.
+        let whole = "self_weight(['frame', 'deck'])";
+        for (kn_m2, state, code) in [(5.25, "failed", 1), (3.0, "passed", 0)] {
+            let (loads, got, kinds) = summarized(kn_m2, whole);
+            assert_eq!((&loads["state"], got), (&json!(state), code), "{loads:#}");
+            assert_eq!(loads["own_weight_uncounted"], Value::Null);
+            assert_eq!(loads["own_weight_left_out"], json!([]));
+            assert_eq!(kinds, Vec::<&str>::new());
+        }
+        // Left out on purpose the check is made, and says without what.
+        let (loads, code, kinds) = summarized(5.25, "weight_left_out(reason = 'by hand')");
+        assert_eq!((&loads["state"], code), (&json!("passed"), 0), "{loads:#}");
+        assert_eq!(kinds, Vec::<&str>::new());
+        assert_eq!(
+            loads["own_weight_left_out"],
+            json!([{"count": 2, "parts": ["beam", "deck"], "reason": "by hand"}])
+        );
+    }
+
     #[test]
     fn a_load_that_reaches_no_member_leaves_the_load_check_incomplete() {
         // The cover lies on laths that are neither members nor carriers: its
-        // load reaches nothing, though the beam itself passes.
-        let source = "load_path(only = ['frame'])
+        // load reaches nothing. Laths on the beam leave its check open too,
+        // laths beside it do not.
+        let on_the_beam = "load_path(only = ['frame'])
 self_weight(['frame'])
 area_load('live', kind = 'imposed', kn_m2 = 2.0, on = ['cover'], source = 'test')
 timber_design({'C24': 'C24'})
@@ -231,20 +1230,23 @@ box('beam', (4000, 100, 200), at = (0, 0, 2000), material = 'C24', tags = ['fram
 box('lath 1', (50, 600, 30), at = (500, -250, 2200), material = 'C24')
 box('lath 2', (50, 600, 30), at = (3400, -250, 2200), material = 'C24')
 box('cover', (4000, 600, 10), at = (0, -250, 2230), material = 'OSB', tags = ['cover'])";
-        let (evaluated, report) =
-            ketchup_program::run("lost.star", source, &BTreeMap::new()).unwrap();
-        assert_eq!(report.errors, 0, "{:?}", report.issues);
-        assert_eq!(
-            report.loads.unassigned.keys().collect::<Vec<_>>(),
-            ["cover"]
-        );
-        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
-        let summary = summary(&report, &evaluated.model, Some(&exact));
-        assert_eq!(summary["load_capacity"]["not_verified"], 0);
-        assert_eq!(summary["load_capacity"]["fail"], 0);
-        assert_eq!(summary["load_capacity"]["unassigned_loads"], 1);
-        assert_eq!(summary["load_capacity"]["state"], "incomplete");
-        assert_eq!(summary["state"], "incomplete");
+        let beside_it = on_the_beam.replace("-250, 22", "1000, 22");
+        for (source, open) in [(on_the_beam, 1), (beside_it.as_str(), 0)] {
+            let (evaluated, report) =
+                ketchup_program::run("lost.star", source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.issues);
+            assert_eq!(
+                report.loads.unassigned.keys().collect::<Vec<_>>(),
+                ["cover"]
+            );
+            let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+            let summary = summary(&report, &evaluated.model, Some(&exact));
+            assert_eq!(summary["load_capacity"]["not_verified"], open);
+            assert_eq!(summary["load_capacity"]["fail"], 0);
+            assert_eq!(summary["load_capacity"]["unassigned_loads"], 1);
+            assert_eq!(summary["load_capacity"]["state"], "incomplete");
+            assert_eq!(summary["state"], "incomplete");
+        }
     }
 
     #[test]
@@ -255,6 +1257,7 @@ box('cover', (4000, 600, 10), at = (0, -250, 2230), material = 'OSB', tags = ['c
                 "load_path(only = ['frame'], carriers = ['deck'])
 area_load('live', kind = 'imposed', kn_m2 = 2.0, on = ['deck'], source = 'test')
 timber_design({{'C24': 'C24'}})
+weight_left_out(reason = 'calculated by hand without it')
 header = box('header', (120, 2000, 240), material = 'C24', grounded = True)
 joist = box('joist', (3000, 60, 200), at = (120, 500, 40), material = 'C24', tags = ['frame'])
 box('post', (100, 60, 240), at = (3020, 500, -200), material = 'C24', grounded = True)
@@ -294,5 +1297,54 @@ joint(joist, header, kind = 'hanger', bearing = True,
         );
         assert_eq!(state(500), (json!("failed"), json!(1)));
         assert_eq!(state(50_000), (json!("passed"), json!(0)));
+    }
+
+    /// Review run 1787: without `load_path()` the load on a bearing joint is not
+    /// computed, and the summary passed without a word of the joint.
+    #[test]
+    fn a_bearing_joint_without_a_load_is_no_pass_and_says_what_is_missing() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let summarized = |joint: &str| {
+            let source = format!(
+                "header = box('header', (120, 2000, 240), grounded = True)
+joist = box('joist', (3000, 60, 200), at = (120, 500, 40))
+joint(joist, header, {joint})"
+            );
+            let (evaluated, report) =
+                ketchup_program::run("hanger.star", &source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.issues);
+            let said = summary(&report, &evaluated.model, Some(&exact));
+            // A list cut short does not hide it.
+            let short = summary(&report.first(0, 0), &evaluated.model, Some(&exact));
+            assert_eq!(short["load_capacity"], said["load_capacity"]);
+            (said, report.exit_code())
+        };
+        let unasked = |said: &Value| {
+            let left = said["not_assessed"].as_array().unwrap();
+            left.contains(&json!("load_capacity"))
+        };
+        let (open, code) = summarized(
+            "kind = 'hanger', bearing = True, rating = connector_rating(load_n = 5000, basis = 'design', source = 'ETA-00/0000')",
+        );
+        assert_eq!(code, 3);
+        assert_eq!(open["state"], "incomplete", "{open:#}");
+        assert!(!unasked(&open), "{open:#}");
+        let loads = &open["load_capacity"];
+        assert_eq!(loads["state"], "incomplete", "{open:#}");
+        assert_eq!(loads["members"], 0);
+        assert_eq!(loads["bearing_joints_not_verified"], 1);
+        let joint = &loads["joints_open"][0];
+        assert_eq!(joint["parts"], json!(["joist", "header"]), "{open:#}");
+        assert_eq!(
+            joint["missing"],
+            json!([ketchup_program::joint_check::NO_LOAD])
+        );
+
+        // A joint that bears nothing asks for no load check.
+        let (control, code) = summarized("kind = 'screw'");
+        assert_eq!(code, 0);
+        assert_eq!(control["state"], "passed", "{control:#}");
+        assert_eq!(control["load_capacity"], Value::Null);
+        assert!(unasked(&control), "{control:#}");
     }
 }

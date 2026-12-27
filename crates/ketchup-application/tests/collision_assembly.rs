@@ -1,7 +1,7 @@
 use ketchup_application::{
     DocumentSession, SaveOptions, SessionSettings, verify_rule_program_assembly,
 };
-use ketchup_model::document::RuleProgramSource;
+use ketchup_model::document::{CanonicalCommand, CommandBatch, RuleProgramSource};
 use std::{
     collections::BTreeMap,
     sync::{Arc, atomic::AtomicBool},
@@ -119,6 +119,43 @@ fn rigid_group_checks_every_member_against_preinstalled_parts() {
     );
 }
 
+/// Review runs 1747 and 1749: an insertion goes through the concept version of
+/// the part, not through a real part, shown or hidden.
+#[test]
+fn an_insertion_is_blocked_by_a_hidden_part_but_not_by_its_own_alternative() {
+    let _turn = crate::integration_support::file_turn();
+    let source = "a=box('base',(2,2,2),at=(-100,0,0))\nb=box('insert',(2,2,2),at=(20,0,0),tags=['construction'])\nbox('concept',(4,2,2),at=(18,0,0),tags=['concept'])\nalternatives(['concept','construction'])\njoint(a,b,kind='motion',name='insert',motion=slide((1,0,0),-20,0))\nassembly_step('insert',start=-20,end=0)\n";
+    let stop = "box('stop',(2,2,2),at=(10,0,0),tags=['site'])\n";
+    for (stop, expected) in [("", "passed"), (stop, "failed")] {
+        let mut session = DocumentSession::default();
+        apply(&mut session, &format!("{source}{stop}"));
+        for hide in [false, true] {
+            if hide {
+                let commands = (session.snapshot().tags())
+                    .filter(|tag| tag.name() != "construction")
+                    .map(|tag| CanonicalCommand::SetTagVisibility {
+                        id: tag.id(),
+                        visible: false,
+                    })
+                    .collect();
+                let proposal = session.plan_commands(CommandBatch::new(commands)).unwrap();
+                session.apply_proposal(&proposal).unwrap();
+            }
+            let report = check(&session);
+            assert_eq!(report["state"], expected, "hidden {hide}: {report}");
+            let step = &report["steps"][0];
+            assert_eq!(
+                step["alternatives_not_checked"],
+                serde_json::json!([["insert", "concept"]]),
+                "{report}"
+            );
+            if expected == "failed" {
+                assert_eq!(step["pairs"][0]["obstacle"]["name"], "stop", "{report}");
+            }
+        }
+    }
+}
+
 #[test]
 fn unsupported_final_contact_does_not_hide_unproven_last_interval() {
     let _turn = crate::integration_support::file_turn();
@@ -132,4 +169,35 @@ fn unsupported_final_contact_does_not_hide_unproven_last_interval() {
     let pair = &report["steps"][0]["pairs"][0];
     assert!(pair["issues"].as_array().unwrap().is_empty());
     assert!(!pair["unresolved_intervals"].as_array().unwrap().is_empty());
+}
+
+/// Review run 1775: an insertion past a bought part whose STEP file was not
+/// read is not proven free; the part does not count before it is inserted.
+#[test]
+fn an_insertion_past_a_part_whose_file_was_not_read_stays_open() {
+    let _turn = crate::integration_support::file_turn();
+    let mut session = DocumentSession::default();
+    apply(&mut session, &format!("{GEOMETRY}{INSERT}{STOP}"));
+    let hinge = "h=imported('hinge','hinge.step',at=(0,0,0))\n";
+    let later = "joint(a,h,kind='motion',name='hinge',motion=slide((0,1,0),0,20))\nassembly_step('hinge',start=20,end=0)\n";
+    for (added, checked) in [(hinge.to_owned(), 1), (format!("{hinge}{later}"), 3)] {
+        let source = format!("{GEOMETRY}{INSERT}{STOP}{added}");
+        let evaluated =
+            ketchup_program::evaluate("assembly.star", &source, &BTreeMap::new()).unwrap();
+        let report = verify_rule_program_assembly(
+            &session.snapshot(),
+            &evaluated.model,
+            None,
+            Duration::from_secs(30),
+            Arc::new(AtomicBool::new(false)),
+        );
+        assert_eq!(report["state"], "incomplete", "{report}");
+        assert_eq!(report["steps_checked"], checked, "{report}");
+        let last = &report["steps"][checked - 1];
+        assert_eq!(
+            last["not_evaluated"][0],
+            serde_json::json!({"reason": "import_unread", "part": "hinge", "file": "hinge.step"}),
+            "{report}"
+        );
+    }
 }

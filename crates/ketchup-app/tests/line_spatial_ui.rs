@@ -1,4 +1,5 @@
 use crate::harness;
+use crate::headless_shell::hold_exact_bodies_back;
 
 use eframe::egui::Key;
 use harness::Shell;
@@ -90,6 +91,8 @@ fn snapped_spatial_lines_preserve_xyz_through_click_cancel_history_and_save_open
 #[test]
 fn retained_endpoint_is_used_by_line_preview_and_commit() {
     let mut shell = Shell::new();
+    // The corner of an exact body arriving between two hovers is another snap.
+    hold_exact_bodies_back(&mut shell);
     let start = Vec3::new(100.0, 0.0, 20.0);
     let end = Vec3::new(0.0, 0.0, 20.0);
     let start_screen = shell.app().viewport_position(start).unwrap();

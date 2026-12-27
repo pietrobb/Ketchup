@@ -66,7 +66,8 @@ def sheet_feature_control_frame(name, sheet, view, line, characteristic, toleran
 #     program stopped naming once no part uses it. Hiding a tag never detaches the program.
 #   alternatives(["concept", "construction"]) declares tags that represent the same thing
 #     in different detail: parts carrying different ones of them may overlap without a
-#     collision. Show one at a time with saved views; see buildup() in topic buildup.
+#     collision and do not block each other's motion. Show one at a time with saved
+#     views; see buildup() in topic buildup.
 #   production(tags=["construction", "windows"]) names the parts that are made: the cut
 #     list, hardware, machining, material takeoff (window, CSV/XLSX, report) and the
 #     machine files (BTLx, woodWOP, fabrication CSV) count only parts carrying one of
@@ -374,7 +375,7 @@ def _member_across(direction, length):
 #   face_normal(part, face)  -> world outward normal of a face
 #   reach(part, direction)  -> how far the part reaches along a world direction
 #   material_along(part, point, direction, radius=0)  -> mm of material from a point
-#     along a world direction, cuts and pockets taken out; with radius, the least
+#     along a world direction, cuts, pockets and booleans taken out; with radius, the least
 #     on the axis and rim of a drill that wide; 0 where the line meets none (an
 #     opening); None if unknown
 #   distance(a, b)  -> struct(distance, overlap, touching, direction)
@@ -537,6 +538,10 @@ def distribute(parts, a, b, face = None):
 #   fillet(part, edges=[[face_a, face_b], ...], radius=, name=)
 #     rounds each edge where the two named faces meet, e.g.
 #     fillet(top, edges=[["front", "end"], ["right", "end"]], radius=3)
+#     It runs on along the edge through every smooth joint: one side of a
+#     round_corners() outline is rounded all round, and so is a box whose
+#     corners an earlier fillet() rounded. An edge that ends at an earlier
+#     fillet runs on round it too; name edges that meet in one call to stop there.
 #   chamfer(part, edges=[[face_a, face_b], ...], distance=, name=)
 #     bevels the same way, e.g. chamfer(ring, edges=[["top", "outer"]], distance=2)
 #   cut(part, profile=, depth=, name=, through=False)
@@ -1010,10 +1015,13 @@ def boss(part, face, profile, height, name = "boss", keep = []):
 #     instead counts what one connection is bought as when no rating counts it (connector()
 #     passes its rating's, so a connector refused for its members keeps its nails). The parts
 #     must touch, or stay within max_gap mm (a door on hinges across its
-#     reveal: joint(door, side, kind="hinge", max_gap=3)).
+#     reveal: joint(door, side, kind="hinge", max_gap=3)), as finished solids:
+#     joint_unverified means that was not measured, never a pass.
 #     bearing=True: the joint carries a's weight into b (a hanger, a joist hanger,
 #     a dovetail): the load path counts it as a support at the fasteners (or the
-#     contact). Without it a joint only holds a part in place and carries nothing.
+#     contact). It carries nothing where the finished parts are further apart than
+#     max_gap, and is not_verified where that is not known. Without bearing a joint
+#     only holds a part in place and carries nothing.
 #     rating=connector_rating(load_n=, basis=, source=, note="", tension_n=None,
 #     density_kg_m3=None, service_classes=None, hardware=None): the load the whole
 #     connection may carry as its maker publishes it; basis "allowable" (permissible
@@ -1066,11 +1074,16 @@ def boss(part, face, profile, height, name = "boss", keep = []):
 #     over the fasteners of bearing joints). Touching from the side carries nothing;
 #     a beam on one end only is not carried. Besides members only parts on the floor
 #     and parts tagged `carriers` (a floor deck) carry. Error: member_not_carried.
+#     An end cut away carries nothing, and a part whose foot was cut away does not stand
+#     on the floor. One shaped by a boolean with a body whose section is
+#     not followed (swept, lofted) is no proven support: a warning, and the check of the
+#     member says not_verified.
 #     For the loads, a part neither member nor carrier that rests on nothing hangs from
 #     or leans on the members and the ground a joint() ties it to, else on such carriers
 #     (gypsum screwed to OSB over an opening); touching without a joint holds nothing,
 #     and the part keeps its weight. Parts tagged `fixed` (cladding screwed to the
-#     studs, insulation held between them) hang from or lean on members as if joined.
+#     studs, insulation held between them) hang from or lean on members as if joined,
+#     and what they touch below takes none of their load.
 #   dowels(a, b, dowel="8x35", count=, margin=50, spacing=250, clearance=1.5, rest=6, offset=0)
 #     drills matching holes into two touching parts and records the joint.
 #     offset is signed mm along the selected row (positive towards increasing contact u/v).
@@ -1342,9 +1355,9 @@ def fmt_mm(value, decimals = 1):
 
 def _drill_room(part, face, rest, points, radius):
     """(thickness behind `face`, deepest hole leaving `rest` of it) of a part:
-    the least material behind holes of `radius` at the centres `points`, cuts
-    and pockets taken out (reviews PG-4, PG-11), else how far the part reaches
-    across the face."""
+    the least material behind holes of `radius` at the centres `points`, cuts,
+    pockets and booleans taken out (reviews PG-4, PG-11, run 1754), else how
+    far the part reaches across the face."""
     n = face_normal(part, face)
     thickness = reach(part, n) + reach(part, vec_scale(n, -1))
     behind = [material_along(part, p, vec_scale(n, -1), radius = radius) for p in points]
@@ -1577,7 +1590,8 @@ def hinge(door, side, count = None, margin = None, cup = 35, cup_depth = 13, cup
             operations.append(hole(side, side_face, world = vec_add(plate, vec_scale(along, offset)), diameter = plate_hole,
                  depth = plate_depth, id = "%s:plate:%d.%d" % (label, i + 1, j + 1)))
         links.append(joint_link(operations))
-    joint(door, side, kind = "hinge", fasteners = cups, fastener = "hinge %s mm with plate" % cup, links = links, max_gap = max(gap, 0) + 0.5, name = label)
+    # The reveal found, not one stated: over 1 mm, so that a hair of it is still a near_gap.
+    joint(door, side, kind = "hinge", fasteners = cups, fastener = "hinge %s mm with plate" % cup, links = links, max_gap = max(gap + 0.5, 1.1), name = label)
     return cups
 
 #@topic fasteners: Standard nuts, washers, bolts, threaded rods and reinforcing bars (ISO 4032, DIN 934, ISO 7040, DIN 6334, ISO 7089, ISO 4017, ISO 4014, ISO 4762, DIN 975, B500B EN 10080)
@@ -2600,19 +2614,54 @@ def slot_profile(name, designation, length, section = None, section_source = Non
 # final model (after every move), so write them anywhere; one that does not
 # hold is an `expectation_failed` error naming the measured and required mm.
 # Faces follow the same rule as on(): the target's own frame, or a world
-# direction. Measures use the body before cuts and booleans, except that
+# direction. reach (flush, symmetric, inside) is how far the finished part goes:
+# a trim(), split() or step across the whole end is taken off, a hole or recess
+# that leaves some of the end does not count. An end shaped otherwise (by a
+# curved tool) that leaves the condition open is an `expectation_unverified`
+# warning no check settles: state expect_gap or expect_contact instead.
+# distance and contact_area use the boxes, except that
 # the Kečup window (program apply) takes distance and contact_area
 # of a pair from the exact solids when a part of it is not its box (profile
 # body, push_pull, subtract/intersect); the same holds for collisions,
 # floating parts, joints and the relation map (relations lose "approx").
+# Until they are measured such a condition is also an `expectation_unverified`
+# warning, unless the boxes settle it: validate, do not move parts for it.
+# So is every condition on an imported()/purchased() part whose STEP file was
+# not read (import_unread): check the program from its file or apply it.
 #   expect_contact(part, target, face=None, tolerance=0.1)  touching, not
 #     apart or overlapping; with face, face to face against that target face
-#   expect_gap(part, target, mm, tolerance=0.1)  clearance of mm between them
+#   expect_gap(part, target, mm, tolerance=0.1)  clearance of mm between them;
+#     parts under 1 mm apart that do not touch are a near_gap warning until
+#     expect_gap, or a joint of the two with max_gap of at most 1, says that
+#     the gap is meant (a wider max_gap, a hinge(), or an expect() that a
+#     slip also meets, as "<=" 3 or two equal reveals, does not); a part
+#     snug between two opposite walls of the other (pin in its bore, panel in
+#     its groove) is a fit, not asked; one near a single wall is. Stated of two
+#     members of a component(), the gap is meant in every instance() of it too
 #   expect_flush(part, target, face, tolerance=0.1)  level with target's face
 #   expect_symmetric(a, b, about, axis="x", tolerance=0.1)  a and b mirror
 #     each other about the middle of `about` across its own axis
 #   expect_inside(part, container, tolerance=0.1)  within the container
-# They are built on one generic builtin:
+# A motion is held to its condition over the whole travel, not at sampled poses:
+#   expect_motion("swing", start=None, end=None, clearance=0, ignore=[],
+#                 name=None, hint=None)
+#     "swing" names a joint(a, b, kind="motion", name="swing", motion=...);
+#     start/end in its unit (mm or degrees), by default its limits. The moving
+#     parts keep `clearance` mm (met within 0.01 mm) to every other part, shown or
+#     hidden: hiding a layer never frees a door. Another version of the moving part
+#     by alternatives() and tags is not checked and is listed in
+#     alternatives_not_checked; any other part that is not really there goes to ignore=.
+#     clearance=0 lets a slide touch what it runs on but hit nothing. ignore= parts or
+#     groups that touch the moving ones by design (hinges, runners); list the
+#     whole hardware, it is then not checked at all. Copies of the motion in
+#     instances are checked too. State it once: every apply, check and validate
+#     tests it on the exact solids and exact_collisions.motions gives the result.
+#     motion_blocked (error) names both parts, the position, the measured and the
+#     required mm; motion_unverified (warning) is never a pass: a bought part whose
+#     STEP file was not read leaves it so, unless ignore= lists it. Other motions
+#     stay at their modeled position.
+#     E.g. expect_motion("swing", clearance=2, ignore=[hinge_top, hinge_bottom])
+# The other helpers are built on one generic builtin:
 #   expect(name, terms=[(coefficient, measure), ...], op="==", value=0,
 #          tolerance=0.1, unit="mm", hint=)
 #     measure = ("reach", part, direction) | ("distance", a, b) (negative
@@ -3649,6 +3698,14 @@ def _opening_in(name, o, origin, along, up, out, depth, length, top_v):
 #     A part in scope whose material has no weight makes the members under it incomplete.
 #     It calls the builtins material_weight(material, kg_m3= or kg_m2=, source=) for one
 #     material and weight_scope([tags]); call them directly for a single material.
+#     Every load_path() member and every part whose weight comes down on one (a deck, boards,
+#     insulation, a cupboard), or that rests on nothing and touches, nearly meets or hangs
+#     from one, also through other parts, must be in scope: a check without their weight is not_verified (own_weight_uncounted
+#     names them).
+#   weight_left_out(tags=None, reason=)  (builtin)
+#     the own weight of the members and what rests on them with one of the tags (or of all)
+#     that self_weight() does not cover is in a declared load, or left out on purpose. The
+#     checks are made without it, and the validation lists the parts with the reason.
 #   area_load(name, kind=, kn_m2=, on=[tags], projected=True, source=)
 #     kN/m² on the broad face of every flat or sloped (<= 60 degrees) slab tagged `on`,
 #     per plan area when projected. kind: "permanent", "imposed", "roof" (maintenance)
@@ -3681,7 +3738,7 @@ def _opening_in(name, o, origin, along, up, out, depth, length, top_v):
 #     temperature of the place (STN/ČSN 73 0540-3). The report's thermal section gives U
 #     against the requirement, theta_si_c (°C) and f_Rsi against mould. Winter condensation
 #     needs both temperatures (°C) and both relative humidities (%); missing data leave it
-#     not verified. monthly_climate takes 12 dicts in order: month (1..12), theta_i and
+#     not verified, validation.thermal names what. monthly_climate takes 12 dicts in order: month (1..12), theta_i and
 #     theta_e (°C), phi_i and phi_e (0..100 %). Separate from winter: annual_balance
 #     reports signed monthly change and stored condensate (mg/m²) for one condensing
 #     interface, or not_verified with a reason. Not a compliance verdict.
@@ -3710,6 +3767,12 @@ def _opening_in(name, o, origin, along, up, out, depth, length, top_v):
 #   hogging one (lateral torsional buckling, check lateral_torsional). A beam shares its load among its
 #   supports by the lever rule, over more supports as simple spans between them; other
 #   parts share theirs by contact area. Missing inputs are listed, never guessed.
+#   What stands partly on a part that is neither a member nor a carrier is told whole to
+#   its other supports. The members that would take more of the load, or bend more by it,
+#   if that part carried too are not_verified: name it in carriers. A member passes
+#   nothing to such a part (a window frame under a header), nor is a part held by its
+#   `fixed` tag between members that take the load anyway (insulation) asked about its
+#   share: tag no board that carries so.
 #   Example:
 #     load_path(only = ["joists"], carriers = ["deck"])
 #     self_weight(["construction"])
@@ -3776,6 +3839,76 @@ def sheet_stock(material, sheets, kerf = 4, trim = 10, grain = False):
     """Sheets the parts of material are cut from; grain=True keeps each part's grain
     attribute along the sheet's length."""
     stock(material, sheets = sheets, kerf = kerf, trim = trim, along = "grain" if grain else None)
+
+#@topic workshop: The workshop's tools and what they can make
+#
+#   workshop(drills=None, cutters=None, depth_ratio=None, corner_radius=None, min_wall=None,
+#            materials=None)  (builtin)
+#     drills and cutters: [(diameter, reach), ...] in mm, or bare diameters that reach
+#     depth_ratio times themselves. Kečup knows no tools: without workshop() nothing is
+#     reported and report section "machining" says tools.state = "not_verified".
+#     materials: the materials these tools make; one workshop() without it makes the rest.
+#   Warnings, each with the part, the place, the measured value, the limit and what to do:
+#     drill_missing: no drill has the hole's diameter and no cutter is narrow enough.
+#     tool_too_short: the tools that fit do not reach the depth.
+#     cutter_too_wide: a pocket, groove or cut is narrower than every cutter.
+#     inner_corner_too_tight: the narrowest cutter that reaches the floor leaves a larger
+#       radius than the inner corner has; corner_radius= accepts one up to that size.
+#     wall_too_thin: less than min_wall is left beside machining, under a pocket or cut,
+#       between two pockets or cuts, between one and a hole (where they come nearest),
+#       between two holes from one side or at an angle, or between any of them and a chamfered
+#       or rounded edge. One warning for each operation, side and face of the part the wall
+#       ends at, for each two sides of one cut a wall stands between, or for each side of one
+#       operation and side of another, with the thinnest place there. Those sides are named
+#       "u.low" (of a cut; its floor "u.start"), "b.u_min", "b.v_min", "b.u_max", "b.v_max" (of
+#       a pocket, after its rect=; its floor "b.floor") and "bevel.z+/x-" (the edge of a
+#       finish); a hole has none. Without min_wall no such wall is judged: the validation then
+#       names the machined parts in workshop_tools.walls and does not pass. Nor does it when a
+#       finish is on an edge the wall is not measured to (beside a curved side along z, or
+#       ending at an earlier finish it runs on round), or machining runs out over the finished
+#       edge at a slant below 30 degrees: walls.finishes.
+#     hole_wall_too_thin, opposing_holes_wall_too_thin: less than min_wall, and never less than
+#       3 mm, is left behind a blind hole or between holes from opposite sides. hole_unverified
+#       (no limit of the workshop): how thick the part is there is not known; never a pass.
+#   They block no edit, but the validation is then failed, with the issues counted by kind in
+#     workshop_tools.limits_missed (of the last two only those under the min_wall given).
+#   accept_limit(part, operations, kind=, value=, reason=, side=None, face=None)  (builtin)
+#     states one such miss as meant, so that the limit stays for everything else. The
+#       warning's hint gives the call. operations: the operation's id or name, or the two a
+#       wall stands between. kind: the warning. value: the worst accepted value in mm: the wall
+#       left, the depth, the width, the hole's diameter, or the radius left in the corners.
+#       side: "beside" or "under", for a wall_too_thin at one operation. face: the face of the
+#       part that wall ends at, or the sides it stands between, of one cut ("a and b") or of
+#       two operations ("b.u_max and u.low"), as the warning names them; without it only the
+#       thinnest wall on that side or between those two is accepted, the others are still
+#       warnings. Name the sides of such a profile: unnamed ones are numbered, so one added
+#       before them moves the numbers.
+#       A worse value is a warning again. In a part of a component() it holds for
+#       every instance() too. A missing drill or cutter that is accepted is taken for one of
+#       the hole's or recess's width that reaches its floor, a short cutter for a longer one of
+#       its diameter: "assumes" in the list names it, and inner corners it leaves too round are
+#       a miss of their own, told once the first is accepted. Accepted misses are listed with the
+#       measured value, the limit and the reason in workshop_tools.limits_accepted; one that
+#       matches nothing any more is an accepted_limit_unused warning. Use it only for what
+#       the user wants so, not to clear a warning.
+#   A slot, notch or inner corner drawn in the part's own outline (the profile of extrude())
+#     is checked as the same cut() is, through the whole extrusion; the warnings and
+#     accept_limit() call all of the outline "own outline", so an accepted value holds for
+#     every such place in it but a thin wall: use cut() to accept one alone. Where no cutter reaches along
+#     the extrusion (a rebate along a bar) the part stays not_verified: make it with pocket()
+#     in the side it is milled from. An outline that only bulges out is not checked.
+#   An inner corner is read as fillet() or chamfer() leaves it. Not worked out, so
+#     not_verified: such a finish beside a curve, of one piece (name#1) of a side, or as large
+#     as the side is long, which cannot be built (the round end of a slot): draw the arc in
+#     the profile, as round_corners() does.
+#   A part changed by subtract(), intersect(), union(), shell() or push_pull(), or whose body
+#     is no extrusion (revolve(), sweep(), loft()), stays not_verified: make recesses with
+#     hole(), pocket() or cut() to have them checked.
+#   Example:
+#     workshop(drills = [(5, 60), (8, 80), (35, 15)], cutters = [(8, 25), (12, 45)],
+#              corner_radius = 4, min_wall = 3)
+#     accept_limit("panel", "window", kind = "wall_too_thin", side = "under", face = "z-",
+#                  value = 2, reason = "light shines through")
 
 #@topic quote: Prices and the quote
 #
@@ -3953,6 +4086,9 @@ def snow_load(sk, pitch, exposure = 1.0, thermal = 1.0):
 # Identical shared global inputs coalesce; conflicting values or non-program name collisions reject.
 # Other attributes (e.g. grain) remain program metadata; they are not evaluator inputs.
 # Motion: name a joint, e.g. joint(a,b,kind="motion",name="travel",motion=slide((1,0,0),0,100)).
+# State what the motion must keep with expect_motion() (topic intent): it is then checked
+# after every edit without asking. A travel nothing covers from end to end is named in
+# validation.motion_travel, not failed. For a single question about a motion,
 # MCP program(action="validate",motion={"name":"travel","from":0,"to":100}) checks the
 # whole interval using native solid distances and conservative interval travel bounds.
 # Units: mm for slide, degrees for rotation. Stay inside declared limits. Other joints
@@ -3974,6 +4110,7 @@ def snow_load(sk, pitch, exposure = 1.0, thermal = 1.0):
 # MCP program(action="validate",validators=["tool_access"]) reports validation.tool_access.
 # A tool=True solid is never added to the physical model/BOM. Use unions for composite envelopes.
 # Include drill chucks or driver housings, not just a point, axis or cutting tip.
+# With alternatives(), tag the envelope like the parts it works on, or their concept body blocks it.
 # Positive clearance is required throughout the approach including the working pose.
 # Cutting/engagement, flexible cables, hand reach and simultaneous part motion are NOT assessed.
 # Missing envelope or path, unsupported geometry and exhausted exact work remain incomplete.

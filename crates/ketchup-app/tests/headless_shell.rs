@@ -254,7 +254,7 @@ fn push_pull_typed_depth(shell: &mut Shell, depth: &str) {
 /// Points the window at a file that is no exact worker, so no exact body is
 /// published until the test connects the real worker: the test decides when
 /// the exact result arrives instead of the speed of the machine.
-fn hold_exact_bodies_back(shell: &mut Shell) {
+pub(crate) fn hold_exact_bodies_back(shell: &mut Shell) {
     shell
         .app_mut()
         .connect_exact_worker(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))

@@ -52,7 +52,7 @@ fn cancelled_or_replaced_document_never_publishes_a_finished_plan() {
             app.new_document();
         }
         let history = (app.undo_step_count(), app.redo_step_count());
-        sender.send(Ok((plan.0, plan.1, Vec::new()))).unwrap();
+        sender.send(Ok((plan.0, plan.1, Vec::new(), None))).unwrap();
         bridge.poll_program_check_job(&mut app, &context);
         assert!(!response.try_recv().unwrap().ok);
         assert!(bridge.program_check_job.is_none());
@@ -99,7 +99,7 @@ fn a_slow_plan_answers_once_published_and_its_check_runs_on_its_own_time() {
         started: Instant::now() - PROGRAM_EXACT_RUNNING_AFTER,
         receiver,
     }));
-    sender.send(Ok((plan.0, plan.1, Vec::new()))).unwrap();
+    sender.send(Ok((plan.0, plan.1, Vec::new(), None))).unwrap();
     bridge.poll_program_check_job(&mut app, &context);
     let Some(ProgramCheckJob::Checking(job)) = &bridge.program_check_job else {
         panic!("the exact check starts");
@@ -174,7 +174,7 @@ fn client_eof_while_program_plan_is_pending_prevents_publication() {
         &mut ketchup_application::program_imports::NoFiles,
     )
     .unwrap();
-    sender.send(Ok((plan.0, plan.1, Vec::new()))).unwrap();
+    sender.send(Ok((plan.0, plan.1, Vec::new(), None))).unwrap();
     bridge.poll_program_check_job(&mut app, &context);
     assert!(bridge.program_check_job.is_none());
     assert!(app.document.current().occurrences().next().is_none());

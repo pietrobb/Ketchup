@@ -1,0 +1,2205 @@
+//! What an edit changed between two reports, with the numbers of both sides.
+use super::hand_calculation::run;
+use ketchup_program::changes::{Change, ChangeKind, Counts, Renames, renamed_by};
+use ketchup_program::{ExactPair, ExactShapes, Report, ReportChanges, refine};
+use serde_json::json;
+use std::collections::BTreeMap;
+
+fn report(source: &str) -> Report {
+    run("changes.star", source, &BTreeMap::new()).unwrap().1
+}
+
+fn between(before: &str, after: &str) -> ReportChanges {
+    ReportChanges::between(&report(before), &Renames::new(), &report(after))
+}
+
+fn of<'a>(changes: &'a [Change], parts: &[&str]) -> &'a Change {
+    changes
+        .iter()
+        .find(|change| change.parts == parts)
+        .unwrap_or_else(|| panic!("no change of {parts:?} in {changes:#?}"))
+}
+
+const SHELF: &str = "left = box(\"left\", (18, 300, 700), grounded=True)
+right = box(\"right\", (18, 300, 700), at=(618, 0, 0), grounded=True)
+shelf = box(\"shelf\", (600, 300, 18), at=(18, 0, 300))
+far = box(\"far\", (10, 10, 10), at=(2000, 0, 0), grounded=True)
+near = box(\"near\", (10, 10, 10), at=(2015, 0, 0), grounded=True)
+";
+
+#[test]
+fn moving_one_part_names_the_pairs_it_changed_with_both_numbers() {
+    let changes = between(SHELF, &SHELF.replace("(18, 0, 300)", "(23, 0, 300)"));
+    let left = of(&changes.relations, &["left", "shelf"]);
+    assert_eq!(left.change, ChangeKind::Changed);
+    assert_eq!(left.before.as_ref().unwrap()["kind"], "contact");
+    assert_eq!(left.before.as_ref().unwrap()["area_mm2"], 5400.0);
+    assert_eq!(left.after.as_ref().unwrap()["kind"], "gap");
+    assert_eq!(left.after.as_ref().unwrap()["gap_mm"], 5.0);
+    let right = of(&changes.relations, &["right", "shelf"]);
+    assert_eq!(right.after.as_ref().unwrap()["status"], "collision");
+    assert_eq!(right.after.as_ref().unwrap()["depth_mm"], 5.0);
+    // The clash leads, and the pair the edit did not touch is not listed.
+    assert_eq!(changes.relations[0].parts, ["right", "shelf"]);
+    assert_eq!(changes.relations.len(), 2, "{:#?}", changes.relations);
+    let collision = &changes.issues[0];
+    assert_eq!(
+        (collision.about.as_str(), collision.change),
+        ("collision", ChangeKind::Added)
+    );
+    assert!(collision.before.is_none());
+
+    // The way back says the opposite.
+    let back = between(&SHELF.replace("(18, 0, 300)", "(23, 0, 300)"), SHELF);
+    assert!(
+        back.issues
+            .iter()
+            .any(|issue| issue.about == "collision" && issue.change == ChangeKind::Removed),
+        "{:#?}",
+        back.issues
+    );
+}
+
+#[test]
+fn a_mere_number_keeps_only_what_differs_and_a_gone_neighbour_has_no_after() {
+    let narrower = between(SHELF, &SHELF.replace("(2015, 0, 0)", "(2012, 0, 0)"));
+    let pair = of(&narrower.relations, &["far", "near"]);
+    assert_eq!(pair.before, Some(json!({"kind": "gap", "gap_mm": 5.0})));
+    assert_eq!(pair.after, Some(json!({"kind": "gap", "gap_mm": 2.0})));
+
+    let apart = between(SHELF, &SHELF.replace("(2015, 0, 0)", "(2100, 0, 0)"));
+    let pair = of(&apart.relations, &["far", "near"]);
+    assert_eq!((pair.change, &pair.after), (ChangeKind::Removed, &None));
+    assert_eq!(
+        Counts::of(&apart.relations),
+        Counts {
+            removed: 1,
+            ..Counts::default()
+        }
+    );
+}
+
+#[test]
+fn the_same_model_written_in_another_order_has_no_changes() {
+    let mut lines: Vec<&str> = SHELF.lines().collect();
+    lines.reverse();
+    assert_eq!(between(SHELF, &lines.join("\n")), ReportChanges::default());
+}
+
+#[test]
+fn a_renamed_part_keeps_its_relations() {
+    let renamed = SHELF.replace(
+        "shelf = box(\"shelf\", (600, 300, 18), at=(18, 0, 300))",
+        "shelf = continue_part(box(\"board\", (600, 300, 18), at=(18, 0, 300)), was=\"shelf\")",
+    );
+    let (evaluated, after) = run("changes.star", &renamed, &BTreeMap::new()).unwrap();
+    let renames = renamed_by(Renames::new(), &evaluated.model);
+    assert_eq!(
+        renames,
+        Renames::from([("shelf".to_owned(), "board".to_owned())])
+    );
+    let changes = ReportChanges::between(&report(SHELF), &renames, &after);
+    assert_eq!(changes.relations, []);
+}
+
+/// A pair read off the boxes and then measured on the solids differs without
+/// any edit: it is told apart from what the edit did.
+#[test]
+fn a_pair_measured_only_once_on_the_solids_is_not_a_change_of_the_edit() {
+    let source =
+        "t = extrude(\"t\", profile=[(0, 0), (100, 0), (0, 100)], distance=20, grounded=True)
+c = box(\"c\", (20, 20, 20), at=(70, 70, 0), grounded=True)
+";
+    let (evaluated, boxes) = run("changes.star", source, &BTreeMap::new()).unwrap();
+    let mut exact = ExactShapes::default();
+    exact.insert(
+        "t",
+        "c",
+        ExactPair {
+            distance_mm: Some(28.3),
+            ..ExactPair::default()
+        },
+    );
+    let mut measured = boxes.clone();
+    measured.apply_refined(refine(&evaluated.model, &exact));
+    let changes = ReportChanges::between(&boxes, &Renames::new(), &measured);
+    assert_eq!(
+        Counts::of(&changes.relations),
+        Counts {
+            not_comparable: 1,
+            ..Counts::default()
+        },
+        "{:#?}",
+        changes.relations
+    );
+}
+
+/// The report of `source` once `pairs` were measured on the solids.
+fn measured(source: &str, pairs: &[(&str, &str, ExactPair)]) -> Report {
+    let (evaluated, mut report) = run("changes.star", source, &BTreeMap::new()).unwrap();
+    let mut exact = ExactShapes::default();
+    for (a, b, pair) in pairs {
+        exact.insert(a, b, *pair);
+    }
+    report.apply_refined(refine(&evaluated.model, &exact));
+    report
+}
+
+fn apart(mm: f64) -> ExactPair {
+    ExactPair {
+        distance_mm: Some(mm),
+        ..ExactPair::default()
+    }
+}
+
+/// Review run 1783: what only the measured solids tell was there before the edit
+/// too, whether it is found or not.
+#[test]
+fn an_issue_only_one_report_could_settle_is_neither_brought_nor_cleared() {
+    let overlap = ExactPair {
+        common_volume_mm3: 500.0,
+        common_thickness_mm: 5.0,
+        distance_mm: Some(0.0),
+        ..ExactPair::default()
+    };
+    let wedge =
+        "t = extrude(\"t\", profile=[(0, 0), (100, 0), (0, 100)], distance=20, grounded=True)
+c = box(\"c\", (20, 20, 20), at=(AT), grounded=True)
+";
+    let (corner, beside) = (
+        wedge.replace("AT", "70, 70, 0"),
+        wedge.replace("AT", "102, 0, 0"),
+    );
+    let gap = format!("{corner}expect_gap(t, c, 5)\n");
+    let joint = format!("{corner}joint(t, c, kind=\"screw\")\n");
+    let far = "box(\"far\", (10, 10, 10), at=(5000, 0, 0), grounded=True)\n";
+    for (source, pair, about) in [
+        (&corner, overlap, "collision"),
+        (&corner, apart(0.5), "near_gap"),
+        (&gap, apart(28.3), "expectation_failed"),
+        (&joint, apart(28.3), "joint_without_contact"),
+    ] {
+        let edited = format!("{source}{far}");
+        let pairs = [("t", "c", pair)];
+        let row = |before: &Report, after: &Report| {
+            let changes = ReportChanges::between(before, &Renames::new(), after);
+            assert!(
+                (changes.issues.iter()).all(|row| row.change == ChangeKind::NotComparable),
+                "{about}: {:#?}",
+                changes.issues
+            );
+            (changes.issues.iter())
+                .find(|row| row.about == about)
+                .unwrap_or_else(|| panic!("no {about} in {:#?}", changes.issues))
+                .clone()
+        };
+        let there = row(&report(source), &measured(&edited, &pairs));
+        let back = row(&measured(source, &pairs), &report(&edited));
+        // Both sides say what is known there.
+        assert!(
+            there.before.is_some() && there.after.is_some(),
+            "{there:#?}"
+        );
+        assert_eq!((there.before, there.after), (back.after, back.before));
+
+        // Measured twice it is no change of an edit elsewhere, and one of the
+        // edit where the pair was moved.
+        let both = [measured(source, &pairs), measured(&edited, &pairs)];
+        let changes = ReportChanges::between(&both[0], &Renames::new(), &both[1]);
+        assert_eq!(changes.issues, [], "{about}");
+        let moved = measured(&source.replace("70, 70, 0", "300, 0, 0"), &[]);
+        if about != "expectation_failed" && about != "joint_without_contact" {
+            let changes = ReportChanges::between(&both[0], &Renames::new(), &moved);
+            assert_eq!(of(&changes.issues, &["c", "t"]).change, ChangeKind::Removed);
+            let changes = ReportChanges::between(&moved, &Renames::new(), &both[0]);
+            assert_eq!(of(&changes.issues, &["c", "t"]).change, ChangeKind::Added);
+        }
+    }
+
+    // A pair the boxes settle is told as before, and an open one the edit
+    // brought with its part came with it.
+    let cleared = between(&corner, &beside);
+    assert!(
+        (cleared.issues.iter()).all(|row| row.about.ends_with("_unverified")),
+        "{:#?}",
+        cleared.issues
+    );
+    let (alone, _) = corner.split_once("c = ").unwrap();
+    for (before, after, change) in [
+        (alone, &*corner, ChangeKind::Added),
+        (&*corner, alone, ChangeKind::Removed),
+    ] {
+        let changes = between(before, after);
+        assert!(!changes.issues.is_empty());
+        for row in &changes.issues {
+            assert_eq!(row.change, change, "{row:#?}");
+        }
+    }
+}
+
+/// One condition left open says nothing of another on the same parts.
+#[test]
+fn an_open_condition_does_not_hide_what_the_edit_did_to_another() {
+    let source = |z: u32| {
+        format!(
+            "t = extrude(\"t\", profile=[(0, 0), (100, 0), (0, 100)], distance=20, grounded=True)
+c = box(\"c\", (20, 20, 20), at=(70, 70, {z}), grounded=True)
+expect_gap(t, c, 28.3, name=\"gap\")
+expect(\"level\", terms=[(1, (\"reach\", c, (0, 0, 1))), (-1, (\"reach\", t, (0, 0, 1)))])
+"
+        )
+    };
+    let before = report(&source(0));
+    let after = measured(&source(5), &[("t", "c", apart(28.3))]);
+    let changes = ReportChanges::between(&before, &Renames::new(), &after);
+    let told: Vec<_> = (changes.issues.iter())
+        .filter(|row| row.about.starts_with("expectation"))
+        .map(|row| (row.about.as_str(), row.change))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            ("expectation_failed", ChangeKind::Added),
+            ("expectation_unverified", ChangeKind::NotComparable)
+        ],
+        "{:#?}",
+        changes.issues
+    );
+}
+
+/// A round seat rests on a leg under its corner only by its box: once that is
+/// measured it floats, with what stands on it.
+#[test]
+fn a_part_found_to_float_by_measuring_alone_is_not_blamed_on_the_edit() {
+    let source = |x: u32| {
+        format!(
+            "seat = revolve(\"seat\", profile=[(0, 0), (150, 0), (150, 20), (0, 20)], axis=[(0, 0), (0, 1)], at=(0, 0, 400))
+rotate(seat, axis=(1, 0, 0), angle=90)
+box(\"leg\", (30, 30, 400), at=({x}, {x}, 0))
+box(\"cup\", (20, 20, 20), at=(0, 0, 420))
+"
+        )
+    };
+    let touching = ExactPair {
+        contact_area_mm2: 400.0,
+        distance_mm: Some(0.0),
+        ..ExactPair::default()
+    };
+    let solids = |x: u32, leg: ExactPair| {
+        measured(
+            &source(x),
+            &[("seat", "leg", leg), ("seat", "cup", touching)],
+        )
+    };
+    let (boxes, floating) = (report(&source(120)), solids(120, apart(19.7)));
+    for (before, after) in [(&boxes, &floating), (&floating, &boxes)] {
+        let changes = ReportChanges::between(before, &Renames::new(), after);
+        for part in ["seat", "cup"] {
+            let row = of(&changes.issues, &[part]);
+            assert_eq!(row.about, "floating_part");
+            assert_eq!(row.change, ChangeKind::NotComparable, "{row:#?}");
+        }
+    }
+    // Measured before too, it is the edit that moved the leg away.
+    let changes = ReportChanges::between(&solids(60, touching), &Renames::new(), &floating);
+    for part in ["seat", "cup"] {
+        assert_eq!(of(&changes.issues, &[part]).change, ChangeKind::Added);
+    }
+}
+
+/// Boxes that overlap and solids that do are told apart in the relation too.
+#[test]
+fn an_overlap_only_one_report_measured_is_not_a_change_of_the_edit() {
+    let source =
+        "t = extrude(\"t\", profile=[(0, 0), (100, 0), (0, 100)], distance=20, grounded=True)
+c = box(\"c\", (20, 20, 20), at=(70, 70, 0), grounded=True)
+";
+    let overlap = ExactPair {
+        common_volume_mm3: 500.0,
+        common_thickness_mm: 5.0,
+        distance_mm: Some(0.0),
+        ..ExactPair::default()
+    };
+    let solids = measured(source, &[("t", "c", overlap)]);
+    let changes = ReportChanges::between(&report(source), &Renames::new(), &solids);
+    let pair = of(&changes.relations, &["c", "t"]);
+    assert_eq!(pair.change, ChangeKind::NotComparable, "{pair:#?}");
+    assert_eq!(pair.after.as_ref().unwrap()["status"], "collision");
+}
+
+/// Review run 1759: relations read off the boxes in both reports hid what an
+/// edit did to the solids, or gave the gap of the boxes as theirs.
+#[test]
+fn a_pair_neither_report_measured_is_told_with_the_least_gap_of_its_boxes() {
+    let source = |top: u32, z: u32| {
+        format!(
+            "post = box(\"post\", (60, 60, 800), grounded=True)
+trim(post, (0, 0, {top}), (0, 0, 1))
+beam = box(\"beam\", (60, 60, 60), at=(0, 0, {z}), grounded=True)
+other = box(\"other\", (60, 60, 60), at=(500, 0, 0), grounded=True)
+"
+        )
+    };
+    let base = source(700, 805);
+    let least = |mm: f64| json!({"kind": "gap", "gap_mm": mm, "approx": true});
+
+    let moved = between(&base, &source(700, 810));
+    let pair = of(&moved.relations, &["beam", "post"]);
+    assert_eq!(pair.change, ChangeKind::Changed);
+    assert_eq!(pair.before, Some(least(5.0)));
+    assert_eq!(pair.after, Some(least(10.0)));
+
+    let trimmed = between(&base, &source(600, 805));
+    let pair = of(&trimmed.relations, &["beam", "post"]);
+    assert_eq!(pair.change, ChangeKind::NotComparable);
+    for side in [&pair.before, &pair.after] {
+        let side = side.as_ref().unwrap();
+        assert_eq!(
+            (&side["gap_mm"], &side["approx"]),
+            (&json!(5.0), &json!(true))
+        );
+    }
+
+    // An edit elsewhere leaves the pair alone, and so does a new name.
+    let elsewhere = between(&base, &base.replace("(500, 0, 0)", "(600, 0, 0)"));
+    assert_eq!(elsewhere.relations, [], "{:#?}", elsewhere.relations);
+    let renamed = base.replace("\"post\"", "\"leg\"");
+    let renames = Renames::from([("post".to_owned(), "leg".to_owned())]);
+    let changes = ReportChanges::between(&report(&base), &renames, &report(&renamed));
+    assert_eq!(changes.relations, [], "{:#?}", changes.relations);
+}
+
+const BEAM: &str = "load_path(only=[\"f\"])
+self_weight([\"f\"])
+timber_design({\"C24\": \"C24\"})
+box(\"a\", (100, 100, 1000), grounded=True, material=\"C24\")
+box(\"b\", (100, 100, 1000), at=(2900, 0, 0), grounded=True, material=\"C24\")
+box(\"beam\", (3000, 100, 200), at=(0, 0, 1000), material=\"C24\", tags=[\"f\"])
+";
+
+#[test]
+fn a_heavier_beam_shows_what_its_supports_carry_before_and_after() {
+    let changes = between(BEAM, &BEAM.replace("(3000, 100, 200)", "(3000, 100, 400)"));
+    let borne = of(&changes.statics, &["beam", "a"]);
+    assert_eq!(borne.about, "carries");
+    let load = |side: &Option<serde_json::Value>| {
+        side.as_ref().unwrap()["loads_n"]["permanent"]
+            .as_f64()
+            .unwrap()
+    };
+    let ratio = load(&borne.after) / load(&borne.before);
+    assert!((ratio - 2.0).abs() < 0.01, "{borne:#?}");
+    let check = of(&changes.statics, &["beam"]);
+    assert_eq!(check.about, "member");
+    assert!(check.after.as_ref().unwrap()["utilization"].is_number());
+}
+
+/// Review run 1763: a support whose shape is not followed was told as removed
+/// by the edit, and the load it left to the other one as a plain change.
+#[test]
+fn a_support_that_is_only_not_verified_is_not_told_as_lost() {
+    let hung = BEAM.replace(
+        "(3000, 100, 200), at=(0, 0, 1000)",
+        "(2800, 100, 200), at=(100, 0, 800)",
+    ) + "joint(\"beam\", \"a\", kind=\"hanger\", bearing=True)\njoint(\"beam\", \"b\", kind=\"hanger\", bearing=True)\n";
+    let taken = |z: u32, height: u32| {
+        format!(
+            "t = loft(\"t\", sections=[([(0, 0), (100, 0), (100, 100), (0, 100)], 0), ([(20, 20), (80, 20), (80, 80), (20, 80)], {height})], tool=True, at=(0, 0, {z}))\nsubtract(\"a\", t)\n"
+        )
+    };
+    let bearing = |changes: &ReportChanges, on: &str| {
+        (changes.statics.iter())
+            .find(|change| change.about == "carries" && change.parts == ["beam", on])
+            .cloned()
+    };
+    for (whole, tool, deeper, reason) in [
+        (
+            &*hung,
+            taken(700, 400),
+            taken(690, 410),
+            "whether joint hanger:beam+a reaches",
+        ),
+        (
+            BEAM,
+            taken(900, 200),
+            taken(890, 210),
+            "whether beam rests on a",
+        ),
+    ] {
+        let edited = format!("{whole}{tool}");
+        let changes = between(whole, &edited);
+        let on_a = bearing(&changes, "a").unwrap();
+        assert_eq!(on_a.change, ChangeKind::NotComparable, "{on_a:#?}");
+        let after = on_a.after.unwrap();
+        assert_eq!(after["status"], "not_verified", "{after:#}");
+        assert!(
+            after["missing"][0].as_str().unwrap().starts_with(reason),
+            "{after:#}"
+        );
+        assert!(after.get("loads_n").is_none(), "{after:#}");
+        // What the other post takes is the load without the first one.
+        let on_b = bearing(&changes, "b").unwrap();
+        assert_eq!(on_b.change, ChangeKind::NotComparable, "{on_b:#?}");
+        assert_eq!(on_b.after.unwrap()["status"], "not_verified");
+
+        // Not verified before and after: told where the edit shaped the post,
+        // not where it only calls it otherwise.
+        let on_a = bearing(&between(&edited, &format!("{whole}{deeper}")), "a").unwrap();
+        assert_eq!(on_a.change, ChangeKind::NotComparable, "{on_a:#?}");
+        let renames = Renames::from([("a".to_owned(), "leg".to_owned())]);
+        let renamed = report(&edited.replace("\"a\"", "\"leg\""));
+        let changes = ReportChanges::between(&report(&edited), &renames, &renamed);
+        assert_eq!(bearing(&changes, "leg"), None);
+
+        // One that is known to be gone is, though it was not verified before.
+        let gone = format!("{whole}trim(\"a\", (0, 0, 600), (0, 0, 1))\n");
+        let lost = bearing(&between(whole, &gone), "a").unwrap();
+        assert_eq!((lost.change, lost.after), (ChangeKind::Removed, None));
+        let back = bearing(&between(&edited, whole), "a").unwrap();
+        assert_eq!(back.change, ChangeKind::NotComparable, "{back:#?}");
+    }
+}
+
+/// The post a beam may hang on takes a load that is not counted, so its own
+/// check does not pass on what else it carries.
+#[test]
+fn a_member_that_may_carry_more_is_not_verified() {
+    const FRAME: &str = "load_path(only=[\"f\"])
+self_weight([\"f\"])
+timber_design({\"C24\": \"C24\"})
+box(\"foot\", (100, 100, 100), grounded=True, material=\"C24\")
+box(\"a\", (100, 100, 900), at=(0, 0, 100), material=\"C24\", tags=[\"f\"])
+box(\"b\", (100, 100, 1000), at=(2900, 0, 0), grounded=True, material=\"C24\")
+box(\"beam\", (2800, 100, 200), at=(100, 0, 800), material=\"C24\", tags=[\"f\"])
+joint(\"beam\", \"a\", kind=\"hanger\", bearing=True)
+joint(\"beam\", \"b\", kind=\"hanger\", bearing=True)
+";
+    let post = |source: &str| {
+        let members = report(source).design.members;
+        let post = members
+            .into_iter()
+            .find(|member| member.part == "a")
+            .unwrap();
+        (post.status.to_string(), post.missing)
+    };
+    assert_eq!(post(FRAME), ("pass".to_owned(), Vec::new()));
+    let (status, missing) = post(&format!(
+        "{FRAME}t = loft(\"t\", sections=[([(0, 0), (100, 0), (100, 100), (0, 100)], 0), ([(20, 20), (80, 20), (80, 80), (20, 80)], 400)], tool=True, at=(50, 0, 800))\nsubtract(\"beam\", t)\n"
+    ));
+    assert_eq!(status, "not_verified");
+    assert!(
+        missing
+            .iter()
+            .any(|reason| reason.starts_with("whether joint hanger:beam+a reaches")),
+        "{missing:?}"
+    );
+}
+
+/// Two beams, each hung between two posts, and a board of `at` and `size`
+/// screwed to both.
+fn board_on_two_beams(size: &str, at: &str) -> String {
+    let mut source = "load_path(only=[\"f\"])
+self_weight([\"f\", \"c\"])
+timber_design({\"C24\": \"C24\"})
+"
+    .to_owned();
+    for (n, y) in [(1, 0), (2, 1000)] {
+        source += &format!(
+            "box(\"a{n}\", (100, 100, 1000), at=(0, {y}, 0), grounded=True, material=\"C24\")
+box(\"b{n}\", (100, 100, 1000), at=(2900, {y}, 0), grounded=True, material=\"C24\")
+box(\"beam{n}\", (2800, 100, 200), at=(100, {y}, 800), material=\"C24\", tags=[\"f\"])
+joint(\"beam{n}\", \"a{n}\", kind=\"hanger\", bearing=True)
+joint(\"beam{n}\", \"b{n}\", kind=\"hanger\", bearing=True)
+"
+        );
+    }
+    source
+        + &format!(
+            "box(\"board\", {size}, at={at}, material=\"C24\", tags=[\"c\"])
+joint(\"board\", \"beam1\", kind=\"screw\")
+joint(\"board\", \"beam2\", kind=\"screw\")
+"
+        )
+}
+
+/// Review run 1764: a board that may hang from a beam, or lean on its side,
+/// left the beam without a word, and its load to the other beam as a plain
+/// change.
+#[test]
+fn a_part_that_may_hang_from_or_lean_on_a_member_is_not_told_as_lost() {
+    let loft = |at: &str| {
+        format!(
+            "t = loft(\"t\", sections=[([(0, 0), (100, 0), (100, 100), (0, 100)], 0), ([(20, 20), (80, 20), (80, 80), (20, 80)], 200)], tool=True, at={at})\nsubtract(\"beam1\", t)\n"
+        )
+    };
+    for (whole, tool) in [
+        // Under both beams.
+        (
+            board_on_two_beams("(2600, 1100, 100)", "(200, 0, 700)"),
+            loft("(1400, 0, 700)"),
+        ),
+        // Between them, against their sides.
+        (
+            board_on_two_beams("(2600, 900, 100)", "(200, 100, 850)"),
+            loft("(1400, 50, 850)"),
+        ),
+    ] {
+        let base = report(&whole);
+        // Each beam takes about half of the board besides its own weight.
+        let on_post = |beam: &str| {
+            let member = (base.loads.members.iter())
+                .find(|member| member.part == beam)
+                .unwrap();
+            member.reactions[0].loads_n["permanent"]
+        };
+        assert!(on_post("beam1") > 300.0, "{}", on_post("beam1"));
+        assert!((on_post("beam1") / on_post("beam2") - 1.0).abs() < 0.05);
+        assert!(base.loads.doubtful_supports.is_empty());
+
+        let edited = report(&format!("{whole}{tool}"));
+        let doubts: Vec<_> = (edited.loads.doubtful_supports.iter())
+            .map(|doubt| (doubt.part.as_str(), doubt.on.as_deref()))
+            .collect();
+        assert_eq!(doubts, [("board", Some("beam1"))]);
+        let changes = ReportChanges::between(&base, &Renames::new(), &edited);
+        for parts in [
+            ["beam1", "a1"],
+            ["beam1", "b1"],
+            ["beam2", "a2"],
+            ["beam2", "b2"],
+        ] {
+            let borne = of(&changes.statics, &parts);
+            assert_eq!(borne.change, ChangeKind::NotComparable, "{borne:#?}");
+            let after = borne.after.as_ref().unwrap();
+            assert_eq!(after["status"], "not_verified", "{after:#}");
+            assert!(
+                after["missing"][0]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("whether board hangs from or leans on beam1 is not verified"),
+                "{after:#}"
+            );
+        }
+        for member in &edited.design.members {
+            assert_eq!(member.status.to_string(), "not_verified", "{member:#?}");
+        }
+    }
+}
+
+/// What a doubtful contact would not hold anyway raises no doubt.
+#[test]
+fn a_doubtful_touch_that_would_hold_nothing_raises_no_doubt() {
+    let loft = "t = loft(\"t\", sections=[([(0, 0), (100, 0), (100, 100), (0, 100)], 0), ([(20, 20), (80, 20), (80, 80), (20, 80)], 200)], tool=True, at=(1400, 0, 700))\nsubtract(\"beam1\", t)\n";
+    let under = board_on_two_beams("(2600, 1100, 100)", "(200, 0, 700)");
+    for whole in [
+        // Not screwed to the beam the tool shaped.
+        under.replace("joint(\"board\", \"beam1\", kind=\"screw\")\n", ""),
+        // Rests on two blocks, so it hangs from neither beam.
+        format!(
+            "{under}box(\"c\", (100, 1100, 700), at=(200, 0, 0), grounded=True)
+box(\"d\", (100, 1100, 700), at=(2700, 0, 0), grounded=True)
+"
+        ),
+    ] {
+        let edited = report(&format!("{whole}{loft}"));
+        let doubts = &edited.loads.doubtful_supports;
+        assert!(doubts.is_empty(), "{doubts:#?}");
+    }
+}
+
+/// A post whose foot is not followed may still carry what is screwed to its
+/// side.
+#[test]
+fn a_part_screwed_to_a_post_that_may_stand_on_the_floor_is_not_verified() {
+    let whole = "load_path(only=[\"f\"])
+self_weight([\"f\", \"c\"])
+timber_design({\"C24\": \"C24\"})
+box(\"post\", (100, 100, 2000), material=\"C24\")
+box(\"stud\", (100, 100, 2000), at=(1100, 0, 0), material=\"C24\", tags=[\"f\"])
+box(\"rail\", (1000, 100, 100), at=(100, 0, 1500), material=\"C24\", tags=[\"c\"])
+joint(\"rail\", \"post\", kind=\"screw\")
+joint(\"rail\", \"stud\", kind=\"screw\")
+";
+    assert!(report(whole).loads.doubtful_supports.is_empty());
+    let edited = report(&format!(
+        "{whole}t = loft(\"t\", sections=[([(0, 0), (100, 0), (100, 100), (0, 100)], 0), ([(20, 20), (80, 20), (80, 80), (20, 80)], 200)], tool=True, at=(0, 0, -100))\nsubtract(\"post\", t)\n"
+    ));
+    assert!(
+        (edited.loads.doubtful_supports.iter())
+            .any(|doubt| doubt.part == "rail" && doubt.on.as_deref() == Some("post")),
+        "{:#?}",
+        edited.loads.doubtful_supports
+    );
+    let stud = (edited.loads.members.iter())
+        .find(|member| member.part == "stud")
+        .unwrap();
+    assert!(
+        (stud.missing.iter()).any(|reason| reason.starts_with("whether post stands on the floor")),
+        "{:?}",
+        stud.missing
+    );
+}
+
+/// Review run 1765: a load the edit left without a value read as one it took
+/// away, and so did the weight of a part of a material without one.
+#[test]
+fn a_load_that_is_not_known_is_not_told_as_a_smaller_one() {
+    const SNOW: &str =
+        "area_load(\"snow\", kind=\"snow\", kn_m2=2.0, on=[\"s\"], source=\"test\")\n";
+    // Snow lies on the deck: a beam on edge takes none.
+    let bare = format!(
+        "{BEAM}box(\"deck\", (3000, 1000, 20), at=(0, -450, 1200), material=\"C24\", tags=[\"s\"])\n"
+    );
+    let snowed = format!("{bare}{SNOW}");
+    let crated = BEAM.replace("self_weight([\"f\"])", "self_weight([\"f\", \"c\"])")
+        + "box(\"crate\", (1000, 100, 200), at=(1000, 0, 1200), material=\"C24\", tags=[\"c\"])\n";
+    let weightless = crated.replace(
+        "at=(1000, 0, 1200), material=\"C24\"",
+        "at=(1000, 0, 1200), material=\"mystery\"",
+    );
+    // A crate screwed to the beam's side carries nothing once the screw is gone.
+    let hung = crated.replace("at=(1000, 0, 1200)", "at=(1000, 100, 1000)")
+        + "joint(\"crate\", \"beam\", kind=\"screw\")\n";
+    let checked = "timber_design({\"C24\": \"C24\"})\n";
+    for (base, edited, reason) in [
+        (
+            &snowed,
+            snowed.replace("kn_m2=2.0", "kn_m2=None"),
+            "snow (snow) has no value",
+        ),
+        (
+            &crated,
+            weightless,
+            "the weight of material \"mystery\" is not known",
+        ),
+        (
+            &hung,
+            hung.replace("joint(\"crate\", \"beam\", kind=\"screw\")\n", ""),
+            "crate touches it without a joint; its 0.08 kN is not counted",
+        ),
+        (
+            &snowed,
+            snowed
+                .replace("self_weight([\"f\"])\n", "")
+                .replace(SNOW, ""),
+            "no load is declared (self_weight() or area_load())",
+        ),
+    ] {
+        for design in [true, false] {
+            // Without a load and a check there is no load report at all.
+            if !design && reason.starts_with("no load") {
+                continue;
+            }
+            let source = |whole: &str| match design {
+                true => whole.to_owned(),
+                false => whole.replace(checked, ""),
+            };
+            let before = report(&source(base));
+            assert!(before.loads.members[0].missing.is_empty());
+            let after = report(&source(&edited));
+            assert_eq!(after.loads.members[0].missing, [reason]);
+            let there = ReportChanges::between(&before, &Renames::new(), &after);
+            let back = ReportChanges::between(&after, &Renames::new(), &before);
+            for on in ["a", "b"] {
+                let borne = of(&there.statics, &["beam", on]);
+                assert_eq!(borne.change, ChangeKind::NotComparable, "{borne:#?}");
+                let state = borne.after.as_ref().unwrap();
+                assert_eq!(state["status"], "not_verified", "{state:#}");
+                assert_eq!(state["missing"], json!([reason]), "{state:#}");
+                assert_ne!(
+                    borne.before.as_ref().unwrap()["loads_n"],
+                    state["loads_n"],
+                    "{borne:#?}"
+                );
+                let borne = of(&back.statics, &["beam", on]);
+                assert_eq!(borne.change, ChangeKind::NotComparable, "{borne:#?}");
+            }
+        }
+    }
+
+    // A load that is taken away is known to be gone.
+    let cleared = between(&snowed, &bare);
+    let borne = of(&cleared.statics, &["beam", "a"]);
+    assert_eq!(borne.change, ChangeKind::Changed, "{borne:#?}");
+    assert!(borne.after.as_ref().unwrap().get("status").is_none());
+}
+
+/// What leaves only a check open is not told of the loads.
+#[test]
+fn a_load_that_is_known_stays_one_where_only_the_check_is_open() {
+    let source = |kind: &str, height: u32| {
+        BEAM.replace("(3000, 100, 200)", &format!("(3000, 100, {height})"))
+            + &format!("joint(\"beam\", \"a\", kind=\"{kind}\")\n")
+    };
+    let after = report(&source("wobble", 400));
+    assert!(!after.loads.members[0].missing.is_empty());
+    let changes = ReportChanges::between(&report(&source("screw", 200)), &Renames::new(), &after);
+    let borne = (changes.statics.iter())
+        .find(|change| change.about == "carries" && change.parts == ["beam", "a"])
+        .unwrap();
+    assert_eq!(borne.change, ChangeKind::Changed, "{borne:#?}");
+}
+
+/// Members that carry each other in a loop pass no load on, but none of their
+/// supports is known to be gone.
+#[test]
+fn a_support_in_a_loop_is_not_told_as_lost() {
+    let base = format!(
+        "{BEAM}box(\"top\", (3000, 100, 200), at=(0, 0, 1200), material=\"C24\", tags=[\"f\"])\n"
+    );
+    let looped = format!("{base}joint(\"beam\", \"top\", kind=\"hanger\", bearing=True)\n");
+    let after = report(&looped);
+    let changes = ReportChanges::between(&report(&base), &Renames::new(), &after);
+    for parts in [["beam", "a"], ["beam", "b"], ["top", "beam"]] {
+        let borne = (changes.statics.iter())
+            .find(|change| change.about == "carries" && change.parts == parts)
+            .unwrap();
+        assert_eq!(borne.change, ChangeKind::NotComparable, "{borne:#?}");
+        assert_eq!(
+            borne.after.as_ref().unwrap()["missing"],
+            json!(["the parts it carries lean on each other in a loop"])
+        );
+    }
+}
+
+/// Review run 1766: the reaction two posts side by side share by an estimate
+/// read as a known load of each.
+#[test]
+fn a_reaction_split_by_an_estimate_is_told_as_one() {
+    let posts = |a_at: u32, a2_at: u32, height: u32| {
+        BEAM.replace("(3000, 100, 200)", &format!("(3000, 100, {height})"))
+            .replace(
+                "box(\"a\", (100, 100, 1000), grounded=True",
+                &format!(
+                    "box(\"a2\", (100, 20, 1000), at=(0, {a2_at}, 0), grounded=True, material=\"C24\")
+box(\"a\", (100, 80, 1000), at=(0, {a_at}, 0), grounded=True"
+                ),
+            )
+    };
+    let split = posts(0, 80, 200);
+    let bearing = |changes: &ReportChanges, on: &str| {
+        (changes.statics.iter())
+            .find(|change| change.about == "carries" && change.parts == ["beam", on])
+            .cloned()
+    };
+    let marked = |side: &Option<serde_json::Value>| {
+        side.as_ref().unwrap()["estimated"][0]
+            .as_str()
+            .is_some_and(|why| {
+                why.starts_with("overlapping projections: estimated 1D reactions")
+                    && why.contains("not verified on a")
+            })
+    };
+    for design in [true, false] {
+        let report = |source: &str| match design {
+            true => report(source),
+            false => report(&source.replace("timber_design({\"C24\": \"C24\"})\n", "")),
+        };
+        let between = |before: &str, after: &str| {
+            ReportChanges::between(&report(before), &Renames::new(), &report(after))
+        };
+        assert!(report(BEAM).loads.members[0].missing.is_empty());
+
+        // Which posts the beam rests on is known, how they share it is not.
+        let changes = between(BEAM, &split);
+        let on_a = bearing(&changes, "a").unwrap();
+        assert_eq!(on_a.change, ChangeKind::Changed, "{on_a:#?}");
+        assert!(on_a.before.as_ref().unwrap().get("estimated").is_none());
+        assert!(marked(&on_a.after), "{on_a:#?}");
+        let on_a2 = bearing(&changes, "a2").unwrap();
+        assert_eq!(on_a2.change, ChangeKind::Added, "{on_a2:#?}");
+        assert!(marked(&on_a2.after), "{on_a2:#?}");
+        let back = bearing(&between(&split, BEAM), "a2").unwrap();
+        assert_eq!(back.change, ChangeKind::Removed, "{back:#?}");
+        assert!(marked(&back.before), "{back:#?}");
+
+        // Estimated before and after: both numbers say so, the one of the
+        // other end is known.
+        let heavier = between(&split, &posts(0, 80, 400));
+        for on in ["a", "a2"] {
+            let borne = bearing(&heavier, on).unwrap();
+            assert_eq!(borne.change, ChangeKind::Changed, "{borne:#?}");
+            assert!(marked(&borne.before) && marked(&borne.after), "{borne:#?}");
+        }
+        let on_b = bearing(&heavier, "b").unwrap();
+        assert_eq!(on_b.change, ChangeKind::Changed, "{on_b:#?}");
+        for side in [&on_b.before, &on_b.after] {
+            assert!(side.as_ref().unwrap().get("estimated").is_none());
+        }
+
+        // The posts change places across the beam: the estimate does not see it.
+        let on_a = bearing(&between(&split, &posts(20, 0, 200)), "a").unwrap();
+        assert_eq!(on_a.change, ChangeKind::NotComparable, "{on_a:#?}");
+        assert_eq!(
+            on_a.before.as_ref().unwrap()["loads_n"],
+            on_a.after.as_ref().unwrap()["loads_n"]
+        );
+        assert!(marked(&on_a.before) && marked(&on_a.after), "{on_a:#?}");
+
+        // A new name alone is no change.
+        let renames = Renames::from([("a".to_owned(), "leg".to_owned())]);
+        let renamed = report(&split.replace("\"a\"", "\"leg\""));
+        let changes = ReportChanges::between(&report(&split), &renames, &renamed);
+        assert_eq!(changes.statics, [], "{:#?}", changes.statics);
+    }
+}
+
+/// What a post with an estimated load stands on takes an estimated one too.
+#[test]
+fn an_estimated_load_stays_one_on_its_way_down() {
+    let source = |height: u32| {
+        format!(
+            "load_path(only=[\"f\"])
+self_weight([\"f\"])
+box(\"foot\", (100, 80, 100), grounded=True)
+box(\"foot2\", (100, 20, 100), at=(0, 80, 0), grounded=True)
+box(\"foot3\", (100, 100, 100), at=(2900, 0, 0), grounded=True)
+box(\"a\", (100, 80, 900), at=(0, 0, 100), material=\"C24\", tags=[\"f\"])
+box(\"a2\", (100, 20, 900), at=(0, 80, 100), material=\"C24\", tags=[\"f\"])
+box(\"b\", (100, 100, 900), at=(2900, 0, 100), material=\"C24\", tags=[\"f\"])
+box(\"beam\", (3000, 100, {height}), at=(0, 0, 1000), material=\"C24\", tags=[\"f\"])
+"
+        )
+    };
+    let changes = between(&source(200), &source(400));
+    for (parts, estimated) in [
+        (["beam", "a"], true),
+        (["beam", "a2"], true),
+        (["a", "foot"], true),
+        (["a2", "foot2"], true),
+        (["beam", "b"], false),
+        (["b", "foot3"], false),
+    ] {
+        let borne = of(&changes.statics, &parts);
+        assert_eq!(borne.change, ChangeKind::Changed, "{borne:#?}");
+        for side in [&borne.before, &borne.after] {
+            let mark = side.as_ref().unwrap().get("estimated");
+            assert_eq!(mark.is_some(), estimated, "{borne:#?}");
+        }
+    }
+}
+
+/// Review run 1767: what one of the two reports does not look at read as lost,
+/// or as won, though nothing moved.
+#[test]
+fn a_support_only_one_report_looks_at_is_neither_lost_nor_won() {
+    let bearing = |changes: &ReportChanges, parts: [&str; 2]| {
+        (changes.statics.iter())
+            .find(|change| change.about == "carries" && change.parts == parts)
+            .cloned()
+    };
+    // `load_path()` last: it names parts.
+    let path = "load_path(only=[\"f\"])\n";
+    let base = BEAM.replace(path, "") + path;
+    let ignored = base.replace(path, "load_path(only=[\"f\"], ignore=[\"beam\"])\n");
+    let unchecked = base.replace("timber_design({\"C24\": \"C24\"})\n", "");
+    // A beam on a post that stands on a block, and on a wall.
+    let on_post = "load_path(only=[\"f\"])
+self_weight([\"f\"])
+box(\"foot\", (100, 100, 100), grounded=True)
+box(\"a\", (100, 100, 900), at=(0, 0, 100), material=\"C24\", tags=[\"f\"])
+box(\"b\", (100, 100, 1000), at=(2900, 0, 0), grounded=True)
+box(\"beam\", (3000, 100, 200), at=(0, 0, 1000), material=\"C24\", tags=[\"f\"])
+"
+    .to_owned();
+    let post_tag = "at=(0, 0, 100), material=\"C24\", tags=[\"f\"]";
+    for (whole, narrowed, lost, reason) in [
+        (
+            &base,
+            ignored.clone(),
+            &["a", "b"][..],
+            "beam is no load_path() member: what it rests on is not looked at",
+        ),
+        (
+            &unchecked,
+            unchecked.replace("self_weight([\"f\"])\n", ""),
+            &["a", "b"],
+            "no loads are calculated: no load is declared (self_weight() or area_load())",
+        ),
+        (
+            &unchecked,
+            unchecked.replace(path, ""),
+            &["a", "b"],
+            "no loads are calculated: the program has no load_path()",
+        ),
+        (
+            &base,
+            base.replace("(0, 0, 1000), ", "(0, 0, 1000), grounded=True, "),
+            &["a", "b"],
+            "beam is grounded or stands on the floor: what else it rests on is not looked at",
+        ),
+        (
+            &on_post,
+            on_post.replace(post_tag, "at=(0, 0, 100), material=\"C24\""),
+            &["a"],
+            "a is neither a load_path() member nor a carrier, nor on the ground: what rests on it is not looked at",
+        ),
+    ] {
+        assert_ne!(whole, &narrowed);
+        let (before, after) = (report(whole), report(&narrowed));
+        let there = ReportChanges::between(&before, &Renames::new(), &after);
+        let back = ReportChanges::between(&after, &Renames::new(), &before);
+        assert_eq!(there.relations, [], "nothing moved");
+        for on in lost {
+            let row = bearing(&there, ["beam", on]).unwrap();
+            assert_eq!(row.change, ChangeKind::NotComparable, "{row:#?}");
+            assert!(row.before.as_ref().unwrap()["loads_n"].is_object());
+            let state = json!({"status": "not_verified", "missing": [reason]});
+            assert_eq!(row.after, Some(state.clone()), "{row:#?}");
+            let row = bearing(&back, ["beam", on]).unwrap();
+            assert_eq!(row.change, ChangeKind::NotComparable, "{row:#?}");
+            assert_eq!(row.before, Some(state), "{row:#?}");
+        }
+    }
+
+    // What the wall takes once the post is not looked at is the load without it.
+    let narrowed = on_post.replace(post_tag, "at=(0, 0, 100), material=\"C24\"");
+    let on_wall = bearing(&between(&on_post, &narrowed), ["beam", "b"]).unwrap();
+    assert_eq!(on_wall.change, ChangeKind::NotComparable, "{on_wall:#?}");
+    assert_eq!(on_wall.after.unwrap()["status"], "not_verified");
+
+    // So it is under a post of a beam that is not looked at, whose weight is
+    // then shared out otherwise; the same load is no change.
+    let narrowed = format!("{}{path}", on_post.replace(path, ""))
+        .replace("only=[\"f\"]", "only=[\"f\"], ignore=[\"beam\"]");
+    let on_foot = bearing(&between(&on_post, &narrowed), ["a", "foot"]);
+    assert_eq!(on_foot, None);
+    let wide =
+        |source: &str| source.replace("(100, 100, 1000), at=(2900", "(700, 100, 1000), at=(2300");
+    let on_foot = bearing(&between(&wide(&on_post), &wide(&narrowed)), ["a", "foot"]).unwrap();
+    assert_eq!(on_foot.change, ChangeKind::NotComparable, "{on_foot:#?}");
+    let state = on_foot.after.unwrap();
+    assert_eq!(state["status"], "not_verified");
+    assert!(state["loads_n"].is_object(), "{state:#}");
+
+    // Known to be gone, whatever is looked at: the post, or their meeting.
+    let post = "box(\"a\", (100, 100, 1000), grounded=True, material=\"C24\")\n";
+    for gone in ["", &post.replace("1000", "900")] {
+        for source in [&base, &ignored] {
+            let edited = source.replace(post, gone);
+            let row = bearing(&between(&base, &edited), ["beam", "a"]).unwrap();
+            assert_eq!((row.change, row.after), (ChangeKind::Removed, None));
+            let row = bearing(&between(&edited, &base), ["beam", "a"]).unwrap();
+            assert_eq!((row.change, row.before), (ChangeKind::Added, None));
+        }
+    }
+
+    // So it is when the post loses the ground, though the beam still lies on it.
+    let standing = base.replacen(", grounded=True", "", 1);
+    let cut = format!("{standing}trim(\"a\", (0, 0, 100), (0, 0, -1))\n");
+    let row = bearing(&between(&standing, &cut), ["beam", "a"]).unwrap();
+    assert_eq!((row.change, row.after), (ChangeKind::Removed, None));
+
+    // A new name does not hide that the part is still there.
+    let renames = Renames::from([("a".to_owned(), "leg".to_owned())]);
+    let renamed = report(&ignored.replace("\"a\"", "\"leg\""));
+    let row = bearing(
+        &ReportChanges::between(&report(&base), &renames, &renamed),
+        ["beam", "leg"],
+    );
+    assert_eq!(row.unwrap().change, ChangeKind::NotComparable);
+}
+
+/// Review run 1768: a load on a deck that is no carrier any more vanished from
+/// the beam below, which read as a smaller known load.
+#[test]
+fn a_load_on_a_deck_that_carries_no_more_is_not_told_as_gone() {
+    let base = BEAM
+        .replace("only=[\"f\"]", "only=[\"f\"], carriers=[\"c\", \"c2\"]")
+        .replace(
+            "self_weight([\"f\"])",
+            "self_weight([\"f\", \"c\", \"c2\", \"g\"])",
+        );
+    // Thicker than what still counts as near the beam.
+    let deck =
+        "box(\"deck\", (3000, 1000, 40), at=(0, -450, 1200), material=\"C24\", tags=[\"c\"])\n";
+    let halves =
+        "box(\"deck\", (1500, 1000, 40), at=(0, -450, 1200), material=\"C24\", tags=[\"c\"])
+box(\"deck2\", (1500, 1000, 40), at=(1500, -450, 1200), material=\"C24\", tags=[\"c2\"])
+";
+    let load =
+        "box(\"crate\", (1000, 100, 200), at=(1000, 0, 1240), material=\"C24\", tags=[\"g\"])\n";
+    let post =
+        "box(\"top\", (100, 100, 1000), at=(1000, 0, 1240), material=\"C24\", tags=[\"f\"])\n";
+    let unread = "deck is neither a load_path() member nor a carrier, nor on the ground: what rests on it is not looked at";
+    for (decks, load, lost) in [
+        (
+            deck,
+            load,
+            "crate stands on deck, which is neither a load_path() member nor a carrier; its 0.08 kN is not counted",
+        ),
+        (
+            deck,
+            post,
+            "top stands on deck, which is neither a load_path() member nor a carrier; its 0.04 kN is not counted",
+        ),
+        // The other half takes it all, so no load is lost, but it bends the beam
+        // elsewhere.
+        (
+            halves,
+            load,
+            "crate also stands on deck, which is neither a load_path() member nor a carrier; what of its 0.08 kN goes there is not counted",
+        ),
+    ] {
+        for design in [true, false] {
+            let mut whole = format!("{base}{decks}{load}");
+            if !design {
+                whole = whole.replace("timber_design({\"C24\": \"C24\"})\n", "");
+            }
+            let edited = whole.replace("[\"c\", \"c2\"]", "[\"c2\"]");
+            assert_ne!(whole, edited);
+            let (before, after) = (report(&whole), report(&edited));
+            assert!(before.loads.members[0].missing.is_empty());
+            assert_eq!(after.loads.members[0].missing, [lost]);
+            let there = ReportChanges::between(&before, &Renames::new(), &after);
+            let back = ReportChanges::between(&after, &Renames::new(), &before);
+            assert_eq!(there.relations, [], "nothing moved");
+            for on in ["a", "b"] {
+                let there = of(&there.statics, &["beam", on]);
+                let back = of(&back.statics, &["beam", on]);
+                for (row, known, open) in [
+                    (there, &there.before, &there.after),
+                    (back, &back.after, &back.before),
+                ] {
+                    assert_eq!(row.change, ChangeKind::NotComparable, "{row:#?}");
+                    let (known, open) = (known.as_ref().unwrap(), open.as_ref().unwrap());
+                    assert!(known.get("status").is_none(), "{row:#?}");
+                    assert_ne!(known["loads_n"], open["loads_n"], "{row:#?}");
+                    assert_eq!(open["status"], "not_verified", "{row:#?}");
+                    assert_eq!(open["missing"], json!([lost, unread]), "{row:#?}");
+                }
+            }
+            if !design {
+                continue;
+            }
+            // Nor is the check of the beam a better one.
+            let check = of(&there.statics, &["beam"]);
+            let state = check.after.as_ref().unwrap();
+            assert_eq!(state["status"], "not_verified", "{check:#?}");
+        }
+    }
+
+    // Nor does it get lost on a pallet between them whose weight is not counted.
+    let pallet = "box(\"pallet\", (1000, 100, 40), at=(1000, 0, 1240), material=\"C24\")\n";
+    let raised = load.replace("1240", "1280");
+    for source in [&base, &base.replace("[\"c\", \"c2\"]", "[\"c2\"]")] {
+        let stacked = report(&format!("{source}{deck}{pallet}{raised}"));
+        let missing = &stacked.loads.members[0].missing;
+        assert!(
+            (missing.iter()).any(|reason| reason.starts_with("crate stands on pallet, ")),
+            "{missing:?}"
+        );
+    }
+
+    // A crate that is taken away, or moved to one half, is known to be.
+    let whole = format!("{base}{halves}{load}");
+    for edited in [
+        whole.replace(load, ""),
+        whole.replace("at=(1000, 0, 1240)", "at=(1800, 0, 1240)"),
+    ] {
+        let changes = between(&whole, &edited);
+        for parts in [&["beam", "a"][..], &["beam", "b"], &["beam"]] {
+            let row = of(&changes.statics, parts);
+            assert_eq!(row.change, ChangeKind::Changed, "{row:#?}");
+            assert!(row.after.as_ref().unwrap().get("missing").is_none());
+        }
+    }
+}
+
+/// Review run 1769: a load of which the size is not known stopped at what
+/// carries it no more, and the check of the beam below turned to a pass.
+#[test]
+fn an_unknown_load_on_what_carries_no_more_leaves_the_beam_open() {
+    let base = BEAM
+        .replace("only=[\"f\"]", "only=[\"f\"], carriers=[\"c\", \"c2\"]")
+        .replace("self_weight([\"f\"])", "self_weight([\"f\", \"c\", \"g\"])");
+    let deck =
+        "box(\"deck\", (3000, 1000, 40), at=(0, -450, 1200), material=\"C24\", tags=[\"c\"])\n";
+    let weight = "the weight of material \"mystery\" is not known";
+    let status = |report: &Report| {
+        let beam = report.design.members.iter().find(|m| m.part == "beam");
+        json!(beam.unwrap().status)
+    };
+    for (part, load, reason) in [
+        (
+            "crate",
+            "box(\"crate\", (1000, 100, 200), at=(1000, 0, 1240), material=\"mystery\", tags=[\"g\"])\n",
+            weight,
+        ),
+        (
+            "top",
+            "box(\"top\", (100, 100, 1000), at=(1000, 0, 1240), material=\"mystery\", tags=[\"f\"])\n",
+            weight,
+        ),
+        (
+            "slab",
+            "box(\"slab\", (1000, 1000, 40), at=(1000, -450, 1240), material=\"C24\", tags=[\"s\"])
+area_load(\"snow\", kind=\"snow\", kn_m2=None, on=[\"s\"], source=\"test\")\n",
+            "snow (snow) has no value",
+        ),
+    ] {
+        let whole = format!("{base}{deck}{load}");
+        let (before, after) = (
+            report(&whole),
+            report(&whole.replace("[\"c\", \"c2\"]", "[\"c2\"]")),
+        );
+        for report in [&before, &after] {
+            let beam = report.loads.members.iter().find(|m| m.part == "beam");
+            assert_eq!(beam.unwrap().missing, [reason], "{part}");
+            assert_eq!(status(report), "not_verified", "{part}");
+        }
+        // A member that rests on nothing says so in its own check.
+        assert_eq!(after.loads.unassigned.contains_key(part), part != "top");
+        for (one, other) in [(&before, &after), (&after, &before)] {
+            let changes = ReportChanges::between(one, &Renames::new(), other);
+            let told = (changes.statics.iter()).filter(|change| change.parts[0] == "beam");
+            assert_eq!(told.collect::<Vec<_>>(), Vec::<&Change>::new(), "{part}");
+        }
+    }
+
+    // So it is of one that only touches the beam's side.
+    let beside = "box(\"crate\", (1000, 100, 200), at=(1000, 100, 1000), material=\"mystery\", tags=[\"g\"])\n";
+    let after = report(&format!("{base}{beside}"));
+    assert_eq!(after.loads.members[0].missing, [weight]);
+
+    // A crate on the decks of two beams, one of which carries no more: what
+    // that one's beam took is not known to be gone.
+    let second = "box(\"a2\", (100, 100, 1000), at=(0, 1000, 0), grounded=True, material=\"C24\")
+box(\"b2\", (100, 100, 1000), at=(2900, 1000, 0), grounded=True, material=\"C24\")
+box(\"beam2\", (3000, 100, 200), at=(0, 1000, 1000), material=\"C24\", tags=[\"f\"])
+box(\"deck\", (3000, 600, 40), at=(0, -50, 1200), material=\"C24\", tags=[\"c\"])
+box(\"deck2\", (3000, 550, 40), at=(0, 550, 1200), material=\"C24\", tags=[\"c2\"])
+box(\"crate\", (1000, 1000, 200), at=(1000, 50, 1240), material=\"mystery\", tags=[\"g\"])
+";
+    let whole = format!("{base}{second}");
+    let edited = whole.replace("[\"c\", \"c2\"]", "[\"c\"]");
+    for source in [&whole, &edited] {
+        let report = report(source);
+        let beam2 = report.loads.members.iter().find(|m| m.part == "beam2");
+        assert_eq!(beam2.unwrap().missing, [weight]);
+        let check = report.design.members.iter().find(|m| m.part == "beam2");
+        assert_eq!(json!(check.unwrap().status), "not_verified");
+    }
+    // It is as open as it was, with the same numbers.
+    assert_eq!(between(&whole, &edited).statics, []);
+    assert_eq!(between(&edited, &whole).statics, []);
+
+    // A crate that is taken away leaves nothing open.
+    let changes = between(&whole, &whole.replace("box(\"crate\"", "#"));
+    assert_eq!(of(&changes.statics, &["beam2"]).change, ChangeKind::Changed);
+}
+
+/// Review run 1770: a crate on the decks of two beams, of which one carries
+/// nothing, was all told to the other, and the beam below that one passed.
+#[test]
+fn a_load_shared_with_what_carries_nothing_leaves_the_beam_below_it_open() {
+    let base = BEAM
+        .replace("only=[\"f\"]", "only=[\"f\"], carriers=[\"c\", \"c2\"]")
+        .replace("self_weight([\"f\"])", "self_weight([\"f\", \"g\"])")
+        + "material_weight(\"heavy\", kg_m3=11340, source=\"test\")
+box(\"a2\", (100, 100, 1000), at=(0, 1000, 0), grounded=True, material=\"C24\")
+box(\"b2\", (100, 100, 1000), at=(2900, 1000, 0), grounded=True, material=\"C24\")
+box(\"beam2\", (3000, 100, 200), at=(0, 1000, 1000), material=\"C24\", tags=[\"f\"])
+";
+    let decks = "box(\"deck\", (3000, 600, 40), at=(0, -50, 1200), material=\"C24\", tags=[\"c\"])
+box(\"deck2\", (3000, 550, 40), at=(0, 550, 1200), material=\"C24\", tags=[\"c2\"])
+";
+    let crate_ = "box(\"crate\", (1000, 1000, 200), at=(1000, 50, 1240), material=\"heavy\", tags=[\"g\"])\n";
+    let told = |source: &str| {
+        let report = report(source);
+        ["beam", "beam2"].map(|beam| {
+            let load = report.loads.members.iter().find(|m| m.part == beam);
+            let check = report.design.members.iter().find(|m| m.part == beam);
+            (
+                load.unwrap().missing.clone(),
+                json!(check.unwrap().status).as_str().unwrap().to_owned(),
+            )
+        })
+    };
+    let one = |source: &str| source.replace("[\"c\", \"c2\"]", "[\"c\"]");
+    let whole = format!("{base}{decks}{crate_}");
+    for (missing, _) in told(&whole) {
+        assert_eq!(missing, [""; 0]);
+    }
+    let shared = "crate also stands on deck2, which is neither a load_path() member nor a carrier; what of its 22.25 kN goes there is not counted";
+    let [beam, beam2] = told(&one(&whole));
+    assert_eq!(beam.0, [""; 0]);
+    assert_eq!(beam2, (vec![shared.to_owned()], "not_verified".to_owned()));
+    let there = between(&whole, &one(&whole));
+    let back = between(&one(&whole), &whole);
+    for (row, open) in [
+        (of(&there.statics, &["beam2"]), true),
+        (of(&back.statics, &["beam2"]), false),
+    ] {
+        let state = if open { &row.after } else { &row.before };
+        assert_eq!(state.as_ref().unwrap()["status"], "not_verified");
+    }
+    for on in ["a2", "b2"] {
+        let row = of(&there.statics, &["beam2", on]);
+        assert_eq!(row.change, ChangeKind::NotComparable, "{row:#?}");
+    }
+
+    // So it is through a pallet, and where the beam below hangs in a joint.
+    let pallet = "box(\"pallet\", (1000, 400, 40), at=(1000, 600, 1240), material=\"C24\")
+box(\"foot\", (1000, 400, 40), at=(1000, 50, 1240), material=\"C24\", tags=[\"c\"])
+";
+    let raised = crate_.replace("1240", "1280");
+    let [beam, beam2] = told(&one(&format!("{base}{decks}{pallet}{raised}")));
+    assert_eq!(beam.0, [""; 0]);
+    assert_eq!(beam2.0, [shared.replace("deck2", "pallet")]);
+    let joint = "joint(\"beam2\", \"a2\", kind=\"screw\", bearing=True)\n";
+    let jointed = report(&one(&format!("{whole}{joint}")));
+    let load = jointed.loads.joints.values().next().unwrap();
+    assert_eq!(load.missing, [shared]);
+
+    // A ledger screwed to the side of the other beam carries too.
+    let ledger = "box(\"ledger\", (3000, 50, 100), at=(0, 950, 1100), material=\"C24\")
+joint(\"ledger\", \"beam2\", kind=\"screw\")
+box(\"deck\", (3000, 1050, 40), at=(0, -50, 1200), material=\"C24\", tags=[\"c\"])
+";
+    let aside = crate_.replace("(1000, 1000, 200)", "(1000, 500, 200)");
+    let [beam, beam2] = told(&one(&format!("{base}{ledger}{aside}")));
+    assert_eq!(beam.0, [""; 0]);
+    let [reason] = &beam2.0[..] else {
+        panic!("{beam2:?}")
+    };
+    assert!(
+        reason.starts_with("deck also stands on ledger, "),
+        "{reason}"
+    );
+
+    // Nothing is open where the crate stands on the carrier alone, where all it
+    // stands on rests on the same beam or hangs from what lies on the other, or
+    // below a frame that a beam on its own posts touches.
+    let infill = "box(\"infill\", (3000, 40, 40), at=(0, 60, 1200), material=\"C24\")
+box(\"deck\", (3000, 110, 40), at=(0, -50, 1200), material=\"C24\", tags=[\"c\"])
+";
+    let on_both = crate_.replace("(1000, 1000, 200)", "(1000, 50, 200)");
+    let ceiling = "box(\"ceiling\", (2800, 800, 12), at=(100, 150, 1188), material=\"C24\")
+box(\"deck\", (3000, 600, 40), at=(0, -50, 1200), material=\"C24\", tags=[\"c\"])
+box(\"deck3\", (3000, 550, 40), at=(0, 550, 1200), material=\"C24\", tags=[\"c\"])
+joint(\"deck\", \"ceiling\", kind=\"screw\")
+joint(\"deck3\", \"ceiling\", kind=\"screw\")
+";
+    let frame = "box(\"frame\", (2800, 100, 200), at=(100, 0, 800), material=\"C24\")
+box(\"sill\", (2800, 100, 100), at=(100, 0, 700), material=\"C24\", tags=[\"f\"])
+joint(\"sill\", \"a\", kind=\"screw\", bearing=True)
+joint(\"sill\", \"b\", kind=\"screw\", bearing=True)
+";
+    for source in [
+        format!("{base}{decks}{aside}"),
+        format!("{base}{infill}{on_both}"),
+        format!("{base}{ceiling}{aside}"),
+        format!("{base}{frame}"),
+    ] {
+        for member in report(&one(&source)).loads.members {
+            assert_eq!(member.missing, [""; 0], "{} in {source}", member.part);
+        }
+    }
+}
+
+/// Review run 1771: a carrier that lies on both beams hands a load only to the
+/// one below it, and the other passed as if it knew what stands above it.
+#[test]
+fn a_load_a_shared_deck_hands_to_one_beam_leaves_the_other_open() {
+    let base = BEAM
+        .replace("only=[\"f\"]", "only=[\"f\"], carriers=[\"c\", \"c2\"]")
+        .replace("self_weight([\"f\"])", "self_weight([\"f\", \"g\"])")
+        + "material_weight(\"heavy\", kg_m3=11340, source=\"test\")
+box(\"a2\", (100, 100, 1000), at=(0, 1000, 0), grounded=True, material=\"C24\")
+box(\"b2\", (100, 100, 1000), at=(2900, 1000, 0), grounded=True, material=\"C24\")
+box(\"beam2\", (3000, 100, 200), at=(0, 1000, 1000), material=\"C24\", tags=[\"f\"])
+box(\"deck\", (3000, 1200, 40), at=(0, -50, 1200), material=\"C24\", tags=[\"c\"])
+box(\"foot\", (1000, 200, 40), at=(1000, -50, 1240), material=\"C24\", tags=[\"c\"])
+box(\"pallet\", (1000, 200, 40), at=(1000, 950, 1240), material=\"C24\", tags=[\"c2\"])
+box(\"crate\", (1000, 1000, 200), at=(1000, 50, 1280), material=\"heavy\", tags=[\"g\"])
+joint(\"deck\", \"beam2\", kind=\"screw\", bearing=True)
+";
+    let one = base.replace("[\"c\", \"c2\"]", "[\"c\"]");
+    let told = |source: &str| {
+        let report = report(source);
+        let beams = ["beam", "beam2"].map(|beam| {
+            let load = report.loads.members.iter().find(|m| m.part == beam);
+            let check = report.design.members.iter().find(|m| m.part == beam);
+            (
+                load.unwrap().missing.clone(),
+                json!(check.unwrap().status).as_str().unwrap().to_owned(),
+            )
+        });
+        let joints = report.loads.joints.into_values();
+        (beams, joints.flat_map(|j| j.missing).collect::<Vec<_>>())
+    };
+    let shared = "crate also stands on pallet, which is neither a load_path() member nor a carrier; what of its 22.25 kN goes there is not counted";
+    let ([beam, beam2], joint) = told(&base);
+    assert_eq!((beam.0, beam2.0, joint), (vec![], vec![], vec![]));
+    let ([beam, beam2], joint) = told(&one);
+    assert_eq!(beam.0, [""; 0]);
+    assert_eq!(beam2, (vec![shared.to_owned()], "not_verified".to_owned()));
+    // The deck knows the crate, its joint to that beam does not.
+    assert_eq!(joint, [shared]);
+
+    // Both above the same beam it knows all of the crate, but not where it stands.
+    let above = one
+        .replace(
+            "(1000, 200, 40), at=(1000, 950,",
+            "(400, 200, 40), at=(1600, -50,",
+        )
+        .replace("(1000, 200, 40)", "(400, 200, 40)")
+        .replace(
+            "(1000, 1000, 200), at=(1000, 50,",
+            "(1000, 100, 200), at=(1000, 0,",
+        );
+    // Nor where a filling below the deck reaches the other beam, but not there.
+    let (beams, _) = one.split_once("box(\"deck\"").unwrap();
+    let filled = format!(
+        "{beams}box(\"rim\", (3000, 100, 40), at=(0, -50, 1200), material=\"C24\", tags=[\"c\"])
+box(\"rim2\", (3000, 100, 40), at=(0, 1050, 1200), material=\"C24\", tags=[\"c\"])
+box(\"filling\", (3000, 1000, 20), at=(0, 50, 1200), material=\"C24\")
+box(\"filling2\", (3000, 1000, 20), at=(0, 50, 1220), material=\"C24\")
+box(\"deck\", (3000, 1200, 40), at=(0, -50, 1240), material=\"C24\", tags=[\"c\"])
+box(\"crate\", (1000, 100, 200), at=(1000, 0, 1280), material=\"heavy\", tags=[\"g\"])
+"
+    );
+    let ([beam, beam2], joint) = told(&above);
+    assert_eq!(beam.0, [shared.replace("22.25", "2.22")]);
+    assert_eq!((beam2.0, joint), (vec![], vec![]));
+    let ([beam, beam2], joint) = told(&filled);
+    assert_eq!((beam.0, beam2.0, joint), (vec![], vec![], vec![]));
+
+    // A light box on the same tray, which that beam knows, does not hide it.
+    let tray = one.replace("(1000, 200, 40)", "(400, 200, 40)").replace(
+        "(1000, 1000, 200), at=(1000, 50, 1280)",
+        "(400, 1200, 200), at=(1000, -50, 1320)",
+    )
+        + "box(\"foot2\", (400, 200, 40), at=(2000, 950, 1240), material=\"C24\", tags=[\"c\"])
+box(\"tray\", (1400, 1200, 40), at=(1000, -50, 1280), material=\"C24\", tags=[\"c\"])
+box(\"light\", (400, 200, 40), at=(2000, 950, 1320), material=\"C24\", tags=[\"g\"])
+";
+    let ([beam, beam2], _) = told(&tray);
+    assert_eq!(beam.0, [""; 0]);
+    let [reason] = &beam2.0[..] else {
+        panic!("{beam2:?}")
+    };
+    assert!(
+        reason.starts_with("tray also stands on pallet, "),
+        "{reason}"
+    );
+}
+
+/// Review run 1773: a beam that got a small share of a load by a narrow foot
+/// passed as if it knew the half of it that stands above it on a wide pallet.
+#[test]
+fn a_beam_told_less_of_a_load_than_stands_on_it_is_left_open() {
+    let base = BEAM
+        .replace("only=[\"f\"]", "only=[\"f\"], carriers=[\"c\", \"c2\"]")
+        .replace("self_weight([\"f\"])", "self_weight([\"f\", \"g\"])")
+        + "material_weight(\"heavy\", kg_m3=11340, source=\"test\")
+box(\"a2\", (100, 100, 1000), at=(0, 1000, 0), grounded=True, material=\"C24\")
+box(\"b2\", (100, 100, 1000), at=(2900, 1000, 0), grounded=True, material=\"C24\")
+box(\"beam2\", (3000, 100, 200), at=(0, 1000, 1000), material=\"C24\", tags=[\"f\"])
+";
+    // By beam: why it is open, its status and its utilization; and why joints are.
+    let told = |source: &str| {
+        let report = report(source);
+        let beams = ["beam", "beam2"].map(|beam| {
+            let load = report.loads.members.iter().find(|m| m.part == beam);
+            let check = report.design.members.iter().find(|m| m.part == beam);
+            let check = check.unwrap();
+            (
+                load.unwrap().missing.clone(),
+                json!(check.status).as_str().unwrap().to_owned(),
+                check.utilization.unwrap(),
+            )
+        });
+        let joints = report.loads.joints.into_values();
+        (beams, joints.flat_map(|j| j.missing).collect::<Vec<_>>())
+    };
+    let one = |source: &str| source.replace("[\"c\", \"c2\"]", "[\"c\"]");
+    let shared = "tray also stands on pallet, which is neither a load_path() member nor a carrier; what of its 26.70 kN goes there is not counted";
+    let crated = format!(
+        "{base}box(\"deck\", (3000, 1200, 40), at=(0, -50, 1200), material=\"C24\", tags=[\"c\"])
+box(\"foot\", (400, 200, 40), at=(1000, -50, 1240), material=\"C24\", tags=[\"c\"])
+box(\"foot2\", (40, 200, 40), at=(1000, 950, 1240), material=\"C24\", tags=[\"c\"])
+box(\"pallet\", (340, 200, 40), at=(1060, 950, 1240), material=\"C24\", tags=[\"c2\"])
+box(\"tray\", (400, 1200, 40), at=(1000, -50, 1280), material=\"C24\", tags=[\"c\"])
+box(\"crate\", (400, 1200, 500), at=(1000, -50, 1320), material=\"heavy\", tags=[\"g\"])
+joint(\"deck\", \"beam2\", kind=\"screw\", bearing=True)
+"
+    );
+    let ([beam, beam2], joint) = told(&crated);
+    assert_eq!((beam.0, beam2.0, joint), (vec![], vec![], vec![]));
+    assert!(beam2.2 > 1.5, "{}", beam2.2);
+    let ([beam, beam2], joint) = told(&one(&crated));
+    assert_eq!(beam.0, [""; 0]);
+    assert_eq!(beam2.0, [shared]);
+    // What it is told of it alone would pass.
+    assert!(beam2.1 == "not_verified" && beam2.2 < 0.5, "{beam2:?}");
+    assert_eq!(joint, [shared]);
+    // Nor does the post below it, which stands on the ground.
+    let legged = one(&crated).replace(
+        "at=(0, 1000, 0), grounded=True,",
+        "at=(0, 1000, 0), grounded=True, tags=[\"f\"],",
+    );
+    let members = report(&legged).loads.members;
+    let post = members.iter().find(|m| m.part == "a2").unwrap();
+    assert_eq!(post.missing, [shared]);
+
+    // A pallet held to the side of that beam by its tag fills no space between two.
+    let ledged = one(&crated)
+        .replace("carriers=[\"c\"]", "carriers=[\"c\"], fixed=[\"c2\"]")
+        .replace(
+            "(340, 200, 40), at=(1060, 950,",
+            "(340, 50, 240), at=(1060, 950,",
+        )
+        .replace(
+            "950, 1240), material=\"C24\", tags=[\"c2\"]",
+            "950, 1040), material=\"C24\", tags=[\"c2\"]",
+        )
+        .replace(
+            "(3000, 1200, 40), at=(0, -50,",
+            "(1050, 1200, 40), at=(0, -50,",
+        );
+    let ([_, beam2], _) = told(&ledged);
+    assert_eq!(beam2.0, [shared]);
+
+    // Told all of a load by its end, a beam does not know it bends it in the middle.
+    let along = format!(
+        "{base}box(\"foot\", (20, 100, 40), at=(300, 0, 1200), material=\"C24\", tags=[\"c\"])
+box(\"pallet\", (200, 100, 40), at=(1400, 0, 1200), material=\"C24\", tags=[\"c2\"])
+box(\"tray\", (1300, 100, 40), at=(300, 0, 1240), material=\"C24\", tags=[\"c\"])
+box(\"crate\", (1300, 100, 622), at=(300, 0, 1280), material=\"heavy\", tags=[\"g\"])
+"
+    );
+    let ([beam, _], _) = told(&along);
+    assert_eq!((beam.0, beam.1.as_str()), (vec![], "fail"), "{}", beam.2);
+    let ([beam, _], _) = told(&one(&along));
+    assert_eq!(beam.0, [shared.replace("26.70", "9.00")]);
+    assert!(beam.1 == "not_verified" && beam.2 < 1.0, "{beam:?}");
+    // It knows it where both stand on it side by side.
+    let beside = along.replace("(20, 100, 40)", "(200, 50, 40)").replace(
+        "(200, 100, 40), at=(1400, 0,",
+        "(200, 50, 40), at=(300, 50,",
+    );
+    let ([beam, _], _) = told(&one(&beside));
+    assert_eq!(beam.0, [""; 0]);
+
+    // Insulation held between both beams under the deck takes none of it.
+    let filled = one(&base).replace("carriers=[\"c\"]", "carriers=[\"c\"], fixed=[\"i\"]")
+        + "box(\"insulation\", (3000, 900, 200), at=(0, 100, 1000), material=\"C24\", tags=[\"i\"])
+box(\"deck\", (3000, 1200, 40), at=(0, -50, 1200), material=\"C24\", tags=[\"c\"])
+box(\"crate\", (400, 1010, 200), at=(1000, 0, 1240), material=\"heavy\", tags=[\"g\"])
+";
+    let ([beam, beam2], _) = told(&filled);
+    assert_eq!((beam.0, beam2.0), (vec![], vec![]));
+}
+
+/// Insulation declared `fixed` beside a joist is held there, also where its edge
+/// rests on a carrier: the ceiling board it touches below takes none of it to the
+/// other beam. Loose, it may as well lie on that board.
+#[test]
+fn insulation_fixed_beside_a_beam_does_not_stand_on_the_board_below_it() {
+    let fixed =
+        BEAM.replace(
+            "only=[\"f\"]",
+            "only=[\"f\"], carriers=[\"c\"], fixed=[\"i\", \"i2\"]",
+        )
+        .replace(
+            "self_weight([\"f\"])",
+            "self_weight([\"f\", \"i\", \"i2\"])",
+        ) + "box(\"a2\", (100, 100, 1000), at=(0, 1000, 0), grounded=True, material=\"C24\")
+box(\"b2\", (100, 100, 1000), at=(2900, 1000, 0), grounded=True, material=\"C24\")
+box(\"beam2\", (3000, 100, 200), at=(0, 1000, 1000), material=\"C24\", tags=[\"f\"])
+box(\"cleat\", (2800, 50, 12), at=(100, 100, 1000), material=\"C24\", tags=[\"c\"])
+box(\"board\", (2800, 800, 12), at=(100, 200, 1000), material=\"C24\", tags=[\"i\"])
+box(\"insulation\", (2800, 400, 100), at=(100, 100, 1012), material=\"C24\", tags=[\"i2\"])
+";
+    let loose = fixed.replace("fixed=[\"i\", \"i2\"]", "fixed=[\"i\"]");
+    let told = |source: &str| {
+        let members = report(source).loads.members;
+        ["beam", "beam2"].map(|beam| {
+            let load = members.iter().find(|m| m.part == beam).unwrap();
+            load.missing.clone()
+        })
+    };
+    assert_eq!(told(&fixed), [vec![], vec![]] as [Vec<String>; 2]);
+    let [beam, beam2] = told(&loose);
+    assert_eq!(beam, [""; 0]);
+    let [reason] = &beam2[..] else {
+        panic!("{beam2:?}")
+    };
+    assert!(
+        reason.starts_with("insulation also stands on board, "),
+        "{reason}"
+    );
+}
+
+#[test]
+fn a_report_that_left_something_out_does_not_list_everything() {
+    let whole = report(SHELF);
+    assert!(whole.lists_everything());
+    assert!(!whole.first(0, 1).lists_everything());
+}
+
+/// 103 boxes in a row, each `step` mm after the one before, and two more
+/// declared last, 5 mm apart. `first` is where the row starts.
+fn row(step: f64, first: f64, last: f64) -> String {
+    format!(
+        "for i in range(103):
+    box(\"p%d\" % i, (20, 20, 20), at=({first} if i == 0 else i * {step}, 0, 0), grounded=True)
+box(\"x\", (20, 20, 20), at=(0, 500, 0), grounded=True)
+box(\"y\", (20, 20, 20), at=({last}, 500, 0), grounded=True)
+"
+    )
+}
+
+/// Past its limit a check lists only the first pairs: which those are moves
+/// with an edit elsewhere, so a pair new in the list is not one the edit made.
+#[test]
+fn a_pair_that_only_moved_into_a_cut_list_is_not_blamed_on_the_edit() {
+    let base = row(20.5, 0.0, 25.0);
+    let closed = between(&base, &row(20.5, 0.5, 25.0));
+    assert_eq!(closed.issues, [], "{:#?}", closed.issues);
+    assert_eq!(closed.incomplete, ["near_gap", "near_gap_unverified"]);
+    // The pair the edit closed is told by its relation.
+    let pair = of(&closed.relations, &["p0", "p1"]);
+    assert_eq!(pair.after.as_ref().unwrap()["kind"], "contact");
+    assert_eq!(closed.relations.len(), 1, "{:#?}", closed.relations);
+
+    // A new gap past the limit is in no list: the answer says so.
+    let opened = between(&base, &row(20.5, 0.0, 20.5));
+    assert_eq!(opened.issues, [], "{:#?}", opened.issues);
+    assert_eq!(opened.incomplete, ["near_gap", "near_gap_unverified"]);
+    let pair = of(&opened.relations, &["x", "y"]);
+    assert_eq!(pair.after.as_ref().unwrap()["gap_mm"], 0.5);
+}
+
+/// A list only one report cut still tells what the whole one proves.
+#[test]
+fn a_whole_list_after_a_cut_one_tells_what_was_put_right() {
+    let (cut, whole) = (row(20.5, 0.0, 25.0), row(30.0, 0.0, 20.5));
+    let changes = between(&cut, &whole);
+    assert_eq!(changes.incomplete, ["near_gap", "near_gap_unverified"]);
+    let gone = of(&changes.issues, &["p0", "p1"]);
+    assert_eq!(gone.change, ChangeKind::Removed);
+    assert!(
+        !changes
+            .issues
+            .iter()
+            .any(|change| change.parts == ["x", "y"]),
+        "the cut list may have left the pair out: {:#?}",
+        changes.issues
+    );
+
+    let back = between(&whole, &cut);
+    let new = of(&back.issues, &["p0", "p1"]);
+    assert_eq!(new.change, ChangeKind::Added);
+    assert!(!back.issues.iter().any(|change| change.parts == ["x", "y"]));
+}
+
+#[test]
+fn a_cut_list_of_collisions_is_told_and_other_kinds_are_still_compared() {
+    let base = row(15.0, 0.0, 25.0);
+    let changes = between(&base, &row(15.0, -5.0, 20.5));
+    assert!(
+        !changes
+            .issues
+            .iter()
+            .any(|change| change.about == "collision"),
+        "{:#?}",
+        changes.issues
+    );
+    assert_eq!(
+        changes.incomplete,
+        [
+            "collision",
+            "collision_unverified",
+            "purchased_assembly_contact"
+        ]
+    );
+    let gap = of(&changes.issues, &["x", "y"]);
+    assert_eq!(
+        (gap.about.as_str(), gap.change),
+        ("near_gap", ChangeKind::Added)
+    );
+}
+
+/// `(change, before, after)` of the issues of one kind.
+fn told(changes: &ReportChanges, kind: &str) -> Vec<(ChangeKind, String, String)> {
+    let text = |side: &Option<serde_json::Value>| {
+        (side.as_ref()).map_or_else(String::new, |said| said.as_str().unwrap().to_owned())
+    };
+    (changes.issues.iter())
+        .filter(|change| change.about == kind)
+        .map(|change| (change.change, text(&change.before), text(&change.after)))
+        .collect()
+}
+
+/// Review run 1802: the thin walls of a part were one issue with the value of
+/// the thinnest, so an edit that thinned another one changed nothing.
+#[test]
+fn a_milder_thin_wall_that_an_edit_changes_is_told_with_both_values() {
+    let plate = |holes: &[(&str, f64)]| {
+        let holes: String = (holes.iter())
+            .map(|(id, x)| {
+                format!("hole(p, 'z+', at=({x}, 50), diameter=8, depth=10, id='{id}')\n")
+            })
+            .collect();
+        format!("workshop(min_wall=4)\np = box('plate', (200, 100, 18), grounded=True)\n{holes}")
+    };
+    let kind = "wall_too_thin";
+    // 1 mm beside a; 3, 2 and 5 mm beside b.
+    let [mild, worse, clear] = [193.0, 194.0, 191.0].map(|x| plate(&[("a", 5.0), ("b", x)]));
+    let walls: Vec<_> = (report(&mild).issues.into_iter())
+        .filter(|issue| issue.kind == kind)
+        .collect();
+    assert_eq!(walls.len(), 2, "{walls:#?}");
+    for (wall, start, x, value) in [
+        (&walls[0], "a in plate: 1 mm", [0.0, 1.0], "value=1,"),
+        (&walls[1], "b in plate: 3 mm", [197.0, 200.0], "value=3,"),
+    ] {
+        assert!(wall.message.starts_with(start), "{wall:#?}");
+        let (low, high) = wall.where_mm.unwrap();
+        assert_eq!([low[0], high[0]], x);
+        assert!(wall.hint.contains(value), "{wall:#?}");
+    }
+
+    for (before, after, was, is) in [
+        (&mild, &worse, "3 mm", "2 mm"),
+        (&worse, &mild, "2 mm", "3 mm"),
+    ] {
+        let changes = between(before, after);
+        let rows = told(&changes, kind);
+        let [(change, old, new)] = rows.as_slice() else {
+            panic!("{changes:#?}");
+        };
+        assert_eq!(*change, ChangeKind::Changed);
+        assert!(old.starts_with(&format!("b in plate: {was}")), "{old}");
+        assert!(new.starts_with(&format!("b in plate: {is}")), "{new}");
+        assert_eq!(changes.incomplete, Vec::<&str>::new());
+    }
+    let rows = told(&between(&mild, &clear), kind);
+    assert_eq!(rows.len(), 1, "{rows:#?}");
+    assert_eq!(rows[0].0, ChangeKind::Removed);
+    assert!(rows[0].1.starts_with("b in plate: 3 mm"), "{rows:#?}");
+}
+
+/// Review run 1803: of the thin walls beside one operation only the thinnest was
+/// told. An edit that left another one said nothing of it, and once the first was
+/// accepted the check passed.
+#[test]
+fn a_second_thin_wall_beside_one_operation_is_told_and_not_accepted_with_the_first() {
+    let kind = "wall_too_thin";
+    let accept = |id: &str, face: &str, value: f64| {
+        format!(
+            "accept_limit(p, '{id}', kind='{kind}', side='beside'{face}, value={value}, reason='meant')\n"
+        )
+    };
+    // 1 mm to the left edge all along; 20, 1.5 and 3 mm to the right one.
+    let pocket = |right: f64| {
+        format!(
+            "workshop(cutters=[(8, 20)], corner_radius=4, min_wall=4)\n\
+             p = box('plate', (200, 100, 18), grounded=True)\n\
+             pocket(p, 'z+', rect=(1, 30, {right}, 70), depth=10, id='win')\n"
+        )
+    };
+    // 1 mm to the front edge of a strip; 5, 1.5 and 3 mm to the back one.
+    let hole = |width: f64| {
+        format!(
+            "workshop(min_wall=4)\np = box('plate', (200, {width}, 18), grounded=True)\n\
+             hole(p, 'z+', at=(50, 5), diameter=8, depth=10, id='win')\n"
+        )
+    };
+    for ([clear, thin, mild], [meant, other]) in [
+        ([180.0, 198.5, 197.0].map(pocket), ["x-", "x+"]),
+        ([14.0, 10.5, 12.0].map(hole), ["y-", "y+"]),
+    ] {
+        let named = accept("win", &format!(", face='{meant}'"), 1.0);
+        for accepted in ["", &accept("win", "", 1.0), &named] {
+            let source = |machining: &str| format!("{machining}{accepted}");
+            let after = report(&source(&thin));
+            let walls: Vec<_> = (after.issues.iter())
+                .filter(|issue| issue.kind == kind)
+                .collect();
+            assert_eq!(walls.len(), if accepted.is_empty() { 2 } else { 1 });
+            let wall = (walls.iter())
+                .find(|wall| wall.message.contains(&format!("to face {other};")))
+                .unwrap_or_else(|| panic!("{walls:#?}"));
+            assert!(wall.message.starts_with("win in plate: 1.5 mm"), "{wall:?}");
+            assert!(
+                wall.hint.contains(&format!("face=\"{other}\", value=1.5")),
+                "{wall:?}"
+            );
+            assert_eq!(after.bom.limits_missed[kind].len(), walls.len());
+            if let [one] = after.bom.limits_accepted.as_slice() {
+                assert_eq!(one.measured_mm, 1.0);
+                let face = one.accepted.face.as_ref().or(one.wall_to.as_ref());
+                assert_eq!(face.map(String::as_str), Some(meant));
+            } else {
+                assert!(accepted.is_empty(), "{:?}", after.bom.limits_accepted);
+            }
+            for (before, after, change, was, is) in [
+                (&clear, &thin, ChangeKind::Added, "", "1.5 mm"),
+                (&thin, &mild, ChangeKind::Changed, "1.5 mm", "3 mm"),
+                (&mild, &thin, ChangeKind::Changed, "3 mm", "1.5 mm"),
+                (&thin, &clear, ChangeKind::Removed, "1.5 mm", ""),
+            ] {
+                let changes = between(&source(before), &source(after));
+                let rows = told(&changes, kind);
+                let [(told, old, new)] = rows.as_slice() else {
+                    panic!("{accepted}: {changes:#?}");
+                };
+                assert_eq!(*told, change);
+                assert!(old.contains(was) && new.contains(is), "{rows:#?}");
+                assert_eq!(changes.incomplete, Vec::<&str>::new());
+            }
+        }
+        // Both are meant.
+        let both = format!(
+            "{thin}{named}{}",
+            accept("win", &format!(", face='{other}'"), 1.5)
+        );
+        let bom = report(&both).bom;
+        assert!(bom.limits_missed.is_empty(), "{:?}", bom.limits_missed);
+        assert_eq!(bom.limits_accepted.len(), 2);
+    }
+}
+
+/// Review run 1805: the thin walls between the sides of one outline or cut were
+/// one issue too, and `face='itself'` accepted all of them.
+#[test]
+fn a_second_thin_wall_between_the_sides_of_one_profile_is_told_and_not_accepted_with_the_first() {
+    let kind = "wall_too_thin";
+    let shop = "workshop(drills=[(5,40)], cutters=[(8,40)], corner_radius=4, min_wall=4)\n";
+    // A tongue of 2 mm at the left end and one of `wide` at the right.
+    let outline = |wide: f64| {
+        let (r, l) = (200.0 - wide, 190.0 - wide);
+        format!(
+            "{shop}p = extrude('plate', profile=[(0,0),(200,0),(200,100),({r},100),({r},20),({l},20),\
+             ({l},100),(12,100),(12,20),(2,20),(2,100),(0,100)], distance=18, grounded=True)\n"
+        )
+    };
+    // The same between the sides of a cut.
+    let cut = |wide: f64| {
+        let r = 100.0 + wide;
+        format!(
+            "{shop}p = box('plate', (200, 100, 18), grounded=True)\n\
+             cut(p, profile=[(20,20),(140,20),(140,80),({r},80),({r},30),(100,30),(100,80),(50,80),\
+             (50,30),(48,30),(48,80),(20,80)], depth=9, name='u')\n"
+        )
+    };
+    for ([clear, mild, thin], name, meant, other, x) in [
+        (
+            [10.0, 3.0, 2.5].map(outline),
+            "own outline",
+            "segment10 and segment12",
+            "segment2 and segment4",
+            [197.0, 200.0],
+        ),
+        (
+            [10.0, 3.0, 2.5].map(cut),
+            "u",
+            "segment8 and segment10",
+            "segment4 and segment6",
+            [100.0, 103.0],
+        ),
+    ] {
+        let accept = |face: &str, value: f64| {
+            format!(
+                "accept_limit(p, '{name}', kind='{kind}', side='beside'{face}, value={value}, reason='meant')\n"
+            )
+        };
+        let named = accept(&format!(", face='{meant}'"), 2.0);
+        for accepted in ["", &accept("", 2.0), &named] {
+            let source = |shape: &str| format!("{shape}{accepted}");
+            let after = report(&source(&mild));
+            let walls: Vec<_> = (after.issues.iter())
+                .filter(|issue| issue.kind == kind)
+                .collect();
+            assert_eq!(
+                walls.len(),
+                if accepted.is_empty() { 2 } else { 1 },
+                "{walls:#?}"
+            );
+            let wall = (walls.iter())
+                .find(|wall| wall.message.contains(&format!("its sides {other};")))
+                .unwrap_or_else(|| panic!("{walls:#?}"));
+            let start = format!("{name} in plate: 3 mm");
+            assert!(wall.message.starts_with(&start), "{wall:?}");
+            let (low, high) = wall.where_mm.unwrap();
+            assert_eq!([low[0], high[0]], x);
+            assert!(
+                wall.hint.contains(&format!("face=\"{other}\", value=3")),
+                "{wall:?}"
+            );
+            assert_eq!(after.bom.limits_missed[kind].len(), walls.len());
+            if let [one] = after.bom.limits_accepted.as_slice() {
+                assert_eq!(one.measured_mm, 2.0);
+                let face = one.accepted.face.as_ref().or(one.wall_to.as_ref());
+                assert_eq!(face.map(String::as_str), Some(meant));
+            } else {
+                assert!(accepted.is_empty(), "{:?}", after.bom.limits_accepted);
+            }
+            for (before, after, change, was, is) in [
+                (&clear, &mild, ChangeKind::Added, "", "3 mm"),
+                (&mild, &thin, ChangeKind::Changed, "3 mm", "2.5 mm"),
+                (&thin, &mild, ChangeKind::Changed, "2.5 mm", "3 mm"),
+                (&mild, &clear, ChangeKind::Removed, "3 mm", ""),
+            ] {
+                let changes = between(&source(before), &source(after));
+                let rows = told(&changes, kind);
+                let [(told, old, new)] = rows.as_slice() else {
+                    panic!("{accepted}: {changes:#?}");
+                };
+                assert_eq!(*told, change);
+                assert!(old.contains(was) && new.contains(is), "{rows:#?}");
+                assert_eq!(changes.incomplete, Vec::<&str>::new());
+            }
+        }
+        // Both are meant.
+        let both = format!("{mild}{named}{}", accept(&format!(", face='{other}'"), 3.0));
+        let bom = report(&both).bom;
+        assert!(bom.limits_missed.is_empty(), "{:?}", bom.limits_missed);
+        assert_eq!(bom.limits_accepted.len(), 2);
+    }
+}
+
+/// Review run 1807: so were the thin walls between the same two operations: a
+/// cut and a pocket or a hole between its legs, or a pocket and the two edges of
+/// one chamfer.
+#[test]
+fn a_second_thin_wall_between_two_operations_is_told_and_not_accepted_with_the_first() {
+    let kind = "wall_too_thin";
+    let plate = "workshop(cutters=[(8,40)], corner_radius=4, min_wall=4)\n\
+                 p = box('plate', (200, 100, 18), grounded=True)\n";
+    let legs = format!(
+        "{plate}cut(p, profile=[(20,20),(100,20),(100,80),(80,80),(80,40),(40,40),(40,80),(20,80)], \
+         depth=9, name='u')\n"
+    );
+    // 2 mm to the left leg all along; 10, 3 and 2.5 mm to the right one.
+    let pocket = |wide: f64| {
+        let right = 80.0 - wide;
+        format!("{legs}pocket(p, 'z+', rect=(42, 50, {right}, 80), depth=9, id='b')\n")
+    };
+    // The same from the back, 1 mm deeper than the cut's floor.
+    let behind = |wide: f64| {
+        pocket(wide)
+            .replace("'z+'", "'z-'")
+            .replace("depth=9, id", "depth=10, id")
+    };
+    // To the bevels at both ends.
+    let bevel = |wide: f64| {
+        let right = 197.0 - wide;
+        format!(
+            "{plate}chamfer(p, edges=[['z+','x-'],['z+','x+']], distance=3, name='ends')\n\
+             pocket(p, 'z+', rect=(5, 30, {right}, 70), depth=9, id='b')\n"
+        )
+    };
+    let walls = [10.0, 3.0, 2.5];
+    let [left, right] = ["b.u_min and u.segment6", "b.u_max and u.segment4"];
+    for ([clear, mild, thin], other, [meant, second], x) in [
+        (walls.map(pocket), "u", [left, right], [77.0, 80.0]),
+        (walls.map(behind), "u", [left, right], [77.0, 80.0]),
+        (
+            walls.map(bevel),
+            "ends",
+            ["b.u_min and ends.z+/x-", "b.u_max and ends.z+/x+"],
+            [194.0, 197.0],
+        ),
+    ] {
+        let accept = |face: &str, value: f64| {
+            format!(
+                "accept_limit(p, ['b', '{other}'], kind='{kind}'{face}, value={value}, reason='meant')\n"
+            )
+        };
+        let named = accept(&format!(", face='{meant}'"), 2.0);
+        for accepted in ["", &accept("", 2.0), &named] {
+            let source = |shape: &str| format!("{shape}{accepted}");
+            let after = report(&source(&mild));
+            let walls: Vec<_> = (after.issues.iter())
+                .filter(|issue| issue.kind == kind)
+                .collect();
+            assert_eq!(
+                walls.len(),
+                if accepted.is_empty() { 2 } else { 1 },
+                "{walls:#?}"
+            );
+            let wall = (walls.iter())
+                .find(|wall| wall.message.contains(&format!("at {second};")))
+                .unwrap_or_else(|| panic!("{walls:#?}"));
+            let start = format!("b and {other} in plate: 3 mm");
+            assert!(wall.message.starts_with(&start), "{wall:?}");
+            let (low, high) = wall.where_mm.unwrap();
+            assert_eq!([low[0], high[0]], x);
+            assert!(
+                wall.hint.contains(&format!("face=\"{second}\", value=3")),
+                "{wall:?}"
+            );
+            assert_eq!(after.bom.limits_missed[kind].len(), walls.len());
+            if let [one] = after.bom.limits_accepted.as_slice() {
+                assert_eq!(one.measured_mm, 2.0);
+                let face = one.accepted.face.as_ref().or(one.wall_to.as_ref());
+                assert_eq!(face.map(String::as_str), Some(meant));
+            } else {
+                assert!(accepted.is_empty(), "{:?}", after.bom.limits_accepted);
+            }
+            for (before, after, change, was, is) in [
+                (&clear, &mild, ChangeKind::Added, "", "3 mm"),
+                (&mild, &thin, ChangeKind::Changed, "3 mm", "2.5 mm"),
+                (&thin, &mild, ChangeKind::Changed, "2.5 mm", "3 mm"),
+                (&mild, &clear, ChangeKind::Removed, "3 mm", ""),
+            ] {
+                let changes = between(&source(before), &source(after));
+                let rows = told(&changes, kind);
+                let [(told, old, new)] = rows.as_slice() else {
+                    panic!("{accepted}: {changes:#?}");
+                };
+                assert_eq!(*told, change);
+                assert!(old.contains(was) && new.contains(is), "{rows:#?}");
+                assert_eq!(changes.incomplete, Vec::<&str>::new());
+            }
+        }
+        // Both are meant.
+        let both = format!(
+            "{mild}{named}{}",
+            accept(&format!(", face='{second}'"), 3.0)
+        );
+        let bom = report(&both).bom;
+        assert!(bom.limits_missed.is_empty(), "{:?}", bom.limits_missed);
+        assert_eq!(bom.limits_accepted.len(), 2);
+    }
+}
+
+/// Review run 1808: a wall an edit thinned to the thickness of the one round the
+/// corner was told as put right, and accepted with that one.
+#[test]
+fn a_wall_as_thin_as_the_one_round_the_corner_is_told_and_not_accepted_with_it() {
+    let kind = "wall_too_thin";
+    let shop = "workshop(cutters=[(8,40)], corner_radius=4, min_wall=4)\n";
+    let plate = format!("{shop}p = box('plate', (200, 100, 18), grounded=True)\n");
+    let legs = format!(
+        "{plate}cut(p, profile=[(20,20),(100,20),(100,80),(80,80),(80,40),(40,40),(40,80),(20,80)], \
+         depth=9, name='u')\n"
+    );
+    let pocket =
+        |on: &str, rect: &str| format!("{on}pocket(p, 'z+', rect=({rect}), depth=9, id='b')\n");
+    let hole =
+        |y: u32| format!("{legs}hole(p, 'z+', at=(47, {y}), diameter=10, depth=9, id='h')\n");
+    let channel = |under: u32| {
+        format!(
+            "{shop}p = extrude('plate', profile=[(0,0),(60,0),(60,60),(40,60),(40,{under}),(2,{under}),\
+             (2,60),(0,60)], distance=18, grounded=True)\n"
+        )
+    };
+    // Round a rounded corner, and across one cut off at 45 degrees.
+    let corner = |outline: &str, recess: &str| {
+        format!(
+            "{shop}p = extrude('plate', profile={outline}, distance=18, grounded=True)\n\
+             cut(p, profile={recess}, depth=9, name='b')\n"
+        )
+    };
+    let round = |y: u32| {
+        corner(
+            "round_corners([(0,0),(200,0),(200,100),(0,100)], 6)",
+            &format!("round_corners([(2,{y}),(60,{y}),(60,60),(2,60)], 4)"),
+        )
+    };
+    let slanted = |y: u32| {
+        corner(
+            "[(12,0),(200,0),(200,100),(0,100),(0,12)]",
+            &format!("[(13,{y}),(60,{y}),(60,60),(2,60),(2,13)]"),
+        )
+    };
+    let bevel = |y: u32| {
+        format!(
+            "{plate}chamfer(p, edges=[['z+','x-'],['z+','y-']], distance=3, name='ends')\n{}",
+            pocket("", &format!("5, {y}, 100, 70"))
+        )
+    };
+    // `<thickness> <where>` of a wall as its warning says it.
+    let brief = |message: &str| {
+        let Some((_, said)) = message.split_once(": ") else {
+            return String::new();
+        };
+        let (wall, rest) = said.split_once(" mm of material is left ").unwrap();
+        let place = rest.split_once(';').unwrap().0;
+        let place = ["them, at ", "to face ", "its sides "]
+            .iter()
+            .find_map(|before| place.split_once(before))
+            .unwrap()
+            .1;
+        format!("{wall} {place}")
+    };
+    let mut failed = Vec::new();
+    for (before, after, operations, meant, others) in [
+        (
+            pocket(&legs, "42, 43, 77.5, 80"),
+            pocket(&legs, "42, 42, 78, 80"),
+            "['b', 'u']",
+            "b.u_min and u.segment6",
+            vec![
+                ("2.5", "2", "b.u_max and u.segment4"),
+                ("3", "2", "b.v_min and u.segment5"),
+            ],
+        ),
+        (
+            hole(48),
+            hole(47),
+            "['h', 'u']",
+            "u.segment6",
+            vec![("3", "2", "u.segment5")],
+        ),
+        (
+            channel(3),
+            channel(2),
+            "'own outline', side='beside'",
+            "segment6 and segment8",
+            vec![("3", "2", "segment1 and segment5")],
+        ),
+        (
+            pocket(&plate, "2, 3, 60, 60"),
+            pocket(&plate, "2, 2, 60, 60"),
+            "'b', side='beside'",
+            "x-",
+            vec![("3", "2", "y-")],
+        ),
+        (
+            bevel(6),
+            bevel(5),
+            "['b', 'ends']",
+            "b.u_min and ends.z+/x-",
+            vec![("3", "2", "b.v_min and ends.z+/y-")],
+        ),
+        (
+            round(3),
+            round(2),
+            "'b', side='beside'",
+            "segment4",
+            vec![("3", "2", "segment1")],
+        ),
+        (
+            slanted(3),
+            slanted(2),
+            "'b', side='beside'",
+            "segment4",
+            vec![("3", "2", "segment1"), ("2.121", "2.121", "segment5")],
+        ),
+    ] {
+        let accept = format!(
+            "accept_limit(p, {operations}, kind='{kind}', face='{meant}', value=2, reason='meant')\n"
+        );
+        for accept in ["", &accept] {
+            let [before, after] = [&before, &after].map(|source| format!("{source}{accept}"));
+            let now = report(&after);
+            let mut walls: Vec<String> = (now.issues.iter())
+                .filter(|issue| issue.kind == kind)
+                .map(|issue| brief(&issue.message))
+                .collect();
+            walls.sort();
+            let missed = now.bom.limits_missed.get(kind).map_or(0, Vec::len);
+            let rows = |from: &str, to: &str| {
+                let mut rows: Vec<_> = (told(&between(from, to), kind).into_iter())
+                    .map(|(change, was, is)| (format!("{change:?}"), brief(&was), brief(&is)))
+                    .collect();
+                rows.sort();
+                rows
+            };
+            let observed = (walls, missed, rows(&before, &after), rows(&after, &before));
+            let mut walls: Vec<String> = (others.iter())
+                .map(|(_, is, place)| format!("{is} {place}"))
+                .collect();
+            if accept.is_empty() {
+                walls.push(format!("2 {meant}"));
+            }
+            walls.sort();
+            let changed = |back: bool| {
+                let mut rows: Vec<_> = (others.iter())
+                    .filter(|(was, is, _)| was != is)
+                    .map(|(was, is, place)| [was, is].map(|wall| format!("{wall} {place}")))
+                    .map(|[was, is]| if back { (is, was) } else { (was, is) })
+                    .map(|(was, is)| ("Changed".to_owned(), was, is))
+                    .collect();
+                rows.sort();
+                rows
+            };
+            let expected = (walls.clone(), walls.len(), changed(false), changed(true));
+            if observed != expected {
+                failed.push((accept.to_owned(), observed, expected));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// What became of one hole's wall is not told as what became of another's.
+#[test]
+fn a_wall_put_right_is_not_paired_with_one_that_got_worse() {
+    let source = |shop: &str, name: &str, holes: [(f64, f64); 2]| {
+        let [a, b] = holes.map(|(x, depth)| format!("at=({x}, 50), diameter=8, depth={depth}"));
+        format!("{shop}p = {name}\nhole(p, 'z+', {a}, id='a')\nhole(p, 'z+', {b}, id='b')\n")
+    };
+    let plate = "box('plate', (200, 100, 18), grounded=True)";
+    let board = "continue_part(box('board', (200, 100, 18), grounded=True), was='plate')";
+    let shop = "workshop(min_wall=4)\n";
+    let drills = "workshop(drills=[(8, 12)])\n";
+    for (kind, shop, before, after) in [
+        (
+            "wall_too_thin",
+            shop,
+            [(5.0, 10.0), (193.0, 10.0)],
+            [(20.0, 10.0), (194.0, 10.0)],
+        ),
+        (
+            "hole_wall_too_thin",
+            "",
+            [(50.0, 16.0), (90.0, 15.5)],
+            [(50.0, 10.0), (90.0, 16.5)],
+        ),
+        // Like holes are one warning, these two are not alike.
+        (
+            "tool_too_short",
+            drills,
+            [(50.0, 14.0), (90.0, 13.0)],
+            [(50.0, 10.0), (90.0, 15.0)],
+        ),
+    ] {
+        for name in [plate, board] {
+            let (evaluated, after) =
+                run("changes.star", &source(shop, name, after), &BTreeMap::new()).unwrap();
+            let renames = renamed_by(Renames::new(), &evaluated.model);
+            let before = report(&source(shop, plate, before));
+            let changes = ReportChanges::between(&before, &renames, &after);
+            let rows = told(&changes, kind);
+            assert_eq!(rows.len(), 2, "{rows:#?}");
+            for (change, old, new) in &rows {
+                let about = |text: &str, id: &str| {
+                    text.starts_with(&format!("{id} in "))
+                        || text.starts_with(&format!("hole {id} "))
+                };
+                match change {
+                    ChangeKind::Changed => assert!(about(old, "b") && about(new, "b"), "{rows:#?}"),
+                    ChangeKind::Removed => assert!(about(old, "a"), "{rows:#?}"),
+                    _ => panic!("{rows:#?}"),
+                }
+            }
+        }
+    }
+}
+
+/// The open check of a part's holes names no single one, and stands for each.
+#[test]
+fn a_thin_wall_behind_a_hole_the_other_report_left_open_is_not_blamed_on_the_edit() {
+    let source = |shaped: &str| {
+        format!(
+            "p = box('plate', (200, 100, 18), grounded=True)\npocket(p, 'z-', rect=(30, 30, 70, 70), depth=4)\n{shaped}hole(p, 'z+', at=(50, 50), diameter=8, depth=12, id='a')\n"
+        )
+    };
+    let (open, settled) = (source("shell(p, thickness=5, open=['z-'])\n"), source(""));
+    for (before, after) in [(&open, &settled), (&settled, &open)] {
+        let changes = between(before, after);
+        let rows = told(&changes, "hole_wall_too_thin");
+        assert_eq!(rows.len(), 1, "{changes:#?}");
+        assert_eq!(rows[0].0, ChangeKind::NotComparable, "{rows:#?}");
+        assert!(!rows[0].1.is_empty() && !rows[0].2.is_empty(), "{rows:#?}");
+        assert_eq!(told(&changes, "hole_unverified"), []);
+    }
+}

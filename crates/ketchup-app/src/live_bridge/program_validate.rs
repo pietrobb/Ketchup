@@ -119,6 +119,7 @@ fn validate(
         options.undo_steps,
         exact,
     );
+    program_changes::preview_relations(&mut result, &report);
     if options.assembly {
         let check = ketchup_application::verify_rule_program_assembly(
             &snapshot,
@@ -149,6 +150,11 @@ fn validate(
             cancelled.clone(),
         );
         merge_check(&mut result, "motion", check);
+        program_validation_summary::name_unchecked_travel(
+            &mut result["validation"],
+            &evaluated.model,
+            Some(&motion),
+        );
     }
     if let Some((selection, exact_results)) = options.checks {
         let checks =
@@ -176,7 +182,7 @@ fn validate(
     }
     result["validation_only"] = json!(true);
     result["canonical_mutation"] = json!(false);
-    result["validation_scope"] = json!("all_visible_program_parts");
+    result["validation_scope"] = json!("all_program_parts");
     Ok((result, report))
 }
 

@@ -325,6 +325,13 @@ pub const HOST_REJECTIONS: &[HostRejection] = &[
         "Keep the window open and not minimized, then request the image again.",
     ),
     entry(
+        "image_too_detailed",
+        Request,
+        "view",
+        "The view draws more lines and shapes than an image holds.",
+        "Ask for style shaded, which the graphics card draws whole, or hide parts with tag_visibility first.",
+    ),
+    entry(
         "image_unavailable",
         Io,
         "image",
@@ -379,6 +386,13 @@ pub const HOST_REJECTIONS: &[HostRejection] = &[
         "framing",
         "The framing has nothing to frame: the selection is empty or the detail is unknown.",
         "Select occurrences for selection framing, or pass a detail from a topology query for detail_selection.",
+    ),
+    entry(
+        "invalid_image_view",
+        Request,
+        "view",
+        "The image cannot look the way it was asked to.",
+        "Pass view or look_from, not both, with capture_mode offscreen.",
     ),
     entry(
         "invalid_job_timeout",

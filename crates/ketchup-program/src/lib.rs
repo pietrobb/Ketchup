@@ -14,6 +14,7 @@ pub mod bom;
 pub mod cad;
 pub mod calculation;
 mod certain_overlap;
+pub mod changes;
 pub mod clearance;
 pub mod cnc_dxf;
 mod connectivity;
@@ -27,6 +28,7 @@ pub mod eval;
 pub mod exact;
 mod execution_budget;
 pub mod expect;
+mod extent;
 mod face_at;
 mod face_label;
 pub mod faces;
@@ -40,6 +42,7 @@ mod material;
 pub mod member_check;
 pub mod model;
 pub mod motion;
+pub mod near_gap;
 mod near_pairs;
 mod nesting;
 mod opposing_holes;
@@ -54,16 +57,19 @@ pub mod source_statements;
 pub mod table;
 pub mod takeoff;
 pub mod thermal;
+mod unread_supports;
 pub mod validate;
 mod wire_names;
+pub mod workshop;
 
 pub use bom::{Bom, bom};
+pub use changes::ReportChanges;
 pub use eval::{
     CallFrame, CancelToken, ERROR_CODES, ErrorLocation, Evaluated, MetricThread, NumberedLine,
     PRELUDE, Position, ProgramError, SourceLines, evaluate, evaluate_cancellable,
     library_material_weights, library_metric_threads, use_prelude,
 };
-pub use exact::{ExactPair, ExactShapes, exact_candidates, rechecked};
+pub use exact::{ExactPair, ExactShapes, exact_candidates, needs_exact_check, rechecked};
 pub use execution_budget::{MAX_HEAP_BYTES as EVALUATION_HEAP_BYTES, MAX_TIME as EVALUATION_TIME};
 pub use face_at::FaceSample;
 
@@ -102,8 +108,8 @@ pub use relations::{
     OverlapStatus, RELATIONS_TRUNCATED, Relation, RelationKind, relations, relations_with,
 };
 pub use validate::{
-    CHECKS_UNVERIFIED, COLLISION_UNVERIFIED, Issue, REPORT_TRUNCATED, Severity, validate,
-    validate_with,
+    CHECKS_UNVERIFIED, COLLISION_UNVERIFIED, HOLE_UNVERIFIED, Issue, JOINT_UNVERIFIED,
+    REPORT_TRUNCATED, Severity, validate, validate_with,
 };
 
 use serde::{Deserialize, Serialize};
@@ -151,6 +157,12 @@ pub struct Report {
     /// The program lines of every part, to name the lines of later issues.
     #[serde(skip)]
     part_sources: BTreeMap<String, Vec<SourceLines>>,
+    /// The print of every part, to tell which parts an edit changed.
+    #[serde(skip)]
+    part_prints: BTreeMap<String, u64>,
+    /// What the loads do not look at, so that it does not read as gone.
+    #[serde(skip)]
+    unread_supports: unread_supports::UnreadSupports,
     /// Made by [`report_before_exact`]: only the collisions are listed yet.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     checks_pending: bool,
@@ -171,14 +183,15 @@ pub struct Truncated {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Statics {
-    /// The program declares no load path members or bearing joints.
+    /// The program declares no load path members or bearing joints, and no
+    /// loads or strength classes that ask for them.
     None,
     /// Every member and bearing joint passes and every load reaches a member.
     Verified,
     /// Some member or joint fails.
     Failed,
-    /// None fails, but some member or joint is not verified or some load
-    /// reaches no member.
+    /// None fails, but some member or joint is not verified, some load
+    /// reaches no member, or no member is checked with what is declared.
     NotVerified,
 }
 
@@ -201,7 +214,7 @@ impl Report {
                 _ => verdict = Statics::NotVerified,
             }
         }
-        if !self.loads.unassigned.is_empty() {
+        if !self.loads.unassigned.is_empty() || !self.loads.uncalculated.is_empty() {
             verdict = Statics::NotVerified;
         }
         verdict
@@ -214,6 +227,8 @@ impl Report {
     /// verified or a load reaches no member, else 0. A build-up whose thermal
     /// check is not verified (e.g. Glaser finds condensation, review
     /// 2026-11-20 ac TH-900) exits 3 like statics; a failed one is an error.
+    /// So does a condition the program states that nothing settled (review run
+    /// 1816: a motion straight into another part exited 0 without the solids).
     #[must_use]
     pub fn exit_code(&self) -> u8 {
         let thermal_unverified = self
@@ -221,12 +236,19 @@ impl Report {
             .buildups
             .iter()
             .any(|check| check.status == "not_verified");
-        let unread_import = (self.issues.iter()).any(|issue| issue.kind == validate::IMPORT_UNREAD);
+        let open = (self.issues.iter()).any(|issue| {
+            [
+                validate::IMPORT_UNREAD,
+                motion::MOTION_UNVERIFIED,
+                expect::EXPECTATION_UNVERIFIED,
+            ]
+            .contains(&issue.kind)
+        });
         match (self.ok, self.statics()) {
             _ if !self.unused_overrides.is_empty() => 2,
             (false, _) | (_, Statics::Failed) => 1,
             (true, Statics::NotVerified) => 3,
-            _ if thermal_unverified || unread_import => 3,
+            _ if thermal_unverified || open => 3,
             _ => 0,
         }
     }
@@ -247,10 +269,13 @@ impl Report {
     }
 
     /// A report read back from the program worker names the program lines of
-    /// its parts again from the evaluation it describes.
+    /// its parts again from the evaluation it describes, and knows their shapes and
+    /// which supports its loads do not look at.
     #[must_use]
     pub fn with_part_sources(mut self, evaluated: &Evaluated) -> Self {
         self.part_sources.clone_from(&evaluated.part_sources);
+        self.part_prints = part_prints(&evaluated.model);
+        self.unread_supports = unread_supports::UnreadSupports::of(&evaluated.model);
         self
     }
 
@@ -276,6 +301,8 @@ impl Report {
             unused_overrides: evaluated.unused_overrides.clone(),
             truncated: None,
             part_sources: evaluated.part_sources.clone(),
+            part_prints: part_prints(&evaluated.model),
+            unread_supports: unread_supports::UnreadSupports::of(&evaluated.model),
             checks_pending: false,
         };
         report.set_issues(vec![Issue {
@@ -289,6 +316,7 @@ impl Report {
             where_mm: None,
             hint: "Ask for the report again, or check fewer parts at a time.".to_owned(),
             source_lines: Vec::new(),
+            subject: None,
         }]);
         report
     }
@@ -306,6 +334,9 @@ impl Report {
                     [
                         CHECKS_UNVERIFIED,
                         loads::LOAD_UNASSIGNED,
+                        loads::LOADS_UNVERIFIED,
+                        loads::OWN_WEIGHT_UNCOUNTED,
+                        loads::DECLARED_BRACING_IGNORED,
                         loads::FASTENER_OFF_CONTACT,
                         loads::AREA_LOAD_EDGE_ON,
                         loads::ANCHORAGE_SMALL,
@@ -350,6 +381,7 @@ impl Report {
             where_mm: None,
             hint: "Ask for the report again, or check fewer parts at a time.".to_owned(),
             source_lines: Vec::new(),
+            subject: None,
         });
         self.set_issues(issues);
     }
@@ -426,6 +458,7 @@ fn first_listed(
         hint: "Fix the issues listed and ask for the report again, or check fewer parts at a time."
             .to_owned(),
         source_lines: Vec::new(),
+        subject: None,
     });
     Refined {
         issues: listed,
@@ -523,6 +556,8 @@ pub fn report(evaluated: &Evaluated) -> Report {
         unused_overrides: evaluated.unused_overrides.clone(),
         truncated: None,
         part_sources: evaluated.part_sources.clone(),
+        part_prints: part_prints(&evaluated.model),
+        unread_supports: unread_supports::UnreadSupports::of(&evaluated.model),
         checks_pending: false,
     }
 }
@@ -551,6 +586,8 @@ pub fn report_before_exact(evaluated: &Evaluated) -> Report {
         unused_overrides: evaluated.unused_overrides.clone(),
         truncated: None,
         part_sources: evaluated.part_sources.clone(),
+        part_prints: part_prints(&evaluated.model),
+        unread_supports: unread_supports::UnreadSupports::of(&evaluated.model),
         checks_pending: true,
     };
     let mut issues = validate::collisions_only(&evaluated.model);
@@ -559,6 +596,33 @@ pub fn report_before_exact(evaluated: &Evaluated) -> Report {
     issues.extend(cutting::issues(&report.bom.cutting));
     report.set_issues(issues);
     report
+}
+
+/// A number for the shape and place of each part, its name and those of its
+/// tools aside: an edit that leaves the number leaves the solid.
+fn part_prints(model: &ProgramModel) -> BTreeMap<String, u64> {
+    use model::{Part, ProgramOperation};
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    fn add(part: &Part, hasher: &mut DefaultHasher) {
+        let placed = (part.size_mm, part.at_mm, &part.rotation);
+        format!("{:?}", (placed, &part.body)).hash(hasher);
+        for operation in &part.operations {
+            if let ProgramOperation::Boolean(boolean) = operation {
+                format!("{:?}", boolean.kind).hash(hasher);
+                add(&boolean.tool, hasher);
+            } else {
+                format!("{operation:?}").hash(hasher);
+            }
+        }
+    }
+    let print = |part: &Part| {
+        let mut hasher = DefaultHasher::new();
+        add(part, &mut hasher);
+        hasher.finish()
+    };
+    (model.parts.iter())
+        .map(|part| (part.name.clone(), print(part)))
+        .collect()
 }
 
 /// Names on every issue the program lines that define its parts, in order and

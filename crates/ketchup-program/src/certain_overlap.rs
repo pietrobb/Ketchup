@@ -13,13 +13,17 @@
 use crate::frame::{self, Obb};
 use crate::model::{Part, ProgramBooleanKind};
 use crate::validate;
+use ketchup_model::tolerance::CONTACT_FIT_MM;
 use std::f64::consts::PI;
 
 /// Shared volume below this is left to the exact solids.
 const MIN_CERTAIN_MM3: f64 = 1.0;
 
+/// Facing area below this is left to the exact solids.
+const MIN_FACING_MM2: f64 = 1.0;
+
 /// Axis-aligned bounds `(min, max)` in one part's frame.
-type Bounds = ([f64; 3], [f64; 3]);
+pub(crate) type Bounds = ([f64; 3], [f64; 3]);
 
 /// The least volume the solids of `a` and `b` share when their boxes alone
 /// prove they overlap: both are plain boxes of one orientation whose holes,
@@ -33,6 +37,39 @@ pub(crate) fn certain_overlap_mm3(a: &Part, b: &Part) -> Option<f64> {
     let region = Obb::new(a.at_mm, &a.rotation, shared.0, shared.1);
     let left = volume(shared) - removable_mm3(a, region)? - removable_mm3(b, region)?;
     (left > MIN_CERTAIN_MM3).then_some(left)
+}
+
+/// The least area over which the solids of `a` and `b` face each other across
+/// the gap between their boxes, or touch: both are plain boxes of one
+/// orientation whose holes, pockets and subtracted tools cannot remove all of
+/// the layers just under the facing sides. Such solids are as far apart as
+/// their boxes. `None` when only the exact solids can tell.
+pub(crate) fn facing_mm2(a: &Part, b: &Part) -> Option<f64> {
+    if !validate::is_box(a) || !validate::is_box(b) {
+        return None;
+    }
+    let (in_a, in_b) = (a.local_bounds(), validate::in_frame_of(a, b)?);
+    let gap = |axis: usize| (in_b.0[axis] - in_a.1[axis]).max(in_a.0[axis] - in_b.1[axis]);
+    let axis = (0..3).max_by(|i, j| gap(*i).total_cmp(&gap(*j)))?;
+    if gap(axis) < -CONTACT_FIT_MM {
+        return None;
+    }
+    let layer = |own: Bounds, other: Bounds| {
+        let (mut min, mut max) = clipped(own, other);
+        if own.0[axis] + own.1[axis] < other.0[axis] + other.1[axis] {
+            (min[axis], max[axis]) = (own.1[axis] - CONTACT_FIT_MM, own.1[axis]);
+        } else {
+            (min[axis], max[axis]) = (own.0[axis], own.0[axis] + CONTACT_FIT_MM);
+        }
+        (min, max)
+    };
+    let removed = |part: &Part, (min, max): Bounds| {
+        removable_mm3(part, Obb::new(a.at_mm, &a.rotation, min, max))
+    };
+    let (layer_a, layer_b) = (layer(in_a, in_b), layer(in_b, in_a));
+    let left = volume(layer_a) - removed(a, layer_a)? - removed(b, layer_b)?;
+    let area = left / CONTACT_FIT_MM;
+    (area > MIN_FACING_MM2).then_some(area)
 }
 
 /// The most volume the holes, pockets and subtracted tools of `part` can
@@ -56,17 +93,9 @@ fn removable_mm3(part: &Part, region: Obb) -> Option<f64> {
             };
             let radius = hole.diameter_mm / 2.0;
             let whole = PI * radius.powi(2) * length;
-            let Some(direction) = frame::normalized(inward) else {
-                return whole;
-            };
-            let end: [f64; 3] = std::array::from_fn(|i| entry[i] + direction[i] * length);
-            let reach: [f64; 3] =
-                std::array::from_fn(|i| radius * (1.0 - direction[i].powi(2)).max(0.0).sqrt());
-            let cylinder = (
-                std::array::from_fn(|i| entry[i].min(end[i]) - reach[i]),
-                std::array::from_fn(|i| entry[i].max(end[i]) + reach[i]),
-            );
-            whole.min(volume(clipped(cylinder, within)))
+            hole_bounds(radius, (entry, inward), length).map_or(whole, |cylinder| {
+                whole.min(volume(clipped(cylinder, within)))
+            })
         })
         .sum();
     let pockets: f64 = part
@@ -89,7 +118,24 @@ fn removable_mm3(part: &Part, region: Obb) -> Option<f64> {
     Some(holes + pockets + tools)
 }
 
-fn bounds_of(points: [[f64; 3]; 8]) -> Bounds {
+/// Bounds of a drilled cylinder `length` long from its entry point inward;
+/// `None` when it has no direction.
+pub(crate) fn hole_bounds(
+    radius: f64,
+    (entry, inward): ([f64; 3], [f64; 3]),
+    length: f64,
+) -> Option<Bounds> {
+    let direction = frame::normalized(inward)?;
+    let end: [f64; 3] = std::array::from_fn(|i| entry[i] + direction[i] * length);
+    let reach: [f64; 3] =
+        std::array::from_fn(|i| radius * (1.0 - direction[i].powi(2)).max(0.0).sqrt());
+    Some((
+        std::array::from_fn(|i| entry[i].min(end[i]) - reach[i]),
+        std::array::from_fn(|i| entry[i].max(end[i]) + reach[i]),
+    ))
+}
+
+pub(crate) fn bounds_of(points: [[f64; 3]; 8]) -> Bounds {
     points.iter().fold(
         ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]),
         |(min, max), point| {

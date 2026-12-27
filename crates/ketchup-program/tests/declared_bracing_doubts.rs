@@ -2,9 +2,10 @@
 //! PG-300 to PG-307): a declaration the model contradicts holds nothing and
 //! says why, and a check standing on a joint of an unknown kind is not verified.
 
+use super::hand_calculation::run;
 use ketchup_program::loads::MemberLoad;
 use ketchup_program::member_check::MemberCheck;
-use ketchup_program::{Report, Statics, run};
+use ketchup_program::{Report, Statics};
 use std::collections::BTreeMap;
 
 fn report(source: &str) -> Report {

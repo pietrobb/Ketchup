@@ -1,5 +1,6 @@
 //! The parts holding a member sideways and how their paths to the ground hold it.
 
+use crate::model::ProgramModel;
 use serde::{Deserialize, Serialize};
 
 /// A part holding a member sideways at one edge (review 2026-11-02 PG-120,
@@ -49,4 +50,27 @@ pub struct BraceAnchorage {
     /// ...and the force F_d it asks of the brace, N.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub force_n: Option<f64>,
+}
+
+/// A declared brace or diaphragm that holds nothing, why, and what to do about
+/// that reason (review 2026-11-09 PG-310: one hint for every reason).
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct IgnoredBracing {
+    pub parts: Vec<String>,
+    pub reason: String,
+    #[serde(default)]
+    pub hint: String,
+}
+
+/// The fasteners of every joint between the parts named `a` and `b`, in millimetres.
+pub(super) fn fasteners_between(model: &ProgramModel, a: &str, b: &str) -> Vec<[f64; 3]> {
+    model
+        .joints
+        .iter()
+        .filter(|joint| {
+            let [x, y] = [joint.parts[0].as_str(), joint.parts[1].as_str()];
+            joint.fastens() && ((x, y) == (a, b) || (x, y) == (b, a))
+        })
+        .flat_map(|joint| joint.fasteners_mm.iter().copied())
+        .collect()
 }

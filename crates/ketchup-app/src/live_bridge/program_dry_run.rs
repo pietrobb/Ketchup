@@ -4,6 +4,7 @@
 #[cfg(test)]
 #[path = "program_dry_run_tests.rs"]
 mod tests;
+use super::program_changes::{self, BASELINE_WAIT, Baseline, beside_report};
 use super::program_check::step_files::StepFiles;
 use super::program_check::{PROGRAM_EXACT_GRACE, ProgramCheckJob};
 use super::*;
@@ -30,6 +31,10 @@ struct CheckContext {
     undo_steps: usize,
     owns_content: bool,
     source_diff: Value,
+    /// The state before the check, and what it is compared with when a
+    /// complete report is at hand.
+    before: Stamp,
+    baseline: Option<Baseline>,
 }
 
 struct Checked {
@@ -39,6 +44,8 @@ struct Checked {
     before: Snapshot,
     after: Snapshot,
     exact: Option<Value>,
+    /// The report of the state before, when none was at hand.
+    earlier: Option<ketchup_program::Report>,
 }
 
 /// Commits `batch` to `document` through the same verified proposal as a publish.
@@ -101,7 +108,7 @@ fn check(
         }
     };
     let model = plan.evaluated.model;
-    let exact = if ketchup_program::exact_candidates(&model).is_empty() {
+    let exact = if !ketchup_program::needs_exact_check(&model) {
         None
     } else {
         ketchup_application::verify_rule_program_exact(
@@ -121,6 +128,7 @@ fn check(
         before,
         after,
         exact,
+        earlier: None,
     })
 }
 
@@ -141,6 +149,15 @@ impl Checked {
         result["source_diff"] = context.source_diff.clone();
         result["requires_replace_document"] =
             json!(self.change == "created" && context.owns_content);
+        // As an apply: a program that makes a new document is compared with none.
+        let baseline = (self.change != "created")
+            .then(|| {
+                (context.baseline.clone())
+                    .or_else(|| Baseline::of(&context.before, self.earlier.as_ref()?))
+            })
+            .flatten()
+            .map(|baseline| baseline.followed_by(&self.model));
+        program_changes::attach(&mut result, baseline.as_ref(), &self.report);
         result
     }
 }
@@ -211,8 +228,11 @@ impl LiveBridge {
         Ok((source, given, files))
     }
 
-    fn check_context(app: &KetchupApp, source: &RuleProgramSource) -> CheckContext {
+    fn check_context(&self, app: &KetchupApp, source: &RuleProgramSource) -> CheckContext {
+        let before = app.live_bridge_stamp();
         CheckContext {
+            baseline: self.baseline(&before),
+            before,
             undo_steps: app.undo_step_count(),
             owns_content: app.document.current().definitions().next().is_some(),
             source_diff: program_access::source_diff(
@@ -235,16 +255,24 @@ impl LiveBridge {
         let reading = Arc::new(AtomicBool::new(false));
         let (source, given, mut files) =
             self.checked_source(app, request, ui_busy, (cancelled, reading))?;
-        let context = Self::check_context(app, &source);
-        let checked = check(
-            app.document.fork_for_planning(),
-            (&source, &given, &mut files),
-            &app.file.container_data,
-            Self::worker_path(app),
-            Arc::new(AtomicBool::new(false)),
-            super::program_check::program_request_deadline(),
+        let context = self.check_context(app, &source);
+        let unreported = self.unreported(app, &context.before);
+        let (mut checked, earlier) = beside_report(
+            unreported,
+            program_check::program_request_deadline().remaining(),
+            || {
+                check(
+                    app.document.fork_for_planning(),
+                    (&source, &given, &mut files),
+                    &app.file.container_data,
+                    Self::worker_path(app),
+                    Arc::new(AtomicBool::new(false)),
+                    super::program_check::program_request_deadline(),
+                )
+            },
         )
         .map_err(program_failure)?;
+        checked.earlier = earlier;
         Ok(checked.result(&app.live_bridge_stamp(), &context))
     }
 
@@ -288,7 +316,8 @@ impl LiveBridge {
                 return;
             }
         };
-        let check_context = Self::check_context(app, &source);
+        let check_context = self.check_context(app, &source);
+        let unreported = self.unreported(app, &check_context.before);
         let document = app.document.fork_for_planning();
         let container = app.file.container_data.clone();
         let worker_path = Self::worker_path(app);
@@ -298,14 +327,17 @@ impl LiveBridge {
         let spawn = std::thread::Builder::new()
             .name("ketchup-program-dry-run".into())
             .spawn(move || {
-                let result = check(
-                    document,
-                    (&source, &given, &mut files),
-                    &container,
-                    worker_path,
-                    worker_cancelled,
-                    deadline,
-                );
+                let result = beside_report(unreported, BASELINE_WAIT, || {
+                    check(
+                        document,
+                        (&source, &given, &mut files),
+                        &container,
+                        worker_path,
+                        worker_cancelled,
+                        deadline,
+                    )
+                })
+                .map(|(checked, earlier)| Checked { earlier, ..checked });
                 sender.deliver(result);
                 repaint.request_repaint();
             });

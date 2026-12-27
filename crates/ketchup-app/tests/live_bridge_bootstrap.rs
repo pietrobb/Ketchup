@@ -416,6 +416,9 @@ fn readiness_authentication_and_detach_use_the_actual_app() {
             max_side_px: ketchup_app::live_bridge::MIN_IMAGE_SIDE_PX,
             framing: ImageFraming::Viewport,
             detail_target: None,
+            view: None,
+            look_from: None,
+            style: None,
         }),
     );
     assert!(matches!(

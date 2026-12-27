@@ -1,7 +1,7 @@
 use ketchup_application::{
     DocumentSession, SaveOptions, SessionSettings, verify_rule_program_tool_access,
 };
-use ketchup_model::document::RuleProgramSource;
+use ketchup_model::document::{CanonicalCommand, CommandBatch, RuleProgramSource};
 use std::{
     collections::BTreeMap,
     sync::{Arc, atomic::AtomicBool},
@@ -172,4 +172,100 @@ fn cancelled_access_is_not_success() {
         Arc::new(AtomicBool::new(true)),
     );
     assert_eq!(report["state"], "incomplete");
+}
+
+/// Review run 1749: a tool for the detailed part does not work on its concept
+/// version; an untagged part still stands in its way.
+#[test]
+fn a_tool_tagged_as_one_alternative_is_not_blocked_by_the_other() {
+    let _turn = crate::integration_support::file_turn();
+    let concept = "box('concept',(20,20,20),at=(-10,-10,-4),tags=['concept'])\nalternatives(['concept','construction'])\n";
+    let tagged = SOURCE.replace("tool=True)", "tool=True,tags=['construction'])");
+    let lip = "box('lip',(2,4,2),at=(1,-2,14))";
+    for (source, blocking) in [
+        (format!("{tagged}{concept}"), None),
+        (format!("{tagged}{concept}{lip}"), Some("lip")),
+        (format!("{SOURCE}{concept}"), Some("concept")),
+    ] {
+        let mut session = DocumentSession::default();
+        apply(&mut session, &source);
+        let report = check(&session);
+        let expected = if blocking.is_some() {
+            "failed"
+        } else {
+            "passed"
+        };
+        assert_eq!(report["state"], expected, "{report}");
+        let check = &report["checks"][0];
+        let failed: Vec<_> = (check["pairs"].as_array().unwrap().iter())
+            .filter(|pair| pair["state"] == "failed")
+            .map(|pair| pair["obstacle"]["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(failed, Vec::from_iter(blocking), "{report}");
+        let skipped = if blocking == Some("concept") {
+            serde_json::json!([])
+        } else {
+            serde_json::json!([["holder", "concept"]])
+        };
+        assert_eq!(check["alternatives_not_checked"], skipped, "{report}");
+    }
+}
+
+/// Review run 1747: hiding the layer of what is in the way cleared the way.
+#[test]
+fn a_hidden_part_still_stands_in_the_way_of_the_tool() {
+    let _turn = crate::integration_support::file_turn();
+    let mut session = DocumentSession::default();
+    apply(
+        &mut session,
+        &format!("{SOURCE}box('lip',(2,4,2),at=(1,-2,14),tags=['fittings'])"),
+    );
+    let id = session.snapshot().tags().next().unwrap().id();
+    let hide = CommandBatch::new(vec![CanonicalCommand::SetTagVisibility {
+        id,
+        visible: false,
+    }]);
+    let proposal = session.plan_commands(hide).unwrap();
+    session.apply_proposal(&proposal).unwrap();
+    let blocked = check(&session);
+    assert_eq!(blocked["state"], "failed", "{blocked}");
+    let obstacle = &blocked["checks"][0]["pairs"][0]["obstacle"];
+    assert_eq!(obstacle["name"], "lip", "{blocked}");
+    assert_eq!(obstacle["hidden"], true, "{blocked}");
+}
+
+/// Review run 1775: a bought part whose STEP file was not read is in no scene;
+/// the approach near it is open, and names it, unless something is hit.
+#[test]
+fn a_tool_near_a_part_whose_file_was_not_read_is_not_cleared() {
+    let _turn = crate::integration_support::file_turn();
+    let hinge = "imported('hinge','hinge.step',at=(1,-2,14),tags=['concept'])\n";
+    let versions = "box('other',(1,1,1),at=(100,0,0),tags=['construction'])\nalternatives(['concept','construction'])\n";
+    let tagged = SOURCE.replace("tool=True)", "tool=True,tags=['construction'])");
+    let lip = "box('lip',(2,4,2),at=(1,-2,14))\n";
+    for (source, state, open) in [
+        (SOURCE.to_owned(), "incomplete", true),
+        (format!("{SOURCE}{lip}"), "failed", true),
+        (format!("{tagged}{versions}"), "passed", false),
+    ] {
+        let mut session = DocumentSession::default();
+        apply(&mut session, &source);
+        let whole = format!("{source}{hinge}");
+        let evaluated = ketchup_program::evaluate("access.star", &whole, &BTreeMap::new()).unwrap();
+        let report = verify_rule_program_tool_access(
+            &session.snapshot(),
+            &evaluated.model,
+            None,
+            Duration::from_secs(30),
+            Arc::new(AtomicBool::new(false)),
+        );
+        assert_eq!(report["state"], state, "{report}");
+        assert_eq!(report["complete"], !open, "{report}");
+        let reasons = if open {
+            serde_json::json!([{"reason": "import_unread", "part": "hinge", "file": "hinge.step"}])
+        } else {
+            serde_json::json!([])
+        };
+        assert_eq!(report["checks"][0]["not_evaluated"], reasons, "{report}");
+    }
 }

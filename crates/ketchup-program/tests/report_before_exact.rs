@@ -55,6 +55,29 @@ fn large_house_report_before_the_exact_check_refined_without_it_is_the_whole_rep
     assert_refined_without_exact_is_whole("tiny-house.star", HOUSE);
 }
 
+/// The exact check does not look at bracing, so it clears none of its warnings.
+#[test]
+fn a_declared_brace_that_holds_nothing_is_still_told_after_the_exact_check() {
+    let source = "load_path(only = ['frame'])
+self_weight(['frame'])
+box('wall', (100, 100, 1000), material = 'C24', grounded = True)
+box('post', (100, 100, 1000), at = (2900, 0, 0), material = 'C24', grounded = True)
+box('beam', (3000, 100, 200), at = (0, 0, 1000), material = 'C24', tags = ['frame'])
+box('lath', (50, 600, 30), at = (1500, 0, 1200), material = 'C24')
+brace(['beam'], by = ['lath'], edge = 'top')
+";
+    let evaluated = evaluate("braced.star", source, &BTreeMap::new()).unwrap();
+    let mut whole = report(&evaluated);
+    let ignored = |report: &ketchup_program::Report| {
+        (report.issues.iter())
+            .filter(|issue| issue.kind == ketchup_program::loads::DECLARED_BRACING_IGNORED)
+            .count()
+    };
+    assert_eq!(ignored(&whole), 1, "{:?}", whole.issues);
+    whole.apply_refined(refine(&evaluated.model, &ExactShapes::default()));
+    assert_eq!(ignored(&whole), 1, "{:?}", whole.issues);
+}
+
 #[test]
 fn pending_checks_that_did_not_finish_leave_a_report_that_says_so() {
     let source = "box('a', (10, 10, 10))\nbox('b', (10, 10, 10), at = (5, 0, 0))\n";

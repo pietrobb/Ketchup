@@ -34,8 +34,11 @@ fn envelope(
     scratch
         .apply_batch(&batch)
         .map_err(|error| json!({"reason": "invalid_tool_envelope", "cause": error.to_string()}))?;
-    let (mut bodies, unavailable) =
-        motion_program::bodies(&scratch.current(), &BTreeSet::new(), cancelled);
+    let motion_program::MotionScene {
+        mut bodies,
+        unavailable,
+        ..
+    } = motion_program::bodies(&scratch.current(), model, cancelled);
     if !unavailable.is_empty() || bodies.len() != 1 {
         return Err(
             json!({"reason": "unavailable_tool_solid", "details": unavailable, "body_count": bodies.len()}),
@@ -49,15 +52,14 @@ fn check_access(
     snapshot: &Snapshot,
     model: &ProgramModel,
     access: &ProgramToolAccess,
-    obstacles: &[motion_program::MotionBody],
-    unavailable: &[Value],
+    scene: &motion_program::MotionScene,
     worker_path: Option<PathBuf>,
     timeout: Duration,
     cancelled: Arc<AtomicBool>,
 ) -> Value {
     let started = Instant::now();
     let mut report = json!({"name": access.name, "envelope": access.envelope,
-        "state": "incomplete", "complete": false, "pairs": [], "not_evaluated": unavailable,
+        "state": "incomplete", "complete": false, "pairs": [], "not_evaluated": scene.unavailable,
         "requested_interval": [access.start, access.end], "working_position": 0});
     let tool = match envelope(model, access, &cancelled) {
         Ok(tool) => tool,
@@ -70,9 +72,18 @@ fn check_access(
         return report;
     };
     report["working_transform"] = json!(tool.occurrence.transform.matrix());
+    let parts = model.parts_by_name();
+    let tool_part = (access.envelope.as_deref()).and_then(|name| model.tool(name));
+    let mut alternatives = motion_program::AlternativePairs::default();
     let mut pairs = Vec::new();
-    let mut reasons = unavailable.to_vec();
-    for obstacle in obstacles {
+    let mut reasons = scene.unavailable.clone();
+    let tools: Vec<_> = tool_part.into_iter().collect();
+    reasons.extend(scene.unread_parts(model, &tools, &BTreeSet::new(), &mut alternatives));
+    for obstacle in &scene.bodies {
+        let part = (obstacle.name.as_deref()).and_then(|name| parts.get(name).copied());
+        if alternatives.skip(model, tool_part, part) {
+            continue;
+        }
         if pairs.len() >= MAX_PROGRAM_CHECK_PAIRS
             || started.elapsed() >= timeout
             || cancelled.load(Ordering::Acquire)
@@ -89,6 +100,7 @@ fn check_access(
             from,
             to: access.end,
             tolerance_mm: snapshot.tolerance().linear_mm(),
+            clearance_mm: 0.0,
             allow_contact: false,
         };
         let mut result = exact_motion_pair_with_worker(
@@ -98,7 +110,7 @@ fn check_access(
             timeout.saturating_sub(started.elapsed()),
             Arc::clone(&cancelled),
         );
-        result["obstacle"] = motion_program::body_identity(snapshot, obstacle);
+        result["obstacle"] = motion_program::body_identity(obstacle);
         result["moving"] = json!({"auxiliary_envelope": access.envelope});
         pairs.push(result);
     }
@@ -115,11 +127,14 @@ fn check_access(
     });
     report["complete"] = json!(complete);
     report["not_evaluated"] = json!(reasons);
-    motion_program::summarize_pairs(&mut report, pairs);
+    report["pairs"] = Value::Array(pairs);
+    motion_program::summarize_pairs(&mut report);
+    alternatives.report(&mut report);
     report
 }
 
-/// Checks only declared approach volumes against the current visible scene.
+/// Checks only declared approach volumes against the parts of the program,
+/// shown or hidden, and what is shown beside them.
 /// Cutting, engagement, flexible cables, and operator reach are not implied.
 pub fn verify_rule_program_tool_access(
     snapshot: &Snapshot,
@@ -130,15 +145,18 @@ pub fn verify_rule_program_tool_access(
 ) -> Value {
     let started = Instant::now();
     let mut report = json!({"state": "incomplete", "complete": false, "checks": [], "not_evaluated": [],
-        "scope": "declared_auxiliary_volumes_against_visible_stationary_solids",
-        "assumptions": ["Envelope geometry is at its working pose; motion axis and pivot use program-world coordinates.",
+        "scope": "declared_auxiliary_volumes_against_stationary_solids",
+        "assumptions": ["Parts of the program count shown or hidden; hidden_outside_program names hidden geometry that was left out.",
+            "Of two parts of alternatives() only one is made: a tool tagged as one of them is not checked against the other, and alternatives_not_checked names such pairs.",
+            "Envelope geometry is at its working pose; motion axis and pivot use program-world coordinates.",
             "Positive clearance is required throughout the approach including both endpoints; cutting and engagement are not evaluated.",
             "Include the complete relevant tool and holder in the envelope. Other parts stay at their current poses."]});
     if model.tool_access.is_empty() || model.tool_access.len() > MAX_PROGRAM_DECLARATIONS {
         report["not_evaluated"] = json!([{"reason": "missing_or_excessive_tool_access_declarations", "limit": MAX_PROGRAM_DECLARATIONS}]);
         return report;
     }
-    let (obstacles, unavailable) = motion_program::bodies(snapshot, &BTreeSet::new(), &cancelled);
+    let scene = motion_program::bodies(snapshot, model, &cancelled);
+    report["hidden_outside_program"] = json!(scene.hidden_outside_program);
     let mut checks = Vec::new();
     for access in &model.tool_access {
         if started.elapsed() >= timeout || cancelled.load(Ordering::Acquire) {
@@ -149,8 +167,7 @@ pub fn verify_rule_program_tool_access(
             snapshot,
             model,
             access,
-            &obstacles,
-            &unavailable,
+            &scene,
             worker_path.clone(),
             timeout.saturating_sub(started.elapsed()),
             Arc::clone(&cancelled),

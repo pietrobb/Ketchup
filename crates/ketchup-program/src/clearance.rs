@@ -103,6 +103,11 @@ fn round(value: f64) -> f64 {
     (value * 1000.0).round() / 1000.0 + 0.0
 }
 
+/// Issue kind of a part that reaches into a free space.
+pub(crate) const FREE_SPACE_OCCUPIED: &str = "free_space_occupied";
+/// Issue kind of a part of which only the box is known to.
+pub(crate) const FREE_SPACE_UNVERIFIED: &str = "free_space_unverified";
+
 pub(crate) fn issues(model: &ProgramModel, issues: &mut Vec<Issue>) {
     for space in &model.free_spaces {
         let Some(zone) = model.tool(&space.zone) else {
@@ -130,7 +135,7 @@ pub(crate) fn issues(model: &ProgramModel, issues: &mut Vec<Issue>) {
                 Some(false) => continue,
                 Some(true) => (
                     Severity::Error,
-                    "free_space_occupied",
+                    FREE_SPACE_OCCUPIED,
                     format!(
                         "{} reaches into the free space {} ({size})",
                         part.name, space.name
@@ -138,7 +143,7 @@ pub(crate) fn issues(model: &ProgramModel, issues: &mut Vec<Issue>) {
                 ),
                 None => (
                     Severity::Warning,
-                    "free_space_unverified",
+                    FREE_SPACE_UNVERIFIED,
                     format!(
                         "the bounding box of {} reaches into the free space {} ({size}); \
                          whether its solid does was not decided",
@@ -148,6 +153,7 @@ pub(crate) fn issues(model: &ProgramModel, issues: &mut Vec<Issue>) {
             };
             issues.push(Issue {
                 source_lines: Vec::new(),
+                subject: Some(space.name.clone()),
                 severity,
                 kind,
                 parts: vec![part.name.clone()],

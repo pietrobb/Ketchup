@@ -346,6 +346,66 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
         Ok(NoneType)
     }
 
+    /// States that a named motion runs its whole travel (`start` to `end`, by
+    /// default its limits) with at least `clearance` mm to every other part;
+    /// 0 allows contact but no collision. `ignore` lists parts and groups that
+    /// touch the moving parts by design. Checked on the exact solids after
+    /// every edit; a blocked motion is a `motion_blocked` error.
+    fn expect_motion<'v>(
+        #[starlark(require = pos)] motion: &str,
+        #[starlark(require = named)] start: Option<Value<'v>>,
+        #[starlark(require = named)] end: Option<Value<'v>>,
+        #[starlark(require = named)] clearance: Option<Value<'v>>,
+        #[starlark(require = named)] ignore: Option<Value<'v>>,
+        #[starlark(require = named)] name: Option<Value<'v>>,
+        #[starlark(require = named)] hint: Option<Value<'v>>,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<NoneType> {
+        let heap = eval.heap();
+        let travel = |value: Option<Value<'v>>, what: &str| {
+            given(value).map(|value| number(value, what)).transpose()
+        };
+        let clearance_mm =
+            given(clearance).map_or(Ok(0.0), |v| number(v, "expect_motion clearance"))?;
+        if !clearance_mm.is_finite() || clearance_mm < 0.0 {
+            anyhow::bail!(
+                "expect_motion({motion:?}): clearance must be zero or more mm, got {clearance_mm}"
+            );
+        }
+        let ignore = match given(ignore) {
+            None => BTreeSet::new(),
+            Some(value) => items(value, heap, "expect_motion ignore")?
+                .into_iter()
+                .map(|part| part_name(part, heap))
+                .collect::<anyhow::Result<BTreeSet<_>>>()?,
+        };
+        let condition = crate::motion::MotionCondition {
+            name: text(name, "expect_motion name")?
+                .unwrap_or_else(|| format!("{motion} runs clear")),
+            motion: motion.to_owned(),
+            from: travel(start, "expect_motion start")?,
+            to: travel(end, "expect_motion end")?,
+            clearance_mm,
+            ignore,
+            hint: text(hint, "expect_motion hint")?.unwrap_or_else(|| {
+                "Move or resize the part in the way, shorten the travel, or list a part that \
+                 touches the moving one by design in ignore=."
+                    .to_owned()
+            }),
+        };
+        let state = state(eval)?;
+        let mut model = state.model.borrow_mut();
+        for name in &condition.ignore {
+            if model.part(name).is_none() && !model.groups.iter().any(|group| &group.name == name) {
+                anyhow::bail!(
+                    "expect_motion({motion:?}): ignore names {name:?}, which is no part or group declared above"
+                );
+            }
+        }
+        model.motion_conditions.push(condition);
+        Ok(NoneType)
+    }
+
     /// Check an auxiliary volume approaching its zero-position working pose.
     fn tool_access<'v>(
         #[starlark(require = pos)] name: &str,

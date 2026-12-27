@@ -1,7 +1,7 @@
 //! Bind a declared program motion to canonical solids and full instance paths.
 use super::*;
 use ketchup_model::document::Transform;
-use ketchup_program::{ProgramModel, motion::ProgramMotion};
+use ketchup_program::{ProgramModel, model::Part, motion::ProgramMotion};
 
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -14,8 +14,94 @@ pub struct ProgramMotionCheck {
 pub(super) struct MotionBody {
     pub(super) occurrence: SceneOccurrence,
     body_id: BodyId,
+    /// The program part the body belongs to; none for geometry drawn by hand.
+    pub(super) name: Option<String>,
     pub(super) graph: ExactBRepGraph,
-    moving: bool,
+    /// Convex pieces around the body where it stands.
+    enclosure: Option<Vec<pieces::Piece>>,
+}
+
+/// The solids a motion is checked with: every part of the program, shown or
+/// hidden, and what is shown beside it. Hiding a layer is a matter of display
+/// and must not decide whether a door can open.
+#[derive(Default)]
+pub(super) struct MotionScene {
+    pub(super) bodies: Vec<MotionBody>,
+    /// Why solids that belong to it are missing.
+    pub(super) unavailable: Vec<Value>,
+    /// Hidden geometry the program did not make, left out: `ignore=` cannot name it.
+    pub(super) hidden_outside_program: BTreeSet<String>,
+    /// Bought parts the scene lacks, as their STEP file was not read: nobody
+    /// knows whether they stand in the way (review run 1775).
+    unread: BTreeSet<String>,
+}
+
+/// Why a motion or an approach is open: the file of a part near it was not read.
+pub(super) const IMPORT_UNREAD: &str = "import_unread";
+
+impl MotionScene {
+    /// The unread parts that leave a motion of `moving` open: each one that
+    /// takes part in it and is not another version of all that moves.
+    pub(super) fn unread_parts(
+        &self,
+        model: &ProgramModel,
+        moving: &[&Part],
+        absent: &BTreeSet<String>,
+        alternatives: &mut AlternativePairs,
+    ) -> Vec<Value> {
+        let moves = |part: &Part| moving.iter().any(|mover| mover.name == part.name);
+        let parts = model.parts_by_name();
+        (self.unread.iter())
+            .filter(|name| !absent.contains(*name))
+            .filter_map(|name| {
+                let part = parts.get(name.as_str()).copied()?;
+                let mut open = moves(part) || moving.is_empty();
+                for mover in moving.iter().filter(|_| !moves(part)) {
+                    open |= !alternatives.skip(model, Some(mover), Some(part));
+                }
+                open.then(
+                    || json!({"reason": IMPORT_UNREAD, "part": name, "file": part.unread_import()}),
+                )
+            })
+            .collect()
+    }
+}
+
+/// What a motion is held to and which parts do not take part.
+pub(super) struct MotionRules<'a> {
+    pub(super) absent: &'a BTreeSet<String>,
+    pub(super) allow_contact: bool,
+    pub(super) clearance_mm: f64,
+}
+
+/// Pairs of which only one part is made (`alternatives()`): not checked, as no
+/// collision is reported between them, but named in the result.
+#[derive(Default)]
+pub(super) struct AlternativePairs(BTreeSet<[String; 2]>);
+
+impl AlternativePairs {
+    /// Whether the two are such a pair, which is then noted.
+    pub(super) fn skip(
+        &mut self,
+        model: &ProgramModel,
+        moving: Option<&Part>,
+        obstacle: Option<&Part>,
+    ) -> bool {
+        let (Some(moving), Some(obstacle)) = (moving, obstacle) else {
+            return false;
+        };
+        let skip = model.are_alternatives(moving, obstacle);
+        if skip {
+            (self.0).insert([moving.name.clone(), obstacle.name.clone()]);
+        }
+        skip
+    }
+
+    pub(super) fn report(self, report: &mut Value) {
+        report["alternatives_not_checked_total"] = json!(self.0.len());
+        report["alternatives_not_checked"] =
+            json!(self.0.iter().take(REPORTED_PAIRS).collect::<Vec<_>>());
+    }
 }
 
 fn selection<'a>(
@@ -50,41 +136,61 @@ fn selection<'a>(
     Ok((motion, moving, inverse))
 }
 
+/// Far bodies cost a motion no native query, so a large model fits.
 pub(super) fn bodies(
     snapshot: &Snapshot,
-    moving: &BTreeSet<String>,
+    model: &ProgramModel,
     cancelled: &AtomicBool,
-) -> (Vec<MotionBody>, Vec<Value>) {
-    let mut bodies = Vec::new();
-    let mut unavailable = Vec::new();
+) -> MotionScene {
+    let stopped = |reason: Value| MotionScene {
+        unavailable: vec![reason],
+        ..MotionScene::default()
+    };
+    let mut found = MotionScene::default();
+    let program_parts = model.parts_by_name();
     let scene = match snapshot.scene_query_bounded(
-        MAX_COLLISION_BODIES,
+        MAX_SCOPED_COLLISION_OCCURRENCES,
         limits::INSTANCE_PATH_STEPS,
         limits::REPORT_TEXT_BYTES,
     ) {
         Ok(scene) => scene,
         Err(error) => {
-            return (
-                bodies,
-                vec![json!({"reason": "motion_scene_limit", "cause": error.to_string()})],
-            );
+            return stopped(json!({"reason": "motion_scene_limit", "cause": error.to_string()}));
         }
     };
     let preparation = match ExactSnapshotPreparation::new(snapshot) {
         Ok(preparation) => preparation,
         Err(error) => {
-            return (
-                bodies,
-                vec![
-                    json!({"reason": "invalid_exact_dependency_graph", "cause": error.to_string()}),
-                ],
+            return stopped(
+                json!({"reason": "invalid_exact_dependency_graph", "cause": error.to_string()}),
             );
         }
     };
-    for occurrence in scene.into_iter().filter(|p| p.visible) {
+    let MotionScene {
+        bodies,
+        unavailable,
+        hidden_outside_program,
+        unread,
+    } = &mut found;
+    unread.extend(
+        (model.parts.iter())
+            .filter(|part| part.unread_import().is_some())
+            .map(|part| part.name.clone()),
+    );
+    for occurrence in scene {
         if cancelled.load(Ordering::Acquire) {
             unavailable.push(json!({"reason": "motion_cancelled"}));
             break;
+        }
+        let name = crate::rule_program_part_name(snapshot, &occurrence.instance_path);
+        if let Some(name) = &name {
+            unread.remove(name);
+        }
+        if !occurrence.visible
+            && !(name.as_deref()).is_some_and(|name| program_parts.contains_key(name))
+        {
+            hidden_outside_program.insert(name.unwrap_or(occurrence.occurrence_name));
+            continue;
         }
         let terminals = match preparation.terminal_features(occurrence.definition_id) {
             Ok(terminals) => terminals,
@@ -101,9 +207,9 @@ pub(super) fn bodies(
             {
                 continue;
             }
-            if bodies.len() >= MAX_COLLISION_BODIES {
+            if bodies.len() >= MAX_SCOPED_COLLISION_BODIES {
                 unavailable.push(json!({"reason": "motion_geometry_resource_limit"}));
-                return (bodies, unavailable);
+                return found;
             }
             match preparation.graph(occurrence.definition_id, producer) {
                 Ok(graph) => {
@@ -111,20 +217,23 @@ pub(super) fn bodies(
                         unavailable.push(json!({"reason": "invalid_exact_graph", "cause": error.to_string()}));
                         continue;
                     }
-                    let name = crate::rule_program_part_name(snapshot, &occurrence.instance_path);
-                    bodies.push(MotionBody { moving: name.is_some_and(|n| moving.contains(&n)), occurrence: occurrence.clone(), body_id, graph });
+                    let enclosure = planes::enclosure(&graph, occurrence.transform);
+                    bodies.push(MotionBody { name: name.clone(), occurrence: occurrence.clone(), body_id, graph, enclosure });
                 }
                 Err(error) => unavailable.push(json!({"reason": "exact_graph_unavailable", "instance_path": path_json(&occurrence.instance_path), "cause": error.to_string()})),
             }
         }
     }
-    (bodies, unavailable)
+    found
 }
 
-pub(super) fn body_identity(snapshot: &Snapshot, body: &MotionBody) -> Value {
-    json!({"name": crate::rule_program_part_name(snapshot, &body.occurrence.instance_path)
-        .unwrap_or_else(|| body.occurrence.occurrence_name.clone()),
-        "instance_path": path_json(&body.occurrence.instance_path), "body_id": body.body_id.0})
+pub(super) fn body_identity(body: &MotionBody) -> Value {
+    let mut identity = json!({"name": body.name.as_ref().unwrap_or(&body.occurrence.occurrence_name),
+        "instance_path": path_json(&body.occurrence.instance_path), "body_id": body.body_id.0});
+    if !body.occurrence.visible {
+        identity["hidden"] = json!(true);
+    }
+    identity
 }
 
 /// Check one named motion, with all other joints held at their current poses.
@@ -138,25 +247,59 @@ pub fn verify_rule_program_motion(
     timeout: Duration,
     cancelled: Arc<AtomicBool>,
 ) -> Value {
-    verify_motion_in_scene(
+    let started = Instant::now();
+    let mut report = verify_motion_in_scene(
         snapshot,
+        &bodies(snapshot, model, &cancelled),
         model,
         request,
-        &BTreeSet::new(),
-        false,
+        &MotionRules {
+            absent: &BTreeSet::new(),
+            allow_contact: false,
+            clearance_mm: 0.0,
+        },
         worker_path,
-        timeout,
+        timeout.saturating_sub(started.elapsed()),
         cancelled,
-    )
+    );
+    summarize_pairs(&mut report);
+    report
 }
 
+/// The result of a pair that convex enclosures already prove clear, so far
+/// apart bodies ask nothing of the native worker.
+fn clear_of(
+    mover: &[pieces::Piece],
+    obstacle: &MotionBody,
+    motion: &ProgramMotion,
+    request: &ProgramMotionCheck,
+    least_mm: f64,
+) -> Option<Value> {
+    let interval = [request.from, request.to];
+    planes::clear(
+        mover,
+        motion.kind,
+        interval,
+        obstacle.enclosure.as_deref()?,
+        least_mm,
+    )
+    .then(|| {
+        json!({"state": "passed", "complete": true, "checked_pose_count": 0,
+        "requested_interval": interval, "unresolved_intervals": [], "issues": [], "not_evaluated": [],
+        "verified_intervals": [{"interval": interval, "method": motion::PLANES_METHOD,
+            "clearance_lower_bound_mm": least_mm}]})
+    })
+}
+
+/// The motion with every pair it was checked for; [`summarize_pairs`] shortens
+/// that to what a report lists.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn verify_motion_in_scene(
     snapshot: &Snapshot,
+    scene: &MotionScene,
     model: &ProgramModel,
     request: &ProgramMotionCheck,
-    absent: &BTreeSet<String>,
-    allow_contact: bool,
+    rules: &MotionRules<'_>,
     worker_path: Option<PathBuf>,
     timeout: Duration,
     cancelled: Arc<AtomicBool>,
@@ -164,8 +307,10 @@ pub(super) fn verify_motion_in_scene(
     let started = Instant::now();
     let mut report = json!({"state": "incomplete", "complete": false, "name": request.name,
         "requested_interval": [request.from, request.to], "pairs": [], "not_evaluated": [],
-        "scope": "moving_visible_solids_against_stationary_visible_solids",
-        "assumptions": ["Other joints stay at their current positions; this is not simultaneous motion.",
+        "scope": "moving_solids_against_stationary_solids",
+        "assumptions": ["Parts of the program count shown or hidden; hidden_outside_program names hidden geometry that was left out.",
+            "Of two parts of alternatives() only one is made: alternatives_not_checked names such pairs.",
+            "Other joints stay at their current positions; this is not simultaneous motion.",
             "Internal pairs of the rigid moving set are checked by static validation, not this motion check."]});
     let (motion, moving, inverse) = match selection(model, request) {
         Ok(selection) => selection,
@@ -174,41 +319,69 @@ pub(super) fn verify_motion_in_scene(
             return report;
         }
     };
-    let (mut bodies, mut unavailable) = bodies(snapshot, &moving, &cancelled);
-    bodies.retain(|b| {
-        crate::rule_program_part_name(snapshot, &b.occurrence.instance_path)
-            .is_none_or(|name| !absent.contains(&name))
-    });
-    report["absent_parts"] = json!(absent);
+    let mut unavailable = scene.unavailable.clone();
+    report["hidden_outside_program"] = json!(scene.hidden_outside_program);
+    report["absent_parts"] = json!(rules.absent);
     if started.elapsed() >= timeout || cancelled.load(Ordering::Acquire) {
         unavailable.push(json!({"reason": "motion_timeout_or_cancellation"}));
     }
-    let movers = bodies.iter().filter(|b| b.moving).collect::<Vec<_>>();
-    let obstacles = bodies.iter().filter(|b| !b.moving).collect::<Vec<_>>();
+    let named = |body: &MotionBody, names: &BTreeSet<String>| {
+        body.name.as_ref().is_some_and(|name| names.contains(name))
+    };
+    let (movers, obstacles): (Vec<_>, Vec<_>) = (scene.bodies)
+        .iter()
+        .filter(|body| !named(body, rules.absent))
+        .partition(|body| named(body, &moving));
+    let parts = model.parts_by_name();
+    let part = |body: &MotionBody| parts.get(body.name.as_deref()?).copied();
+    let mut alternatives = AlternativePairs::default();
+    let moving_parts: Vec<&Part> = (moving.difference(rules.absent))
+        .filter_map(|name| parts.get(name.as_str()).copied())
+        .collect();
+    unavailable.extend(scene.unread_parts(model, &moving_parts, rules.absent, &mut alternatives));
     if movers.is_empty() {
-        unavailable.push(json!({"reason": "no_visible_moving_solids"}));
+        unavailable.push(json!({"reason": "no_moving_solids"}));
     }
     let mut pairs = Vec::new();
     let mut failed = false;
+    let mut measured = 0;
+    let tolerance_mm = snapshot.tolerance().linear_mm();
+    let least_mm = tolerance_mm.max(rules.clearance_mm - CONTACT_FIT_MM);
     'pairs: for left in &movers {
+        let zero_transform = inverse.compose(left.occurrence.transform);
+        let mover = planes::enclosure(&left.graph, zero_transform);
         for right in &obstacles {
-            if pairs.len() >= MAX_PROGRAM_CHECK_PAIRS
+            if alternatives.skip(model, part(left), part(right)) {
+                continue;
+            }
+            if measured >= MAX_PROGRAM_CHECK_PAIRS
                 || started.elapsed() >= timeout
                 || cancelled.load(Ordering::Acquire)
             {
                 unavailable.push(json!({"reason": "motion_work_limit_or_cancellation", "checked_pairs": pairs.len(), "total_pairs": movers.len() * obstacles.len()}));
                 break 'pairs;
             }
+            if let Some(mut clear) = mover
+                .as_deref()
+                .and_then(|mover| clear_of(mover, right, motion, request, least_mm))
+            {
+                clear["moving"] = body_identity(left);
+                clear["obstacle"] = body_identity(right);
+                pairs.push(clear);
+                continue;
+            }
+            measured += 1;
             let pair = ExactMotionPair {
                 moving: left.graph.clone(),
                 obstacle: right.graph.clone(),
-                zero_transform: inverse.compose(left.occurrence.transform),
+                zero_transform,
                 obstacle_transform: right.occurrence.transform,
                 motion: motion.kind,
                 from: request.from,
                 to: request.to,
-                tolerance_mm: snapshot.tolerance().linear_mm(),
-                allow_contact,
+                tolerance_mm,
+                clearance_mm: rules.clearance_mm,
+                allow_contact: rules.allow_contact,
             };
             let mut result = exact_motion_pair_with_worker(
                 &pair,
@@ -217,8 +390,8 @@ pub(super) fn verify_motion_in_scene(
                 timeout.saturating_sub(started.elapsed()),
                 Arc::clone(&cancelled),
             );
-            result["moving"] = body_identity(snapshot, left);
-            result["obstacle"] = body_identity(snapshot, right);
+            result["moving"] = body_identity(left);
+            result["obstacle"] = body_identity(right);
             failed |= result["state"] == "failed";
             pairs.push(result);
         }
@@ -232,7 +405,8 @@ pub(super) fn verify_motion_in_scene(
         "incomplete"
     });
     report["complete"] = json!(complete);
-    summarize_pairs(&mut report, pairs);
+    report["pairs"] = Value::Array(pairs);
+    alternatives.report(&mut report);
     report["not_evaluated"] = json!(unavailable);
     report
 }
@@ -240,7 +414,10 @@ pub(super) fn verify_motion_in_scene(
 /// Most pairs a report lists in full, failed and incomplete pairs first.
 const REPORTED_PAIRS: usize = 16;
 
-pub(super) fn summarize_pairs(report: &mut Value, mut pairs: Vec<Value>) {
+pub(super) fn summarize_pairs(report: &mut Value) {
+    let Value::Array(mut pairs) = report["pairs"].take() else {
+        return;
+    };
     report["pairs_total"] = json!(pairs.len());
     report["pairs_truncated"] = json!(pairs.len() > REPORTED_PAIRS);
     pairs.sort_by_key(|p| {
@@ -263,5 +440,5 @@ pub(super) fn summarize_pairs(report: &mut Value, mut pairs: Vec<Value>) {
             }
         }
     }
-    report["pairs"] = json!(pairs);
+    report["pairs"] = Value::Array(pairs);
 }

@@ -27,6 +27,7 @@ mod mesh_conversion;
 mod mitred_sweep;
 mod model_query;
 mod model_query_catalogs;
+mod motion_conditions;
 mod operations_support;
 mod plan_dxf_export;
 mod plugin_apply;

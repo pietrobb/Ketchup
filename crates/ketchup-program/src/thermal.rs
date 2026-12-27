@@ -251,6 +251,7 @@ impl ThermalReport {
                 .join(", ");
                 Issue {
                     source_lines: Vec::new(),
+                    subject: None,
                     severity: if failed {
                         Severity::Error
                     } else {

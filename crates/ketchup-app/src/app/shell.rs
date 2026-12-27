@@ -222,6 +222,7 @@ impl KetchupApp {
                 selected_parts: RefCell::default(),
                 copy_source: RefCell::default(),
                 answered_parts_only: std::cell::Cell::new(false),
+                awaits_snaps: std::cell::Cell::new(false),
                 snapped_revision: std::cell::Cell::default(),
                 snap_is_current: std::cell::Cell::default(),
                 background_snap_triangles: scene_snapping::BACKGROUND_SNAP_TRIANGLES,

@@ -9,13 +9,14 @@
 
 #[path = "faces_boundary.rs"]
 mod boundary;
+use crate::extent::THROUGH_MM;
 use crate::frame::{self, Mat3, Obb};
 use crate::model::{
-    FaceNameError, Hole, Part, Pocket, ProgramArc, ProgramBoolean, ProgramBooleanKind,
-    ProgramOperation, ProgramPartBody, ProgramProfileSegment, profile_bounds,
+    FaceNameError, Hole, Part, Pocket, ProgramArc, ProgramBoolean, ProgramBooleanKind, ProgramCut,
+    ProgramMirror, ProgramOperation, ProgramPartBody, ProgramProfileSegment, profile_bounds,
 };
-use boundary::extrusion_section;
 pub(crate) use boundary::profile_outline;
+use boundary::{beside, extrusion_section, is_left, is_left_near, solid_section};
 use ketchup_geometry::linalg::{cross, dot, length};
 use ketchup_model::tolerance::{APPROXIMATION, CONTACT_FIT_MM};
 use serde::Serialize;
@@ -50,6 +51,10 @@ pub struct FaceFrame {
     pub max: [f64; 2],
     /// Actual planar boundary rings; None denotes the rectangular span.
     pub boundary: Option<crate::contact::polygon::Rings>,
+    /// The face may have less material than `boundary`, or none: a boolean
+    /// with a solid whose section is not followed shaped it.
+    #[serde(skip)]
+    pub doubtful: bool,
 }
 
 fn unit(axis: usize) -> [f64; 3] {
@@ -84,6 +89,7 @@ impl FaceFrame {
             min: [0.0; 2],
             max: [0.0; 2],
             boundary: None,
+            doubtful: false,
         }
     }
 
@@ -316,6 +322,20 @@ impl FaceFrame {
         }
     }
 
+    /// Keeps of a flat face what lies in `section`; `None`: that is not known.
+    fn clip(&mut self, section: Option<crate::contact::polygon::Rings>) {
+        match section {
+            Some(section) => {
+                self.boundary = Some(crate::contact::polygon::boolean(
+                    &self.planar_rings(),
+                    &section,
+                    false,
+                ));
+            }
+            None => self.doubtful = true,
+        }
+    }
+
     /// The same surface facing the other way (a subtracted tool's face, a
     /// shell's inner wall).
     fn reversed(mut self) -> Self {
@@ -418,6 +438,7 @@ fn extrusion_faces(
                 min: [0.0; 2],
                 max: [span, distance_mm],
                 boundary: None,
+                doubtful: false,
             });
         }
     }
@@ -486,6 +507,7 @@ fn revolve_faces(
                 min: [0.0, heights[0].min(heights[1])],
                 max: [angle_degrees.min(360.0), heights[0].max(heights[1])],
                 boundary: None,
+                doubtful: false,
             });
         } else if along.abs() <= APPROXIMATION {
             // A flat ring (or disc) across the axis; its rectangle bounds the
@@ -595,14 +617,16 @@ impl Part {
     /// Applies `operations` of this part, in order, to its faces after the
     /// operations before them. Uses only the part's body and placement besides
     /// `faces`, so continuing from the faces of a prefix of the operations
-    /// gives exactly the faces of all of them.
+    /// gives exactly the faces of all of them. `operations` are the last ones
+    /// of the part.
     pub(crate) fn apply_face_operations(
         &self,
         faces: &mut Vec<FaceFrame>,
         operations: &[ProgramOperation],
         boundaries: bool,
     ) {
-        for operation in operations {
+        let first = self.operations.len() - operations.len();
+        for (index, operation) in (first..).zip(operations) {
             match operation {
                 ProgramOperation::FaceOffset(offset) => {
                     let mut moved = Vec::new();
@@ -628,8 +652,12 @@ impl Part {
                 }
                 ProgramOperation::Boolean(boolean) => {
                     let tool = &boolean.tool;
-                    if boundaries && boolean.kind == ProgramBooleanKind::Subtract {
-                        self.trim_faces(faces, tool);
+                    if boundaries {
+                        match boolean.kind {
+                            ProgramBooleanKind::Subtract => self.trim_faces(faces, tool),
+                            ProgramBooleanKind::Intersect => self.keep_faces(faces, tool),
+                            ProgramBooleanKind::Union => {}
+                        }
                     }
                     let rotation =
                         frame::multiply(&frame::transposed(&self.rotation), &tool.rotation);
@@ -640,17 +668,12 @@ impl Part {
                             .map(|face| {
                                 let mut placed = face.placed(&rotation, shift, false);
                                 placed.name = format!("{}.{}", boolean.name, face.name);
-                                if boundaries
-                                    && boolean.kind == ProgramBooleanKind::Subtract
-                                    && placed.kind == FaceKind::Planar
-                                {
-                                    let section =
-                                        extrusion_section(self, &self.world_face(&placed));
-                                    placed.boundary = Some(crate::contact::polygon::boolean(
-                                        &placed.planar_rings(),
-                                        &section,
-                                        false,
-                                    ));
+                                if boundaries && placed.kind == FaceKind::Planar {
+                                    self.clip_to_part(
+                                        &mut placed,
+                                        boolean,
+                                        &self.operations[..index],
+                                    );
                                 }
                                 if boolean.kind == ProgramBooleanKind::Subtract {
                                     placed.reversed()
@@ -679,6 +702,9 @@ impl Part {
                 ProgramOperation::Pocket(pocket) if boundaries => {
                     self.trim_faces(faces, &self.pocket_tool(pocket).tool)
                 }
+                ProgramOperation::Cut(cut) if boundaries => {
+                    self.trim_faces(faces, &self.cut_tool(index, cut))
+                }
                 ProgramOperation::Cut(_)
                 | ProgramOperation::Finish(_)
                 | ProgramOperation::Hole(_)
@@ -688,8 +714,22 @@ impl Part {
     }
 
     fn trim_faces(&self, faces: &mut [FaceFrame], tool: &Part) {
+        let straight = matches!(tool.body, ProgramPartBody::Extrusion { .. });
         for face in faces.iter_mut().filter(|f| f.kind == FaceKind::Planar) {
-            let section = extrusion_section(tool, &self.world_face(face));
+            let world = self.world_face(face);
+            let section = if straight {
+                extrusion_section(tool, &world)
+            } else {
+                // The material a face covers lies on its inner side.
+                let inner = beside(&world, false);
+                solid_section(tool, &tool.operations, &inner).unwrap_or_else(|| {
+                    let reached = extrusion_section(&tool.body_box(), &inner);
+                    let met =
+                        crate::contact::polygon::boolean(&face.planar_rings(), &reached, false);
+                    face.doubtful |= !met.is_empty();
+                    Vec::new()
+                })
+            };
             if !section.is_empty() {
                 face.boundary = Some(crate::contact::polygon::boolean(
                     &face.planar_rings(),
@@ -698,6 +738,92 @@ impl Part {
                 ));
             }
         }
+    }
+
+    /// Whether booleans, cuts and pockets leave material at world height
+    /// `z_mm`, which the part's box before them reaches; `None`: they or the
+    /// body are not followed there.
+    pub(crate) fn is_left_at(&self, z_mm: f64) -> Option<bool> {
+        is_left(
+            self,
+            &FaceFrame::planar("", [0.0, 0.0, z_mm], unit(2), unit(0), unit(1)),
+        )
+    }
+
+    /// Whether booleans, cuts and pockets leave material within `reach` mm of
+    /// the box of `other`; `None`: they or the body are not followed there.
+    pub(crate) fn is_left_near(&self, other: &Part, reach: f64) -> Option<bool> {
+        is_left_near(self, other, reach)
+    }
+
+    /// The box of the body, as a part.
+    fn body_box(&self) -> Part {
+        let (min, max) = self.body_bounds();
+        let size = minus(max, min);
+        Part {
+            at_mm: self.to_world(min),
+            body: ProgramPartBody::cuboid(size),
+            operations: Vec::new(),
+            ..self.clone()
+        }
+    }
+
+    /// Leaves of each face what the part shares with `tool`: the rest went with
+    /// the material under it (review run 1760: a post shortened by intersect()
+    /// still carried a member on the end it no longer had).
+    fn keep_faces(&self, faces: &mut [FaceFrame], tool: &Part) {
+        for face in faces.iter_mut().filter(|f| f.kind == FaceKind::Planar) {
+            let inner = beside(&self.world_face(face), false);
+            face.clip(solid_section(tool, &tool.operations, &inner));
+        }
+    }
+
+    /// Clips `face`, one of the tool of `boolean` in this part's frame, to the
+    /// part as the operations `before` left it.
+    fn clip_to_part(
+        &self,
+        face: &mut FaceFrame,
+        boolean: &ProgramBoolean,
+        before: &[ProgramOperation],
+    ) {
+        let world = self.world_face(face);
+        let left = |outer| solid_section(self, before, &beside(&world, outer));
+        match boolean.kind {
+            ProgramBooleanKind::Union => {}
+            ProgramBooleanKind::Subtract => {
+                face.clip(Some(extrusion_section(self, &world)));
+                // A second trim past the end the first one left makes no face.
+                let shaped = before.iter().any(|operation| {
+                    matches!(
+                        operation,
+                        ProgramOperation::Boolean(_)
+                            | ProgramOperation::Cut(_)
+                            | ProgramOperation::Pocket(_)
+                    )
+                });
+                if shaped {
+                    face.clip(left(true));
+                }
+            }
+            // Where the tool ends flush with the part, the part's own face stays.
+            ProgramBooleanKind::Intersect => {
+                face.clip(left(false));
+                face.clip(left(true));
+            }
+        }
+    }
+
+    /// `plane`, in world, as it was before `mirror`; its face coordinates stay.
+    fn mirrored_plane(&self, mirror: &ProgramMirror, plane: &FaceFrame) -> FaceFrame {
+        let mut reflection = frame::IDENTITY;
+        reflection[mirror.axis][mirror.axis] = -1.0;
+        let shift = scaled(unit(mirror.axis), 2.0 * mirror.center_mm);
+        let local = plane.placed(
+            &frame::transposed(&self.rotation),
+            self.to_local([0.0; 3]),
+            false,
+        );
+        self.world_face(&local.placed(&reflection, shift, true))
     }
 
     /// The frame of face `name` in the part's own frame.
@@ -790,7 +916,7 @@ impl Part {
 
     /// Where a world box placed before operation `index` ends up on the
     /// finished part: [`Self::after_operation`] of its centre and axes.
-    fn obb_after_operation(&self, index: usize, obb: Obb) -> Obb {
+    pub(crate) fn obb_after_operation(&self, index: usize, obb: Obb) -> Obb {
         let mirrored = self.operations[index + 1..]
             .iter()
             .any(|operation| matches!(operation, ProgramOperation::Mirror(_)));
@@ -920,6 +1046,32 @@ impl Part {
                 hole.depth_mm,
             ),
         )
+    }
+
+    /// `cut`, the operation at `index`, as a subtracted prism: down from the
+    /// top of the body where the mirrors before it left it.
+    fn cut_tool(&self, index: usize, cut: &ProgramCut) -> Part {
+        let (min, max) = self.body_bounds();
+        let mut z = [min[2], max[2]];
+        for operation in &self.operations[..index] {
+            if let ProgramOperation::Mirror(mirror) = operation
+                && mirror.axis == 2
+            {
+                z = [2.0 * mirror.center_mm - z[1], 2.0 * mirror.center_mm - z[0]];
+            }
+        }
+        let [bottom, top] = cut
+            .depth_mm
+            .map_or([-THROUGH_MM, THROUGH_MM], |depth| [z[1] - depth, z[1]]);
+        let (low, high) = profile_bounds(&cut.segments);
+        self.machining_tool(
+            format!("cut {}", cut.name),
+            [high[0] - low[0], high[1] - low[1], top - bottom],
+            [0.0, 0.0, bottom],
+            frame::IDENTITY,
+            ProgramPartBody::extrusion(cut.segments.clone(), top - bottom),
+        )
+        .tool
     }
 
     /// `pocket` as a subtracted box.

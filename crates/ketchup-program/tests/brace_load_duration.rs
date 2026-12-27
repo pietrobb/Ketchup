@@ -2,9 +2,10 @@
 //! at the design strength of each ultimate combination, and a brace of a
 //! material naming no product has no known k_mod.
 
+use super::hand_calculation::run;
+use ketchup_program::Report;
 use ketchup_program::calculation::{Language, document};
 use ketchup_program::member_check::MemberCheck;
-use ketchup_program::{Report, run};
 use std::collections::BTreeMap;
 
 fn report(source: &str) -> Report {

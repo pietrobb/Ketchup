@@ -2,9 +2,10 @@
 //! 2026-11-10 og PG-403 to PG-410): what governs, the clauses cited, a column,
 //! the site in the sheet language, the thermal comparison and the brace of a
 //! column.
+use super::hand_calculation::run;
+use ketchup_program::Report;
 use ketchup_program::calculation::{Language, document};
 use ketchup_program::thermal::THERMAL_FAILED;
-use ketchup_program::{Report, run};
 use std::collections::BTreeMap;
 
 fn report(source: &str) -> Report {
@@ -455,4 +456,55 @@ thermal_check("thin", element = "wall", theta_i = 20, theta_e = -15, phi_i = 50,
             .iter()
             .any(|line| line.contains("U_r2"))
     );
+}
+
+/// Review 2026-11-10 PG-402: the sheet did not say that the own weight of a
+/// member is not counted.
+#[test]
+fn own_weight_not_counted_is_told_and_why_it_is_meant() {
+    let source = "load_path(only = [\"frame\"], carriers = [\"deck\"])
+area_load(\"live\", kind = \"imposed\", kn_m2 = 1.0, on = [\"deck\"], source = \"test\")
+timber_design({\"C24\": \"C24\"})
+box(\"post a\", (100, 100, 2000), grounded = True)
+box(\"post b\", (100, 100, 2000), at = (3900, 0, 0), grounded = True)
+box(\"beam\", (4000, 100, 200), at = (0, 0, 2000), material = \"C24\", tags = [\"frame\"])
+box(\"deck\", (4000, 600, 20), at = (0, -250, 2200), tags = [\"deck\"])
+";
+    let evaluated = |source: &str| ketchup_program::run("own.star", source, &BTreeMap::new());
+    let open = evaluated(source).unwrap().1;
+    let meant = format!("{source}weight_left_out(reason = \"in <live>\")\n");
+    let meant = evaluated(&meant).unwrap().1;
+    assert_eq!((open.exit_code(), meant.exit_code()), (3, 0));
+    for (language, missing, left_out) in [
+        (
+            Language::Slovak,
+            "nie je započítaná tiaž tohto prvku alebo dielu na ňom či pri ňom",
+            "Vlastná tiaž zámerne nie je započítaná: beam, deck — in &lt;live&gt;",
+        ),
+        (
+            Language::Czech,
+            "není započtena tíha tohoto prvku nebo dílu na něm či u něj",
+            "Vlastní tíha záměrně není započtena: beam, deck — in &lt;live&gt;",
+        ),
+    ] {
+        let sheets = [&open, &meant].map(|report| document("own.star", report, language));
+        assert_eq!(
+            sheets.each_ref().map(|sheet| sheet.contains(missing)),
+            [true, false]
+        );
+        assert_eq!(
+            sheets.each_ref().map(|sheet| sheet.contains(left_out)),
+            [false, true]
+        );
+    }
+    for (call, said) in [
+        (
+            "weight_left_out([], reason = \"x\")",
+            "name at least one tag",
+        ),
+        ("weight_left_out(reason = \" \")", "say why"),
+    ] {
+        let error = evaluated(call).unwrap_err().to_string();
+        assert!(error.contains(said), "{error}");
+    }
 }

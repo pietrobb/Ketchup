@@ -1,7 +1,7 @@
 //! Bracing a program declares where the geometry cannot show it: the edge of
 //! a load-path member a brace holds, and sheets that are one anchored stiff plane
-//! (review 2026-11-08 PG-240); the building site its snow comes from and the
-//! thermal check of a build-up (§5.3).
+//! (review 2026-11-08 PG-240); whose own weight loads the members; the building
+//! site their snow comes from and the thermal check of a build-up (§5.3).
 use super::*;
 
 /// The least spacing `brace()` takes, in mm.
@@ -30,6 +30,83 @@ pub(super) fn attribute(
 
 #[starlark_module]
 pub(super) fn builtins(builder: &mut GlobalsBuilder) {
+    /// How heavy a material is: kg per m³ of a part, or kg per m² of its
+    /// largest face (a roofing layer modelled as one slab), with a source.
+    fn material_weight<'v>(
+        #[starlark(require = pos)] material: &str,
+        #[starlark(require = named)] source: &str,
+        #[starlark(require = named)] kg_m3: Option<Value<'v>>,
+        #[starlark(require = named)] kg_m2: Option<Value<'v>>,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<NoneType> {
+        let positive = |value: Option<Value<'v>>, what: &str| {
+            given(value)
+                .map(|value| {
+                    let number = number(value, what)?;
+                    if !number.is_finite() || number <= 0.0 {
+                        anyhow::bail!("material_weight({material:?}): {what} must be positive");
+                    }
+                    Ok(number)
+                })
+                .transpose()
+        };
+        let weight = crate::loads::MaterialWeight {
+            kg_m3: positive(kg_m3, "kg_m3")?,
+            kg_m2: positive(kg_m2, "kg_m2")?,
+            source: source.trim().to_owned(),
+        };
+        if weight.kg_m3.is_some() == weight.kg_m2.is_some() {
+            anyhow::bail!("material_weight({material:?}): give exactly one of kg_m3 and kg_m2");
+        }
+        if weight.source.is_empty() {
+            anyhow::bail!("material_weight({material:?}): name the source of the weight");
+        }
+        state(eval)?
+            .model
+            .borrow_mut()
+            .material_weights
+            .insert(material.to_owned(), weight);
+        Ok(NoneType)
+    }
+
+    /// Parts with one of these tags load the members with their own weight.
+    fn weight_scope<'v>(
+        #[starlark(require = pos)] tags: Value<'v>,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<NoneType> {
+        let tags = tag_names(tags, eval.heap())?;
+        state(eval)?.model.borrow_mut().weight_scope.extend(tags);
+        Ok(NoneType)
+    }
+
+    /// The own weight of the members and what rests on them with one of these tags
+    /// (without tags: of all) that weight_scope() does not cover is
+    /// left out on purpose, or is in a declared load: `reason` says which.
+    fn weight_left_out<'v>(
+        #[starlark(require = pos)] tags: Option<Value<'v>>,
+        #[starlark(require = named)] reason: &str,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<NoneType> {
+        let tags = given(tags)
+            .map(|tags| tag_names(tags, eval.heap()))
+            .transpose()?;
+        let reason = reason.trim().to_owned();
+        if tags.as_ref().is_some_and(BTreeSet::is_empty) {
+            anyhow::bail!(
+                "weight_left_out(): name at least one tag, or none at all for every part"
+            );
+        }
+        if reason.is_empty() {
+            anyhow::bail!("weight_left_out(): say why in reason=, or which load it is in");
+        }
+        state(eval)?
+            .model
+            .borrow_mut()
+            .weights_left_out
+            .push(crate::loads::WeightLeftOut { tags, reason });
+        Ok(NoneType)
+    }
+
     /// Declares that the parts (or tags) `by` hold the `edge` ("top" or
     /// "bottom") of the load-path `members` sideways, every `spacing` mm along
     /// where each touches a member, or at the joint's fasteners there. A brace

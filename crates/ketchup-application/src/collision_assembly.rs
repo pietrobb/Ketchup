@@ -69,6 +69,7 @@ pub fn verify_rule_program_assembly(
         }
     };
     let mut absent: BTreeSet<_> = members.iter().flatten().cloned().collect();
+    let scene = motion_program::bodies(snapshot, model, &cancelled);
     let mut steps = Vec::new();
     for (index, (step, moving)) in model.assembly_steps.iter().zip(&members).enumerate() {
         if cancelled.load(Ordering::Acquire) || started.elapsed() >= timeout {
@@ -86,14 +87,19 @@ pub fn verify_rule_program_assembly(
         };
         let mut check = motion_program::verify_motion_in_scene(
             snapshot,
+            &scene,
             model,
             &request,
-            &absent,
-            true,
+            &motion_program::MotionRules {
+                absent: &absent,
+                allow_contact: true,
+                clearance_mm: 0.0,
+            },
             worker_path.clone(),
             timeout.saturating_sub(started.elapsed()),
             Arc::clone(&cancelled),
         );
+        motion_program::summarize_pairs(&mut check);
         check["step"] = json!(index);
         check["scope"] = json!("inserting_members_against_already_present_solids");
         let passed = check["state"] == "passed" && check["complete"] == true;

@@ -172,6 +172,7 @@ fn assemble(
         program_check_job: None,
         document_epoch: 0,
         program_report: None,
+        program_baseline: None,
         exact_baseline: None,
         #[cfg(test)]
         apply_and_verify_fault: None,

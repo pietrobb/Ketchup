@@ -1,6 +1,7 @@
 //! site(): the snow load on the ground from the national annex of the site's
 //! country, and the altitude snow's psi depends on (review 2026-11-08 §5.3).
-use ketchup_program::{Report, run};
+use super::hand_calculation::run;
+use ketchup_program::Report;
 use std::collections::BTreeMap;
 
 fn report(source: &str) -> Report {

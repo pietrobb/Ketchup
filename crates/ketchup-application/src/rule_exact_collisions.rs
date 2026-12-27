@@ -14,6 +14,8 @@ use std::sync::{Arc, atomic::AtomicBool};
 
 /// Most declared distance measurements a report lists in full.
 const REPORTED_MEASUREMENTS: usize = 40;
+/// Most hidden parts a report names.
+const REPORTED_HIDDEN_PARTS: usize = 40;
 
 fn count(report: &Report, kind: &str) -> usize {
     report
@@ -94,7 +96,15 @@ pub fn apply_exact_pairs(
         .unwrap_or("exact check incomplete");
     let mut issues = std::mem::take(&mut report.issues);
     for issue in &mut issues {
-        if issue.kind == COLLISION_UNVERIFIED {
+        if issue.kind == COLLISION_UNVERIFIED
+            || (!complete
+                && [
+                    ketchup_program::expect::EXPECTATION_UNVERIFIED,
+                    ketchup_program::JOINT_UNVERIFIED,
+                ]
+                .contains(&issue.kind)
+                && issue.hint == ketchup_program::expect::MEASURE_THE_SOLIDS)
+        {
             issue.hint =
                 format!("The exact shape check did not finish ({reason}); validate again.");
         }
@@ -142,7 +152,8 @@ pub fn exact_check_past_deadline(
     .0
 }
 
-/// Automatic exact checks for non-box contacts and declared distances.
+/// Automatic exact checks for non-box contacts, declared distances and stated
+/// motion conditions.
 pub fn verify_rule_program_exact(
     snapshot: &Snapshot,
     model: &ProgramModel,
@@ -166,7 +177,7 @@ pub fn verify_rule_program_exact(
     .0
 }
 
-/// Explicit read-only verification of every visible part owned by the program.
+/// Explicit read-only verification of every part owned by the program.
 pub fn verify_rule_program_all(
     snapshot: &Snapshot,
     model: &ProgramModel,
@@ -260,7 +271,7 @@ fn verify_candidates(
     candidates: BTreeSet<String>,
     baseline: Option<&ExactBaseline>,
 ) -> (Option<Value>, Option<ExactBaseline>) {
-    if candidates.is_empty() {
+    if candidates.is_empty() && model.motion_conditions.is_empty() {
         return (None, None);
     }
     let cancel = CancelToken::from(Arc::clone(&cancelled));
@@ -273,24 +284,27 @@ fn verify_candidates(
     if deadline.remaining().is_zero() {
         return past_deadline(report);
     }
+    // Every part of the program, shown or hidden: hiding a layer is a matter of
+    // display and must not decide whether its parts collide.
     let mut names: BTreeMap<InstancePath, String> = BTreeMap::new();
+    let mut hidden = BTreeSet::new();
     for part in snapshot.scene_query() {
         if deadline.remaining().is_zero() {
             return past_deadline(report);
-        }
-        if !part.visible {
-            continue;
         }
         let Some(name) = crate::rule_program_part_name(snapshot, &part.instance_path) else {
             continue;
         };
         if model.part(&name).is_some() {
+            if !part.visible {
+                hidden.insert(name.clone());
+            }
             names.insert(part.instance_path, name);
         }
     }
-    let visible: BTreeSet<String> = names.values().cloned().collect();
+    let present: BTreeSet<String> = names.values().cloned().collect();
     let unchanged: BTreeSet<String> = baseline.map_or_else(BTreeSet::new, |baseline| {
-        visible
+        present
             .iter()
             .filter(|name| {
                 baseline
@@ -310,14 +324,14 @@ fn verify_candidates(
                 .and_then(|pair| pair.gap_mm())
                 .is_some()
     };
-    let distances: Vec<_> = ketchup_program::exact::measured_pairs(model)
+    let distances: Vec<_> = ketchup_program::exact::distance_pairs(model)
         .into_iter()
         .filter(|pair| !distance_kept(pair))
         .collect();
     let mut measured = if unchanged.is_empty() {
         candidates
     } else {
-        let changed = visible.difference(&unchanged).cloned().collect();
+        let changed = present.difference(&unchanged).cloned().collect();
         rechecked(model, &candidates, &unchanged, &changed)
     };
     measured.extend(distances.iter().flat_map(|(a, b)| [a.clone(), b.clone()]));
@@ -325,7 +339,7 @@ fn verify_candidates(
     let reused = baseline.map_or_else(ExactShapes::default, |baseline| {
         baseline
             .shapes
-            .kept(&unchanged, &kept, visible.iter().cloned())
+            .kept(&unchanged, &kept, present.iter().cloned())
     });
     let checked: BTreeSet<InstancePath> = names
         .iter()
@@ -355,14 +369,15 @@ fn verify_candidates(
         // Full paths keep siblings of shared component roots distinct.
         let scope =
             CollisionScope::bind(snapshot, checked.iter().map(InstancePath::root_occurrence))
+                .against(names.keys().cloned().collect())
                 .measuring_pairs(requested);
         scoped_exact_pairs_with_worker(
             snapshot,
             container,
-            worker_path,
+            worker_path.clone(),
             deadline.remaining(),
             &scope,
-            cancelled,
+            Arc::clone(&cancelled),
         )
     };
     let mut shapes = reused;
@@ -376,9 +391,26 @@ fn verify_candidates(
         apply_exact_pairs(report, model, shapes, &answer, deadline, &cancel);
     summary["measured_part_count"] = json!(checked.len());
     summary["kept_part_count"] = json!(kept.len());
+    summary["hidden_parts"] = json!(
+        hidden
+            .iter()
+            .take(REPORTED_HIDDEN_PARTS)
+            .collect::<Vec<_>>()
+    );
+    summary["hidden_parts_total"] = json!(hidden.len());
+    if let Some(motions) = crate::collision::settle_motion_conditions(
+        snapshot,
+        model,
+        report,
+        worker_path,
+        deadline,
+        cancelled,
+    ) {
+        summary["motions"] = motions;
+    }
     let baseline = shapes.map(|shapes| ExactBaseline {
         document: revision(snapshot),
-        parts: visible
+        parts: present
             .iter()
             .filter_map(|name| Some((name.clone(), model.part(name)?.clone())))
             .collect(),

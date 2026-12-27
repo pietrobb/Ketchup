@@ -29,6 +29,7 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
         if !condition {
             model.declared_issues.push(crate::validate::Issue {
                 source_lines: Vec::new(),
+                subject: None,
                 severity,
                 kind: crate::validate::PROGRAM_CONDITION_FAILED,
                 parts,
@@ -133,55 +134,6 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
             }),
         };
         state(eval)?.model.borrow_mut().load_paths.push(path);
-        Ok(NoneType)
-    }
-
-    /// How heavy a material is: kg per m³ of a part, or kg per m² of its
-    /// largest face (a roofing layer modelled as one slab), with a source.
-    fn material_weight<'v>(
-        #[starlark(require = pos)] material: &str,
-        #[starlark(require = named)] source: &str,
-        #[starlark(require = named)] kg_m3: Option<Value<'v>>,
-        #[starlark(require = named)] kg_m2: Option<Value<'v>>,
-        eval: &mut Evaluator<'v, '_, '_>,
-    ) -> anyhow::Result<NoneType> {
-        let positive = |value: Option<Value<'v>>, what: &str| {
-            given(value)
-                .map(|value| {
-                    let number = number(value, what)?;
-                    if !number.is_finite() || number <= 0.0 {
-                        anyhow::bail!("material_weight({material:?}): {what} must be positive");
-                    }
-                    Ok(number)
-                })
-                .transpose()
-        };
-        let weight = crate::loads::MaterialWeight {
-            kg_m3: positive(kg_m3, "kg_m3")?,
-            kg_m2: positive(kg_m2, "kg_m2")?,
-            source: source.trim().to_owned(),
-        };
-        if weight.kg_m3.is_some() == weight.kg_m2.is_some() {
-            anyhow::bail!("material_weight({material:?}): give exactly one of kg_m3 and kg_m2");
-        }
-        if weight.source.is_empty() {
-            anyhow::bail!("material_weight({material:?}): name the source of the weight");
-        }
-        state(eval)?
-            .model
-            .borrow_mut()
-            .material_weights
-            .insert(material.to_owned(), weight);
-        Ok(NoneType)
-    }
-
-    /// Parts with one of these tags load the members with their own weight.
-    fn weight_scope<'v>(
-        #[starlark(require = pos)] tags: Value<'v>,
-        eval: &mut Evaluator<'v, '_, '_>,
-    ) -> anyhow::Result<NoneType> {
-        let tags = tag_names(tags, eval.heap())?;
-        state(eval)?.model.borrow_mut().weight_scope.extend(tags);
         Ok(NoneType)
     }
 

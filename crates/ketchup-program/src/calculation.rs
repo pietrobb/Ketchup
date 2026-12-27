@@ -399,8 +399,8 @@ fn verdict(out: &mut String, report: &Report, l: Language) {
         _ => (
             l.says("NEOVERENÉ", "NEOVĚŘENO"),
             l.says(
-                "nič nie je nevyhovujúce, ale niektorý prvok, spoj alebo tepelná kontrola skladby nie je overená, alebo zaťaženie nedosiahlo žiadny prvok; pozri Upozornenia.",
-                "nic není nevyhovující, ale některý prvek, spoj nebo tepelná kontrola skladby není ověřena, nebo zatížení nedosáhlo žádný prvek; viz Upozornění.",
+                "nič nie je nevyhovujúce, ale niektorý prvok, spoj alebo tepelná kontrola skladby nie je overená, alebo zaťaženie nedosiahlo žiadny prvok, alebo nie je overená podmienka, ktorú uvádza program (pohyb, vzdialenosť, dotyk); pozri Upozornenia.",
+                "nic není nevyhovující, ale některý prvek, spoj nebo tepelná kontrola skladby není ověřena, nebo zatížení nedosáhlo žádný prvek, nebo není ověřena podmínka, kterou uvádí program (pohyb, vzdálenost, dotyk); viz Upozornění.",
             ),
         ),
     };
@@ -659,6 +659,15 @@ fn material_name(s: &str) -> String {
 }
 
 fn missing_load(reason: &str, l: Language) -> Option<String> {
+    if reason == crate::loads::own_weight::OWN_WEIGHT_MISSING {
+        return Some(
+            l.says(
+                "Vlastná tiaž: nie je započítaná tiaž tohto prvku alebo dielu na ňom či pri ňom (self_weight)",
+                "Vlastní tíha: není započtena tíha tohoto prvku nebo dílu na něm či u něj (self_weight)",
+            )
+            .to_owned(),
+        );
+    }
     if let Some(material) = reason
         .strip_prefix("the weight of material \"")
         .and_then(|s| s.strip_suffix("\" is not known"))
@@ -1073,6 +1082,21 @@ fn scope(out: &mut String, report: &Report, l: Language) {
             "Dřevěné prvky: k_mod podle EN 1995-1-1 tab. 3.1, k_def podle tab. 3.2 a γ_M podle tab. 2.3 pro příslušný výrobek. Výpočet používá doporučené hodnoty EN, nikoli hodnoty národní přílohy."
         )
     ));
+    for out_of_it in &report.loads.own_weight.left_out {
+        let more = match out_of_it.count - out_of_it.parts.len() {
+            0 => String::new(),
+            more => format!(" {}: {more}", l.says("a ďalšie", "a další")),
+        };
+        out.push_str(&format!(
+            "<li>{}: {}{more} — {}</li>\n",
+            l.says(
+                "Vlastná tiaž zámerne nie je započítaná",
+                "Vlastní tíha záměrně není započtena"
+            ),
+            escape(&out_of_it.parts.join(", ")),
+            escape(&out_of_it.reason)
+        ));
+    }
     if let Some(site) = &report.design.site {
         out.push_str(&format!(
             "<li>{}: {}</li>\n",

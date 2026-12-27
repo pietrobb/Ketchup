@@ -1,8 +1,9 @@
+use super::hand_calculation::run;
+use ketchup_program::Report;
 use ketchup_program::joint_check::{
     NO_LOAD, NO_RATING, NO_SERVICE_CLASS, NO_TENSION_RATING, density_below, density_unknown,
     not_bearing, service_class_outside,
 };
-use ketchup_program::{Report, run};
 use std::collections::BTreeMap;
 
 fn report(source: &str) -> Report {
@@ -638,7 +639,6 @@ fn anchored(joint: &str) -> Report {
 fn anchored_with_live_load(joint: &str, q: f64) -> Report {
     report(&format!(
         "load_path(only = [\"frame\"], carriers = [\"deck\"])
-weight_scope([\"heavy\"])
 area_load(\"finish\", kind = \"permanent\", kn_m2 = 0.5, on = [\"deck\"], source = \"test\")
 area_load(\"live\", kind = \"imposed\", kn_m2 = {q}, on = [\"deck\"], source = \"test\")
 post = box(\"post a\", (100, 100, 2000), material = \"C24\", grounded = True)
@@ -1119,7 +1119,6 @@ fn overhang_on_touching_posts(
 ) -> Report {
     let mut source = String::from(
         r#"load_path(only = ["frame"], carriers = ["pad"])
-weight_scope(["heavy"])
 timber_design({"C24": "C24"})
 area_load("strip", kind = "permanent", kn_m2 = 600, on = ["pad"], source = "test")
 "#,
@@ -1267,7 +1266,6 @@ fn transverse_pair_source(front: i32, back: i32, pad_x: i32, load_n: u32, capaci
     let (a, b) = (front - 30, back - 40);
     format!(
         r#"load_path(only = ["frame"], carriers = ["pad"])
-weight_scope(["heavy"])
 timber_design({{"C24": "C24"}})
 area_load("strip", kind = "permanent", kn_m2 = 600, on = ["pad"], source = "test")
 front = box("front", (60, 50, 2000), at = ({a}, 0, 0), material = "C24", grounded = True)

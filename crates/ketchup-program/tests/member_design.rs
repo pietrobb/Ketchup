@@ -1,5 +1,6 @@
+use super::hand_calculation::run;
+use ketchup_program::Report;
 use ketchup_program::member_check::MemberCheck;
-use ketchup_program::{Report, run};
 use std::collections::BTreeMap;
 
 const HOUSE: &str = include_str!("../../../examples/programs/tiny-house.star");
@@ -452,6 +453,155 @@ box(\"block\", (100, 637, 1000), at = (1950, 0, 1000), material = \"steel\", tag
         "{:?}",
         joined.issues
     );
+}
+
+/// Review run 1792: the block of the two tests around this one, its weight in no
+/// `self_weight()`, was named nowhere and the beam passed at 0.054.
+#[test]
+fn a_part_only_touching_a_member_is_asked_for_its_weight() {
+    let checked = |height: f64, at: (i32, i32), declared: &str| {
+        let (y, z) = at;
+        // Not `report()`, which states that such a weight is left out.
+        ketchup_program::run(
+            "touch.star",
+            &format!(
+                "load_path(only = [\"frame\"])
+material_weight(\"steel\", kg_m3 = 7850, source = \"test\")
+self_weight([\"frame\"])
+{declared}
+timber_design({{\"C24\": \"C24\"}})
+box(\"post a\", (100, 100, 2000), material = \"C24\", grounded = True)
+box(\"post b\", (100, 100, 2000), at = (3900, 0, 0), material = \"C24\", grounded = True)
+box(\"beam\", (4000, 100, 160), at = (0, 0, 2000), material = \"C24\", tags = [\"frame\"])
+box(\"block\", (100, 637, {height:?}), at = (1950, {y}, {z}), material = \"steel\", tags = [\"construction\"])
+"
+            ),
+            &BTreeMap::new(),
+        )
+        .unwrap()
+        .1
+    };
+    let uncounted = |report: &Report| {
+        (report.loads.own_weight.uncounted.as_ref()).map(|uncounted| uncounted.parts.clone())
+    };
+    // Under the beam, 0.5 mm clear of it, and against its side.
+    for (height, at) in [
+        (1000.0, (0, 1000)),
+        (999.5, (0, 1000)),
+        (100.0, (100, 2030)),
+    ] {
+        let open = checked(height, at, "");
+        let beam = member(&open, "beam");
+        assert_eq!(beam.status, "not_verified", "{at:?} {beam:?}");
+        assert_eq!(open.exit_code(), 3);
+        assert_eq!(uncounted(&open), Some(vec!["block".to_owned()]));
+        // Left out on purpose the beam is checked, and the block still named.
+        let meant = checked(
+            height,
+            at,
+            "weight_left_out([\"construction\"], reason = \"held by a crane\")",
+        );
+        assert_eq!(member(&meant, "beam").status, "pass", "{at:?}");
+        assert_eq!(meant.exit_code(), 0, "{:?}", meant.issues);
+        assert_eq!(uncounted(&meant), None);
+        assert_eq!(meant.loads.own_weight.left_out[0].parts, ["block"]);
+    }
+    // On the floor below the beam, or well clear of it, it is no matter of the beam.
+    for (height, at) in [(1999.5, (0, 0)), (100.0, (1000, 2030))] {
+        let clear = checked(height, at, "");
+        assert_eq!(member(&clear, "beam").status, "pass", "{at:?}");
+        assert_eq!(uncounted(&clear), None, "{at:?}");
+    }
+}
+
+/// Review run 1793: a block screwed under a hanger, itself screwed under the beam,
+/// was named nowhere without its weight, and with it the beam still passed.
+#[test]
+fn a_part_hung_from_a_member_through_others_is_no_silent_pass() {
+    let checked = |block: &str, joints: &str, weighed: &str, declared: &str| {
+        // Not `report()`, which states that such a weight is left out.
+        ketchup_program::run(
+            "hang.star",
+            &format!(
+                "load_path(only = [\"frame\"])
+material_weight(\"steel\", kg_m3 = 7850, source = \"test\")
+self_weight([\"frame\", \"hanger\"{weighed}])
+{declared}
+timber_design({{\"C24\": \"C24\"}})
+box(\"post a\", (100, 100, 2000), material = \"C24\", grounded = True)
+box(\"post b\", (100, 100, 2000), at = (3900, 0, 0), material = \"C24\", grounded = True)
+box(\"beam\", (4000, 100, 160), at = (0, 0, 2000), material = \"C24\", tags = [\"frame\"])
+box(\"hanger\", (100, 100, 40), at = (1950, 0, 1960), material = \"steel\", tags = [\"hanger\"])
+box(\"block\", {block}, material = \"steel\", tags = [\"construction\"])
+joint(\"hanger\", \"beam\", kind = \"screw\")
+{joints}
+"
+            ),
+            &BTreeMap::new(),
+        )
+        .unwrap()
+        .1
+    };
+    let uncounted = |report: &Report| {
+        (report.loads.own_weight.uncounted.as_ref()).map(|uncounted| uncounted.parts.clone())
+    };
+    let screwed = "joint(\"block\", \"hanger\", kind = \"screw\")";
+    // As the block, a plate between it and the hanger.
+    let plate = "box(\"plate\", (100, 100, 40), at = (1950, 0, 1920), material = \"steel\", tags = [\"construction\"])
+joint(\"plate\", \"hanger\", kind = \"screw\")
+joint(\"block\", \"plate\", kind = \"screw\")";
+    // Screwed under the hanger, only touching it, 0.5 mm clear of it, and
+    // screwed under the plate.
+    for (block, joints, named) in [
+        (
+            "(100, 637, 960), at = (1950, 0, 1000)",
+            screwed,
+            &["block"][..],
+        ),
+        ("(100, 637, 960), at = (1950, 0, 1000)", "", &["block"]),
+        ("(100, 637, 959.5), at = (1950, 0, 1000)", "", &["block"]),
+        (
+            "(100, 637, 920), at = (1950, 0, 1000)",
+            plate,
+            &["block", "plate"],
+        ),
+    ] {
+        let open = checked(block, joints, "", "");
+        let beam = member(&open, "beam");
+        assert_eq!(beam.status, "not_verified", "{block} {joints} {beam:?}");
+        assert_eq!(open.exit_code(), 3);
+        assert_eq!(
+            uncounted(&open),
+            Some(named.iter().map(|part| (*part).to_owned()).collect())
+        );
+        // Weighed, its load reaches no member, and the beam above knows it.
+        let weighed = checked(block, joints, ", \"construction\"", "");
+        let beam = member(&weighed, "beam");
+        assert_eq!(beam.status, "not_verified", "{block} {joints} {beam:?}");
+        assert!(
+            (beam.missing.iter())
+                .any(|reason| reason.starts_with("block ") && reason.contains("is not counted")),
+            "{:?}",
+            beam.missing
+        );
+        assert_eq!(weighed.exit_code(), 3);
+        // Left out on purpose the beam is checked, and the block still named.
+        let left_out = "weight_left_out([\"construction\"], reason = \"held by a crane\")";
+        let meant = checked(block, joints, "", left_out);
+        assert_eq!(member(&meant, "beam").status, "pass", "{block} {joints}");
+        assert_eq!(meant.exit_code(), 0, "{:?}", meant.issues);
+        assert_eq!(meant.loads.own_weight.left_out[0].parts, named);
+    }
+    // Standing on the floor under the hanger, or well clear of it, it is no matter
+    // of the beam.
+    for block in [
+        "(100, 637, 1960), at = (1950, 0, 0)",
+        "(100, 637, 100), at = (1950, 0, 1000)",
+    ] {
+        let clear = checked(block, "", "", "");
+        assert_eq!(member(&clear, "beam").status, "pass", "{block}");
+        assert_eq!(uncounted(&clear), None, "{block}");
+    }
 }
 
 /// Review 2026-10-31 P3 (PG-40 rest): the same block hung 0.5 mm under the beam
@@ -1482,6 +1632,12 @@ fn an_area_load_on_a_part_standing_on_edge_is_reported() {
         .unwrap_or_else(|| panic!("{:?}", edge_on.issues));
     assert_eq!(issue.parts, ["pad"]);
     assert!(issue.message.contains("point"), "{}", issue.message);
+    // Nothing else takes the load, so it is no part of any check (review run 1789).
+    let [open] = edge_on.loads.uncalculated.as_slice() else {
+        panic!("{:?}", edge_on.loads.uncalculated);
+    };
+    assert_eq!(open.declared, ["area_load(\"point\")"]);
+    assert_eq!(edge_on.statics(), ketchup_program::Statics::NotVerified);
 }
 
 /// PG-163 (review 2026-11-04 r19): any part standing on the floor counted as

@@ -20,7 +20,7 @@ mod command_reasons;
 #[path = "app/command_reasons_tests.rs"]
 mod command_reasons_tests;
 mod command_words;
-mod commands;
+pub(crate) mod commands;
 mod component_authoring;
 #[cfg(test)]
 #[path = "app/component_authoring_tests.rs"]

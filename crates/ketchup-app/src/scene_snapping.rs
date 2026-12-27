@@ -1100,17 +1100,25 @@ impl KetchupApp {
     /// window does not spin while they are built.
     pub(super) fn end_snap_frame(&self, ctx: &egui::Context) {
         self.hover.answered_parts_only.set(false);
-        if self
+        let awaits = self
             .hover
             .projection_cache
             .borrow()
             .as_ref()
-            .is_some_and(|cache| cache.snap_geometry.parts_to_show())
-        {
+            .is_some_and(|cache| cache.snap_geometry.parts_to_show());
+        self.hover.awaits_snaps.set(awaits);
+        if awaits {
             // egui takes a frame off the delay; 10 ms alone would be now.
             let frame = std::time::Duration::from_secs_f32(ctx.input(|input| input.predicted_dt));
             ctx.request_repaint_after(frame + std::time::Duration::from_millis(10));
         }
+    }
+
+    /// The last viewport frame went without snaps still being built; a later
+    /// frame snaps to them with the pointer still.
+    #[must_use]
+    pub fn hover_awaits_snaps(&self) -> bool {
+        self.hover.awaits_snaps.get()
     }
 
     /// Drops the interaction projection of the earlier exact results and

@@ -23,7 +23,8 @@ fn f8_and_the_ortho_button_turn_ortho_on_and_off() {
     assert!(app.ortho());
     assert_eq!(app.digest, app.catalog.text("digest-ortho-on"));
 
-    harness.get_by_label("ORTHO").click();
+    // Not at its place: the button moves as the exact progress beside it changes.
+    harness.get_by_label("ORTHO").click_accesskit();
     harness.step();
     harness.step();
     let app = harness.state();

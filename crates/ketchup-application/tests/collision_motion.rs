@@ -67,6 +67,7 @@ fn pair(
             from,
             to,
             tolerance_mm: 0.001,
+            clearance_mm: 0.0,
             allow_contact: false,
         },
     )

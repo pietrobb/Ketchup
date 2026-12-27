@@ -204,6 +204,9 @@ pub struct ProgramArc {
     pub clockwise: bool,
 }
 
+/// The label of the one face a full circle of two half arcs has.
+pub(crate) const FULL_CIRCLE: &str = "face";
+
 /// The exact kernel's label of profile segment `index`. A full circle drawn
 /// as two half arcs becomes one cylindrical face, `face`, so both halves
 /// name it.
@@ -224,7 +227,7 @@ pub(crate) fn segment_label(segments: &[ProgramProfileSegment], index: usize) ->
         ];
         let radius = start[0].hypot(start[1]);
         if (start[0] + end[0]).hypot(start[1] + end[1]) <= ROUNDING * radius.max(1.0) {
-            return "face".to_owned();
+            return FULL_CIRCLE.to_owned();
         }
     }
     format!("segment_{}", index + 1)
@@ -1288,7 +1291,7 @@ impl Part {
         })
     }
 
-    fn body_bounds(&self) -> ([f64; 3], [f64; 3]) {
+    pub(crate) fn body_bounds(&self) -> ([f64; 3], [f64; 3]) {
         match &self.body {
             ProgramPartBody::Profile { segments, .. } => {
                 let (min, max) = profile_bounds(segments);
@@ -1394,7 +1397,7 @@ impl Part {
     /// by its distance on every side, the last value; moved in, it leaves the
     /// bounds, which still hold the part. A face pulled in shrinks them
     /// (review 2026-10-24 WB-28), a part of a split face (`z+#2`) does not.
-    fn pulled_profile(
+    pub(crate) fn pulled_profile(
         &self,
         segments: &[ProgramProfileSegment],
         distance_mm: f64,
@@ -2154,6 +2157,9 @@ pub struct ProgramModel {
     /// Conditions the program states about its geometry (`expect()`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expectations: Vec<crate::expect::Expectation>,
+    /// Conditions the program states about its motions (`expect_motion()`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub motion_conditions: Vec<crate::motion::MotionCondition>,
     /// Spaces parts must stay out of (`keep_clear()`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub free_spaces: Vec<crate::clearance::FreeSpace>,
@@ -2170,6 +2176,9 @@ pub struct ProgramModel {
     /// Tags of the parts whose own weight loads the members (`weight_scope()`).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub weight_scope: BTreeSet<String>,
+    /// Own weight left out on purpose (`weight_left_out()`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub weights_left_out: Vec<crate::loads::WeightLeftOut>,
     /// Tags of the parts that are made (`production()`): the cut list, the
     /// hardware, the machining plan and the takeoff count only parts with one
     /// of them. Empty: every part is made.
@@ -2189,6 +2198,12 @@ pub struct ProgramModel {
     /// Stock the made parts of a material are cut from (`stock()`), by material name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub stock: BTreeMap<String, crate::cutting::Stock>,
+    /// The tools that make the parts (`workshop()`), per material or for all.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workshops: Vec<crate::workshop::Workshop>,
+    /// Misses of a workshop's limits that are meant (`accept_limit()`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accepted_limits: Vec<crate::workshop::AcceptedLimit>,
     /// Unit prices (`price()`) of materials, bought items, bar grades and
     /// machining operations, by their name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

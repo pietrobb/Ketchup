@@ -66,6 +66,12 @@
     ],
     "hardware": [],
     "machining": [],
+    "tools_unverified": [
+      "seat",
+      "leg1",
+      "leg2",
+      "leg3"
+    ],
     "total_parts": 7
   },
   "errors": 0,

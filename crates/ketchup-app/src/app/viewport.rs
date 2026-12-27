@@ -401,7 +401,7 @@ impl KetchupApp {
     /// Restore the isometric home orientation and frame every visible occurrence and shown
     /// underlay.
     pub fn home_view(&mut self) {
-        self.look_isometric();
+        self.look_standard(AppCommand::ViewIso);
         let bounds = self.active_frame_bounds();
         let count = self.framed_occurrences(&bounds);
         if !self.frame_bounds(&bounds) {
@@ -413,14 +413,6 @@ impl KetchupApp {
         self.digest = self.catalog.format(
             "digest-home-view",
             &BTreeMap::from([("count", count.to_string())]),
-        );
-    }
-
-    pub(crate) fn look_isometric(&mut self) {
-        self.look_from(
-            -std::f32::consts::FRAC_PI_4,
-            -3.0_f32.recip().sqrt().acos(),
-            "view-iso",
         );
     }
 
@@ -522,6 +514,10 @@ impl KetchupApp {
     }
 
     pub(crate) fn frame_bounds(&mut self, bounds: &[(Vec3, Vec3)]) -> bool {
+        self.frame_bounds_within(bounds, MAX_CAMERA_ZOOM)
+    }
+
+    pub(crate) fn frame_bounds_within(&mut self, bounds: &[(Vec3, Vec3)], max_zoom: f32) -> bool {
         let Some(rect) = self.camera.viewport_rect else {
             return false;
         };
@@ -545,7 +541,7 @@ impl KetchupApp {
         let flat = projected_bounds(&corners, |point| self.project(point, rect));
         let fit =
             (rect.width() / flat.width().max(1.0)).min(rect.height() / flat.height().max(1.0));
-        self.camera.zoom = (fit * 0.82).clamp(MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM);
+        self.camera.zoom = (fit * 0.82).clamp(MIN_CAMERA_ZOOM, max_zoom);
         let scaled = projected_bounds(&corners, |point| self.project(point, rect));
         self.camera.pan = rect.center() - scaled.center();
         true
@@ -2502,6 +2498,8 @@ impl KetchupApp {
         painter: &egui::Painter,
         scene: ProjectedViewportScene,
     ) {
+        self.prepare_underlay_frame();
+        self.record_live_image_scene(ui, response.rect, &scene);
         let ProjectedViewportScene {
             scene_plan,
             viewport_boxes,
@@ -2510,15 +2508,6 @@ impl KetchupApp {
             edges,
             hidden_ghost_corners,
         } = scene;
-        self.prepare_underlay_frame();
-        self.record_live_image_scene(
-            ui,
-            response.rect,
-            &viewport_boxes,
-            &faces,
-            &edges,
-            scene_plan.clone(),
-        );
         self.paint_projected_shadows(painter, response.rect, &viewport_boxes);
         self.paint_scene_base_layers(painter, response.rect, scene_plan);
 
@@ -3637,7 +3626,7 @@ struct ViewportProjectionFrame<'a> {
 /// The projected viewport scene of one frame, faces sorted back to front.
 pub(crate) struct ProjectedViewportScene {
     pub(crate) scene_plan: Option<Arc<InstancedRenderPlan>>,
-    viewport_boxes: Vec<RenderBox>,
+    pub(crate) viewport_boxes: Vec<RenderBox>,
     pub(crate) faces: Vec<ProjectedFace>,
     pub(crate) feedback_faces: Vec<ProjectedFace>,
     pub(crate) edges: Vec<ProjectedEdge>,

@@ -1,15 +1,30 @@
 //! Clearance between parallel cylindrical bores entering from opposite sides.
 use crate::model::Part;
-use crate::validate::{Issue, Severity, THIN_WALL_MM};
+use crate::validate::{Issue, Severity};
+use crate::workshop::{Exceptions, Miss};
 use ketchup_geometry::linalg::{dot, length};
 use ketchup_model::tolerance::CONTACT_FIT_MM;
 use ketchup_model::tolerance::ROUNDING;
 
-pub(crate) fn issues(part: &Part, issues: &mut Vec<Issue>) {
+/// Less than the kept wall is left between two of them.
+pub(crate) const WALL_TOO_THIN: &str = "opposing_holes_wall_too_thin";
+
+/// Whether two holes are drilled straight towards each other, or away.
+pub(crate) fn opposed(axis: [f64; 3], other: [f64; 3]) -> bool {
+    (0..3).all(|i| (axis[i] + other[i]).abs() <= ROUNDING)
+}
+
+/// Holes of `part` that leave less than `least` mm between them.
+pub(crate) fn issues(
+    part: &Part,
+    least: f64,
+    exceptions: &mut Exceptions<'_>,
+    issues: &mut Vec<Issue>,
+) {
     let holes: Vec<_> = part.finished_holes().collect();
     for (index, (a, (a_entry, axis))) in holes.iter().enumerate() {
         for (b, (b_entry, b_axis)) in &holes[index + 1..] {
-            if (0..3).any(|i| (axis[i] + b_axis[i]).abs() > ROUNDING) {
+            if !opposed(*axis, *b_axis) {
                 continue;
             }
             let delta = std::array::from_fn(|i| b_entry[i] - a_entry[i]);
@@ -24,7 +39,7 @@ pub(crate) fn issues(part: &Part, issues: &mut Vec<Issue>) {
             let radial_gap = (offset - a_radius - b_radius).max(0.);
             let axial_gap = (span - a.depth_mm - b.depth_mm).max(0.);
             let clearance = radial_gap.hypot(axial_gap);
-            if clearance >= THIN_WALL_MM - CONTACT_FIT_MM {
+            if clearance >= least - CONTACT_FIT_MM {
                 continue;
             }
             // Closest points on two cylinders = closest points on their axial
@@ -57,21 +72,39 @@ pub(crate) fn issues(part: &Part, issues: &mut Vec<Issue>) {
             let second = point(b_z, b_r);
             let round = |x: f64| (x * 1000.).round() / 1000.;
             let meeting = clearance <= CONTACT_FIT_MM;
+            let miss = Miss {
+                kind: WALL_TOO_THIN,
+                operations: vec![a.id.clone(), b.id.clone()],
+                side: None,
+                face: None,
+                measured_mm: clearance,
+                limit_mm: Some(least),
+                assumes: None,
+            };
+            let (note, offer) = if meeting {
+                (String::new(), String::new())
+            } else {
+                let Some(note) = exceptions.missed(&part.name, &miss, None) else {
+                    continue;
+                };
+                (note, miss.offer(&part.name))
+            };
             issues.push(Issue {
                 source_lines: Vec::new(),
+                subject: Some(miss.subject()),
                 severity: if meeting { Severity::Error } else { Severity::Warning },
-                kind: if meeting { "opposing_holes_intersect" } else { "opposing_holes_wall_too_thin" },
+                kind: if meeting { "opposing_holes_intersect" } else { WALL_TOO_THIN },
                 parts: vec![part.name.clone()],
                 message: format!(
-                    "opposing holes {} and {} in {} leave {} mm between their cylindrical bores{}; keep at least {} mm",
+                    "opposing holes {} and {} in {} leave {} mm between their cylindrical bores{}; keep at least {} mm{note}",
                     a.id, b.id, part.name, round(clearance),
-                    if meeting { " (they meet or intersect)" } else { "" }, THIN_WALL_MM,
+                    if meeting { " (they meet or intersect)" } else { "" }, round(least),
                 ),
                 where_mm: Some((
                     std::array::from_fn(|i| round(first[i].min(second[i]))),
                     std::array::from_fn(|i| round(first[i].max(second[i]))),
                 )),
-                hint: "Reduce the drilling depths, stagger the holes farther apart, or increase the part thickness.".to_owned(),
+                hint: format!("Reduce the drilling depths, stagger the holes farther apart, or increase the part thickness.{offer}"),
             });
         }
     }

@@ -333,7 +333,8 @@ impl Shell {
     /// does not mean the change has its answer (review 2026-11-07 r26 TST-240). So is a
     /// file command (Open, Save, an export) running on a worker: its result asks for a
     /// frame only once it is there, which on a loaded machine is after the window went
-    /// idle (ideas #138/#139).
+    /// idle (ideas #138/#139). So are the snaps a hover went without: the window asks
+    /// for a later frame to show them, which an idle harness does not run.
     fn run_idle(&mut self) {
         let mut last_error = String::new();
         let idle = self.wait_until(|shell| match shell.harness.try_run() {
@@ -357,6 +358,10 @@ impl Shell {
                     "a history change is still being evaluated: {}",
                     shell.app().action_digest()
                 );
+                false
+            }
+            Ok(_) if shell.app().hover_awaits_snaps() => {
+                last_error = "the snaps of the scene are still being built".to_owned();
                 false
             }
             Ok(_) => true,
@@ -1418,9 +1423,20 @@ impl Shell {
         });
     }
 
+    /// Send `event` and run its frame. A pointer that moved rests until the
+    /// snaps under it are built, as a user's does: on a loaded machine they
+    /// come a few frames later, and the window asks for those frames.
     fn event(&mut self, event: egui::Event) {
+        let moved = matches!(event, egui::Event::PointerMoved(_));
         self.harness.input_mut().events.push(event);
         self.harness.step();
+        if moved && self.app().hover_awaits_snaps() {
+            let built = self.wait_until(|shell| {
+                shell.step();
+                !shell.app().hover_awaits_snaps()
+            });
+            assert!(built, "the snaps under the pointer were not built");
+        }
     }
 }
 

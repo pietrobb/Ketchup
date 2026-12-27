@@ -571,6 +571,37 @@ fn hinges_hang_an_inset_door_across_its_reveal() {
     );
 }
 
+/// `hinge()` takes the reveal it finds, so its joint does not say that a hair
+/// of one is meant (capability review 1777).
+#[test]
+fn a_hinged_door_a_hair_from_a_side_is_named_on_either_side() {
+    let near = |x: f64, more: &str| {
+        let door = format!("door = board(\"door\", (561.7, 18, 560), at = ({x}, 0, 20))");
+        let source = cabinet_with_door(&door) + more;
+        let (_, report) = run("test.star", &source, &BTreeMap::new()).unwrap();
+        (report.issues.iter())
+            .map(|issue| {
+                format!(
+                    "{} {}: {}",
+                    issue.kind,
+                    issue.parts.join("+"),
+                    issue.message
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    for (x, side) in [(18.3, "left"), (20.0, "right")] {
+        let issues = near(x, "");
+        assert_eq!(issues.len(), 1, "{side}: {issues:#?}");
+        assert!(
+            issues[0].starts_with("near_gap") && issues[0].contains(&format!("{side}+door")),
+            "{side}: {issues:#?}"
+        );
+    }
+    let stated = near(18.3, "expect_gap(door, left, 0.3)\n");
+    assert!(stated.is_empty(), "{stated:#?}");
+}
+
 #[test]
 fn hinges_hang_an_overlay_door_on_the_carcass_front() {
     let source = cabinet_with_door("door = board(\"door\", (598, 18, 598), at = (1, -18, 1))");

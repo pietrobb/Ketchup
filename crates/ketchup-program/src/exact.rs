@@ -235,7 +235,35 @@ pub fn measured_pairs(model: &ProgramModel) -> BTreeSet<(String, String)> {
         .collect()
 }
 
-/// Parts requiring native collision or explicitly requested distance checks.
+/// The jointed pairs whose boxes do not settle how far apart they are: only the
+/// exact solids tell whether the joint reaches across, and by how much it does
+/// not, also where the boxes alone are too far apart (review runs 1755-1757).
+fn jointed_pairs(model: &ProgramModel) -> impl Iterator<Item = (String, String)> {
+    model.joints.iter().filter_map(|joint| {
+        let [a, b] = &joint.parts;
+        let (a, b) = model.part(a).zip(model.part(b))?;
+        let measurable = |part: &Part| part.is_solid() && part.unread_import().is_none();
+        (measurable(a) && measurable(b) && !validate::boxes_settle(a, b))
+            .then(|| key(&a.name, &b.name))
+    })
+}
+
+/// Every pair whose distance only the native solids give: the declared ones,
+/// the joined ones, those whose boxes almost touch and those a relation gives
+/// the gap of.
+#[must_use]
+pub fn distance_pairs(model: &ProgramModel) -> BTreeSet<(String, String)> {
+    let mut pairs = measured_pairs(model);
+    if !model.parts.iter().all(box_is_solid) {
+        pairs.extend(jointed_pairs(model));
+        pairs.extend(crate::near_gap::pairs_to_measure(model));
+        let gaps = crate::relations::gaps_to_measure(model);
+        pairs.extend(gaps.into_iter().map(|(a, b)| key(&a.name, &b.name)));
+    }
+    pairs
+}
+
+/// Parts requiring native collision or distance checks.
 /// A part read from a file not read yet has no solid to measure: none is
 /// built for it (review 2026-11-24 R1124og-STEP-902).
 #[must_use]
@@ -246,7 +274,7 @@ pub fn exact_candidates(model: &ProgramModel) -> BTreeSet<String> {
             .part(name)
             .is_some_and(|part| part.unread_import().is_none())
     };
-    let mut names: BTreeSet<String> = measured_pairs(model)
+    let mut names: BTreeSet<String> = distance_pairs(model)
         .into_iter()
         .flat_map(|(a, b)| [a, b])
         .filter(read)
@@ -277,6 +305,13 @@ pub fn exact_candidates(model: &ProgramModel) -> BTreeSet<String> {
         ControlFlow::Continue(())
     });
     names
+}
+
+/// Whether the native solids have something to settle: a pair of parts or a
+/// stated motion condition.
+#[must_use]
+pub fn needs_exact_check(model: &ProgramModel) -> bool {
+    !model.motion_conditions.is_empty() || !exact_candidates(model).is_empty()
 }
 
 /// The candidates a check has to measure again after the parts of `changed`

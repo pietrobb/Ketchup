@@ -107,7 +107,8 @@ pub struct Relation {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub joint: Option<String>,
     /// Measured on boxes although a part is not exactly its box (profile
-    /// body, trim or intersect); the exact solid may differ.
+    /// body, trim or intersect); the exact solid may differ. A gap is then the
+    /// least one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub approx: bool,
 }
@@ -288,6 +289,7 @@ fn relate<'a>(
             return None;
         }
         relation.gap_mm = Some(round1(gap));
+        relation.approx = !validate::boxes_settle(a, b);
     } else if separation >= -CONTACT_FIT_MM {
         match faces.contact(a, b) {
             Some(patch) => {
@@ -344,8 +346,10 @@ fn intended_overlap(relation: &Relation) -> bool {
     )
 }
 
-/// The relation of two solids that do not overlap, from the exact answer.
+/// The relation of two solids that do not overlap, from the exact answer. One
+/// that only says they are apart leaves the gap of their boxes standing.
 fn exact_relation(a: &Part, b: &Part, mut relation: Relation, pair: ExactPair) -> Relation {
+    let on_boxes = (relation.gap_mm, relation.approx);
     relation.approx = false;
     relation.faces = None;
     relation.area_mm2 = None;
@@ -365,8 +369,52 @@ fn exact_relation(a: &Part, b: &Part, mut relation: Relation, pair: ExactPair) -
     } else {
         relation.kind = RelationKind::Gap;
         relation.gap_mm = pair.distance_mm.map(round1);
+        if let (None, (Some(_), _)) = (relation.gap_mm, on_boxes) {
+            (relation.gap_mm, relation.approx) = on_boxes;
+        }
     }
     relation
+}
+
+/// Most pairs [`gaps_to_measure`] asks for: the largest example has some 330;
+/// past them a relation keeps the gap of the boxes and says so.
+const MAX_MEASURED_GAPS: usize = 1_000;
+
+/// The pairs related by a gap that their boxes do not settle: only the exact
+/// solids tell how far apart they are, and whether an edit changed it (review
+/// run 1759). An intersect() can leave a gap inside boxes that meet.
+pub(crate) fn gaps_to_measure(model: &ProgramModel) -> Vec<(&Part, &Part)> {
+    let parts = &model.parts;
+    let bounds: Vec<_> = parts.iter().map(Part::world_bounds).collect();
+    let boxes: Vec<_> = parts.iter().map(Part::obb).collect();
+    let boxed: Vec<bool> = parts.iter().map(crate::exact::box_is_solid).collect();
+    let intersected: Vec<bool> = (parts.iter())
+        .map(|part| (part.booleans()).any(|boolean| boolean.kind == ProgramBooleanKind::Intersect))
+        .collect();
+    let solids = (0..parts.len())
+        .filter(|index| parts[*index].is_solid() && parts[*index].unread_import().is_none())
+        .collect();
+    let mut found = Vec::new();
+    near_pairs(&bounds, solids, GAP_LIMIT_MM, |left, right| {
+        if boxed[left] && boxed[right] {
+            return ControlFlow::Continue(());
+        }
+        let apart = boxes[left].separation(&boxes[right]);
+        let open = if apart > CONTACT_FIT_MM {
+            apart <= GAP_LIMIT_MM && boxes[left].distance(&boxes[right]) <= GAP_LIMIT_MM
+        } else {
+            intersected[left] || intersected[right]
+        };
+        if open && !validate::boxes_settle(&parts[left], &parts[right]) {
+            found.push((&parts[left], &parts[right]));
+        }
+        if found.len() == MAX_MEASURED_GAPS {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    });
+    found
 }
 
 /// Every pair of parts that touch, overlap or lie within [`GAP_LIMIT_MM`],
@@ -400,6 +448,7 @@ pub(crate) fn relations_with_faces<'a>(
     let (relations, truncated) = relations_by_bounds(model, issues, exact, true, faces);
     let issue = truncated.then(|| Issue {
         source_lines: Vec::new(),
+        subject: None,
         severity: crate::Severity::Warning,
         kind: RELATIONS_TRUNCATED,
         parts: Vec::new(),

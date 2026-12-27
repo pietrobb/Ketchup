@@ -86,6 +86,25 @@ pub struct Bom {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bar_schedule: Vec<BarRow>,
     pub machining: Vec<PartMachining>,
+    /// The made parts whose machining was not all checked against the tools of
+    /// `workshop()`, as one with a boolean: not verified, not wrong.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools_unverified: Vec<String>,
+    /// The made parts with machining whose `workshop()` gives no `min_wall`:
+    /// the walls left in them were checked against no limit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub walls_unverified: Vec<String>,
+    /// The chamfers and fillets, as "bevel in plate", the walls beside
+    /// machining were not measured to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub finishes_unverified: Vec<String>,
+    /// What the machining does not keep to of `workshop()`: by issue kind the
+    /// parts, one entry per issue.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub limits_missed: BTreeMap<String, Vec<String>>,
+    /// The misses `accept_limit()` states as meant, with what was measured.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub limits_accepted: Vec<crate::workshop::LimitAccepted>,
     pub total_parts: usize,
     /// The cut list's parts on the stock declared for their material (`stock()`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -292,12 +311,18 @@ pub fn bom(model: &ProgramModel) -> Bom {
             .iter()
             .flat_map(|row| row.parts.iter().map(String::as_str)),
     );
+    let (limits_missed, limits_accepted) = crate::workshop::limits(model);
     let mut bom = Bom {
         cut_list,
         cutting,
         hardware: hardware.into_values().collect(),
         bar_schedule,
         machining,
+        tools_unverified: crate::workshop::unverified_parts(model),
+        walls_unverified: crate::workshop::walls_unverified(model),
+        finishes_unverified: crate::workshop::finishes_unverified(model),
+        limits_missed,
+        limits_accepted,
         total_parts: model
             .parts
             .iter()
