@@ -194,7 +194,7 @@ fn a_leg_under_the_corner_of_a_round_seat_does_not_hold_it() {
         "{relation:?}"
     );
     // The leg's inner corner (120, 120) is 169.71 mm from the axis.
-    assert_eq!(relation.gap_mm, Some(19.7), "{relation:?}");
+    assert_eq!(relation.gap_mm, Some(19.706), "{relation:?}");
 }
 
 #[test]
