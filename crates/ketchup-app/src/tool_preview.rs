@@ -3,8 +3,9 @@
 //! Accessed through [`crate::slot::Slot`].
 
 use super::{
-    EphemeralBoxPreview, GeneralFinishPreview, LoftPreview, OccurrenceOperationPreview,
-    PlanarOffsetPreview, RevolvePreview, SweepPreview, drawn_shape::DrawnShapePreview,
+    EphemeralBoxPreview, GeneralFinishPreview, OccurrenceOperationPreview, RevolvePreview,
+    app::{outline_offset::PlanarOffsetPreview, sweep_tool::SweepPreview},
+    drawn_shape::DrawnShapePreview,
 };
 use crate::slot::slot_variants;
 
@@ -16,7 +17,6 @@ pub(crate) enum ToolPreview {
     Revolve(Box<RevolvePreview>),
     PlanarOffset(Box<PlanarOffsetPreview>),
     Sweep(Box<SweepPreview>),
-    Loft(Box<LoftPreview>),
     GeneralFinish(Box<GeneralFinishPreview>),
 }
 
@@ -27,6 +27,5 @@ slot_variants!(ToolPreview {
     RevolvePreview => Revolve,
     PlanarOffsetPreview => PlanarOffset,
     SweepPreview => Sweep,
-    LoftPreview => Loft,
     GeneralFinishPreview => GeneralFinish,
 });

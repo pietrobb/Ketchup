@@ -1434,6 +1434,86 @@ fn bound_nested_scene_query_blocks_stale_hidden_and_out_of_context_entities() {
     );
 }
 
+/// An opened group holds what its subgroups hold, and a group of a component opens as
+/// the component does.
+#[test]
+fn a_scene_query_reaches_into_subgroups_and_opens_the_group_of_a_component() {
+    let mut document = seed_product_document();
+    let (outer, inner) = (GroupId(41), GroupId(42));
+    let group = |id, name: &str, x, parent| CanonicalCommand::CreateGroup {
+        id,
+        name: name.to_owned(),
+        transform: Transform::from_translation(x, 0.0, 0.0).unwrap(),
+        parent,
+    };
+    let part = |id, x, parent| CanonicalCommand::CreateOccurrence {
+        id,
+        definition_id: CABINET,
+        name: format!("Part {}", id.0),
+        transform: Transform::from_translation(x, 0.0, 0.0).unwrap(),
+        parent: Some(parent),
+        tags: Default::default(),
+        visible: true,
+    };
+    let (near, far) = (OccurrenceId(101), OccurrenceId(102));
+    document
+        .apply_batch(&CommandBatch::new(vec![
+            group(outer, "Outer", 10.0, None),
+            group(inner, "Inner", 100.0, Some(outer)),
+            part(near, 1.0, outer),
+            part(far, 2.0, inner),
+        ]))
+        .unwrap();
+    let snapshot = document.current();
+    let reached = |context| {
+        let query = snapshot.bind_scene_query(context).unwrap();
+        let mut found: Vec<_> = snapshot
+            .scene_query_in(&query)
+            .unwrap()
+            .into_iter()
+            .map(|item| item.instance_path)
+            .collect();
+        found.sort();
+        found
+    };
+    let roots = |ids: &[OccurrenceId]| ids.iter().copied().map(InstancePath::root).collect();
+    let both: Vec<_> = roots(&[near, far]);
+    assert_eq!(reached(SceneQueryContext::Group(outer)), both);
+    let one: Vec<_> = roots(&[far]);
+    assert_eq!(reached(SceneQueryContext::Group(inner)), one);
+    assert_eq!(snapshot.group_lineage(inner), [inner, outer]);
+
+    let made = document
+        .convert_group_to_component(outer, "Component")
+        .unwrap();
+    let snapshot = document.current();
+    let opened = snapshot
+        .scene_query()
+        .into_iter()
+        .map(|item| item.instance_path)
+        .find_map(|path| {
+            path.prefixes()
+                .find(|path| matches!(path.steps(), [InstancePathStep::Group(_)]))
+        })
+        .expect("the subgroup is a group of the component");
+    let component = InstancePath::root(made.component_occurrence_id);
+    assert_eq!(opened.owner_occurrence(), component);
+    let query = snapshot
+        .bind_scene_query(SceneQueryContext::Definition {
+            definition_id: made.component_definition_id,
+            instance_path: opened.clone(),
+        })
+        .unwrap();
+    let inside = snapshot.scene_query_in(&query).unwrap();
+    assert_eq!(inside.len(), 1);
+    assert!(opened.is_prefix_of(&inside[0].instance_path));
+    // Where the part stood in the groups: 10 + 100 + 2.
+    assert_eq!(
+        inside[0].transform.transform_point([0.0; 3]),
+        [112.0, 0.0, 0.0]
+    );
+}
+
 #[test]
 fn nested_conversion_mapping_sharing_unique_history_and_schema_three_round_trip() {
     let mut document = seed_product_document();
@@ -1589,34 +1669,7 @@ fn nested_conversion_mapping_sharing_unique_history_and_schema_three_round_trip(
 }
 
 #[test]
-fn conversion_collision_and_local_ownership_cycle_fail_atomically() {
-    let mut collision = seed_product_document();
-    collision
-        .apply_batch(&CommandBatch::new(vec![
-            CanonicalCommand::CreateGroup {
-                id: GroupId(31),
-                name: "Nested".to_owned(),
-                transform: Transform::identity(),
-                parent: Some(GROUP),
-            },
-            CanonicalCommand::CreateOccurrence {
-                id: OccurrenceId(31),
-                definition_id: CABINET,
-                name: "Colliding local ID".to_owned(),
-                transform: Transform::identity(),
-                parent: Some(GroupId(31)),
-                tags: Default::default(),
-                visible: true,
-            },
-        ]))
-        .unwrap();
-    let before = collision.current().canonical_digest();
-    assert!(matches!(
-        collision.convert_group_to_component(GROUP, "Invalid"),
-        Err(CanonicalError::InvalidLocalGraph)
-    ));
-    assert_eq!(collision.current().canonical_digest(), before);
-
+fn a_local_ownership_cycle_in_a_file_is_refused() {
     let mut ownership = seed_product_document();
     ownership
         .convert_group_to_component(GROUP, "Owner")
@@ -2639,6 +2692,7 @@ fn saved_views_persist_follow_tag_deletion_and_keep_the_program() {
             target_z_mm: 1200.0,
             zoom: 1.5,
             pan: [10.0, -5.0],
+            viewport: None,
         },
         style: ["xray".to_owned()].into(),
         hidden_tags: [ROOF, WALLS].into(),

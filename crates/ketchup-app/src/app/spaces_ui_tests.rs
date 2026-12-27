@@ -70,6 +70,9 @@ fn shell(app: KetchupApp) -> Shell {
 }
 
 fn click_row(harness: &mut egui_kittest::Harness<'static, KetchupApp>, text: &str) {
+    harness.get(by().label_contains(text)).scroll_to_me();
+    // The list slides there.
+    harness.run_steps(40);
     harness.get(by().label_contains(text)).click();
     harness.run_steps(2);
 }

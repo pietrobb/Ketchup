@@ -157,7 +157,7 @@ fn push_pull(app: &mut KetchupApp, distance: &str) -> bool {
     app.set_push_pull_distance_input(distance);
     assert!(app.start_preview(), "{}", app.digest);
     assert!(app.has_drawn_shape_preview(), "{}", app.digest);
-    app.confirm_preview()
+    app.confirm_preview_and_wait()
 }
 
 fn volume(app: &KetchupApp, occurrence: OccurrenceId) -> f64 {
@@ -318,9 +318,20 @@ fn a_shape_around_a_whole_part_pulled_through_it_becomes_a_part_of_its_own() {
             "{distance}"
         );
     }
-    // The shape drawn exactly on the bottom's edges takes all of the part too.
+    // The shape drawn exactly on the bottom's edges lies on nothing else: a part of its own
+    // would stand in the same place.
     let edges = ground(&mut app, rectangle([0.0, 0.0], [100.0, 60.0]));
-    assert!(app.drawn_shape_edit(&edges, 40.0).is_none());
+    assert!(matches!(
+        app.drawn_shape_edit(&edges, 40.0),
+        Some(Err(DrawnShapeRefusal::WholePart { .. }))
+    ));
+    // Left inside the next one, these would stay out of what it makes.
+    let drawn = [&around, &edges].map(|outline| CanonicalCommand::DeleteOccurrence {
+        id: outline.instance_path.root_occurrence(),
+    });
+    app.document
+        .apply_batch(&CommandBatch::new(drawn.to_vec()))
+        .unwrap();
     // A D around the part, its arc bulging past the far end.
     let d = ground(
         &mut app,
@@ -404,6 +415,7 @@ fn enter_before_the_parts_exact_solid_arrives_parks_the_value_without_waiting() 
     // What the frame that publishes the solid does next.
     assert!(app.apply_awaited_value(), "{}", app.digest);
     assert!(!app.value_awaits_evaluation());
+    app.wait_for_confirmation();
     assert_eq!(app.document_revision(), revision + 1, "{}", app.digest);
     evaluate_exact(&mut app);
     assert_volume(volume(&app, block), VOLUME - 20.0 * 20.0 * 5.0);
@@ -512,7 +524,7 @@ fn a_drag_released_before_the_parts_exact_solid_arrives_waits_and_mills_the_pock
     .unwrap();
     app.exact.source = Some(ketchup_application::evaluation::exact_source(&snapshot));
     assert_eq!(app.value_input_awaits_program, Some(app.awaited_value()));
-    assert!(app.apply_value_input(), "{}", app.digest);
+    assert!(app.apply_value_and_wait(), "{}", app.digest);
     assert_eq!(app.document_revision(), revision + 1);
     evaluate_exact(&mut app);
     assert_volume(volume(&app, block), VOLUME - 20.0 * 20.0 * 5.0);
@@ -557,8 +569,12 @@ fn a_refused_drawn_shape_is_told_in_the_users_language() {
     );
     let fails = DrawnShapeRefusal::ProgramFails("riadok 3".into()).rejection(&slovak);
     assert_eq!(fails.reason_text(), "Program sa nedá vyhodnotiť: riadok 3");
-    let curve = DrawnShapeRefusal::CurveOnProgramPart.rejection(&slovak);
-    assert!(curve.reason_text().starts_with("Nakreslenú krivku"));
+    let spline = DrawnShapeRefusal::Spline.rejection(&slovak);
+    assert!(
+        spline
+            .reason_text()
+            .starts_with("Z obrysu uloženého ako jeden spline")
+    );
 }
 
 #[test]
@@ -585,7 +601,7 @@ fn a_new_distance_replaces_the_preview_and_a_failed_one_clears_it() {
     assert!(app.has_drawn_shape_preview());
     // Typing the former distance back must not commit the superseded pocket.
     app.set_push_pull_distance_input("-10");
-    assert!(!app.confirm_preview());
+    assert!(!app.confirm_preview_and_wait());
     assert_eq!(app.canonical_digest(), before);
     assert_eq!(app.undo_step_count(), steps);
 
@@ -598,7 +614,7 @@ fn a_new_distance_replaces_the_preview_and_a_failed_one_clears_it() {
             !app.has_drawn_shape_preview(),
             "{failed} kept the old preview"
         );
-        assert!(!app.confirm_preview(), "{failed}");
+        assert!(!app.confirm_preview_and_wait(), "{failed}");
         assert_eq!(app.canonical_digest(), before);
         assert_eq!(app.undo_step_count(), steps);
     }
@@ -607,4 +623,86 @@ fn a_new_distance_replaces_the_preview_and_a_failed_one_clears_it() {
     assert_eq!(app.undo_step_count(), steps + 1);
     evaluate_exact(&mut app);
     assert_volume(volume(&app, block), VOLUME - 20.0 * 20.0 * 10.0);
+}
+
+/// Pointing at a face of a large model looks through every drawn outline once, not in every
+/// frame.
+#[test]
+#[ignore = "perf: release timing budget, runs nightly"]
+fn perf_pointing_at_a_face_among_many_outlines_stays_smooth() {
+    let mut app = KetchupApp::new();
+    let grid = (0..3000)
+        .map(|index| {
+            placement(
+                0.0,
+                [
+                    f64::from(index % 60) * 110.0,
+                    f64::from(index / 60) * 70.0,
+                    0.0,
+                ],
+            )
+        })
+        .collect::<Vec<_>>();
+    let parts = blocks(&mut app, &grid);
+    let top = |outline: Vec<ProfileSegment>, app: &mut KetchupApp| {
+        draw(
+            app,
+            [0.0, 0.0, SIZE[2]],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            outline,
+        )
+    };
+    let first = top(rectangle([10.0, 10.0], [90.0, 50.0]), &mut app);
+    let snapshot = app.document.current();
+    let next = snapshot
+        .occurrences()
+        .map(|part| part.id().0)
+        .max()
+        .unwrap()
+        + 1;
+    // One more on the top of every other part.
+    let more = grid.iter().skip(1).zip(next..).map(|(at, id)| {
+        let lift = Transform::from_translation(0.0, 0.0, SIZE[2]).unwrap();
+        CanonicalCommand::CreateOccurrence {
+            id: OccurrenceId(id),
+            definition_id: first.definition_id,
+            name: format!("outline {id}"),
+            transform: at.compose(lift),
+            parent: None,
+            tags: Default::default(),
+            visible: true,
+        }
+    });
+    app.document
+        .apply_batch(&CommandBatch::new(more.collect()))
+        .unwrap();
+    evaluate_exact(&mut app);
+    let snapshot = app.document.current();
+    let block = SelectionId {
+        definition_id: snapshot.occurrence(parts[0]).unwrap().definition_id(),
+        instance_path: InstancePath::root(parts[0]),
+        element: ElementId::Face {
+            axis: Axis::Z,
+            side: Side::Maximum,
+        },
+    };
+    app.active_tool = ActiveTool::PushPull;
+    app.selection.clear();
+    app.hover.target = Some(block.clone());
+    let begun = Instant::now();
+    app.refresh_ring_marks(&snapshot);
+    let first_look = begun.elapsed();
+    assert!(app.takes_a_ring_of(&block));
+    let begun = Instant::now();
+    for _ in 0..100 {
+        app.refresh_ring_marks(&snapshot);
+    }
+    let again = begun.elapsed();
+    eprintln!("first look {first_look:?}, 100 frames {again:?}");
+    assert!(first_look < Duration::from_secs(2), "{first_look:?}");
+    assert!(
+        again < first_look,
+        "{again:?}, the first look {first_look:?}"
+    );
 }

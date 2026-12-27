@@ -83,25 +83,29 @@ pub(crate) struct LiveState {
     pub(crate) stale_clients: crate::app::stale_ai_clients::StaleClientCheck,
 }
 
-/// Push/Pull input, its exact face-offset evaluation and the last committed
-/// push/pull.
+/// Push/Pull input and the last committed push/pull.
 pub(crate) struct PushPullState {
     pub(crate) distance_input: String,
-    pub(crate) face_offset_evaluation: Option<face_offset_preview::FaceOffsetEvaluation>,
-    pub(crate) face_offset_preview_due: Option<Instant>,
     pub(crate) smart_proposal: Option<SmartPushPullProposal>,
     pub(crate) smart_planning: Option<SmartPushPullPlanning>,
     pub(crate) last: Option<LastPushPull>,
+    /// How far the last Push/Pull went, which a double click does again to another face.
+    pub(crate) repeats_mm: Option<f64>,
+    /// The text that tells of an outline which does not divide what was pushed last.
+    pub(crate) note: Option<&'static str>,
+    /// When and where the press that began the open gesture was.
+    pub(crate) pressed: Option<(f64, Pos2)>,
     /// The last re-planned preview and the command digest it re-planned to,
     /// `None` when the preview no longer re-plans to itself.
     pub(crate) preview_check: std::cell::RefCell<Option<(PreviewCheckKey, Option<String>)>>,
 }
 
-/// Targets and typed inputs of the solid tools (revolve, loft, pocket editor).
+/// Targets and typed inputs of the solid tools (revolve, pocket editor).
 pub(crate) struct SolidToolInputs {
     pub(crate) target: Option<SelectionId>,
     pub(crate) revolve: Option<RevolveToolState>,
-    pub(crate) loft_input_sections: Option<(DefinitionId, Vec<LoftSection>)>,
+    /// The value Fillet, Chamfer or Shell offers for what is picked next.
+    pub(crate) finish_offer: String,
     pub(crate) pocket_editor_feature: Option<FeatureId>,
     pub(crate) pocket_depth_input: String,
     /// The depth the input was loaded from; the input differs only after typing.
@@ -123,12 +127,22 @@ pub(crate) struct TransformToolState {
     pub(crate) session: Option<ToolSession>,
     pub(crate) input: TransformInputInterpreter,
     pub(crate) correction: Option<CorrectionSession>,
+    pub(crate) drawing_copy: Option<crate::gesture::DrawingCopyCorrection>,
+}
+
+impl TransformToolState {
+    pub(crate) fn end_correction(&mut self) {
+        self.correction = None;
+        self.drawing_copy = None;
+    }
 }
 
 /// The typed value box under the viewport.
 pub(crate) struct ValueBox {
     pub(crate) input: String,
     pub(crate) focus: bool,
+    /// What the status line said of the last value refused.
+    pub(crate) refusal: Option<String>,
 }
 
 /// The parameter editor and the provenance of the last recompute.
@@ -162,6 +176,11 @@ pub(crate) struct CameraState {
     pub(crate) orbit_anchor: Option<(Vec3, Pos2)>,
     pub(crate) wheel_active: bool,
     pub(crate) viewport_rect: Option<Rect>,
+    /// A saved view shown before the viewport was laid out; it is fitted to the window by the
+    /// next frame.
+    pub(crate) saved_view_pending: Option<ketchup_model::document::SavedCamera>,
+    /// The saved view shown last, as it was saved and as the camera shows it in this window.
+    pub(crate) saved_view_shown: Option<[ketchup_model::document::SavedCamera; 2]>,
     /// Zoom Fit was requested before the viewport was laid out or had anything
     /// to frame (e.g. right after launch); it is applied on the next frame that can.
     pub(crate) zoom_fit_pending: bool,
@@ -173,6 +192,8 @@ pub(crate) struct CameraState {
 /// What the pointer is over and what it would snap to.
 pub(crate) struct HoverState {
     pub(crate) target: Option<SelectionId>,
+    /// The group or component a click takes instead of the part under the pointer.
+    pub(crate) object: Option<crate::app::object_pick::PickedObject>,
     /// The profile a drawing tool just created, with the revision it created;
     /// Push/Pull targets it next while that revision is current.
     pub(crate) drawn_profile: Option<(u64, SelectionId)>,
@@ -182,8 +203,27 @@ pub(crate) struct HoverState {
     /// The non-front choice was made with Alt: it lasts while Alt is held or
     /// the pointer stays put, so a stray Alt never leaves a hidden part chosen.
     pub(crate) alt_choice: bool,
+    /// The non-front face is hovered because the faces came in another order under a
+    /// resting pointer; nobody chose it, so moving the pointer drops it.
+    pub(crate) kept_tie: bool,
     pub(crate) pointer: Option<Pos2>,
+    /// The face under the pointer as the drawing tools last read it.
+    pub(crate) flat_face: RefCell<crate::app::flat_face::FlatFaceMemo>,
+    pub(crate) sweep: RefCell<Option<crate::app::sweep_tool::HoveredSweep>>,
+    /// What Push/Pull takes of the picked and of the hovered face or outline.
+    pub(crate) rings: Vec<drawn_shape::HoveredRing>,
     pub(crate) projection_cache: RefCell<Option<InteractionProjectionCache>>,
+    /// The parts below the open context, asked for by every pick and every painted frame.
+    pub(crate) reach: RefCell<Option<crate::app::object_pick::PickReachCache>>,
+    /// The parts the selection takes, asked for by the status line and the tool rail.
+    pub(crate) selected_parts: RefCell<Option<crate::app::object_pick::SelectedPartsCache>>,
+    /// What the copy commands would copy, asked for in every painted frame.
+    pub(crate) copy_source: RefCell<
+        Option<(
+            crate::app::copy_selection::SelectedCopy,
+            ketchup_application::copies::CopySource,
+        )>,
+    >,
     /// Set while the viewport's frame searches snaps: the searches take the
     /// parts the store's thread has answered and wait for none. A click
     /// waits for them before.
@@ -191,9 +231,10 @@ pub(crate) struct HoverState {
     /// The last viewport frame asked for another to snap to parts that had
     /// not come.
     pub(crate) awaits_snaps: std::cell::Cell<bool>,
-    /// The snap of the last viewport frame that went without none: a point
-    /// the pointer holds is not let go while its snaps are built again.
-    pub(crate) held_snap: RefCell<Option<SnapResult>>,
+    /// The revision this viewport frame searches snaps in, and whether the last frame's `snap`
+    /// was found in the same one.
+    pub(crate) snapped_revision: std::cell::Cell<Option<u64>>,
+    pub(crate) snap_is_current: std::cell::Cell<bool>,
     /// Exact parts missing from `snap_parts` with at least this many
     /// triangles together build their snaps off the UI thread.
     pub(crate) background_snap_triangles: usize,
@@ -305,6 +346,8 @@ pub(crate) struct Dock {
     pub(crate) hatch_draft: Option<crate::app::underlay_hatch_card::HatchDraft>,
     /// The Dimension card of a linear dimension picked alone in a drawing.
     pub(crate) dimension_draft: Option<crate::app::underlay_dimension_card::DimensionDraft>,
+    /// The coordinate of the selection's lowest corner being typed over.
+    pub(crate) position_draft: Option<crate::app::selection_position_ui::PositionDraft>,
 }
 
 /// The command search field: typed text, highlighted result, focus request.
@@ -327,22 +370,28 @@ pub(crate) struct ClassificationInputs {
 #[cfg(test)]
 pub(crate) const SYSTEM_CLIPBOARD_TEXT: &str = "Ketchup object selection";
 
-pub(crate) struct DrawingClipboard {
-    pub(crate) underlay: ketchup_model::underlay::UnderlayId,
-    pub(crate) objects: Vec<u32>,
-}
-
 /// The platform text is a frozen selection, never an id into another window.
 #[derive(Default)]
 pub(crate) struct Clipboard {
     pub(crate) text: String,
     pub(crate) pending: Option<crate::app::clipboard::Placement>,
-    pub(crate) local_revision: Option<u64>,
-    pub(crate) drawing: Option<DrawingClipboard>,
-    pub(crate) occurrences: Vec<OccurrenceId>,
-    pub(crate) cut_occurrences: Vec<CutClipboardOccurrence>,
+    /// The parts, components and groups copied or cut, as they were then.
+    pub(crate) local: Option<ketchup_application::copies::CopySource>,
+    /// The objects of a drawing copied, as they were then.
+    pub(crate) drawing: Option<ketchup_model::underlay::paste::CopiedObjects>,
     /// A copy or cut not yet written to the system clipboard.
     pub(crate) announce: bool,
+}
+
+#[cfg(test)]
+impl Clipboard {
+    /// The parts copied, those of groups too.
+    pub(crate) fn copied_parts(&self) -> Vec<OccurrenceId> {
+        self.local
+            .iter()
+            .flat_map(|source| source.members())
+            .collect()
+    }
 }
 
 /// CAM, FEA and PDM review workflows and their open dialogs.
@@ -364,6 +413,18 @@ pub(crate) struct ReviewWorkflows {
 pub(crate) struct ExactState {
     pub(crate) worker_path: Option<PathBuf>,
     pub(crate) worker_attempted: bool,
+    /// How long a confirmation waits for the exact result of its edit.
+    pub(crate) confirmation_wait: Duration,
+    /// The exact solid the open tool previews.
+    pub(crate) live: crate::app::live_exact_preview::LiveExactPreview,
+    /// The confirmed edit whose exact solid is being calculated.
+    pub(crate) confirming: Option<crate::app::exact_confirmation::ConfirmingEdit>,
+    /// Its finished evaluation, while the edit is confirmed again with it.
+    pub(crate) confirmed_answer: Option<crate::app::exact_candidate::ExactCandidate>,
+    /// The program edit planned when it was confirmed first.
+    pub(crate) confirmed_plan: Option<crate::program_transform::PlannedProgramEdit>,
+    /// What was asked for while an edit was calculated, in order.
+    pub(crate) waiting: crate::app::waiting_input::WaitingInput,
     pub(crate) task: Option<ExactEvaluationTask>,
     /// When the running evaluation started; progress is shown only for long ones.
     pub(crate) task_started: Option<Instant>,
@@ -377,6 +438,10 @@ pub(crate) struct ExactState {
     pub(crate) topology_result_history: BTreeMap<ExactSource, ExactResultRegistry>,
     pub(crate) source: Option<ExactSource>,
     pub(crate) retry_at: Option<Instant>,
+    /// What no solid can be built of.
+    pub(crate) refused: BTreeSet<DefinitionId>,
+    /// Those of it the status line named last, and in which words.
+    pub(crate) named_refused: Option<(BTreeSet<DefinitionId>, String)>,
     /// Status-bar body and reference counts for (document, revision, exact
     /// contents): counting checks every package's freshness, too slow per frame.
     pub(crate) status_counts: std::cell::Cell<Option<(ExactCacheKey, usize, usize)>>,
@@ -384,6 +449,8 @@ pub(crate) struct ExactState {
     /// revision, topology contents): hover resolves the face of every body
     /// under the pointer, and each lookup checked every package's freshness.
     pub(crate) topology_by_definition: std::cell::RefCell<Option<TopologyByDefinition>>,
+    /// Where the dimensions on the model are, asked for in every frame that shows one.
+    pub(crate) followed: std::cell::RefCell<Option<crate::app::followed_dimensions::FollowedCache>>,
     /// A box face the user clicked in the viewport before that body's exact
     /// result was shown; the selection moves to the exact face once it is.
     pub(crate) clicked_box_face: Option<ketchup_interaction::SelectionId>,
@@ -453,6 +520,8 @@ pub(crate) struct DrawingsState {
         std::cell::RefCell<Option<(ExactCacheKey, crate::app::project_drawings::FoundZero)>>,
     /// The set previewed beside the window.
     pub(crate) preview: crate::app::sheet_preview::SheetPreviewState,
+    /// The views placed on their sheets, which Undo takes back.
+    pub(crate) view_places: crate::app::view_place_history::ViewPlaceHistory,
 }
 
 /// Viewer sharing preparation kept as project companion data, not CAD.
@@ -523,6 +592,8 @@ pub(crate) struct RenderState {
     /// `plan` was built while the program was still being evaluated, so it
     /// lacks the threads of program parts until it is built again.
     pub(crate) plan_awaits_program: bool,
+    /// The plan of the document with the solid the open tool previews.
+    pub(crate) preview_plan: Option<crate::app::scene_plan::PreviewPlan>,
     /// The last Move/Rotate/Scale preview plan: its base plan, the placements
     /// it shows and the plan itself.
     pub(crate) moved_plan: Option<MovedPlan>,
@@ -585,6 +656,12 @@ pub(crate) type MovedPlan = (
 );
 
 impl RenderState {
+    /// Lets the next frame build its plans again.
+    pub(crate) fn forget_plans(&mut self) {
+        self.plan = None;
+        self.preview_plan = None;
+    }
+
     /// `plan` with a Move/Rotate/Scale preview's instances placed and Rotate's
     /// copies added; `plan` itself without either. A frame whose placements did not
     /// change (the camera turned, the pointer rested) gets the same plan back, so the

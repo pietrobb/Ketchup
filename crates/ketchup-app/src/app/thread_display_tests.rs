@@ -241,7 +241,7 @@ fn a_plan_built_before_the_program_is_evaluated_gains_the_bolt_thread_after() {
     crate::drawn_shape::tests::evaluate_exact(&mut app);
     let snapshot = app.document.current();
     app.program_evaluations.forget();
-    let early = app.rebuild_render_plan(&snapshot);
+    let early = app.scene_plan(&snapshot);
     assert!(helix_about(&early, &snapshot, "s", [0.0; 3], [0.0, 0.0, 1.0], 4.0).is_none());
     // The tapped hole is in the document, so it is drawn at once.
     assert!(
@@ -257,8 +257,10 @@ fn a_plan_built_before_the_program_is_evaluated_gains_the_bolt_thread_after() {
     );
 
     app.program_evaluations.get_blocking(&program()).unwrap();
-    assert!(app.render_plan_misses_program());
-    let later = app.rebuild_render_plan(&snapshot);
-    assert!(!app.render_plan_misses_program());
+    let later = app.scene_plan(&snapshot);
+    assert!(
+        Arc::ptr_eq(&later, &app.scene_plan(&snapshot)),
+        "built again once"
+    );
     assert!(helix_about(&later, &snapshot, "s", [0.0; 3], [0.0, 0.0, 1.0], 4.0).is_some());
 }

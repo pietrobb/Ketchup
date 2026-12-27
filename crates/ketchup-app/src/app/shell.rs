@@ -1,6 +1,7 @@
 //! Construction of the application, the per-frame entry point `ui`, theme, top bar, menu bar, status bar and About window.
 
 use super::tool_gesture::TypedMove;
+use super::view_context_menu::{bar_menu, submenu};
 use crate::*;
 
 impl KetchupApp {
@@ -112,11 +113,12 @@ impl KetchupApp {
             feature_history: feature_history_ui::FeatureHistoryUiState::default(),
             push_pull: app_state::PushPullState {
                 distance_input: String::new(),
-                face_offset_evaluation: None,
-                face_offset_preview_due: None,
                 smart_proposal: None,
                 smart_planning: None,
                 last: None,
+                repeats_mm: None,
+                note: None,
+                pressed: None,
                 preview_check: std::cell::RefCell::new(None),
             },
             program_evaluations: Default::default(),
@@ -124,7 +126,7 @@ impl KetchupApp {
             solid_tools: app_state::SolidToolInputs {
                 target: None,
                 revolve: None,
-                loft_input_sections: None,
+                finish_offer: String::new(),
                 pocket_editor_feature: None,
                 pocket_depth_input: String::new(),
                 pocket_depth_source: String::new(),
@@ -187,6 +189,8 @@ impl KetchupApp {
                 orbit_anchor: None,
                 wheel_active: false,
                 viewport_rect: None,
+                saved_view_pending: None,
+                saved_view_shown: None,
                 zoom_fit_pending: false,
                 zoom_fit_pending_quiet: false,
             },
@@ -199,19 +203,28 @@ impl KetchupApp {
             dimension_fields: Default::default(),
             picked_joint: None,
             joint_fields: Default::default(),
-            picked_annotation: None,
+            picked_mark: None,
             hover: app_state::HoverState {
                 target: None,
+                object: None,
                 drawn_profile: None,
                 pick: None,
                 snap: None,
                 overlap_index: 0,
                 alt_choice: false,
+                kept_tie: false,
                 pointer: None,
+                flat_face: RefCell::default(),
+                sweep: RefCell::default(),
+                rings: Vec::new(),
                 projection_cache: RefCell::new(None),
+                reach: RefCell::default(),
+                selected_parts: RefCell::default(),
+                copy_source: RefCell::default(),
                 answered_parts_only: std::cell::Cell::new(false),
                 awaits_snaps: std::cell::Cell::new(false),
-                held_snap: RefCell::new(None),
+                snapped_revision: std::cell::Cell::default(),
+                snap_is_current: std::cell::Cell::default(),
                 background_snap_triangles: scene_snapping::BACKGROUND_SNAP_TRIANGLES,
                 snap_parts: scene_snapping::SnapPartStore::default(),
                 exact_projection_cache: RefCell::new(None),
@@ -243,10 +256,12 @@ impl KetchupApp {
                 session: None,
                 input: TransformInputInterpreter::default(),
                 correction: None,
+                drawing_copy: None,
             },
             value_box: app_state::ValueBox {
                 input: String::new(),
                 focus: false,
+                refusal: None,
             },
             clipboard: app_state::Clipboard::default(),
             modal: None,
@@ -272,6 +287,12 @@ impl KetchupApp {
             exact: app_state::ExactState {
                 worker_path: None,
                 worker_attempted: false,
+                confirmation_wait: exact_candidate::CONFIRMATION_WAIT,
+                live: Default::default(),
+                confirming: None,
+                confirmed_answer: None,
+                confirmed_plan: None,
+                waiting: Default::default(),
                 task: None,
                 task_started: None,
                 producers_requested: 0,
@@ -283,7 +304,10 @@ impl KetchupApp {
                 source: None,
                 retry_at: None,
                 status_counts: std::cell::Cell::new(None),
+                named_refused: None,
+                refused: BTreeSet::new(),
                 topology_by_definition: std::cell::RefCell::new(None),
+                followed: std::cell::RefCell::new(None),
                 clicked_box_face: None,
                 published_epochs: None,
             },
@@ -291,6 +315,7 @@ impl KetchupApp {
                 cache: DerivedRenderCache::for_viewport(),
                 plan: None,
                 plan_awaits_program: false,
+                preview_plan: None,
                 moved_plan: None,
                 overlay_edge_cache: RefCell::new(BTreeMap::new()),
                 projected_overlay_edges: RefCell::default(),
@@ -521,11 +546,11 @@ impl KetchupApp {
     ///
     /// Deriving them costs seconds on an imported mesh, so recomputing them
     /// every frame freezes the viewport while a body is hovered or selected.
-    pub(crate) fn overlay_feature_edges<G: Copy + Ord>(
+    pub(crate) fn overlay_feature_edges(
         &self,
         definition_id: DefinitionId,
         identity: &str,
-        build: impl FnOnce() -> (Vec<[f32; 3]>, Vec<[u32; 3]>, Vec<Option<G>>),
+        build: impl FnOnce() -> Vec<([u32; 2], Vec<u32>)>,
     ) -> Arc<Vec<([u32; 2], Vec<u32>)>> {
         let mut cache = self.render.overlay_edge_cache.borrow_mut();
         if let Some(cached) = cache.get(&definition_id)
@@ -533,12 +558,7 @@ impl KetchupApp {
         {
             return Arc::clone(&cached.edges);
         }
-        let (positions, triangles, face_groups) = build();
-        let edges = Arc::new(renderer::feature_edge_triangles(
-            &positions,
-            &triangles,
-            &face_groups,
-        ));
+        let edges = Arc::new(build());
         cache.insert(
             definition_id,
             OverlayEdges {
@@ -704,19 +724,12 @@ impl KetchupApp {
         self.gesture
             .drag
             .close::<super::underlay_grips::UnderlayGripDrag>();
-        self.clear_measurement();
-        self.gesture.underlay_fit.clear_points();
-        self.gesture.underlay_offset = None;
-        self.gesture.underlay_mirror_from = None;
+        self.clear_clicked_points();
         self.gesture.underlay_text = None;
-        self.gesture.underlay_dimension.clear();
-        self.gesture.underlay_angle_lines.clear();
-        self.gesture.underlay_circle = None;
-        self.gesture.underlay_elevation_datum = None;
-        self.gesture.underlay_quick_points = None;
-        self.gesture.underlay_leader.clear();
         self.gesture.mirror = None;
         self.gesture.planar_offset_mm = None;
+        self.gesture.offset = None;
+        self.gesture.sweep = None;
     }
 
     pub(crate) fn value_label_key(&self) -> &'static str {
@@ -724,11 +737,12 @@ impl KetchupApp {
             ActiveTool::Line => "value-label-distance",
             ActiveTool::Rectangle => "value-label-width-depth",
             ActiveTool::Circle => "value-label-radius",
-            ActiveTool::Polygon if self.gesture.sketch.start.is_none() => "value-label-sides",
+            ActiveTool::Polygon if self.sketch_for_value().start.is_none() => "value-label-sides",
             ActiveTool::Polygon => "value-label-radius",
-            ActiveTool::Ellipse if self.gesture.sketch.end.is_none() => "value-label-radius",
+            ActiveTool::Ellipse if self.sketch_for_value().end.is_none() => "value-label-radius",
             ActiveTool::Ellipse => "value-label-second-radius",
             ActiveTool::Spline => "value-label-distance",
+            ActiveTool::Arc if self.sketch_for_value().end.is_none() => "value-label-distance",
             ActiveTool::Arc => "value-label-bulge",
             ActiveTool::Revolve => "value-label-angle",
             ActiveTool::Shell => "value-label-thickness",
@@ -745,8 +759,20 @@ impl KetchupApp {
             {
                 "value-label-distance"
             }
+            _ if self.places_dimension_line() => "value-label-distance",
             _ => "value-label-dimensions",
         }
+    }
+
+    /// The unit of the value box: that of what [`Self::value_label_key`] names.
+    pub(crate) fn value_unit(&self) -> String {
+        self.catalog.text(match self.value_label_key() {
+            "value-label-angle" => "unit-degree",
+            "value-label-scale-factor" => "unit-factor",
+            // A count.
+            "value-label-sides" => return String::new(),
+            _ => "unit-mm",
+        })
     }
 
     /// What a typed length expression comes to, shown above the value box
@@ -772,6 +798,9 @@ impl KetchupApp {
         }
         if self.value_box_separates_one_length() {
             return Some(self.catalog.text("value-x-separates"));
+        }
+        if let Some(offset) = self.offset_preview() {
+            return Some(offset);
         }
         let value = self
             .value_box_takes_one_length()
@@ -842,7 +871,7 @@ impl KetchupApp {
     /// conversion, a copy array count never.
     fn move_preview(&self) -> Option<String> {
         let input = self.value_box.input.trim();
-        if super::tool_gesture::is_move_copy_array(input) {
+        if super::tool_gesture::is_copy_array(input) {
             return None;
         }
         let value = match self.typed_move()? {
@@ -864,6 +893,7 @@ impl KetchupApp {
                 ));
             }
             TypedMove::Vector(delta_mm)
+            | TypedMove::To(delta_mm)
             | TypedMove::Distance {
                 delta_mm: Some(delta_mm),
                 ..
@@ -880,6 +910,28 @@ impl KetchupApp {
                 }
                 self.preview_number(distance_mm)
             }
+        };
+        Some(
+            self.catalog
+                .format("value-length-preview", &BTreeMap::from([("value", value)])),
+        )
+    }
+
+    /// An offset or a length at an angle typed for the next point of a line or a grip,
+    /// written as how far it goes along each axis.
+    fn offset_preview(&self) -> Option<String> {
+        use crate::length_input::{TypedOffset, parse_offset};
+        if self.value_label_key() != "value-label-distance" {
+            return None;
+        }
+        let along = |values: &[f64]| {
+            let values = values.iter().map(|value| self.preview_number(value + 0.0));
+            values.collect::<Vec<_>>().join("; ")
+        };
+        let value = match parse_offset(&self.value_box.input, self.window.decimal)? {
+            TypedOffset::InPlane(values) => along(&values),
+            TypedOffset::InSpace(values) => along(&values),
+            TypedOffset::Distance(_) => return None,
         };
         Some(
             self.catalog
@@ -1154,8 +1206,8 @@ impl KetchupApp {
             widgets.open.bg_stroke = Stroke::NONE;
             ui.spacing_mut().item_spacing.x = 2.0;
             ui.spacing_mut().button_padding = Vec2::new(9.0, 3.0);
-            ui.menu_button(self.catalog.text("menu-file"), |ui| self.file_menu(ui));
-            ui.menu_button(self.catalog.text("menu-edit"), |ui| {
+            bar_menu(ui, self.catalog.text("menu-file"), |ui| self.file_menu(ui));
+            bar_menu(ui, self.catalog.text("menu-edit"), |ui| {
                 self.menu_command(ui, AppCommand::Undo);
                 self.menu_command(ui, AppCommand::Redo);
                 ui.separator();
@@ -1164,6 +1216,7 @@ impl KetchupApp {
                 self.menu_command(ui, AppCommand::Paste);
                 self.menu_command(ui, AppCommand::Duplicate);
                 self.menu_command(ui, AppCommand::Delete);
+                self.menu_command(ui, AppCommand::DeleteGuides);
                 self.menu_command(ui, AppCommand::Group);
                 self.menu_command(ui, AppCommand::Ungroup);
                 self.menu_command(ui, AppCommand::MakeUnique);
@@ -1171,7 +1224,7 @@ impl KetchupApp {
                 self.menu_command(ui, AppCommand::InvertSelection);
                 self.menu_command(ui, AppCommand::Deselect);
             });
-            ui.menu_button(self.catalog.text("menu-view"), |ui| {
+            bar_menu(ui, self.catalog.text("menu-view"), |ui| {
                 self.menu_command(ui, AppCommand::PreviousView);
                 self.menu_command(ui, AppCommand::HomeView);
                 self.menu_command(ui, AppCommand::ViewIso);
@@ -1198,54 +1251,15 @@ impl KetchupApp {
                 {
                     self.remember_display_settings();
                 }
-                ui.horizontal(|ui| {
-                    self.menu_command(ui, AppCommand::ViewProjection);
-                    self.menu_command(ui, AppCommand::View(ViewFlag::Grid));
-                    self.menu_command(ui, AppCommand::View(ViewFlag::Axes));
-                    self.menu_command(ui, AppCommand::View(ViewFlag::WhiteBackground));
-                });
-                ui.horizontal(|ui| {
-                    self.menu_command(ui, AppCommand::View(ViewFlag::Shadows));
-                    self.menu_command(ui, AppCommand::View(ViewFlag::Fog));
-                    self.menu_command(ui, AppCommand::View(ViewFlag::HiddenObjects));
-                });
-                ui.horizontal(|ui| {
-                    self.menu_command(ui, AppCommand::View(ViewFlag::Xray));
-                    self.menu_command(ui, AppCommand::ViewShaded);
-                    self.menu_command(ui, AppCommand::View(ViewFlag::Wireframe));
-                });
-                ui.horizontal(|ui| {
-                    self.menu_command(ui, AppCommand::View(ViewFlag::Monochrome));
-                    self.menu_command(ui, AppCommand::View(ViewFlag::HiddenLine));
-                    self.menu_command(ui, AppCommand::View(ViewFlag::Edges));
-                });
-                ui.horizontal(|ui| {
-                    self.menu_command(ui, AppCommand::View(ViewFlag::Profiles));
-                    self.menu_command(ui, AppCommand::View(ViewFlag::DepthCue));
-                    self.menu_command(ui, AppCommand::View(ViewFlag::Endpoints));
-                });
-                ui.horizontal(|ui| {
-                    self.menu_command(ui, AppCommand::View(ViewFlag::FadeDistantEdges));
-                    self.menu_command(ui, AppCommand::View(ViewFlag::HighContrastEdges));
-                    self.menu_command(ui, AppCommand::View(ViewFlag::SelectionHalo));
-                });
-                ui.horizontal(|ui| {
-                    self.menu_command(ui, AppCommand::View(ViewFlag::Midpoints));
-                    self.menu_command(ui, AppCommand::View(ViewFlag::Extensions));
-                    self.menu_command(ui, AppCommand::View(ViewFlag::Jitter));
-                });
-                ui.horizontal(|ui| {
-                    self.menu_command(ui, AppCommand::View(ViewFlag::Dashes));
-                    self.menu_command(ui, AppCommand::View(ViewFlag::ColorByAxis));
-                    self.menu_command(ui, AppCommand::View(ViewFlag::Halos));
-                });
-                self.menu_command(ui, AppCommand::View(ViewFlag::DraftAnalysis));
+                self.menu_command(ui, AppCommand::ViewProjection);
+                self.display_submenu(ui);
+                self.menu_command(ui, AppCommand::Section);
                 self.modeled_threads_checkbox(ui);
                 ui.separator();
                 self.menu_command(ui, AppCommand::Hide);
                 self.menu_command(ui, AppCommand::Unhide);
             });
-            ui.menu_button(self.catalog.text("menu-draw"), |ui| {
+            bar_menu(ui, self.catalog.text("menu-draw"), |ui| {
                 self.menu_command(ui, AppCommand::Line);
                 self.menu_command(ui, AppCommand::Rectangle);
                 self.menu_command(ui, AppCommand::Circle);
@@ -1254,7 +1268,7 @@ impl KetchupApp {
                 self.menu_command(ui, AppCommand::Ellipse);
                 self.menu_command(ui, AppCommand::Spline);
             });
-            ui.menu_button(self.catalog.text("menu-tools"), |ui| {
+            bar_menu(ui, self.catalog.text("menu-tools"), |ui| {
                 self.menu_command(ui, AppCommand::Select);
                 self.menu_command(ui, AppCommand::PushPull);
                 self.menu_command(ui, AppCommand::Move);
@@ -1273,6 +1287,7 @@ impl KetchupApp {
                 self.menu_command(ui, AppCommand::DimensionIntoUnderlay);
                 self.menu_command(ui, AppCommand::AlignedDimensionIntoUnderlay);
                 self.menu_command(ui, AppCommand::ContinuedDimensionIntoUnderlay);
+                self.menu_command(ui, AppCommand::BaselineDimensionIntoUnderlay);
                 self.menu_command(ui, AppCommand::AngularDimensionIntoUnderlay);
                 self.menu_command(ui, AppCommand::RadiusDimensionIntoUnderlay);
                 self.menu_command(ui, AppCommand::DiameterDimensionIntoUnderlay);
@@ -1298,14 +1313,14 @@ impl KetchupApp {
                     )
                     .clicked()
                 {
-                    self.unlink_pulled_areas();
+                    self.in_turn(Self::unlink_pulled_areas);
                     ui.close();
                 }
                 if ui
                     .button(self.catalog.text("menu-assign-production-codes"))
                     .clicked()
                 {
-                    self.assign_production_codes();
+                    self.in_turn(Self::assign_production_codes);
                     ui.close();
                 }
                 self.underlay_view_menu(ui);
@@ -1315,11 +1330,10 @@ impl KetchupApp {
                 self.menu_command(ui, AppCommand::Orbit);
                 self.menu_command(ui, AppCommand::Pan);
             });
-            ui.menu_button(self.catalog.text("menu-model"), |ui| {
+            bar_menu(ui, self.catalog.text("menu-model"), |ui| {
                 self.menu_command(ui, AppCommand::PlanarOffset);
                 self.menu_command(ui, AppCommand::Helix);
                 self.menu_command(ui, AppCommand::Sweep);
-                self.menu_command(ui, AppCommand::Loft);
                 self.menu_command(ui, AppCommand::Revolve);
                 self.menu_command(ui, AppCommand::Shell);
                 self.menu_command(ui, AppCommand::Fillet);
@@ -1356,7 +1370,7 @@ impl KetchupApp {
                 self.menu_command(ui, AppCommand::RenameDefinition);
                 ui.separator();
             });
-            ui.menu_button(self.catalog.text("menu-window"), |ui| {
+            bar_menu(ui, self.catalog.text("menu-window"), |ui| {
                 let mut dock_shown = !self.window.panes.dock_collapsed;
                 if ui
                     .checkbox(&mut dock_shown, self.catalog.text("dock-side-panel"))
@@ -1383,7 +1397,7 @@ impl KetchupApp {
                 ui.separator();
                 self.menu_command(ui, AppCommand::MaterialTakeoff);
                 ui.separator();
-                ui.menu_button(self.catalog.text("menu-language"), |ui| {
+                submenu(ui, self.catalog.text("menu-language"), |ui| {
                     for language in language::UiLanguage::ALL {
                         if ui
                             .radio(self.language == Some(language), language.native_name())
@@ -1395,10 +1409,10 @@ impl KetchupApp {
                     }
                 });
             });
-            ui.menu_button(self.catalog.text("menu-plugins"), |ui| {
+            bar_menu(ui, self.catalog.text("menu-plugins"), |ui| {
                 self.show_plugins_menu(ui);
             });
-            ui.menu_button(self.catalog.text("menu-help"), |ui| {
+            bar_menu(ui, self.catalog.text("menu-help"), |ui| {
                 self.menu_command(ui, AppCommand::Shortcuts);
                 self.menu_command(ui, AppCommand::About);
             });
@@ -1495,6 +1509,8 @@ impl KetchupApp {
         }
         if undo {
             self.program_detach_notice = None;
+            // As the Undo command, it stops the edit being calculated.
+            self.cancel_confirmation();
             if self.document.current().revision_id() == detaching_revision {
                 self.undo();
             }
@@ -1529,16 +1545,11 @@ impl KetchupApp {
                     &BTreeMap::from([("count", hidden.to_string())]),
                 ));
             }
-            if let Some(edit_context) = self.selection.edit_context.last() {
-                let (key, id) = match edit_context {
-                    EditContext::Group(id) => ("status-editing-group", id.0),
-                    EditContext::Definition { definition_id, .. } => {
-                        ("status-editing-component", definition_id.0)
-                    }
-                };
+            if !self.selection.edit_context.is_empty() {
+                let names = self.edit_context_names().join(" > ");
                 context.push(
                     self.catalog
-                        .format(key, &BTreeMap::from([("id", id.to_string())])),
+                        .format("status-editing", &BTreeMap::from([("path", names)])),
                 );
             }
             context.push(self.digest.clone());
@@ -1613,11 +1624,13 @@ impl KetchupApp {
                     )
                     .halign(egui::Align::LEFT),
                 );
+                // The buttons stay put when a chip gets longer or shorter: one that moved
+                // between the press and the release was not clicked.
+                self.ortho_button(ui);
+                self.lineweights_button(ui);
                 for text in chips.into_iter().rev() {
                     status_chip(ui, palette, &text);
                 }
-                self.ortho_button(ui);
-                self.lineweights_button(ui);
             });
         });
     }
@@ -1628,6 +1641,7 @@ impl KetchupApp {
     /// integration and by the offscreen [`crate::testing::HeadlessShell`].
     pub fn ui(&mut self, context: &egui::Context) {
         self.begin_live_image_frame();
+        self.leave_out_for_another_choice();
         self.file.activity.context = Some(context.clone());
         self.poll_live_consent(context);
         self.poll_live_bridge(context);
@@ -1654,6 +1668,8 @@ impl KetchupApp {
             // The next frame starts the exact evaluation of what it changed.
             context.request_repaint();
         }
+        self.poll_confirmation(context);
+        self.poll_waiting_input(context);
         // A picture decoded or a large mesh built since on its own thread needs a
         // new plan to be shown. `|`, not `||`: both are received.
         if self.render.cache.receive_pictures()
@@ -1662,7 +1678,7 @@ impl KetchupApp {
                 .cache
                 .receive_meshes(self.file.container_data.blobs())
         {
-            self.render.plan = None;
+            self.render.forget_plans();
         }
         if self.poll_area_click()
             | self.poll_hatch_clicks()
@@ -1673,8 +1689,10 @@ impl KetchupApp {
             context.request_repaint_after(std::time::Duration::from_millis(30));
         }
         let palette = self.palette();
+        super::ui_fonts::install_ui_fonts(context);
         apply_shell_style(context, palette);
-        self.handle_shortcuts(context);
+        self.drop_covered_mark();
+        self.keys_in_order(context);
 
         // Chrome surfaces carry a hairline on the edge they meet the viewport
         // on, so the shell reads as panels around a canvas rather than as one
@@ -1733,11 +1751,8 @@ impl KetchupApp {
         self.show_tag_clear_window(context);
         self.show_tag_rename_window(context);
         self.show_tag_assignment_window(context);
-        self.show_occurrence_align_window(context);
-        self.show_occurrence_distribution_window(context);
-        self.show_linear_pattern_window(context);
-        self.show_rectangular_pattern_window(context);
-        self.show_circular_pattern_window(context);
+        self.show_arrange_window(context);
+        self.show_pattern_window(context);
         self.show_linetype_window(context);
         self.show_dimension_style_window(context);
         self.show_print_window_dialog(context);

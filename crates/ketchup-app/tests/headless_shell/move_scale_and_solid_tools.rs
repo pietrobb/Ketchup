@@ -100,22 +100,20 @@ fn exact_align_previews_then_commits_one_transform_batch_with_undo_redo() {
 
     for axis in [Axis::X, Axis::Y, Axis::Z] {
         for mode in [AlignMode::Minimum, AlignMode::Center, AlignMode::Maximum] {
-            assert!(shell.app_mut().preview_align_occurrences(
-                OccurrenceId(2),
-                OccurrenceId(1),
+            assert!(shell.app_mut().preview_arrange_occurrences(
+                &[OccurrenceId(2), OccurrenceId(1)],
                 axis,
-                mode,
+                Arrangement::Align(mode)
             ));
             assert_eq!(shell.app().document_revision(), before_revision);
             assert_eq!(shell.app().canonical_digest(), before_digest);
         }
     }
 
-    assert!(shell.app_mut().preview_align_occurrences(
-        OccurrenceId(2),
-        OccurrenceId(1),
+    assert!(shell.app_mut().preview_arrange_occurrences(
+        &[OccurrenceId(2), OccurrenceId(1)],
         Axis::X,
-        AlignMode::Maximum,
+        Arrangement::Align(AlignMode::Maximum)
     ));
     assert_eq!(shell.app().document_revision(), before_revision);
     assert_eq!(shell.app().canonical_digest(), before_digest);
@@ -145,11 +143,10 @@ fn exact_align_preview_fails_closed_after_the_document_changes() {
     let mut shell = Shell::new();
     shell.click_at(shell.viewport_rect().center());
     assert!(shell.app_mut().copy_selected(Vec3::new(150.0, 25.0, 0.0)));
-    assert!(shell.app_mut().preview_align_occurrences(
-        OccurrenceId(2),
-        OccurrenceId(1),
+    assert!(shell.app_mut().preview_arrange_occurrences(
+        &[OccurrenceId(2), OccurrenceId(1)],
         Axis::Y,
-        AlignMode::Center,
+        Arrangement::Align(AlignMode::Center)
     ));
     assert!(shell.app_mut().move_selected(Vec3::new(0.0, 10.0, 0.0)));
     let changed_digest = shell.app().canonical_digest();
@@ -539,11 +536,7 @@ fn reselecting_after_numeric_move_starts_a_new_history_step() {
             .to_owned();
         shell.catalog().format(
             "outliner-object",
-            &BTreeMap::from([
-                ("name", name),
-                ("dimensions", "100 × 60 × 20".to_owned()),
-                ("visibility", "◉".to_owned()),
-            ]),
+            &BTreeMap::from([("name", name), ("dimensions", "100 × 60 × 20".to_owned())]),
         )
     };
     let first_row = row_label(&shell, OccurrenceId(1));
@@ -592,11 +585,7 @@ fn reselecting_after_numeric_rotate_starts_a_new_history_step() {
             .to_owned();
         shell.catalog().format(
             "outliner-object",
-            &BTreeMap::from([
-                ("name", name),
-                ("dimensions", "100 × 60 × 20".to_owned()),
-                ("visibility", "◉".to_owned()),
-            ]),
+            &BTreeMap::from([("name", name), ("dimensions", "100 × 60 × 20".to_owned())]),
         )
     };
     let first_row = row_label(&shell, OccurrenceId(1));
@@ -1287,14 +1276,14 @@ fn a_pinned_move_travels_along_the_blue_axis_and_the_arrow_releases_the_pin() {
         origin.z + size.z,
     );
 
-    // Without a pin the pointer stays on the plane it grabbed, which is exactly
-    // why a part could never be set down on top of another one.
+    // Without a pin, and beside every axis, the pointer stays on the plane it grabbed.
     shell.click_command(AppCommand::Move);
     assert!(!shell.app().move_copy_mode_active());
     let before_digest = shell.app().canonical_digest();
     let from = shell.app().project_to_screen(top_centre, rect);
     let lifted = Vec3::new(top_centre.x, top_centre.y, top_centre.z + 40.0);
-    shell.drag(from, shell.app().project_to_screen(lifted, rect));
+    let beside_blue = shell.app().project_to_screen(lifted, rect) + Vec2::new(30.0, 0.0);
+    shell.drag(from, beside_blue);
     assert!(!shell.app().move_copy_mode_active());
     assert_eq!(
         shell.app().occurrence_box_geometry(1).unwrap().0.z,
@@ -1783,10 +1772,7 @@ fn d_profile_solid_intersect_preserves_review_lifecycle_exact_mesh_and_arc_linea
     let start = Vec3::new(120.0, 20.0, 0.0);
     let end = Vec3::new(140.0, 20.0, 0.0);
     let bulge = Vec3::new(130.0, 30.0, 0.0);
-    shell.click_command(AppCommand::Arc);
-    shell.click_at(shell.app().viewport_position(start).unwrap());
-    shell.click_at(shell.app().viewport_position(end).unwrap());
-    shell.click_at(shell.app().viewport_position(bulge).unwrap());
+    shell.draw_closed_arc(start, end, bulge);
     shell.click_command(AppCommand::PushPull);
     push_pull_typed_depth(&mut shell, "20");
     assert!(shell.app_mut().move_selected(Vec3::new(-100.0, 0.0, 0.0)));
@@ -1812,7 +1798,7 @@ fn d_profile_solid_intersect_preserves_review_lifecycle_exact_mesh_and_arc_linea
         shell.move_pointer(tool);
         for _ in 0..4 {
             if shell.app().hovered_selection().is_some_and(|selection| {
-                selection.instance_path == InstancePath::root(OccurrenceId(2))
+                selection.instance_path == InstancePath::root(OccurrenceId(3))
             }) {
                 break;
             }
@@ -1823,7 +1809,7 @@ fn d_profile_solid_intersect_preserves_review_lifecycle_exact_mesh_and_arc_linea
                 .app()
                 .hovered_selection()
                 .map(|selection| selection.instance_path.clone()),
-            Some(InstancePath::root(OccurrenceId(2)))
+            Some(InstancePath::root(OccurrenceId(3)))
         );
         shell.click_at(tool);
         assert!(
@@ -1973,10 +1959,7 @@ fn d_profile_solid_union_preserves_review_lifecycle_exact_mesh_and_arc_lineage()
     let start = Vec3::new(-10.0, -20.0, 0.0);
     let end = Vec3::new(-10.0, 80.0, 0.0);
     let bulge = Vec3::new(120.0, 30.0, 0.0);
-    shell.click_command(AppCommand::Arc);
-    shell.click_at(shell.app().viewport_position(start).unwrap());
-    shell.click_at(shell.app().viewport_position(end).unwrap());
-    shell.click_at(shell.app().viewport_position(bulge).unwrap());
+    shell.draw_closed_arc(start, end, bulge);
     shell.click_command(AppCommand::PushPull);
     push_pull_typed_depth(&mut shell, "20");
     assert_eq!(shell.app().active_box_count(), 2);
@@ -2016,7 +1999,7 @@ fn d_profile_solid_union_preserves_review_lifecycle_exact_mesh_and_arc_lineage()
         shell.move_pointer(tool);
         for _ in 0..4 {
             if shell.app().hovered_selection().is_some_and(|selection| {
-                selection.instance_path == InstancePath::root(OccurrenceId(2))
+                selection.instance_path == InstancePath::root(OccurrenceId(3))
             }) {
                 break;
             }
@@ -2027,7 +2010,7 @@ fn d_profile_solid_union_preserves_review_lifecycle_exact_mesh_and_arc_lineage()
                 .app()
                 .hovered_selection()
                 .map(|selection| selection.instance_path.clone()),
-            Some(InstancePath::root(OccurrenceId(2)))
+            Some(InstancePath::root(OccurrenceId(3)))
         );
         shell.click_at(tool);
         assert!(
@@ -2166,10 +2149,7 @@ fn d_profile_solid_split_preserves_review_lifecycle_partition_mesh_and_arc_linea
     let start = Vec3::new(120.0, 20.0, 0.0);
     let end = Vec3::new(140.0, 20.0, 0.0);
     let bulge = Vec3::new(130.0, 30.0, 0.0);
-    shell.click_command(AppCommand::Arc);
-    shell.click_at(shell.app().viewport_position(start).unwrap());
-    shell.click_at(shell.app().viewport_position(end).unwrap());
-    shell.click_at(shell.app().viewport_position(bulge).unwrap());
+    shell.draw_closed_arc(start, end, bulge);
     shell.click_command(AppCommand::PushPull);
     push_pull_typed_depth(&mut shell, "20");
     assert!(shell.app_mut().move_selected(Vec3::new(-100.0, 0.0, 0.0)));
@@ -2192,7 +2172,7 @@ fn d_profile_solid_split_preserves_review_lifecycle_partition_mesh_and_arc_linea
         shell.move_pointer(tool);
         for _ in 0..4 {
             if shell.app().hovered_selection().is_some_and(|selection| {
-                selection.instance_path == InstancePath::root(OccurrenceId(2))
+                selection.instance_path == InstancePath::root(OccurrenceId(3))
             }) {
                 break;
             }

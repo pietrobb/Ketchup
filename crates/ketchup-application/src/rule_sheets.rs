@@ -156,11 +156,7 @@ pub(crate) fn append(
             .producers
             .iter()
             .flat_map(|entry| [&entry.render, &entry.topology])
-            .filter_map(|status| match status {
-                evaluation::EvidenceStatus::Failed { reason }
-                | evaluation::EvidenceStatus::NotEvaluated { reason } => Some(reason.as_str()),
-                _ => None,
-            })
+            .filter_map(evaluation::EvidenceStatus::reason)
             .chain(report.not_evaluated.as_deref())
             .collect::<Vec<_>>()
             .join("; ");

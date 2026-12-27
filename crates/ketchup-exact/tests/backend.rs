@@ -205,7 +205,7 @@ fn planar_box_face_offsets_expand_and_contract_exact_volume() {
     );
 }
 
-fn quarter_cubic_ellipse(radius_x: f64, radius_y: f64) -> PlanarProfileLoop {
+pub(crate) fn quarter_cubic_ellipse(radius_x: f64, radius_y: f64) -> PlanarProfileLoop {
     // 4/3 (sqrt(2) - 1) puts each quarter cubic through the arc's midpoint.
     let k = 4.0 / 3.0 * (2.0_f64.sqrt() - 1.0);
     let ends = [

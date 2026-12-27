@@ -4,7 +4,8 @@
 //! one member, and the rest of the drawing is drawn faded until Esc or a double-click
 //! outside the group closes it.
 
-use super::underlay_edit::{FindRegions, FollowedChange, UnderlayEditError};
+use super::underlay_edit::{FindRegions, UnderlayEditError};
+use super::underlay_loose_dimensions::DrawingEdited;
 use crate::*;
 use ketchup_model::underlay::groups::{plan_underlay_grouping, plan_underlay_ungrouping};
 use ketchup_model::underlay::object_query::ObjectIndex;
@@ -104,7 +105,7 @@ impl KetchupApp {
     }
 
     /// Ungroup (Ctrl+Shift+G): of a group of the drawing an object picked is in, else of the
-    /// selected group of parts.
+    /// selected groups and components.
     pub(crate) fn ungroup_command(&mut self) {
         if self.picked_underlay_objects_grouped() {
             self.ungroup_picked_underlay_objects();
@@ -146,7 +147,7 @@ impl KetchupApp {
     fn after_group_edit(
         &mut self,
         underlay: UnderlayId,
-        result: Result<Vec<FollowedChange>, UnderlayEditError>,
+        result: Result<DrawingEdited, UnderlayEditError>,
         redo: impl FnOnce(&mut Self) + 'static,
     ) -> bool {
         match result {

@@ -1,5 +1,14 @@
 #include "native_common.hxx"
 
+#include <BRepMesh_Context.hxx>
+#include <BRepMesh_DefaultRangeSplitter.hxx>
+#include <BRepMesh_DelaunayBaseMeshAlgo.hxx>
+#include <BRepMesh_DelaunayDeflectionControlMeshAlgo.hxx>
+#include <BRepMesh_FaceDiscret.hxx>
+#include <BRepMesh_MeshAlgoFactory.hxx>
+#include <Geom2d_Curve.hxx>
+#include <GeomLib.hxx>
+
 namespace ketchup::exact {
 
 struct NativeMeshResult::Impl {
@@ -7,6 +16,8 @@ struct NativeMeshResult::Impl {
   std::string diagnostic = "Native tessellation did not produce a result";
   std::vector<NativeMeshVertex> vertices;
   std::vector<NativeMeshTriangle> triangles;
+  std::vector<NativeMeshNormal> normals;
+  std::vector<NativeMeshSide> smooth_sides;
 };
 
 NativeMeshResult::NativeMeshResult(std::unique_ptr<Impl> impl) noexcept
@@ -45,7 +56,158 @@ rust::Vec<NativeMeshTriangle> NativeMeshResult::mesh_triangles() const {
   return output;
 }
 
+rust::Vec<NativeMeshNormal> NativeMeshResult::mesh_normals() const {
+  rust::Vec<NativeMeshNormal> output;
+  if (impl_ != nullptr) {
+    output.reserve(impl_->normals.size());
+    for (const NativeMeshNormal& normal : impl_->normals) {
+      output.push_back(normal);
+    }
+  }
+  return output;
+}
+
+rust::Vec<NativeMeshSide> NativeMeshResult::mesh_smooth_sides() const {
+  rust::Vec<NativeMeshSide> output;
+  if (impl_ != nullptr) {
+    output.reserve(impl_->smooth_sides.size());
+    for (const NativeMeshSide& side : impl_->smooth_sides) {
+      output.push_back(side);
+    }
+  }
+  return output;
+}
+
 namespace {
+
+// OCCT's meshers, but a straight extrusion gets no grid of inner nodes: its own misses
+// the nodes of the borders and breaks the long strips between them into slivers that
+// lean off the surface. The deflection control still adds a node where a triangle
+// leaves the surface, as beside a hole.
+class DisplayMeshAlgoFactory final : public BRepMesh_MeshAlgoFactory {
+public:
+  Handle(IMeshTools_MeshAlgo) GetAlgo(
+      const GeomAbs_SurfaceType surface_type,
+      const IMeshTools_Parameters& parameters) const override {
+    if (surface_type == GeomAbs_SurfaceOfExtrusion) {
+      return new BRepMesh_DelaunayDeflectionControlMeshAlgo<
+          BRepMesh_DefaultRangeSplitter, BRepMesh_DelaunayBaseMeshAlgo>();
+    }
+    return BRepMesh_MeshAlgoFactory::GetAlgo(surface_type, parameters);
+  }
+};
+
+// The outward normals of a face's surface, where it has one: not at a pole or an apex.
+class FaceNormals final {
+public:
+  explicit FaceNormals(const TopoDS_Face& face)
+      : surface_(BRep_Tool::Surface(face, location_)),
+        transform_(location_.Transformation()),
+        turned_((face.Orientation() == TopAbs_REVERSED) != transform_.IsNegative()) {}
+
+  std::optional<gp_Dir> at(const gp_Pnt2d& uv) const {
+    gp_Dir normal;
+    if (GeomLib::NormEstim(surface_, uv, tolerances().linear_mm, normal) != 0) {
+      return std::nullopt;
+    }
+    normal.Transform(transform_);
+    return turned_ ? normal.Reversed() : normal;
+  }
+
+private:
+  TopLoc_Location location_;
+  Handle(Geom_Surface) surface_;
+  gp_Trsf transform_;
+  bool turned_;
+};
+
+// One face's side of an edge: the mesh nodes along it and its curve on the surface.
+struct EdgeSide {
+  EdgeSide(const TopoDS_Edge& edge, const TopoDS_Face& face, std::uint32_t first_vertex)
+      : normals(face), first_vertex(first_vertex) {
+    TopLoc_Location location;
+    triangulation = BRep_Tool::Triangulation(face, location);
+    if (triangulation.IsNull() || !triangulation->HasUVNodes()) return;
+    nodes = BRep_Tool::PolygonOnTriangulation(edge, triangulation, location);
+    double first = 0.0;
+    double last = 0.0;
+    curve = BRep_Tool::CurveOnSurface(edge, face, first, last);
+  }
+
+  bool complete() const {
+    return !nodes.IsNull() && nodes->HasParameters() && !curve.IsNull();
+  }
+  std::optional<gp_Dir> at_node(Standard_Integer index) const {
+    return normals.at(triangulation->UVNode(nodes->Node(index)));
+  }
+  std::optional<gp_Dir> after_node(Standard_Integer index) const {
+    return normals.at(curve->Value(
+        0.5 * (nodes->Parameter(index) + nodes->Parameter(index + 1))));
+  }
+  std::uint32_t vertex(Standard_Integer index) const {
+    return first_vertex + static_cast<std::uint32_t>(nodes->Node(index) - 1);
+  }
+
+  FaceNormals normals;
+  std::uint32_t first_vertex;
+  Handle(Poly_Triangulation) triangulation;
+  Handle(Poly_PolygonOnTriangulation) nodes;
+  Handle(Geom2d_Curve) curve;
+};
+
+// Whether two faces run on into each other along their edge, measured at the mesh nodes
+// and between them.
+bool meet_smoothly(const EdgeSide& left, const EdgeSide& right) {
+  if (!left.complete() || !right.complete() || left.nodes->NbNodes() != right.nodes->NbNodes()) {
+    return false;
+  }
+  bool measured = false;
+  const auto agree = [&](const std::optional<gp_Dir>& a, const std::optional<gp_Dir>& b) {
+    if (!a.has_value() || !b.has_value()) return true;
+    measured = true;
+    return a->Angle(*b) <= tolerances().smooth_edge_angle_rad;
+  };
+  const Standard_Integer count = left.nodes->NbNodes();
+  for (Standard_Integer index = 1; index < count; ++index) {
+    if (!agree(left.after_node(index), right.after_node(index))) return false;
+  }
+  for (Standard_Integer index = 1; index <= count; ++index) {
+    if (!agree(left.at_node(index), right.at_node(index))) return false;
+  }
+  return measured;
+}
+
+// The triangle sides along the edges where a face runs on smoothly into its neighbour, or
+// into itself at the seam of a closed surface, on both sides of the edge.
+std::vector<NativeMeshSide> smooth_sides(
+    const TopoDS_Shape& shape, const TopTools_IndexedMapOfShape& faces,
+    const std::vector<std::uint32_t>& first_vertices) {
+  std::vector<NativeMeshSide> output;
+  TopTools_IndexedDataMapOfShapeListOfShape edges;
+  TopExp::MapShapesAndUniqueAncestors(shape, TopAbs_EDGE, TopAbs_FACE, edges);
+  for (Standard_Integer index = 1; index <= edges.Extent(); ++index) {
+    const TopoDS_Edge edge = TopoDS::Edge(edges.FindKey(index).Oriented(TopAbs_FORWARD));
+    if (BRep_Tool::Degenerated(edge)) continue;
+    std::vector<EdgeSide> sides;
+    for (const TopoDS_Shape& owner : edges(index)) {
+      const Standard_Integer face_index = faces.FindIndex(owner);
+      const TopoDS_Face face = TopoDS::Face(faces(face_index));
+      const std::uint32_t first_vertex =
+          first_vertices[static_cast<std::size_t>(face_index - 1)];
+      sides.emplace_back(edge, face, first_vertex);
+      if (BRep_Tool::IsClosed(edge, face)) {
+        sides.emplace_back(TopoDS::Edge(edge.Reversed()), face, first_vertex);
+      }
+    }
+    if (sides.size() != 2 || !meet_smoothly(sides[0], sides[1])) continue;
+    for (const EdgeSide& side : sides) {
+      for (Standard_Integer node = 1; node < side.nodes->NbNodes(); ++node) {
+        output.push_back(NativeMeshSide{side.vertex(node), side.vertex(node + 1)});
+      }
+    }
+  }
+  return output;
+}
 
 std::unique_ptr<NativeMeshResult> mesh_error(
     std::uint8_t status, std::string diagnostic) noexcept {
@@ -68,17 +230,25 @@ std::unique_ptr<NativeMeshResult> tessellate_body_native(
       return mesh_error(STATUS_INVALID_PARAMETER, "Tessellation parameters are out of range");
     }
     TopoDS_Shape shape = body.impl().shape;
-    BRepMesh_IncrementalMesh mesher(shape, deflection, Standard_False, angular_deflection, Standard_True);
-    mesher.Perform();
+    BRepMesh_IncrementalMesh mesher;
+    mesher.SetShape(shape);
+    mesher.ChangeParameters().Deflection = deflection;
+    mesher.ChangeParameters().Angle = angular_deflection;
+    mesher.ChangeParameters().InParallel = Standard_True;
+    const Handle(BRepMesh_Context) context = new BRepMesh_Context();
+    context->SetFaceDiscret(new BRepMesh_FaceDiscret(new DisplayMeshAlgoFactory()));
+    mesher.Perform(context);
     if (!mesher.IsDone()) {
       return mesh_error(STATUS_INVALID_SHAPE, "OCCT tessellation did not complete");
     }
     auto impl = std::make_unique<NativeMeshResult::Impl>();
     TopTools_IndexedMapOfShape faces;
     TopExp::MapShapes(shape, TopAbs_FACE, faces);
+    std::vector<std::uint32_t> first_vertices;
     for (Standard_Integer face_index = 1; face_index <= faces.Extent(); ++face_index) {
       const auto face_ordinal = static_cast<std::uint32_t>(face_index - 1);
       const TopoDS_Face face = TopoDS::Face(faces(face_index));
+      first_vertices.push_back(static_cast<std::uint32_t>(impl->vertices.size()));
       TopLoc_Location location;
       const Handle(Poly_Triangulation) triangulation = BRep_Tool::Triangulation(face, location);
       if (triangulation.IsNull()) {
@@ -91,10 +261,18 @@ std::unique_ptr<NativeMeshResult> tessellate_body_native(
           static_cast<std::size_t>(max_triangles) * 3) {
         return mesh_error(STATUS_INVALID_SHAPE, "Tessellation exceeds the bounded vertex budget");
       }
+      const FaceNormals normals(face);
       for (Standard_Integer node = 1; node <= triangulation->NbNodes(); ++node) {
         gp_Pnt point = triangulation->Node(node);
         point.Transform(transform);
         impl->vertices.push_back(NativeMeshVertex{point.X(), point.Y(), point.Z()});
+        const std::optional<gp_Dir> normal = triangulation->HasUVNodes()
+            ? normals.at(triangulation->UVNode(node))
+            : std::nullopt;
+        impl->normals.push_back(normal.has_value()
+            ? NativeMeshNormal{static_cast<float>(normal->X()), static_cast<float>(normal->Y()),
+                               static_cast<float>(normal->Z())}
+            : NativeMeshNormal{0.0F, 0.0F, 0.0F});
       }
       for (Standard_Integer index = 1; index <= triangulation->NbTriangles(); ++index) {
         if (impl->triangles.size() >= static_cast<std::size_t>(max_triangles)) {
@@ -117,6 +295,7 @@ std::unique_ptr<NativeMeshResult> tessellate_body_native(
     if (impl->triangles.empty()) {
       return mesh_error(STATUS_INVALID_SHAPE, "OCCT tessellation produced no triangles");
     }
+    impl->smooth_sides = smooth_sides(shape, faces, first_vertices);
     impl->status = STATUS_OK;
     impl->diagnostic.clear();
     return std::make_unique<NativeMeshResult>(std::move(impl));

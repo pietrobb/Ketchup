@@ -132,6 +132,7 @@ pub(crate) const KEYMAP: &[Binding] = &[
     ),
     on_canvas(AppCommand::ZoomOut, &[chord(CTRL, Key::Minus)]),
     everywhere(AppCommand::Shortcuts, &[chord(NONE, Key::F1)]),
+    on_canvas(AppCommand::RenameOccurrence, &[chord(NONE, Key::F2)]),
     on_canvas(AppCommand::Ortho, &[chord(NONE, Key::F8)]),
     everywhere(AppCommand::CommandSearch, &[chord(CTRL, Key::K)]),
     everywhere(AppCommand::Deselect, &[chord(NONE, Key::Escape)]),
@@ -182,13 +183,21 @@ pub(crate) fn pressed(input: &mut egui::InputState, typing: bool) -> Option<AppC
 }
 
 fn is_pressed(input: &egui::InputState, chord: &KeyboardShortcut) -> bool {
-    input.events.iter().any(|event| {
-        matches!(
-            event,
-            Event::Key { key, pressed: true, modifiers, .. }
-                if *key == chord.logical_key && modifiers.matches_logically(chord.modifiers)
-        )
-    })
+    input.events.iter().any(|event| presses(event, chord))
+}
+
+fn presses(event: &Event, chord: &KeyboardShortcut) -> bool {
+    matches!(
+        event,
+        Event::Key { key, pressed: true, modifiers, .. }
+            if *key == chord.logical_key && modifiers.matches_logically(chord.modifiers)
+    )
+}
+
+/// Whether `event` presses a chord that also works while a text field has the keyboard.
+pub(crate) fn listens_while_typing(event: &Event) -> bool {
+    (KEYMAP.iter().filter(|binding| binding.while_typing))
+        .any(|binding| binding.chords.iter().any(|chord| presses(event, chord)))
 }
 
 fn is_clipboard_request(event: &Event, request: ClipboardRequest) -> bool {

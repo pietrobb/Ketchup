@@ -11,7 +11,9 @@ use crate::*;
 use ketchup_model::underlay::UnderlayId;
 use ketchup_model::underlay::hatch_pattern::{HatchPattern, parse_pat, standard_patterns};
 use ketchup_model::underlay::objects::ObjectDetail;
-use ketchup_model::underlay::rehatch::{Hatch, SOLID, hatch_of, plan_underlay_hatch_edit};
+use ketchup_model::underlay::rehatch::{
+    Hatch, hatch_of, is_kept_as_read, plan_underlay_hatch_edit,
+};
 
 /// The largest `.PAT` file read; AutoCAD's own `acadiso.pat` is about 50 KiB.
 const MAX_PAT_BYTES: u64 = 4 << 20;
@@ -59,7 +61,7 @@ impl KetchupApp {
     }
 
     /// The hatch picked alone in a drawing, what it is now, and the name of its pattern
-    /// when the drawing gives it one Kečup does not know.
+    /// when the drawing gives it one Kečup does not offer.
     pub(crate) fn picked_underlay_hatch(&self) -> Option<(UnderlayId, u32, Hatch, Option<String>)> {
         let (underlay, ids) = self.picked_underlay_objects()?;
         let [object] = ids[..] else {
@@ -71,28 +73,20 @@ impl KetchupApp {
         let offered = self.offered_hatch_patterns();
         let hatch = hatch_of(&lines, &found.edits, object, &offered)?;
         // The drawing's own pattern, which its file defines: drawn anew at any scale.
-        if let Some(own) = (hatch.pattern.as_ref())
-            .filter(|pattern| !offered.iter().any(|known| known.name == pattern.name))
-        {
+        // One of an offered name but other lines is the drawing's own too.
+        if let Some(own) = (hatch.pattern.as_ref()).filter(|own| {
+            !(offered.iter()).any(|known| known.name == own.name && known.lines == own.lines)
+        }) {
             let name = own.name.clone();
             return Some((underlay, object, hatch, Some(name)));
         }
-        let read_name = (!found.edits.rehatched_objects.contains_key(&object))
-            .then(|| {
-                let detail = &usize::try_from(object)
-                    .ok()
-                    .and_then(|index| lines.objects().objects.get(index))?
-                    .detail;
-                match detail {
-                    ObjectDetail::Hatch { pattern, solid, .. }
-                        if !*solid && hatch.pattern.is_none() && pattern != SOLID =>
-                    {
-                        Some(pattern.clone())
-                    }
-                    _ => None,
-                }
-            })
-            .flatten();
+        let read_name = (usize::try_from(object).ok())
+            .and_then(|index| lines.objects().objects.get(index))
+            .filter(|read| is_kept_as_read(read, &hatch))
+            .and_then(|read| match &read.detail {
+                ObjectDetail::Hatch { pattern, .. } => Some(pattern.clone()),
+                _ => None,
+            });
         Some((underlay, object, hatch, read_name))
     }
 
@@ -130,6 +124,10 @@ impl KetchupApp {
 
     /// The Hatch card under the Properties card, while a hatch of a drawing is picked alone.
     pub(crate) fn show_underlay_hatch_card(&mut self, ui: &mut egui::Ui) {
+        // Most frames show no hatch: the texts and patterns below are copied for one only.
+        if self.hatch_draft().is_none() {
+            return;
+        }
         let labels = HatchLabels::of(&self.catalog);
         let offered = self.offered_hatch_patterns();
         let palette = self.palette();
@@ -242,7 +240,7 @@ impl KetchupApp {
                         scale,
                         angle_deg: angle,
                     });
-                    self.rehatch_underlay_object(underlay, object, hatch);
+                    self.in_turn(move |app| app.rehatch_underlay_object(underlay, object, hatch));
                 }
                 _ => self.digest = self.catalog.text("digest-underlay-hatch-number"),
             }

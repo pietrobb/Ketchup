@@ -6,8 +6,8 @@ use ketchup_model::document::{CanonicalCommand, CommandBatch, DocumentStore};
 use ketchup_model::import::{DxfImportOptions, read_dxf_underlay};
 use ketchup_model::underlay::drawn::{AddedObject, DrawnShape};
 use ketchup_model::underlay::edits::{
-    UnderlayEdits, UnderlayObjectError, plan_underlay_drawing, plan_underlay_edit_discard,
-    plan_underlay_object_removal, plan_underlay_object_transform,
+    ObjectTransform, UnderlayEdits, UnderlayObjectError, plan_underlay_drawing,
+    plan_underlay_edit_discard, plan_underlay_object_removal, plan_underlay_object_transform,
 };
 use ketchup_model::underlay::line_edit::{LineEdit, plan_underlay_line_edit};
 use ketchup_model::underlay::object_query::{ObjectFilter, ObjectIndex};
@@ -297,11 +297,10 @@ fn discarding_a_copied_objects_edit_keeps_the_objects_added_after_its_copy() {
     let copy = plan_underlay_object_transform(
         &snapshot,
         id,
-        &lines,
         &drawn(&document, id),
         &[original],
         &moving([0.0, 500.0]),
-        true,
+        ObjectTransform::Copy { read: &lines },
     )
     .unwrap();
     document.apply_batch(&copy).unwrap();
@@ -377,11 +376,10 @@ fn a_moved_object_keeps_its_id_and_moves_again_from_where_it_is() {
         let batch = plan_underlay_object_transform(
             &snapshot,
             id,
-            &lines,
             &drawn(&document, id),
             &[text],
             &moving([100.0, 0.0]),
-            false,
+            ObjectTransform::Move { known: &[] },
         )
         .unwrap();
         document.apply_batch(&batch).unwrap();
@@ -400,11 +398,10 @@ fn a_moved_object_keeps_its_id_and_moves_again_from_where_it_is() {
         plan_underlay_object_transform(
             &document.current(),
             id,
-            &lines,
             &edited,
             &[text],
             &shear,
-            false
+            ObjectTransform::Move { known: &[] }
         )
         .unwrap_err(),
         UnderlayObjectError::InvalidMap
@@ -428,11 +425,10 @@ fn an_object_put_back_where_it_was_read_leaves_no_edit() {
         let batch = plan_underlay_object_transform(
             &snapshot,
             id,
-            &lines(),
             &drawn(&document, id),
             &[text],
             map,
-            false,
+            ObjectTransform::Move { known: &[] },
         )
         .unwrap();
         document.apply_batch(&batch).unwrap();
@@ -456,10 +452,9 @@ fn a_copy_of_an_insert_places_the_block_again_and_a_turned_copy_turns_its_lines(
                 &snapshot,
                 id,
                 &lines,
-                &lines,
                 &[door, walls],
                 &quarter,
-                true,
+                ObjectTransform::Copy { read: &lines },
             )
             .unwrap(),
         )
@@ -490,11 +485,10 @@ fn a_copy_of_an_insert_places_the_block_again_and_a_turned_copy_turns_its_lines(
             &plan_underlay_object_transform(
                 &snapshot,
                 id,
-                &lines,
                 &edited,
                 &[copied_walls],
                 &moving([0.0, 10.0]),
-                true,
+                ObjectTransform::Copy { read: &lines },
             )
             .unwrap(),
         )
@@ -528,11 +522,10 @@ fn moving_a_drawn_shape_rewrites_it() {
             &plan_underlay_object_transform(
                 &snapshot,
                 id,
-                &lines(),
                 &drawn(&document, id),
                 &[read],
                 &mirror,
-                false,
+                ObjectTransform::Move { known: &[] },
             )
             .unwrap(),
         )
@@ -692,11 +685,10 @@ fn copies_of_an_insert_are_held_to_what_a_drawing_may_hold() {
     let refused = plan_underlay_object_transform(
         &document.current(),
         id,
-        &big,
         &drawn,
         &[insert],
         &moving([0.0, 5.0]),
-        true,
+        ObjectTransform::Copy { read: &big },
     )
     .unwrap_err();
     assert!(
@@ -767,11 +759,10 @@ fn copies_of_copies_of_a_removed_object_are_held_to_what_a_drawing_may_hold() {
         match plan_underlay_object_transform(
             &document.current(),
             id,
-            &read,
             &lines,
             &copies,
             &by,
-            true,
+            ObjectTransform::Copy { read: &read },
         ) {
             Ok(batch) => {
                 document.apply_batch(&batch).unwrap();
@@ -1139,11 +1130,10 @@ fn a_corner_of_a_polyline_of_the_drawing_goes_where_its_grip_is_dragged() {
     let batch = plan_underlay_object_transform(
         &snapshot,
         id,
-        &read,
         &drawn(&document),
         &[rectangle],
         &shift,
-        false,
+        ObjectTransform::Move { known: &[] },
     )
     .unwrap();
     document.apply_batch(&batch).unwrap();
@@ -1151,11 +1141,10 @@ fn a_corner_of_a_polyline_of_the_drawing_goes_where_its_grip_is_dragged() {
     let batch = plan_underlay_object_transform(
         &snapshot,
         id,
-        &read,
         &drawn(&document),
         &[rectangle],
         &shift,
-        true,
+        ObjectTransform::Copy { read: &read },
     )
     .unwrap();
     document.apply_batch(&batch).unwrap();

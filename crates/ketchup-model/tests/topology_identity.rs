@@ -384,9 +384,11 @@ fn imported_exact_publication_is_source_bound_best_effort_and_backend_guarded() 
             vertex_indices: [0, 1, 2],
             face_ordinal: 0,
         }],
+        shading: Default::default(),
     };
     let imported =
-        ImportedExactPackage::from_snapshot(&snapshot, DEFINITION, source.to_vec(), &mesh).unwrap();
+        ImportedExactPackage::from_snapshot(&snapshot, DEFINITION, source.to_vec(), mesh.clone())
+            .unwrap();
     let package = ExactBodyPackage::Imported(imported.clone());
     let references = package.topological_references();
 
@@ -423,7 +425,7 @@ fn imported_exact_publication_is_source_bound_best_effort_and_backend_guarded() 
     }));
     assert_eq!(
         imported.topological_references,
-        ImportedExactPackage::from_snapshot(&snapshot, DEFINITION, source.to_vec(), &mesh)
+        ImportedExactPackage::from_snapshot(&snapshot, DEFINITION, source.to_vec(), mesh.clone())
             .unwrap()
             .topological_references
     );
@@ -473,6 +475,7 @@ fn rebinding_an_imported_part_shares_its_mesh_and_references() {
             vertex_indices: [0, 1, 2],
             face_ordinal: 0,
         }],
+        shading: Default::default(),
     };
     let mut document = DocumentStore::new();
     document
@@ -484,7 +487,7 @@ fn rebinding_an_imported_part_shares_its_mesh_and_references() {
         &document.current(),
         DEFINITION,
         source.to_vec(),
-        &mesh,
+        mesh.clone(),
     )
     .unwrap();
     document
@@ -543,6 +546,7 @@ fn serialized_reference_survives_recompute_undo_redo_and_byte_stable_save_open()
             vertex_indices: [0, 1, 2],
             face_ordinal: 0,
         }],
+        shading: Default::default(),
     };
     let mut document = DocumentStore::new();
     document
@@ -552,7 +556,7 @@ fn serialized_reference_survives_recompute_undo_redo_and_byte_stable_save_open()
         .unwrap();
     let committed = document.current();
     let imported =
-        ImportedExactPackage::from_snapshot(&committed, DEFINITION, source.to_vec(), &mesh)
+        ImportedExactPackage::from_snapshot(&committed, DEFINITION, source.to_vec(), mesh.clone())
             .unwrap();
     let selected = imported
         .topological_references

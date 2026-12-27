@@ -69,11 +69,23 @@ pub const THREAD_APPROXIMATION_MM: f64 = 1.0e-4;
 /// such as a U (R1120ac-EXA-903).
 pub const RAIL_LOFT_APPROXIMATION_MM: f64 = 1.0e-4;
 
+/// Deviation allowed between the cubics drawn for the offset of a drawn curve and the exact
+/// offset, in mm: the offset of a cubic is no cubic. One micrometre is below the form tolerance of
+/// precision machining and less than a drawn ellipse, four cubics, is off a true one.
+pub const CURVE_OFFSET_APPROXIMATION_MM: f64 = 1.0e-3;
+
 /// Deviation allowed between a surface filled through a network of curves and each curve
 /// of the network, in mm. The kernel fits a smooth plate to points on every curve and
 /// measures every curve against the result; one micrometre is below the form tolerance of
 /// precision machining and far below printing.
 pub const NETWORK_SURFACE_APPROXIMATION_MM: f64 = 1.0e-3;
+
+/// Depth to which two parts of a swept solid may lie in each other and still only touch, as
+/// a share of the larger side of the section. A section square to a helix is slanted to the
+/// next turn, so the turns of a spring wound as close as its wire is thick lie 0.3 % of the
+/// wire in each other when the coil is four wires wide; half a per cent is no overlap anyone
+/// draws.
+pub const SWEPT_CONTACT_SHARE: f64 = 0.005;
 
 /// Growth of the box the collision check puts around a revolved or swept solid, in mm,
 /// before it lets two boxes apart skip the exact check. The kernel may fit such faces with
@@ -99,6 +111,12 @@ pub const IMPORT_REPAIR_TOLERANCE_MM: f64 = 1.0e-2;
 /// seam. A thousandth of a radian (0.06 degree) shows no crease in reflections and is
 /// several times finer than the 0.5 degree tangency check of class-A surfacing reviews.
 pub const SURFACE_BLEND_ANGLE_RAD: f64 = 1.0e-3;
+
+/// Angle between the normals of two faces along the edge they share, in radians, up to
+/// which the edge is smooth: the picture draws no line there and shades across it. About
+/// 0.6 degree, over the 0.5 degree to which other CAD systems export tangent faces, and
+/// below any crease made on purpose.
+pub const SMOOTH_EDGE_ANGLE_RAD: f64 = 0.01;
 
 /// Difference allowed between the curvatures of a blend surface and the surface it meets
 /// with curvature (G2) continuity, across the seam, as a share of the larger of the

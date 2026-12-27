@@ -12,6 +12,10 @@ pub const MIN_LENGTH_MM: f64 = 0.01;
 /// Most segments in a sweep or slot path, a program path, or the quarter turns of a helix.
 pub const PATH_SEGMENTS: usize = 64;
 
+/// The sharpest corner a sweep path is mitred at, as the turn it makes in degrees: past it
+/// the tip runs out to more than four times the width of the section.
+pub const MITRE_TURN_DEGREES: f64 = 150.0;
+
 /// Most segments in one planar profile loop, including its small corner arcs.
 pub const PLANAR_PROFILE_SEGMENTS: usize = 256;
 
@@ -55,6 +59,8 @@ pub const UNDERLAY_LINES_BYTES: usize = 256 * 1024 * 1024;
 pub const CLIPBOARD_EDGES: usize = 250_000;
 pub const CLIPBOARD_PARTS: usize = 4096;
 pub const CLIPBOARD_NAME_BYTES: usize = 1024;
+/// Most groups one part on the clipboard lies in, one in another.
+pub const CLIPBOARD_GROUP_DEPTH: usize = 64;
 pub const CLIPBOARD_OUTLINE_POINTS: usize = 4096;
 
 /// Most steps in one instance path (nesting depth of definitions).

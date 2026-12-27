@@ -1104,14 +1104,14 @@ fn contained_circle_subtract_intersect_split_and_containing_union_round_trip_ato
     assert!(subtract.redo());
     assert_eq!(subtract.canonical_digest(), subtract_digest);
 
-    for (center, radius) in [([10.0, 30.0], 10.0), ([120.0, 30.0], 5.0)] {
-        let mut rejected = app_with_circle_tool(center, radius);
-        rejected.active_tool = ActiveTool::SolidSubtract;
-        let digest = rejected.canonical_digest();
-        rejected.solid_tools.target = Some(target());
-        assert!(rejected.prepare_solid_tool_preview(tool(), false));
-        assert_eq!(rejected.canonical_digest(), digest);
-        assert!(rejected.has_occurrence_operation_preview());
+    for (center, radius, cuts) in [([10.0, 30.0], 10.0, true), ([120.0, 30.0], 5.0, false)] {
+        let mut app = app_with_circle_tool(center, radius);
+        app.active_tool = ActiveTool::SolidSubtract;
+        let digest = app.canonical_digest();
+        app.solid_tools.target = Some(target());
+        assert_eq!(app.prepare_solid_tool_preview(tool(), false), cuts);
+        assert_eq!(app.canonical_digest(), digest);
+        assert_eq!(app.has_occurrence_operation_preview(), cuts);
     }
 
     let mut union = app_with_circle_tool([50.0, 30.0], 70.0);
@@ -1904,6 +1904,7 @@ fn solid_tool_preview_survives_accepted_exact_bounds_refresh_and_commits_once() 
         &StepImportMesh {
             vertices_mm,
             triangles,
+            shading: Default::default(),
         },
     )
     .unwrap();
@@ -2186,308 +2187,6 @@ fn revolve_exact_plan_rejects_tamper_drift_stale_and_replay_atomically() {
     assert_eq!(committed_undo_steps, before_undo_steps + 1);
     assert_ne!(committed_digest, before_digest);
     assert!(!valid.confirm_revolve_preview());
-    assert_unchanged(
-        &valid,
-        committed_revision,
-        &committed_digest,
-        committed_undo_steps,
-    );
-    assert!(valid.undo());
-    assert_eq!(valid.canonical_digest(), before_digest);
-    assert!(valid.redo());
-    assert_eq!(valid.canonical_digest(), committed_digest);
-}
-
-#[test]
-fn sweep_exact_plan_rejects_tamper_drift_stale_and_replay_atomically() {
-    fn prepared_sweep() -> KetchupApp {
-        let mut app = KetchupApp::new();
-        assert!(app.create_sweep_inputs(
-            vec![[-5.0, -10.0], [5.0, -10.0], [5.0, 10.0], [-5.0, 10.0]],
-            [0.0, 0.0],
-            [0.0, 125.0],
-        ));
-        app.dispatch_command(AppCommand::Sweep);
-        assert!(app.sweep_preview_is_current());
-        app
-    }
-
-    let assert_unchanged = |app: &KetchupApp, revision, digest: &str, undo_steps| {
-        assert_eq!(app.document_revision(), revision);
-        assert_eq!(app.canonical_digest(), digest);
-        assert_eq!(app.undo_step_count(), undo_steps);
-    };
-
-    let mut batch_tamper = prepared_sweep();
-    let revision = batch_tamper.document_revision();
-    let digest = batch_tamper.canonical_digest();
-    let undo_steps = batch_tamper.undo_step_count();
-    batch_tamper
-        .tool_preview
-        .get_mut::<SweepPreview>()
-        .unwrap()
-        .batch = CommandBatch::new(vec![CanonicalCommand::DeleteOccurrence {
-        id: OccurrenceId(1),
-    }]);
-    assert!(!batch_tamper.sweep_preview_is_current());
-    assert!(!batch_tamper.confirm_sweep_preview());
-    assert_unchanged(&batch_tamper, revision, &digest, undo_steps);
-
-    let mut plan_tamper = prepared_sweep();
-    let revision = plan_tamper.document_revision();
-    let digest = plan_tamper.canonical_digest();
-    let undo_steps = plan_tamper.undo_step_count();
-    plan_tamper
-        .tool_preview
-        .get_mut::<SweepPreview>()
-        .unwrap()
-        .plan
-        .command = CanonicalCommand::DeleteOccurrence {
-        id: OccurrenceId(1),
-    };
-    assert!(!plan_tamper.confirm_sweep_preview());
-    assert_unchanged(&plan_tamper, revision, &digest, undo_steps);
-
-    let mut request_tamper = prepared_sweep();
-    let revision = request_tamper.document_revision();
-    let digest = request_tamper.canonical_digest();
-    let undo_steps = request_tamper.undo_step_count();
-    request_tamper
-        .tool_preview
-        .get_mut::<SweepPreview>()
-        .unwrap()
-        .plan
-        .exact_graph
-        .canonical_input_digest = "tampered".to_owned();
-    assert!(!request_tamper.confirm_sweep_preview());
-    assert_unchanged(&request_tamper, revision, &digest, undo_steps);
-
-    let mut source_tamper = prepared_sweep();
-    let revision = source_tamper.document_revision();
-    let digest = source_tamper.canonical_digest();
-    let undo_steps = source_tamper.undo_step_count();
-    source_tamper
-        .tool_preview
-        .get_mut::<SweepPreview>()
-        .unwrap()
-        .plan
-        .source
-        .profile_kind = FeatureKind::polygon(&[[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]);
-    assert!(!source_tamper.confirm_sweep_preview());
-    assert_unchanged(&source_tamper, revision, &digest, undo_steps);
-
-    let mut selection_drift = prepared_sweep();
-    let revision = selection_drift.document_revision();
-    let digest = selection_drift.canonical_digest();
-    let undo_steps = selection_drift.undo_step_count();
-    selection_drift.selection.clear();
-    assert!(!selection_drift.confirm_sweep_preview());
-    assert_unchanged(&selection_drift, revision, &digest, undo_steps);
-
-    let mut context_drift = prepared_sweep();
-    let revision = context_drift.document_revision();
-    let digest = context_drift.canonical_digest();
-    let undo_steps = context_drift.undo_step_count();
-    context_drift
-        .selection
-        .edit_context
-        .push(EditContext::Group(GroupId(999)));
-    assert!(!context_drift.confirm_sweep_preview());
-    assert_unchanged(&context_drift, revision, &digest, undo_steps);
-
-    let mut stale = prepared_sweep();
-    let occurrence_id = stale
-        .tool_preview
-        .get::<SweepPreview>()
-        .unwrap()
-        .plan
-        .source
-        .source_primary
-        .as_ref()
-        .unwrap()
-        .instance_path
-        .root_occurrence();
-    stale
-        .document
-        .apply_batch(&CommandBatch::new(vec![
-            CanonicalCommand::SetOccurrenceVisibility {
-                id: occurrence_id,
-                visible: false,
-            },
-        ]))
-        .unwrap();
-    let revision = stale.document_revision();
-    let digest = stale.canonical_digest();
-    let undo_steps = stale.undo_step_count();
-    assert!(!stale.confirm_sweep_preview());
-    assert_unchanged(&stale, revision, &digest, undo_steps);
-
-    let mut valid = prepared_sweep();
-    let before_revision = valid.document_revision();
-    let before_digest = valid.canonical_digest();
-    let before_undo_steps = valid.undo_step_count();
-    assert!(valid.confirm_sweep_preview());
-    let committed_revision = valid.document_revision();
-    let committed_digest = valid.canonical_digest();
-    let committed_undo_steps = valid.undo_step_count();
-    assert_eq!(committed_revision, before_revision + 1);
-    assert_eq!(committed_undo_steps, before_undo_steps + 1);
-    assert_ne!(committed_digest, before_digest);
-    assert!(!valid.confirm_sweep_preview());
-    assert_unchanged(
-        &valid,
-        committed_revision,
-        &committed_digest,
-        committed_undo_steps,
-    );
-    assert!(valid.undo());
-    assert_eq!(valid.canonical_digest(), before_digest);
-    assert!(valid.redo());
-    assert_eq!(valid.canonical_digest(), committed_digest);
-}
-
-#[test]
-fn loft_exact_plan_rejects_tamper_drift_stale_and_replay_atomically() {
-    fn prepared_loft() -> KetchupApp {
-        let mut app = KetchupApp::new();
-        assert!(app.create_loft_inputs(vec![
-            (
-                vec![[-20.0, -10.0], [20.0, -10.0], [20.0, 10.0], [-20.0, 10.0]],
-                0.0,
-            ),
-            (
-                vec![[-10.0, -5.0], [10.0, -5.0], [10.0, 5.0], [-10.0, 5.0]],
-                80.0,
-            ),
-        ]));
-        app.dispatch_command(AppCommand::Loft);
-        assert!(app.loft_preview_is_current());
-        app
-    }
-
-    let assert_unchanged = |app: &KetchupApp, revision, digest: &str, undo_steps| {
-        assert_eq!(app.document_revision(), revision);
-        assert_eq!(app.canonical_digest(), digest);
-        assert_eq!(app.undo_step_count(), undo_steps);
-    };
-
-    let mut batch_tamper = prepared_loft();
-    let revision = batch_tamper.document_revision();
-    let digest = batch_tamper.canonical_digest();
-    let undo_steps = batch_tamper.undo_step_count();
-    batch_tamper
-        .tool_preview
-        .get_mut::<LoftPreview>()
-        .unwrap()
-        .batch = CommandBatch::new(vec![CanonicalCommand::DeleteOccurrence {
-        id: OccurrenceId(1),
-    }]);
-    assert!(!batch_tamper.loft_preview_is_current());
-    assert!(!batch_tamper.confirm_loft_preview());
-    assert_unchanged(&batch_tamper, revision, &digest, undo_steps);
-
-    let mut plan_tamper = prepared_loft();
-    let revision = plan_tamper.document_revision();
-    let digest = plan_tamper.canonical_digest();
-    let undo_steps = plan_tamper.undo_step_count();
-    plan_tamper
-        .tool_preview
-        .get_mut::<LoftPreview>()
-        .unwrap()
-        .plan
-        .command = CanonicalCommand::DeleteOccurrence {
-        id: OccurrenceId(1),
-    };
-    assert!(!plan_tamper.confirm_loft_preview());
-    assert_unchanged(&plan_tamper, revision, &digest, undo_steps);
-
-    let mut request_tamper = prepared_loft();
-    let revision = request_tamper.document_revision();
-    let digest = request_tamper.canonical_digest();
-    let undo_steps = request_tamper.undo_step_count();
-    request_tamper
-        .tool_preview
-        .get_mut::<LoftPreview>()
-        .unwrap()
-        .plan
-        .exact_graph
-        .canonical_input_digest = "tampered".to_owned();
-    assert!(!request_tamper.confirm_loft_preview());
-    assert_unchanged(&request_tamper, revision, &digest, undo_steps);
-
-    let mut source_tamper = prepared_loft();
-    let revision = source_tamper.document_revision();
-    let digest = source_tamper.canonical_digest();
-    let undo_steps = source_tamper.undo_step_count();
-    source_tamper
-        .tool_preview
-        .get_mut::<LoftPreview>()
-        .unwrap()
-        .plan
-        .source
-        .profile_kinds[0]
-        .1 = FeatureKind::closed_spline(&[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
-    assert!(!source_tamper.confirm_loft_preview());
-    assert_unchanged(&source_tamper, revision, &digest, undo_steps);
-
-    let mut selection_drift = prepared_loft();
-    let revision = selection_drift.document_revision();
-    let digest = selection_drift.canonical_digest();
-    let undo_steps = selection_drift.undo_step_count();
-    selection_drift.selection.clear();
-    assert!(!selection_drift.confirm_loft_preview());
-    assert_unchanged(&selection_drift, revision, &digest, undo_steps);
-
-    let mut context_drift = prepared_loft();
-    let revision = context_drift.document_revision();
-    let digest = context_drift.canonical_digest();
-    let undo_steps = context_drift.undo_step_count();
-    context_drift
-        .selection
-        .edit_context
-        .push(EditContext::Group(GroupId(999)));
-    assert!(!context_drift.confirm_loft_preview());
-    assert_unchanged(&context_drift, revision, &digest, undo_steps);
-
-    let mut stale = prepared_loft();
-    let occurrence_id = stale
-        .tool_preview
-        .get::<LoftPreview>()
-        .unwrap()
-        .plan
-        .source
-        .source_primary
-        .as_ref()
-        .unwrap()
-        .instance_path
-        .root_occurrence();
-    stale
-        .document
-        .apply_batch(&CommandBatch::new(vec![
-            CanonicalCommand::SetOccurrenceVisibility {
-                id: occurrence_id,
-                visible: false,
-            },
-        ]))
-        .unwrap();
-    let revision = stale.document_revision();
-    let digest = stale.canonical_digest();
-    let undo_steps = stale.undo_step_count();
-    assert!(!stale.confirm_loft_preview());
-    assert_unchanged(&stale, revision, &digest, undo_steps);
-
-    let mut valid = prepared_loft();
-    let before_revision = valid.document_revision();
-    let before_digest = valid.canonical_digest();
-    let before_undo_steps = valid.undo_step_count();
-    assert!(valid.confirm_loft_preview());
-    let committed_revision = valid.document_revision();
-    let committed_digest = valid.canonical_digest();
-    let committed_undo_steps = valid.undo_step_count();
-    assert_eq!(committed_revision, before_revision + 1);
-    assert_eq!(committed_undo_steps, before_undo_steps + 1);
-    assert_ne!(committed_digest, before_digest);
-    assert!(!valid.confirm_loft_preview());
     assert_unchanged(
         &valid,
         committed_revision,
@@ -2801,7 +2500,7 @@ fn topology_bound_push_pull_uses_the_selected_planar_face_and_rejects_tamper() {
     );
     planar_push_pull::tests::wait_preview(&mut app);
     let preview_bounds = app
-        .face_offset_preview_package(planar_push_pull::tests::TEST_PRISM_DEFINITION)
+        .live_preview_package(planar_push_pull::tests::TEST_PRISM_DEFINITION)
         .unwrap()
         .bounds_mm();
     assert!((preview_bounds[1][1] - 65.0).abs() < 1.0e-5);
@@ -2829,7 +2528,7 @@ fn topology_bound_push_pull_uses_the_selected_planar_face_and_rejects_tamper() {
     assert!(minimum_face.start_preview());
     planar_push_pull::tests::wait_preview(&mut minimum_face);
     let bounds = minimum_face
-        .face_offset_preview_package(planar_push_pull::tests::TEST_PRISM_DEFINITION)
+        .live_preview_package(planar_push_pull::tests::TEST_PRISM_DEFINITION)
         .unwrap()
         .bounds_mm();
     assert!((bounds[0][0] + 5.0).abs() < 1.0e-5);

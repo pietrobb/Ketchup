@@ -2,7 +2,7 @@
 //! one UI-thread transaction, guarded by the original document and request authority.
 #[cfg(test)]
 #[path = "program_check_failure_tests.rs"]
-mod failure_tests;
+pub(super) mod failure_tests;
 pub(super) mod step_files;
 #[cfg(test)]
 #[path = "program_plan_tests.rs"]

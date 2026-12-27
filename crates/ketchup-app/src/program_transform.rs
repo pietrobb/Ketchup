@@ -3,20 +3,65 @@
 //! edit, so the program keeps owning the document and Undo takes the edit
 //! back in one step.
 use super::*;
+use crate::refusal::Refuse;
 use crate::transform_operation::TransformTarget;
+use ketchup_application::copies::CopyRoots;
+use ketchup_application::program_delete::delete_in_program;
+use ketchup_application::program_group_copy::{MirrorPlane, mirror_in_program};
 use ketchup_application::{PartChange, RewrittenProgram};
 use ketchup_assistant::sidecar::AssistantCadRotation;
 use ketchup_model::document::RuleProgramSource;
 use ketchup_program::Evaluated;
 use std::sync::Arc;
 
+/// The document's program with typed edits written into it.
+pub(crate) struct WrittenProgram {
+    pub(crate) source: RuleProgramSource,
+    /// New parts to hide: the copies of hidden ones. A program does not say
+    /// what is hidden.
+    pub(crate) hidden: BTreeSet<String>,
+}
+
+/// An edit of the program and what it does to the document. Evaluating a large program
+/// takes as long as the rest of the edit, so one that waits for its exact solid is
+/// planned once.
+pub(crate) struct PlannedProgramEdit {
+    /// The part changes it was written for; none for another edit.
+    pub(crate) changes: Vec<(String, PartChange)>,
+    pub(crate) source: RuleProgramSource,
+    pub(crate) plan: ketchup_application::RuleProgramPlan,
+}
+
 impl KetchupApp {
+    /// A refusal of the program, whose words are English and of its own lines, as the window
+    /// says it: what to do instead, and those words as the cause.
+    pub(crate) fn program_refusal(&self, cause: Rejection) -> Rejection {
+        let words = BTreeMap::from([("cause", cause.reason_text().to_owned())]);
+        self.catalog
+            .refusal_with("program-edit-refused", &words)
+            .caused_by(cause)
+    }
+
+    /// Deletes `roots` with everything in them in the program that makes them. `None` when no
+    /// whole group is among them, for the parts then go one by one, or the program cannot
+    /// lose them alone: the document lets the program go.
+    pub(crate) fn delete_groups_in_program(
+        &mut self,
+        roots: CopyRoots,
+    ) -> Option<Result<(), Rejection>> {
+        let program = self.document.current_rule_program()?.clone();
+        let current = self.program_evaluations.kept(&program);
+        let snapshot = self.document.current();
+        let rewritten = without_groups(&program, current.as_deref(), &snapshot, roots)?;
+        Some(self.publish_rewritten(rewritten, current))
+    }
+
     /// Commits a batch of the editor that deletes, recolours or renames
     /// parts: into the program when the parts are a program's, else as it
     /// is. A refusal is shown in the digest.
     pub(crate) fn commit_part_batch(&mut self, batch: CommandBatch) -> bool {
         self.commit_program_part_batch(batch.commands())
-            .unwrap_or_else(|| self.apply_batch_with_work_recovery(&batch).is_ok())
+            .unwrap_or_else(|| self.commit_batch(&batch))
     }
 
     /// Writes `commands` into the program and publishes it; a refusal is
@@ -27,10 +72,18 @@ impl KetchupApp {
         &mut self,
         commands: &[CanonicalCommand],
     ) -> Option<bool> {
+        let result = self.publish_commands(commands)?;
+        Some(self.refused(result).is_some())
+    }
+
+    /// As [`Self::commit_program_part_batch`], with the refusal for the caller to show.
+    pub(crate) fn publish_commands(
+        &mut self,
+        commands: &[CanonicalCommand],
+    ) -> Option<Result<(), Rejection>> {
         let program = self.document.current_rule_program()?.clone();
         let changes = part_changes(&self.document.current(), commands)?;
-        let result = self.publish_part_changes(&program, &changes)?;
-        Some(self.refused(result).is_some())
+        self.publish_part_changes(&program, &changes)
     }
 
     /// Writes `changes` into `program` and publishes it. `None` when a change
@@ -40,29 +93,79 @@ impl KetchupApp {
         program: &RuleProgramSource,
         changes: &[(String, PartChange)],
     ) -> Option<Result<(), Rejection>> {
-        let current = self.program_evaluations.kept(program);
-        let rewritten = rewrite_parts(program, current.as_deref(), changes).transpose()?;
-        Some(rewritten.and_then(|rewritten| self.publish_rewritten(rewritten, current)))
+        // A finish waits for its exact solid and is then confirmed again.
+        let calculated = (self.exact.confirmed_plan.take())
+            .filter(|planned| !changes.is_empty() && planned.changes == changes);
+        let planned = match calculated {
+            Some(planned) => Ok(planned),
+            None => {
+                let current = self.program_evaluations.kept(program);
+                rewrite_parts(program, current.as_deref(), changes)
+                    .map_err(|refusal| self.program_refusal(refusal))
+                    .transpose()?
+                    .and_then(|rewritten| self.plan_rewritten(rewritten, current))
+                    .map(|planned| PlannedProgramEdit {
+                        changes: changes.to_vec(),
+                        ..planned
+                    })
+            }
+        };
+        let finished = changes
+            .iter()
+            .find(|(_, change)| {
+                matches!(change, PartChange::Finish { .. } | PartChange::Shell { .. })
+            })
+            .map(|(part, _)| part.as_str());
+        // A part finished by the edit is built by the exact worker first, so a
+        // radius or walls that do not fit change nothing.
+        let checked = planned.and_then(|planned| match finished {
+            Some(part) => self.check_program_part(planned, part),
+            None => Ok(planned),
+        });
+        Some(checked.and_then(|planned| self.publish_planned(planned, Vec::new())))
     }
 
-    /// Publishes `rewritten` over the document's program, whose evaluation
-    /// the caller passes as `current` when it holds it: the edit evaluates
-    /// neither program again.
-    fn publish_rewritten(
-        &mut self,
+    /// Plans `rewritten` over the document's program, whose evaluation the caller
+    /// passes as `current` when it holds it: the edit evaluates neither program again.
+    fn plan_rewritten(
+        &self,
         rewritten: RewrittenProgram,
         current: Option<Arc<Evaluated>>,
-    ) -> Result<(), Rejection> {
+    ) -> Result<PlannedProgramEdit, Rejection> {
         let RewrittenProgram { source, evaluated } = rewritten;
-        ketchup_application::plan_rule_program_from(
+        let plan = ketchup_application::plan_rule_program_from(
             &self.document,
             &source,
             evaluated,
             current.as_deref(),
         )
-        .and_then(|plan| self.publish_program_plan(source, false, Vec::new(), plan))
-        .map(|_| ())
-        .map_err(|error| error.rejection())
+        .map_err(|error| self.program_refusal(error.rejection()))?;
+        Ok(PlannedProgramEdit {
+            changes: Vec::new(),
+            source,
+            plan,
+        })
+    }
+
+    /// Publishes `rewritten`; see [`Self::plan_rewritten`].
+    pub(crate) fn publish_rewritten(
+        &mut self,
+        rewritten: RewrittenProgram,
+        current: Option<Arc<Evaluated>>,
+    ) -> Result<(), Rejection> {
+        let planned = self.plan_rewritten(rewritten, current)?;
+        self.publish_planned(planned, Vec::new())
+    }
+
+    /// Publishes a planned program edit, which uses up the drawn shapes `consumed`.
+    pub(crate) fn publish_planned(
+        &mut self,
+        planned: PlannedProgramEdit,
+        consumed: Vec<CanonicalCommand>,
+    ) -> Result<(), Rejection> {
+        self.publish_program_plan(planned.source, false, consumed, planned.plan)
+            .map(|_| ())
+            .map_err(|error| self.program_refusal(error.rejection()))
     }
 
     /// `None` when no program owns the document or the edit moves something
@@ -110,12 +213,28 @@ impl KetchupApp {
                 RejectionPhase::Planning,
             )
             .reason("the edit to correct was not written into the program")),
-            Err(rejection) => Err(rejection),
+            Err(rejection) => Err(self.program_refusal(rejection)),
         };
         if result.is_err() && replace_last {
             self.mutate_history_with_work_recovery(DocumentStore::redo);
         }
         Some(result)
+    }
+
+    /// Writes the move of each object set into the program as one edit. `None` as
+    /// [`Self::program_transform`] says it.
+    pub(crate) fn program_moves(
+        &mut self,
+        moves: &[(ObjectSet, Transform)],
+    ) -> Option<Result<(), Rejection>> {
+        let program = self.document.current_rule_program()?.clone();
+        let snapshot = self.document.current();
+        let mut changes = Vec::new();
+        for (objects, world_edit) in moves {
+            let parts = program_part_names(&snapshot, &TransformTarget::Objects(objects.clone()));
+            changes.extend(transformed(&parts, *world_edit));
+        }
+        self.publish_part_changes(&program, &changes)
     }
 
     /// The document's program with every typed operation of `program`
@@ -126,19 +245,14 @@ impl KetchupApp {
     pub(crate) fn program_edit_source(
         &self,
         program: &AssistantCadEditProgram,
-    ) -> Option<Result<RuleProgramSource, Rejection>> {
+    ) -> Option<Result<WrittenProgram, Rejection>> {
         let mut source = self.document.current_rule_program()?.clone();
         if program.operations.is_empty() {
             return None;
         }
         let mut current = self.program_evaluations.kept(&source);
         let snapshot = self.document.current();
-        // Names of the parts, and of the copies earlier mirrors of this
-        // program make, that a new copy may not take.
-        let mut taken = snapshot
-            .occurrences()
-            .map(|occurrence| occurrence.name().to_owned())
-            .collect::<BTreeSet<_>>();
+        let mut hidden = BTreeSet::new();
         for operation in &program.operations {
             let rewritten = match operation {
                 AssistantCadEditOperation::Transform {
@@ -160,7 +274,11 @@ impl KetchupApp {
                             _ => None,
                         })
                         .collect();
-                    let parts = program_part_names(&snapshot, &TransformTarget::Occurrences(moved));
+                    let moved = ObjectSet {
+                        groups: BTreeSet::new(),
+                        occurrences: moved,
+                    };
+                    let parts = program_part_names(&snapshot, &TransformTarget::Objects(moved));
                     world_motion(*translation_mm, rotation.as_ref())
                         .map_err(|error| failed("program.transform", error))
                         .and_then(|world_edit| {
@@ -170,6 +288,21 @@ impl KetchupApp {
                                 &transformed(&parts, world_edit),
                             )
                         })
+                }
+                AssistantCadEditOperation::Delete {
+                    selector: selector @ AssistantCadEntitySelector::Roots { group_ids, .. },
+                    ..
+                } if !group_ids.is_empty() => {
+                    if let Err(rejection) = self.plan_one(operation) {
+                        return Some(Err(rejection));
+                    }
+                    let roots = named_roots(selector)?;
+                    Ok(without_groups(
+                        &source,
+                        current.as_deref(),
+                        &snapshot,
+                        roots,
+                    ))
                 }
                 AssistantCadEditOperation::Delete { .. }
                 | AssistantCadEditOperation::SetColor { .. }
@@ -182,33 +315,27 @@ impl KetchupApp {
                     rewrite_parts(&source, current.as_deref(), &changes)
                 }
                 AssistantCadEditOperation::Mirror {
-                    selector: AssistantCadEntitySelector::Occurrences { occurrence_ids },
+                    selector,
                     plane_origin_mm,
                     plane_normal,
                 } => {
-                    let changes = occurrence_ids
-                        .iter()
-                        .map(|id| {
-                            let name = ketchup_application::rule_program_part_name(
-                                &snapshot,
-                                &InstancePath::root(OccurrenceId(*id)),
-                            )?;
-                            let copy = (1..)
-                                .map(|n| match n {
-                                    1 => format!("{name} mirrored"),
-                                    n => format!("{name} mirrored {n}"),
-                                })
-                                .find(|copy| !taken.contains(copy))?;
-                            taken.insert(copy.clone());
-                            let change = PartChange::Mirror {
-                                copy,
-                                point: *plane_origin_mm,
-                                normal: *plane_normal,
-                            };
-                            Some((name, change))
+                    let plane = MirrorPlane {
+                        point: *plane_origin_mm,
+                        normal: *plane_normal,
+                    };
+                    mirror_in_program(
+                        &source,
+                        current.as_deref(),
+                        &snapshot,
+                        named_roots(selector)?,
+                        plane,
+                    )
+                    .map(|mirrored| {
+                        mirrored.map(|mirrored| {
+                            hidden.extend(mirrored.hidden);
+                            mirrored.program
                         })
-                        .collect::<Option<Vec<_>>>()?;
-                    rewrite_parts(&source, current.as_deref(), &changes)
+                    })
                 }
                 _ => return None,
             };
@@ -222,7 +349,7 @@ impl KetchupApp {
                 Err(rejection) => return Some(Err(rejection)),
             }
         }
-        Some(Ok(source))
+        Some(Ok(WrittenProgram { source, hidden }))
     }
 
     /// The canonical edit of one typed operation: the planner resolves its
@@ -234,22 +361,63 @@ impl KetchupApp {
         .map_err(|diagnostic| Rejection::from(*diagnostic))
     }
 
-    /// The canonical edit that brings the document to what `source` makes,
-    /// for a caller that commits it and binds `source` in the same step.
+    /// The canonical edit that brings the document to what `written` makes, for a
+    /// caller that commits it and binds the source in the same step.
     pub(crate) fn program_source_proposal(
         &self,
-        source: &RuleProgramSource,
+        written: &WrittenProgram,
     ) -> Result<Proposal, Rejection> {
-        let plan = ketchup_application::plan_rule_program(&self.document, source)
+        let plan = ketchup_application::plan_rule_program(&self.document, &written.source)
             .map_err(|error| error.rejection())?;
         let ketchup_application::RuleProgramChange::Incremental(batch) = plan.change else {
             return Err(Rejection::new("program.apply", RejectionPhase::Planning)
                 .reason("the program edit does not change the model in place"));
         };
+        let mut commands = batch.commands().to_vec();
+        for command in &mut commands {
+            if let CanonicalCommand::CreateOccurrence { name, visible, .. } = command {
+                *visible &= !written.hidden.contains(name.as_str());
+            }
+        }
+        let batch = CommandBatch::new(commands);
         self.document
             .prepare_proposal_with_context(batch, ProposalContext::rule_program())
             .map_err(|error| failed("program.apply", error))
     }
+}
+
+/// The parts and groups `selector` names by ID.
+fn named_roots(selector: &AssistantCadEntitySelector) -> Option<CopyRoots> {
+    let (parts, groups) = match selector {
+        AssistantCadEntitySelector::Occurrences { occurrence_ids } => (occurrence_ids, &[][..]),
+        AssistantCadEntitySelector::Roots {
+            occurrence_ids,
+            group_ids,
+        } => (occurrence_ids, &group_ids[..]),
+        AssistantCadEntitySelector::CurrentSelection {} => return None,
+    };
+    Some(CopyRoots {
+        parts: parts.iter().copied().map(OccurrenceId).collect(),
+        groups: groups.iter().copied().map(GroupId).collect(),
+    })
+}
+
+/// `source` without `roots` and everything in them. `None` when no whole group is among them
+/// or the program cannot lose them alone, which the log explains.
+fn without_groups(
+    source: &RuleProgramSource,
+    current: Option<&Evaluated>,
+    snapshot: &Snapshot,
+    roots: CopyRoots,
+) -> Option<RewrittenProgram> {
+    if roots.groups.is_empty() {
+        return None;
+    }
+    delete_in_program(source, current, snapshot, roots)
+        .inspect_err(|refusal| {
+            ketchup_rejection::log!("The program does not lose the deleted groups: {refusal}");
+        })
+        .ok()
 }
 
 /// The part changes `commands` make, when each deletes, recolours or renames
@@ -346,14 +514,7 @@ fn program_part_names(snapshot: &Snapshot, target: &TransformTarget) -> Vec<Stri
     let mut names = Vec::new();
     for item in snapshot.scene_query() {
         let moved = match target {
-            TransformTarget::Occurrences(paths) => paths
-                .iter()
-                .any(|path| path.root_occurrence() == item.instance_path.root_occurrence()),
-            TransformTarget::Group(group_id) => KetchupApp::group_contains_occurrence(
-                snapshot,
-                *group_id,
-                item.instance_path.root_occurrence(),
-            ),
+            TransformTarget::Objects(objects) => objects.holds(snapshot, &item.instance_path),
             TransformTarget::Underlay(_) => false,
         };
         if moved

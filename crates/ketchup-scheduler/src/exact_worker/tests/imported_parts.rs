@@ -39,6 +39,11 @@ fn a_worker_builds_an_imported_part_once_for_its_review_inspection_mesh_and_expo
             panic!("part {index} tessellates");
         };
         assert_eq!(mesh.result_fingerprint, inspected.result_fingerprint);
+        // R1223og-PP-16: its faces and edges come measured, every one once.
+        assert_eq!(
+            [mesh.edges.len(), mesh.faces.len()].map(|count| count as u32),
+            [inspected.topology_counts[1], inspected.topology_counts[2]]
+        );
         let reviewed = &evidence.parts[index as usize];
         assert_eq!(
             (reviewed.index, &reviewed.result_fingerprint),

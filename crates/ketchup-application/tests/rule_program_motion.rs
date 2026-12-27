@@ -46,11 +46,14 @@ joint(anchor,parent,kind="motion",motion=slide((0,0,1),0,100),position=lift)
 #[test]
 fn internal_shared_group_part_and_nested_instance_poses_keep_geometry_and_identity() {
     let _turn = crate::integration_support::file_turn();
-    for target in ["g", "b"] {
+    // A logical group in a component moves its members: the definition does not hold it.
+    for (target, group) in [("g", "[b])"), ("b", "[b])"), ("g", "[b],kind=\"logical\")")] {
         let mut program = RuleProgramSource {
             variants: Default::default(),
             file_name: "internal.star".into(),
-            source: INTERNAL.replace("joint(a,g,", &format!("joint(a,{target},")),
+            source: INTERNAL
+                .replace("joint(a,g,", &format!("joint(a,{target},"))
+                .replace("[b])", group),
             overrides: BTreeMap::new(),
         };
         let mut session = DocumentSession::new(SessionSettings::default());

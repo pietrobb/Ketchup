@@ -12,15 +12,20 @@
 //! drawing — its objects say ([`objects::UnderlayObjects`]).
 
 pub mod angular_dimension;
+pub mod arc_edit;
 pub mod by_layer;
 pub mod colors;
 pub mod dimension;
+mod dimension_factor;
+mod dimension_places;
+pub mod dimension_value;
 pub mod drawn;
 pub mod drawn_style;
 pub mod edited_size;
 pub mod edits;
 pub mod elevation_mark;
 pub mod fill;
+pub mod follow_dimensions;
 pub mod groups;
 pub mod hatch_pattern;
 pub mod layering;
@@ -28,9 +33,11 @@ pub mod leader;
 pub mod lettering;
 pub mod line_edit;
 pub mod linetypes;
+pub mod loose_dimensions;
 pub mod matching;
 pub mod object_query;
 pub mod objects;
+pub mod paste;
 pub mod placement;
 pub mod print;
 pub mod quick_dimension;
@@ -151,6 +158,9 @@ pub struct UnderlayLines {
     pub(crate) read_arcs: std::collections::BTreeMap<u32, [f64; 5]>,
     pub(crate) read_circles: std::collections::BTreeMap<u32, [f64; 3]>,
     pub(crate) read_bulges: std::collections::BTreeMap<u32, Vec<BulgeArc>>,
+    dimension_factors: dimension_factor::DimensionFactors,
+    /// How its dimensions as read write their numbers, worked out once.
+    dimension_numbers: std::sync::OnceLock<dimension_value::Numbers>,
 }
 
 /// The exact group-42 arc and the inclusive indices of its vertices in the display run.
@@ -279,8 +289,10 @@ fn point_bounds(mut points: impl Iterator<Item = [f64; 2]>) -> Option<[[f64; 2];
 /// with DXF LTYPE definitions and LINE names and scales (14 as `KUNDRLYE`); and of 14
 /// with original ARC parameters for copying between drawings (15 as `KUNDRLYF`);
 /// of 15 with standalone CIRCLE ids, centers and radii (16 as `KUNDRLYG`);
-/// and of 16 with LWPOLYLINE arc spans or linetype names and scales (17 as `KUNDRLYH`).
-const MAGICS: [&[u8; 8]; 17] = [
+/// and of 16 with LWPOLYLINE arc spans or linetype names and scales (17 as `KUNDRLYH`);
+/// and of 17 with the unusual factors dimensions name ([`dimension_factor`], 18 as
+/// `KUNDRLYI`).
+const MAGICS: [&[u8; 8]; 18] = [
     b"KUNDRLY1",
     b"KUNDRLY2",
     b"KUNDRLY3",
@@ -298,6 +310,7 @@ const MAGICS: [&[u8; 8]; 17] = [
     b"KUNDRLYF",
     b"KUNDRLYG",
     b"KUNDRLYH",
+    b"KUNDRLYI",
 ];
 
 /// How many versions of the blob the released Kečup read: 0.3.0 to 0.3.3 know 1 to 6.
@@ -741,42 +754,44 @@ impl UnderlayLines {
     fn encode_whole_body(&self) -> (usize, Vec<u8>) {
         let leads =
             |object: &objects::UnderlayObject| matches!(object.detail, ObjectDetail::Leader { .. });
-        let version =
-            if !self.read_bulges.is_empty() || self.read_linetypes.has_lwpolyline(&self.objects) {
-                17
-            } else if !self.read_circles.is_empty() {
-                16
-            } else if !self.read_arcs.is_empty() {
-                15
-            } else if !self.read_linetypes.is_empty() {
-                14
-            } else if self.objects.has_read_patterns() {
-                13
-            } else if self.objects.objects.iter().any(leads) {
-                12
-            } else if self.objects.layer_styles.iter().any(Option::is_some) {
-                // A style retained for the first paste need not have an object yet.
-                11
-            } else if self.pattern_unit_mm.is_some() {
-                10
-            } else if !self.objects.groups.is_empty() {
-                9
-            } else if self
-                .objects
-                .objects
-                .iter()
-                .any(|object| object.detail == ObjectDetail::Corners)
-            {
-                8
-            } else if self.styles.iter().any(LineStyle::needs_width_and_font) {
-                7
-            } else if !self.objects.is_empty() {
-                6
-            } else if self.fill_count() > 0 {
-                5
-            } else {
-                4
-            };
+        let version = if !self.dimension_factors.is_empty() {
+            18
+        } else if !self.read_bulges.is_empty() || self.read_linetypes.has_lwpolyline(&self.objects)
+        {
+            17
+        } else if !self.read_circles.is_empty() {
+            16
+        } else if !self.read_arcs.is_empty() {
+            15
+        } else if !self.read_linetypes.is_empty() {
+            14
+        } else if self.objects.has_read_patterns() {
+            13
+        } else if self.objects.objects.iter().any(leads) {
+            12
+        } else if self.objects.layer_styles.iter().any(Option::is_some) {
+            // A style retained for the first paste need not have an object yet.
+            11
+        } else if self.pattern_unit_mm.is_some() {
+            10
+        } else if !self.objects.groups.is_empty() {
+            9
+        } else if self
+            .objects
+            .objects
+            .iter()
+            .any(|object| object.detail == ObjectDetail::Corners)
+        {
+            8
+        } else if self.styles.iter().any(LineStyle::needs_width_and_font) {
+            7
+        } else if !self.objects.is_empty() {
+            6
+        } else if self.fill_count() > 0 {
+            5
+        } else {
+            4
+        };
         let mut body = self.encode_body(version >= 5, version >= 7);
         if version >= 6 {
             self.objects.encode(&mut body);
@@ -824,6 +839,9 @@ impl UnderlayLines {
                         }
                     }
                 }
+            }
+            if version >= 18 {
+                dimension_factor::encode(&self.dimension_factors, &mut body);
             }
         } else if let Some(unit) = self.pattern_unit_mm.filter(|_| version >= 10) {
             body.extend_from_slice(&unit.to_le_bytes());
@@ -1105,7 +1123,7 @@ impl UnderlayLines {
         let mut read_bulges = std::collections::BTreeMap::new();
         if version >= 17 {
             let count = reader.count()?;
-            if (count == 0 && !read_linetypes.has_lwpolyline(&objects))
+            if (version == 17 && count == 0 && !read_linetypes.has_lwpolyline(&objects))
                 || count > objects.objects.len()
             {
                 return Err(UnderlayLinesError::InvalidObject);
@@ -1153,6 +1171,11 @@ impl UnderlayLines {
                 }
             }
         }
+        let dimension_factors = if version >= 18 {
+            dimension_factor::decode(&mut reader, &objects)?
+        } else {
+            Default::default()
+        };
         if !reader.0.is_empty() {
             return Err(UnderlayLinesError::TrailingBytes);
         }
@@ -1167,7 +1190,7 @@ impl UnderlayLines {
         if crossings > limits::DRAWING_ENTITIES {
             return Err(UnderlayLinesError::FillTooLarge(crossings));
         }
-        Ok(Self {
+        let lines = Self {
             layers,
             styles,
             objects,
@@ -1175,8 +1198,13 @@ impl UnderlayLines {
             read_arcs,
             read_circles,
             read_bulges,
+            dimension_factors,
             pattern_unit_mm,
-        })
+            dimension_numbers: Default::default(),
+        };
+        // Once here, for every copy of them an edit draws.
+        lines.dimension_numbers();
+        Ok(lines)
     }
 }
 
@@ -1502,7 +1530,9 @@ impl UnderlayLinesBuilder {
                 read_arcs: Default::default(),
                 read_circles: Default::default(),
                 read_bulges: Default::default(),
+                dimension_factors: Default::default(),
                 pattern_unit_mm: None,
+                dimension_numbers: Default::default(),
             },
         )
     }

@@ -1,6 +1,7 @@
 //! Typed CAD edit programs and validation context shared by the MCP bridge
 //! and the window's own tools.
 
+use super::object_pick::group_parts;
 use crate::*;
 
 impl KetchupApp {
@@ -39,13 +40,44 @@ impl KetchupApp {
         )
     }
 
+    /// `program` with what is selected named by ID where it copies or deletes the current
+    /// selection: every selected group as one, so that the copy is a group with the hidden
+    /// parts too and no empty group is left, as the window does it, and a part the way a
+    /// program of the document can take the edit.
+    pub(crate) fn with_selection_named(
+        &self,
+        mut program: AssistantCadEditProgram,
+    ) -> AssistantCadEditProgram {
+        let objects = self.selected_objects();
+        if objects.is_empty() || !self.component_is_closed() {
+            return program;
+        }
+        let named = (program.operations.iter_mut())
+            .filter_map(AssistantCadEditOperation::grouped_selector_mut)
+            .filter(|selector| matches!(selector, AssistantCadEntitySelector::CurrentSelection {}));
+        let parts = (objects.occurrences.iter()).map(|path| path.root_occurrence().0);
+        let parts = parts.collect::<BTreeSet<_>>();
+        for selector in named {
+            *selector = AssistantCadEntitySelector::Roots {
+                occurrence_ids: parts.iter().copied().collect(),
+                group_ids: objects.groups.iter().map(|id| id.0).collect(),
+            };
+        }
+        program
+    }
+
     pub fn plan_assistant_cad_edit_program(
         &self,
         program: &AssistantCadEditProgram,
     ) -> Result<CommandBatch, Box<AssistantRejectionDiagnostic>> {
+        // A selected group is all its parts, the hidden ones too: moved without them it
+        // would fall apart.
+        let snapshot = self.document.current();
+        let mut selected = self.selected_occurrence_ids();
+        selected.extend(group_parts(&snapshot, &self.selection.groups).map(Occurrence::id));
         ketchup_application::plan_assistant_cad_edit_program(
             &self.document,
-            &self.selected_occurrence_ids(),
+            &selected,
             &self.exact.topology_results,
             program,
         )
@@ -101,6 +133,15 @@ impl KetchupApp {
             .map_err(|diagnostic| ketchup_rejection::Rejection::from(*diagnostic))?;
         self.commit_verified_proposal_with_work_recovery(&proposal)?;
         Ok(())
+    }
+
+    /// Applies `batch` as one undo step, as a drawing tool does: a program keeps the document.
+    /// Headless tests put outlines and solids into an open document with it.
+    #[cfg(feature = "testing")]
+    pub fn headless_apply_batch(&mut self, batch: &CommandBatch) -> bool {
+        let applied = self.apply_drawing_batch(batch, true);
+        self.reconcile_selection();
+        applied
     }
 
     /// Runs the named validators (every validator when `validators` is empty)

@@ -2,7 +2,11 @@
 //! the user sees how big the picked part is without measuring it.
 
 use super::*;
+use ketchup_application::mass_properties::{WithoutSolid, without_solid};
 use ketchup_model::document::ScaledPlacement;
+
+/// The parts last measured, and what they measured.
+pub(crate) type MeasuredParts = (BTreeSet<InstancePath>, SelectionMeasures);
 
 /// What the dock reports about the selected parts.
 #[derive(Clone, Debug, PartialEq)]
@@ -14,12 +18,14 @@ pub(crate) struct SelectionMeasures {
     /// Lowest corner of the world box around the selection.
     pub world_min_mm: [f64; 3],
     pub world_size_mm: [f64; 3],
-    /// Exact solid volume; `None` while any selected part has none yet, or
-    /// when one is placed scaled.
+    /// Exact solid volume of the selected parts but lines and outlines; `None` while any has
+    /// none yet or never will, or when one is placed scaled.
     pub volume_mm3: Option<f64>,
     /// A selected part whose placement scales it: its exact solid has the
     /// unscaled volume, so no volume is shown.
     pub scaled_placement: Option<ScaledPlacement>,
+    /// Why no volume will come: only lines and outlines are selected, or a mesh is.
+    pub without_solid: Option<WithoutSolid>,
 }
 
 /// Rows of the most mass lines: mass, centre and moments; or a partial or
@@ -91,13 +97,12 @@ impl KetchupApp {
         let mut corners = Vec::new();
         let mut own_size = None;
         let mut volume = Some(0.0);
+        let (mut drawn, mut mesh) = (0, false);
         let mut scaled_placement = None;
         for occurrence in projection.occurrences().iter().filter(|occurrence| {
-            selected.iter().any(|path| {
-                *path == occurrence.instance_path
-                    || (path.steps().is_empty()
-                        && path.root_occurrence() == occurrence.instance_path.root_occurrence())
-            })
+            selected
+                .iter()
+                .any(|path| path.is_prefix_of(&occurrence.instance_path))
         }) {
             let definition_id = occurrence.body.definition_id;
             let Some([minimum, maximum]) =
@@ -114,10 +119,13 @@ impl KetchupApp {
             }));
             let part_volume = exact
                 .and_then(|results| results.get_render(&snapshot, definition_id))
-                .map(|package| match package.as_ref() {
-                    ExactBodyPackage::Graph(graph) => graph.volume_mm3,
-                    ExactBodyPackage::Imported(imported) => imported.volume_mm3,
-                });
+                .map(|package| super::bounds::body_volume_mm3(package));
+            let without = without_solid(&snapshot, definition_id).filter(|_| part_volume.is_none());
+            if without == Some(WithoutSolid::Drawn) {
+                drawn += 1;
+                continue;
+            }
+            mesh |= without.is_some();
             volume = volume.zip(part_volume).map(|(sum, part)| sum + part);
             if let Err(scaled) = ScaledPlacement::check(
                 occurrence.instance_path.root_occurrence(),
@@ -126,7 +134,12 @@ impl KetchupApp {
                 scaled_placement.get_or_insert(scaled);
             }
         }
-        if scaled_placement.is_some() {
+        let without_solid = if mesh {
+            Some(WithoutSolid::Mesh)
+        } else {
+            (drawn == parts).then_some(WithoutSolid::Drawn)
+        };
+        if scaled_placement.is_some() || without_solid.is_some() {
             volume = None;
         }
         let [minimum, maximum] = bounds_of(corners.into_iter())?;
@@ -138,6 +151,7 @@ impl KetchupApp {
             world_size_mm: [size.x, size.y, size.z],
             volume_mm3: volume,
             scaled_placement,
+            without_solid,
         })
     }
 
@@ -150,7 +164,7 @@ impl KetchupApp {
     }
 
     /// The lines under the dock's size tiles: what the tiles do not show
-    /// (the world box around a turned part), the position and the volume,
+    /// (the world box around a turned part) and the volume,
     /// then the mass always in its three rows, so the volume and mass
     /// arriving with the exact solids move nothing below them.
     pub(crate) fn selection_detail_lines(&self, measures: &SelectionMeasures) -> Vec<String> {
@@ -181,7 +195,6 @@ impl KetchupApp {
             (key, line)
         };
         let size_text = |size| self.user_decimal(size_text(size));
-        let length = |value| self.user_decimal(length(value));
         let mut rows = Vec::new();
         if measures.parts > 1 {
             rows.push(format(
@@ -204,11 +217,6 @@ impl KetchupApp {
             world_key,
             &[("size", size_text(measures.world_size_mm))],
         ));
-        let [x, y, z] = measures.world_min_mm.map(length);
-        rows.push(format(
-            "selection-measures-position",
-            &[("x", x), ("y", y), ("z", z)],
-        ));
         rows.push(match (measures.volume_mm3, measures.scaled_placement) {
             (_, Some(scaled)) => format(
                 "selection-measures-volume-refused",
@@ -227,7 +235,14 @@ impl KetchupApp {
                     ),
                 ],
             ),
-            (None, None) => format("selection-measures-volume-pending", &[]),
+            (None, None) => {
+                let key = match measures.without_solid {
+                    Some(WithoutSolid::Drawn) => "selection-measures-volume-none",
+                    Some(WithoutSolid::Mesh) => "selection-measures-volume-mesh",
+                    None => "selection-measures-volume-pending",
+                };
+                format(key, &[])
+            }
         });
         rows
     }

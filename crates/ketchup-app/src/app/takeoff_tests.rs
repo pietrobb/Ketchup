@@ -700,3 +700,60 @@ fn the_detach_warning_comes_again_after_undo_or_in_another_document() {
     app.reset_document_presentation();
     assert!(detach(&mut app, "third"), "in another document");
 }
+
+/// The takeoff of the selection counts every part in a selected component copy or group,
+/// what a nested group holds too, once.
+#[test]
+fn the_takeoff_of_a_selected_component_or_nested_group_counts_all_its_parts() {
+    use crate::app::object_pick::PickedObject;
+    let taken = |source: &str, pick: &dyn Fn(&Snapshot) -> PickedObject| {
+        let mut app = KetchupApp::new();
+        app.apply_program_source(
+            ketchup_model::document::RuleProgramSource {
+                variants: Default::default(),
+                file_name: "table.star".into(),
+                source: source.into(),
+                overrides: BTreeMap::new(),
+            },
+            true,
+        )
+        .unwrap();
+        crate::drawn_shape::tests::evaluate_exact(&mut app);
+        let object = pick(&app.document.current());
+        assert!(app.select_object(object, false));
+        let program = app.document.current_rule_program().unwrap().clone();
+        app.program_evaluations.get_blocking(&program).unwrap();
+        app.selected_material_takeoff().unwrap()
+    };
+    // The totals are rounded to a tenth of a litre and to a millimetre.
+    let assert_taken = |takeoff: ketchup_program::takeoff::Takeoff| {
+        assert_eq!((takeoff.counted_parts, takeoff.excluded_parts), (2, 2));
+        assert_eq!(takeoff.exact_volume_parts, 2);
+        assert_eq!(takeoff.outside_program_parts, 0);
+        assert_eq!(takeoff.materials.len(), 1);
+        let steel = &takeoff.materials[0];
+        assert_eq!((steel.material.as_str(), steel.count), ("steel", 2));
+        assert_eq!((steel.length_m, steel.volume_m3), (1.0, 0.16));
+    };
+
+    let component = "leg = box(\"leg\", (400, 400, 400), material = \"steel\")\n\
+        top = box(\"top\", (600, 400, 400), at = (600, 0, 0), material = \"steel\")\n\
+        table = component(\"table\", [group(\"legs\", [leg]), top])\n\
+        instance(\"second\", table, at = (0, 2000, 0))\n";
+    let second = taken(component, &|snapshot| {
+        let second = snapshot.occurrences().find(|part| part.name() == "second");
+        PickedObject::Occurrence(InstancePath::root(second.unwrap().id()))
+    });
+    assert_taken(second);
+
+    let groups = "a = box(\"a\", (400, 400, 400), material = \"steel\")\n\
+        b = box(\"b\", (600, 400, 400), at = (600, 0, 0), material = \"steel\")\n\
+        box(\"c\", (600, 400, 400), at = (2000, 0, 0), material = \"steel\")\n\
+        box(\"d\", (600, 400, 400), at = (3000, 0, 0), material = \"steel\")\n\
+        group(\"Outer\", [group(\"Inner\", [a]), b])\n";
+    let outer = taken(groups, &|snapshot| {
+        let outer = snapshot.groups().find(|group| group.name() == "Outer");
+        PickedObject::Group(outer.unwrap().id())
+    });
+    assert_taken(outer);
+}

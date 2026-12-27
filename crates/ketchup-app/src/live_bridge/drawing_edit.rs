@@ -11,7 +11,7 @@ pub(super) mod sheet_annotations;
 use super::*;
 use crate::app::underlay_edit::{FindRegions, UnderlayEditError};
 use crate::app::underlay_export::{ClientUnderlayExport, UnderlayExportError};
-use crate::app::underlay_extrude::{AreaPullError, AreaRefusal};
+use crate::app::underlay_extrude::{AreaPlace, AreaPullError, AreaRefusal};
 use ketchup_model::underlay::drawn::{in_lines, inverse, similarity};
 use ketchup_model::underlay::edits::UnderlayObjectError;
 use ketchup_model::underlay::line_edit::LineEdit;
@@ -721,7 +721,7 @@ impl LiveBridge {
             })?;
         Self::require_request_authority(cancelled)?;
         let pulled = app
-            .pull_underlay_area(&area, *height_mm)
+            .pull_underlay_area(&area, *height_mm, AreaPlace::Model)
             .map_err(|error| match error {
                 AreaPullError::Height => super::program_access::invalid(
                     "height_mm",
@@ -756,13 +756,26 @@ impl LiveBridge {
 }
 
 /// `answer` with the program sections whose outline the edit changed, as
-/// `areas_changed` (review 2026-10-29 UO-64), when it changed any.
+/// `areas_changed` (review 2026-10-29 UO-64), and how many `dimensions` and leaders went along with
+/// the lines they measure or measure nothing now, when it changed any.
 pub(super) fn with_followed(
     mut answer: Value,
-    changes: &[super::underlay_binding::FollowedChange],
+    edited: &crate::app::underlay_loose_dimensions::DrawingEdited,
 ) -> Value {
-    if !changes.is_empty() {
-        answer["areas_changed"] = changes
+    let [followed, leaders, kept_as_read, loose] = [
+        edited.dimensions_followed,
+        edited.leaders_followed,
+        edited.dimensions_kept_as_read,
+        edited.dimensions_loose,
+    ];
+    if followed + leaders + kept_as_read + loose > 0 {
+        answer["dimensions"] = json!({
+            "followed": followed, "leaders": leaders, "kept_as_read": kept_as_read, "loose": loose,
+        });
+    }
+    if !edited.areas.is_empty() {
+        answer["areas_changed"] = edited
+            .areas
             .iter()
             .map(|change| json!({"name": change.name, "was": change.was, "now": change.now}))
             .collect();

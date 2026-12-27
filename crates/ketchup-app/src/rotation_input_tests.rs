@@ -97,7 +97,7 @@ fn rotation_preview_does_not_enable_an_extra_bounding_box() {
     app.rotate_session_mut().unwrap().angle_degrees = 37.0;
     let item = app.active_boxes().into_iter().next().unwrap();
     assert!(
-        !app.proxy_preview_is_active(&item),
+        !app.drawn_preview().is_proxy(&item),
         "rigid rotation already transforms the actual mesh and must not add a box proxy"
     );
     assert_eq!(app.rotate_preview_transform_overrides().len(), 1);

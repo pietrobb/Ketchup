@@ -130,7 +130,7 @@ impl KetchupApp {
             center[0] + x * radius / distance,
             center[1] + y * radius / distance,
         ];
-        let style = self.window.dimension.style(underlay.scale());
+        let style = self.new_dimension_style(underlay, false);
         let dimension = RadialDimension::new(kind, center, chord, text, style);
         dimension.is_valid().then_some((target, dimension))
     }
@@ -156,10 +156,12 @@ impl KetchupApp {
                 true
             }
             Ok(changes) => {
+                let note = self.hidden_layer_note(underlay, &layer);
                 self.digest = self.catalog.format(
                     "digest-underlay-dimension-drawn",
                     &BTreeMap::from([("value", value), ("layer", layer)]),
-                ) + &self.followed_note(&changes);
+                ) + &note
+                    + &self.followed_note(&changes);
                 true
             }
             Err(error) => {

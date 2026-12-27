@@ -495,7 +495,8 @@ impl DocumentSession {
     /// keeps its file, the file's other container entries and its recovery
     /// checkpoint, which now holds the replacement (review 2026-10-17 M-3).
     /// The replacement is one Undo step: Undo brings back the document as it
-    /// was, not an empty one (review 2026-10-18 M-3).
+    /// was, not an empty one (review 2026-10-18 M-3). What is no part of the model, as
+    /// underlays and guides, stays.
     ///
     /// # Errors
     /// The model cannot be published as a document.
@@ -505,6 +506,8 @@ impl DocumentSession {
         source: ketchup_model::document::RuleProgramSource,
     ) -> Result<Snapshot, crate::RuleProgramApplyError> {
         let mut replacement = Self::new(self.settings.clone());
+        replacement.document =
+            (self.document.new_replacement()).map_err(SessionError::Canonical)?;
         let batch =
             crate::rule_groups::plan_rule_model_batch(&replacement.document, model, &|| false)?;
         replacement.apply_rule_commands_with_source(batch, source)?;

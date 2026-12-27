@@ -192,7 +192,7 @@ impl KetchupApp {
         }
         self.refresh_camera_distance();
         let painted = paint(self);
-        self.restore_camera_view(kept);
+        self.set_camera_view_state(kept);
         self.camera.distance_mm = distance_mm;
         self.camera.viewport_rect = window;
         painted

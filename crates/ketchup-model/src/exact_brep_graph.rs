@@ -9,6 +9,7 @@ use crate::exact_product::{
     ExactCircleProfile, ExactPlanarOffsetRegion, accepts_planar_circle_offset_geometry,
     accepts_planar_offset_geometry, exact_planar_offset_profile_from_segments,
 };
+use crate::mitred_path::SweepPathRefusal;
 use crate::sheet_metal::{BendShape, SheetMetalShape};
 use crate::tolerance::{APPROXIMATION, MAX_COORDINATE_MM, ROUNDING, TolerancePolicy};
 use crate::topology::{TopologicalElementKind, TopologicalElementRef, TopologicalReferenceError};
@@ -1617,6 +1618,8 @@ pub enum ExactBRepGraphError {
     InvalidDependencyGraph,
     DependencyGraph(Box<CanonicalError>),
     InvalidParameter,
+    /// A section cannot be swept along the path, and why.
+    UnsweptPath(SweepPathRefusal),
     InvalidTopologySelector,
     InvalidTopologyReference(TopologicalReferenceError),
     UnresolvedExtent,
@@ -1667,6 +1670,12 @@ impl fmt::Display for ExactBRepGraphError {
                 formatter.write_str("canonical feature dependency graph is invalid")
             }
             Self::InvalidParameter => formatter.write_str("exact B-Rep graph parameter is invalid"),
+            Self::UnsweptPath(reason) => {
+                write!(
+                    formatter,
+                    "exact B-Rep graph sweep path is invalid: {reason}"
+                )
+            }
             Self::InvalidTopologySelector => {
                 formatter.write_str("exact B-Rep graph topology selector is invalid")
             }
@@ -1696,6 +1705,7 @@ impl std::error::Error for ExactBRepGraphError {
             Self::InvalidTopologyReference(error) => Some(error),
             Self::DependencyGraph(error) => Some(error.as_ref()),
             Self::UnsolvedProfile(_, error) => Some(error),
+            Self::UnsweptPath(refusal) => Some(refusal),
             _ => None,
         }
     }

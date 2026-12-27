@@ -788,9 +788,9 @@ pub(super) fn bspline_points(
     Ok(points)
 }
 
-/// The pattern the hatch `record` defines with lines of its own, in millimetres, mirrored
-/// as the drawing mirrors the hatch; none for a solid fill or a record that defines no
-/// lines, none it can read or more than a pattern holds (Peťo 2026-12-11, bod 11).
+/// The pattern of the hatch `record`, its own lines or those of the one it names, in
+/// millimetres, mirrored as the drawing mirrors the hatch; none for a solid fill or a
+/// pattern of no lines it can read or of more than a pattern holds (Peťo 2026-12-11, bod 11).
 fn defined_pattern(
     record: &[DxfPair<'_>],
     scale: f64,
@@ -799,20 +799,11 @@ fn defined_pattern(
     if parse_optional_i64(record, 70)? == Some(1) {
         return Ok(None);
     }
-    let trailing = polygon_trailing_record(record)?;
-    if !trailing.iter().any(|pair| pair.code == 53) {
-        return Ok(None);
-    }
     // Lines it cannot draw leave the hatch out in `fill_rings`, which reports why.
     let Some(mut lines) = pattern_lines(record, scale)?.ok() else {
         return Ok(None);
     };
-    let (Some(mut angle_deg), Some(factor)) = (
-        parse_optional_number(trailing, 52)?,
-        parse_optional_number(trailing, 41)?,
-    ) else {
-        return Ok(None);
-    };
+    let (mut angle_deg, factor) = laid_at(polygon_trailing_record(record)?)?;
     if mirrored {
         let flip = |[x, y]: [f64; 2]| [0.0 - x, y];
         for line in &mut lines {
@@ -830,6 +821,16 @@ fn defined_pattern(
         angle_deg,
     };
     Ok(pattern.is_valid().then_some(pattern))
+}
+
+/// The angle (52) and scale (41) the pattern of a hatch is laid at, `trailing` its record
+/// past its boundary.
+fn laid_at(trailing: &[DxfPair<'_>]) -> Result<(f64, f64), DxfImportError> {
+    let angle_deg = parse_optional_number(trailing, 52)?.unwrap_or(0.0);
+    Ok((
+        angle_deg,
+        parse_optional_number(trailing, 41)?.unwrap_or(1.0),
+    ))
 }
 
 /// The pattern lines of the hatch `record`, in millimetres: those it carries, or of the
@@ -867,8 +868,7 @@ fn pattern_lines(
         return Ok(Ok(lines));
     }
     let name = parse_optional_text(record, 2)?.unwrap_or_default();
-    let angle = parse_optional_number(trailing, 52)?.unwrap_or(0.0);
-    let factor = parse_optional_number(trailing, 41)?.unwrap_or(1.0);
+    let (angle, factor) = laid_at(trailing)?;
     if let Some(pattern) = standard_patterns()
         .into_iter()
         .find(|pattern| pattern.name.eq_ignore_ascii_case(name))

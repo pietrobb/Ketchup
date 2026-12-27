@@ -23,6 +23,7 @@ impl KetchupApp {
     /// in it (else layer "0", else its first layer) with the Line tool unless a drawing tool
     /// is on; or turns it off.
     pub(crate) fn toggle_underlay_draw(&mut self) {
+        self.gesture.dimension_began_drawing = false;
         if self.gesture.underlay_draw.take().is_some() {
             self.gesture.underlay_draw_declined = true;
             self.digest = self.catalog.text("digest-underlay-draw-off");
@@ -42,6 +43,7 @@ impl KetchupApp {
                 | ActiveTool::UnderlayDimension
                 | ActiveTool::UnderlayAlignedDimension
                 | ActiveTool::UnderlayContinuedDimension
+                | ActiveTool::UnderlayBaselineDimension
                 | ActiveTool::UnderlayAngularDimension
                 | ActiveTool::UnderlayRadiusDimension
                 | ActiveTool::UnderlayDiameterDimension
@@ -76,10 +78,7 @@ impl KetchupApp {
         let flat = (self.drawing_to_draw_into())
             .and_then(|underlay| snapshot.underlay(underlay))
             .is_some_and(Underlay::lies_flat);
-        let bodies = snapshot
-            .features()
-            .any(|feature| feature.kind().produces_body());
-        flat && !bodies && self.start_underlay_draw()
+        flat && !has_placed_body(&snapshot) && self.start_underlay_draw()
     }
 
     /// The drawing the drawing tools draw into when started: the selected one, else the
@@ -112,8 +111,22 @@ impl KetchupApp {
                     return false;
                 }
             },
-            None => return false,
+            None => {
+                self.digest = self.catalog.text("digest-underlay-draw-select");
+                return false;
+            }
         };
+        if !self.start_drawing_into(underlay) {
+            return false;
+        }
+        if let Some(made) = made {
+            self.digest = format!("{made} {}", self.digest);
+        }
+        true
+    }
+
+    /// Drawing into `underlay` on, on the layer it starts on; says so, or why not.
+    pub(super) fn start_drawing_into(&mut self, underlay: UnderlayId) -> bool {
         let snapshot = self.document.current();
         if snapshot
             .underlay(underlay)
@@ -128,10 +141,7 @@ impl KetchupApp {
         self.digest = self.catalog.format(
             "digest-underlay-draw-on",
             &BTreeMap::from([("layer", layer.clone())]),
-        );
-        if let Some(made) = made {
-            self.digest = format!("{made} {}", self.digest);
-        }
+        ) + &self.hidden_layer_note(underlay, &layer);
         self.gesture.underlay_draw = Some(UnderlayDrawTarget { underlay, layer });
         true
     }
@@ -216,25 +226,47 @@ impl KetchupApp {
         }
     }
 
-    /// The layer drawing into `underlay` starts on.
+    /// The layer drawing into `underlay` starts on: that of the object picked first, else a
+    /// shown one, layer "0" before any other, else a hidden one.
     pub(super) fn underlay_draw_layer(&self, underlay: UnderlayId) -> Option<String> {
         let snapshot = self.document.current();
         let found = snapshot.underlay(underlay)?;
-        let picked = self.selection.underlay_objects().first().copied();
+        let picked = (self.selected_underlay() == Some(underlay))
+            .then(|| self.selection.underlay_objects().first().copied())
+            .flatten();
         let picked_layer = picked.and_then(|id| {
             let lines = self.cached_underlay_lines(found)?;
             let object = lines.objects().objects.get(usize::try_from(id).ok()?)?;
             Some(lines.objects().layer_name(object).to_owned())
         });
-        picked_layer
-            .or_else(|| {
-                found
-                    .layers
-                    .iter()
-                    .find(|layer| layer.name == "0")
-                    .map(|layer| layer.name.clone())
-            })
-            .or_else(|| found.layers.first().map(|layer| layer.name.clone()))
+        picked_layer.or_else(|| {
+            (found.layers.iter().enumerate())
+                .min_by_key(|(index, layer)| {
+                    let hidden = !Self::underlay_layer_shown(&snapshot, found, *index);
+                    (hidden, layer.name != "0")
+                })
+                .map(|(_, layer)| layer.name.clone())
+        })
+    }
+
+    /// What the status line adds of a shape drawn on layer `layer` of `underlay` that is not
+    /// seen, as the tag of the layer or of the drawing is hidden; empty when it is seen
+    /// (R1223og-UL-13).
+    pub(super) fn hidden_layer_note(&self, underlay: UnderlayId, layer: &str) -> String {
+        let snapshot = self.document.current();
+        let hidden = snapshot.underlay(underlay).and_then(|found| {
+            let own = (found.layers.iter()).find(|own| own.name == layer)?.tag;
+            ([found.tag, own].into_iter())
+                .filter_map(|tag| snapshot.tag(tag))
+                .find(|tag| !tag.visible())
+        });
+        hidden.map_or_else(String::new, |tag| {
+            let note = self.catalog.format(
+                "digest-underlay-layer-hidden",
+                &BTreeMap::from([("tag", tag.name().to_owned())]),
+            );
+            format!(". {note}")
+        })
     }
 
     /// Where the drawing tools draw, while the drawing is still in the document and lies
@@ -249,6 +281,17 @@ impl KetchupApp {
             .then(|| target.clone())
     }
 
+    /// The plane of the plan the tools draw into; none while they draw into the model.
+    pub(crate) fn underlay_draw_frame(&self) -> Option<WorkplaneFrame> {
+        let target = self.underlay_draw_target()?;
+        let height = self
+            .document
+            .current()
+            .underlay(target.underlay)?
+            .plan_height()?;
+        Some(WorkplaneFrame::principal(PrincipalPlane::Xy).offset(height))
+    }
+
     /// While drawing into a plan, the point the pointer gives in the plan's own plane: a
     /// snap lying in it, else where the pointer meets it, so a plan raised off the ground
     /// (a floor above the first) is drawn into where it lies (review 2026-10-31 UI-80).
@@ -258,20 +301,19 @@ impl KetchupApp {
         pointer: Pos2,
         rect: Rect,
     ) -> Option<Option<Vec3>> {
-        let target = self.underlay_draw_target()?;
-        let height = self
-            .document
-            .current()
-            .underlay(target.underlay)?
-            .plan_height()?;
-        let frame = WorkplaneFrame::principal(PrincipalPlane::Xy).offset(height);
+        let frame = self.underlay_draw_frame()?;
+        let height = frame.origin_mm[2];
+        let snap = self.scene_snap_at_screen(pointer, rect, DRAWING_SNAP_PIXELS, Some(frame));
+        let origin = self.datum_snap_at_screen(pointer, rect, Some(frame));
         Some(
-            self.scene_snap_at_screen(pointer, rect, DRAWING_SNAP_PIXELS, Some(frame))
-                .map(|snap| snap.position_mm)
+            (origin.filter(|(_, axis)| axis.is_none()))
+                .map(|(point, _)| point)
+                .or_else(|| self.snapped_or_on_way(snap, self.way_start(), pointer, rect))
                 .or_else(|| {
                     self.datum_snap_at_screen(pointer, rect, Some(frame))
                         .map(|(point, _)| point)
                 })
+                .or_else(|| self.level_point(pointer))
                 .or_else(|| self.screen_to_plane(pointer, rect, height)),
         )
     }
@@ -315,10 +357,10 @@ impl KetchupApp {
         } else {
             let sketch = &mut self.gesture.sketch;
             sketch.chain_points.push(end);
-            sketch.armed = true;
             sketch.start = Some(end);
             sketch.cursor = Some(end);
             self.mark_sketch_source();
+            self.ways_go_on_from(super::loose_edges::EdgeCurve::line([start, end]));
             self.status_key = "status-line-end";
             self.value_box.input.clear();
         }
@@ -328,14 +370,6 @@ impl KetchupApp {
     /// The drawing tool ready for the first point of the next shape.
     fn rearm_sketch(&mut self) {
         self.cancel_rectangle_sketch();
-        self.gesture.sketch.armed = true;
-        self.status_key = match self.active_tool {
-            ActiveTool::Line => "status-line-start",
-            ActiveTool::Circle => "status-circle-center",
-            ActiveTool::Arc => "status-arc-start",
-            ActiveTool::Polygon => "status-polygon-center",
-            _ => "status-sketch-first-point",
-        };
         self.value_box.input.clear();
     }
 
@@ -455,10 +489,12 @@ impl KetchupApp {
                 ) {
                     self.rearm_sketch();
                 }
+                let note = self.hidden_layer_note(target.underlay, &target.layer);
                 self.digest = self.catalog.format(
                     "digest-underlay-drawn",
                     &BTreeMap::from([("kind", kind.to_owned()), ("layer", target.layer)]),
-                ) + &self.followed_note(&changes);
+                ) + &note
+                    + &self.followed_note(&changes);
                 true
             }
             Err(error) => {
@@ -470,6 +506,18 @@ impl KetchupApp {
             }
         }
     }
+}
+
+/// Whether a part in the model has a body: a definition no part is of any more, as after a
+/// deleted part, counts for nothing (R1223og-UL-14).
+fn has_placed_body(snapshot: &Snapshot) -> bool {
+    let placed: BTreeSet<_> = (snapshot.scene_query().into_iter())
+        .map(|occurrence| occurrence.definition_id)
+        .collect();
+    (placed.into_iter().filter_map(|id| snapshot.definition(id)))
+        .flat_map(|definition| definition.feature_ids())
+        .filter_map(|id| snapshot.feature(*id))
+        .any(|feature| feature.kind().produces_body())
 }
 
 /// The ARC from `start` through `through` to `end`, counterclockwise as a drawing keeps

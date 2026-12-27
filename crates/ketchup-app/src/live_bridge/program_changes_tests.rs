@@ -1,4 +1,4 @@
-use super::program_edit::exact_assemblies::settled_exact_check;
+use super::program_edit::exact_assemblies::settled;
 use super::*;
 use crate::live_bridge::program_changes::SHOWN_CHANGES;
 
@@ -200,12 +200,12 @@ fn the_page_of_changes_follows_the_exact_solids() {
         .call_within(apply(&source(70), true), Duration::from_secs(60))
         .result
         .unwrap();
-    settled_exact_check(&mut wire, &first);
+    settled(&mut wire, first.clone());
     let second = wire
         .call_within(apply(&source(60), false), Duration::from_secs(60))
         .result
         .unwrap();
-    settled_exact_check(&mut wire, &second);
+    settled(&mut wire, second.clone());
     let request = page(wire.app.live_bridge_stamp(), 0);
     let paged = wire
         .answer_within(request, Duration::from_secs(60))
@@ -257,7 +257,7 @@ fn the_changes_of_a_trimmed_part_are_those_of_its_solid() {
                 .result
                 .unwrap();
             if !applied["exact_collisions"].is_null() {
-                settled_exact_check(&mut wire, &applied);
+                settled(&mut wire, applied.clone());
             }
         }
         let request = page(wire.app.live_bridge_stamp(), 0);
@@ -336,7 +336,7 @@ box(\"beam\", (3000, 100, 200), at=(0, 0, 1000), material=\"C24\", tags=[\"f\"])
                 .result
                 .unwrap();
             if !applied["exact_collisions"].is_null() {
-                settled_exact_check(&mut wire, &applied);
+                settled(&mut wire, applied.clone());
             }
         }
         let mut request = page(wire.app.live_bridge_stamp(), 0);
@@ -412,7 +412,7 @@ joint(\"board\", \"beam{n}\", kind=\"screw\")
             .result
             .unwrap();
         if !applied["exact_collisions"].is_null() {
-            settled_exact_check(&mut wire, &applied);
+            settled(&mut wire, applied.clone());
         }
     }
     let mut request = page(wire.app.live_bridge_stamp(), 0);
@@ -455,7 +455,7 @@ area_load(\"snow\", kind=\"snow\", kn_m2=2.0, on=[\"s\"], source=\"test\")
             .result
             .unwrap();
         if !applied["exact_collisions"].is_null() {
-            settled_exact_check(&mut wire, &applied);
+            settled(&mut wire, applied.clone());
         }
     }
     let paged = wire
@@ -512,7 +512,7 @@ load_path(only=[\"f\"])
             .unwrap();
         new = false;
         if !applied["exact_collisions"].is_null() {
-            settled_exact_check(&mut wire, &applied);
+            settled(&mut wire, applied.clone());
         }
         let Some((side, reason)) = side else { continue };
         let paged = wire
@@ -568,7 +568,7 @@ box(\"crate\", (1000, 100, 200), at=(1000, 0, 1240), material=\"C24\", tags=[\"g
             .unwrap();
         new = false;
         if !applied["exact_collisions"].is_null() {
-            settled_exact_check(&mut wire, &applied);
+            settled(&mut wire, applied.clone());
         }
         let Some(side) = side else { continue };
         let paged = wire
@@ -628,7 +628,7 @@ box(\"crate\", (1000, 100, 200), at=(1000, 0, 1240), material=\"mystery\", tags=
         assert_eq!(checked["state"], "incomplete", "{checked:#}");
         assert_eq!(checked["unassigned_loads"], u8::from(!new), "{checked:#}");
         if !applied["exact_collisions"].is_null() {
-            settled_exact_check(&mut wire, &applied);
+            settled(&mut wire, applied.clone());
         }
     }
     let paged = wire
@@ -680,7 +680,7 @@ box(\"crate\", (1000, 1000, 200), at=(1000, 50, 1240), material=\"C24\", tags=[\
         assert_eq!(open, u64::from(new), "{checked:#}");
         assert_eq!(checked["state"] == "incomplete", new, "{checked:#}");
         if !applied["exact_collisions"].is_null() {
-            settled_exact_check(&mut wire, &applied);
+            settled(&mut wire, applied.clone());
         }
     }
 }
@@ -706,7 +706,7 @@ box(\"beam\", (3000, 100, 200), at=(0, 0, 1000), material=\"C24\", tags=[\"f\"])
             .result
             .unwrap();
         if !applied["exact_collisions"].is_null() {
-            settled_exact_check(&mut wire, &applied);
+            settled(&mut wire, applied.clone());
         }
     }
     let paged = wire
@@ -753,7 +753,7 @@ box('c',(60,60,20),at=(3030,30,0),grounded=True)
             .call_within(apply(source, new), Duration::from_secs(60))
             .result
             .unwrap();
-        settled_exact_check(wire, &applied);
+        settled(wire, applied.clone());
         let mut request = page(wire.app.live_bridge_stamp(), 0);
         if let Request::ProgramReport { limit, .. } = &mut request {
             *limit = 50;

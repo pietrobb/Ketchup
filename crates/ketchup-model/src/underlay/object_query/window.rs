@@ -63,6 +63,25 @@ impl ObjectIndex<'_> {
             .collect()
     }
 
+    /// The top-level objects that draw anything on a layer `shown` keeps, themselves or in
+    /// the objects below them, in order.
+    #[must_use]
+    pub fn on_shown_layers(&self, shown: impl Fn(usize) -> bool) -> Vec<u32> {
+        (0..self.len())
+            .filter_map(|index| u32::try_from(index).ok())
+            .filter(|id| {
+                self.object(*id)
+                    .is_some_and(|object| object.parent.is_none())
+            })
+            .filter(|id| {
+                (self.below(*id).into_iter())
+                    .filter_map(|below| self.object(below))
+                    .flat_map(|object| &object.parts)
+                    .any(|part| shown(as_index(part.layer)))
+            })
+            .collect()
+    }
+
     /// What `id` and the objects below it show on layers `shown` keeps, as polylines to
     /// draw a highlight along: its lines, then the closed outlines of its fills, of the
     /// cells of its letters and of its hatch rings.

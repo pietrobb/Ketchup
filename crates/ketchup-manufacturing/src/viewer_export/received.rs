@@ -32,11 +32,17 @@ pub fn export_state(
                 .fix_hint("Open the project the package was exported from, then its comments."),
         );
     }
-    Ok(if source.canonical_digest == snapshot.canonical_digest() {
+    Ok(if is_unchanged(snapshot, source) {
         ExportState::Current
     } else {
         ExportState::Changed
     })
+}
+
+/// Whether the model is as it was when `source` was exported. Guides are in no package, so one
+/// set out or deleted since is no change.
+pub fn is_unchanged(snapshot: &Snapshot, source: &view::Source) -> bool {
+    source.canonical_digest == snapshot.digest_without_guides()
 }
 
 /// The model path of an exported component, or `None` when any step is gone

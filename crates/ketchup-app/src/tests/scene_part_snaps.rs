@@ -409,10 +409,11 @@ fn a_hover_frame_snaps_to_a_part_once_its_list_comes_without_a_pointer_move() {
     );
 }
 
-/// A corner the pointer holds past the reach that acquires it is still held
-/// once the snaps are built again: the frame that went without them let it go.
+/// An evaluation that ends while the pointer rests between the radius that takes a corner and
+/// the one that lets it go: the corner was lost for the frame without parts and so for good
+/// (CI of 2026-12-25).
 #[test]
-fn a_held_corner_outlasts_a_frame_without_snaps() {
+fn a_held_corner_outlasts_the_frame_that_gathers_the_parts_anew() {
     let mut app = KetchupApp::new();
     install(&mut app, &[(INITIAL_BOX_DEFINITION, FeatureId(2))]);
     let mut harness = egui_kittest::Harness::builder()
@@ -424,30 +425,27 @@ fn a_held_corner_outlasts_a_frame_without_snaps() {
         .state()
         .viewport_position(Vec3::new(0.0, 0.0, 20.0))
         .expect("the corner is on screen");
-    let hover = |harness: &mut egui_kittest::Harness<'_, KetchupApp>, right: f32| {
-        let pointer = corner + Vec2::new(right, 0.0);
-        let events = &mut harness.input_mut().events;
-        events.push(egui::Event::PointerMoved(pointer));
+    let point_at = |harness: &mut egui_kittest::Harness<'_, KetchupApp>, right: f32| {
+        let pointer = egui::Event::PointerMoved(corner + Vec2::new(right, 0.0));
+        harness.input_mut().events.push(pointer);
         harness.step();
-        harness.state().hovered_snap_kind()
+        let snap = harness.state().hover.snap.as_ref();
+        snap.map(|snap| (snap.kind, snap.reference.clone()))
     };
-    assert_eq!(hover(&mut harness, 7.0), Some(SnapKind::Endpoint));
-    *harness.state().hover.projection_cache.borrow_mut() = None;
-    let blocked = harness.state().hover.snap_parts.block_asks();
-    let without = hover(&mut harness, 10.0);
-    let awaited = harness.state().hover_awaits_snaps();
-    blocked.wait();
-    assert_ne!(without, Some(SnapKind::Endpoint));
-    assert!(awaited, "the frame had its snaps");
-    harness.state().hover.snap_parts.settled();
-    harness.step();
-    assert_eq!(
-        harness.state().hovered_snap_kind(),
-        Some(SnapKind::Endpoint)
-    );
-    // Let go past the reach that holds it, it is not acquired from there.
-    assert_ne!(hover(&mut harness, 14.0), Some(SnapKind::Endpoint));
-    assert_ne!(hover(&mut harness, 10.0), Some(SnapKind::Endpoint));
+    let held = point_at(&mut harness, 7.0);
+    assert_eq!(held.as_ref().unwrap().0, SnapKind::Endpoint);
+
+    for right in [10.0, 14.0] {
+        *harness.state().hover.projection_cache.borrow_mut() = None;
+        let blocked = harness.state().hover.snap_parts.block_asks();
+        let without_parts = point_at(&mut harness, right);
+        blocked.wait();
+        harness.state().hover.snap_parts.settled();
+        let with_parts = point_at(&mut harness, right);
+        let within = right < 12.0;
+        assert_eq!(without_parts == held, within, "{right}: {without_parts:?}");
+        assert_eq!(with_parts == held, within, "{right}: {with_parts:?}");
+    }
 }
 
 /// A hover frame whose part list has come but whose part another thread

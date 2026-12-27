@@ -172,14 +172,17 @@ fn a_loft_shells_open_at_its_start_and_end_sections() {
 #[test]
 fn a_point_path_refusal_names_its_kind_and_the_offending_point() {
     let flat = [[0.0, 0.0, 0.0], [100.0, 0.0, 0.0], [100.0, 100.0, 0.0]];
-    assert_eq!(polyline(&flat[..1], 0.0), Err(PolylineError::TooFewPoints));
     assert_eq!(
-        polyline(&flat, 0.0),
+        polyline(&flat[..1], None, false),
+        Err(PolylineError::TooFewPoints)
+    );
+    assert_eq!(
+        polyline(&flat, None, false),
         Err(PolylineError::SharpCorners { corners: 1 })
     );
     let back = [[0.0, 0.0, 0.0], [100.0, 0.0, 0.0], [50.0, 0.0, 0.0]];
     assert!(matches!(
-        polyline(&back, 10.0),
+        polyline(&back, Some(10.0), false),
         Err(PolylineError::Reverses { point: 2, at }) if at == [100.0, 0.0, 0.0]
     ));
     let Err(PolylineError::BendDoesNotFit {
@@ -187,11 +190,208 @@ fn a_point_path_refusal_names_its_kind_and_the_offending_point() {
         needed_mm,
         side_mm,
         ..
-    }) = polyline(&flat, 200.0)
+    }) = polyline(&flat, Some(200.0), false)
     else {
         panic!("a 200 mm bend cannot fit a 100 mm side");
     };
     assert!(needed_mm > side_mm, "{needed_mm} <= {side_mm}");
+}
+
+/// A strip 20 wide and 15 high standing outside of a rectangle 400 x 300, and the way back.
+fn moulding(at: f64, path: &str, more: &str) -> String {
+    format!(
+        "sweep(\"moulding\", profile = [({at}, 0), ({}, 0), ({}, 15), ({at}, 15)], \
+         path = [{path}], {more})",
+        at + 20.0,
+        at + 20.0
+    )
+}
+
+#[test]
+fn a_flat_path_with_up_keeps_its_sharp_corners_and_is_mitred() {
+    let ring = "(0, 0, 0), (400, 0, 0), (400, 300, 0), (0, 300, 0), (0, 0, 0)";
+    let bounds = |at: f64, path: &str| {
+        part(&moulding(at, path, "up = (0, 0, 2)"), "moulding").local_bounds()
+    };
+    let (min, max) = bounds(0.0, ring);
+    assert!(
+        close(min, [-20.0, -20.0, 0.0]) && close(max, [420.0, 320.0, 15.0]),
+        "{min:?} {max:?}"
+    );
+    // Farther in, no point of the profile gets as far as the path.
+    let (min, max) = bounds(-50.0, ring);
+    assert!(
+        close(min, [30.0, 30.0, 0.0]) && close(max, [370.0, 270.0, 15.0]),
+        "{min:?} {max:?}"
+    );
+    // An open path ends square to its last side.
+    let (min, max) = bounds(0.0, "(0, 0, 0), (400, 0, 0), (400, 300, 0)");
+    assert!(
+        close(min, [0.0, -20.0, 0.0]) && close(max, [420.0, 300.0, 15.0]),
+        "{min:?} {max:?}"
+    );
+    let segments = "[(0, 0, 0), (400, 0, 0)], [(400, 0, 0), (400, 300, 0)]";
+    assert_eq!(bounds(0.0, segments), (min, max));
+}
+
+#[test]
+fn a_ring_of_points_has_its_closing_corner_rounded_like_the_others() {
+    let ring = "(0, 0, 0), (400, 0, 0), (400, 300, 0), (0, 300, 0), (0, 0, 0)";
+    let ring = part(&moulding(0.0, ring, "bend = 50"), "moulding");
+    let pieces = path(&ring);
+    assert_eq!(pieces.iter().filter(|piece| piece.arc.is_some()).count(), 4);
+    assert_eq!(pieces[0].start_mm, pieces[pieces.len() - 1].end_mm);
+    let along = pieces.iter().map(ProgramPathSegment::length).sum::<f64>();
+    let expected = 1400.0 - 400.0 + 100.0 * std::f64::consts::PI;
+    assert!((along - expected).abs() < 1e-9, "{along}");
+}
+
+#[test]
+fn a_ring_typed_a_hair_open_is_closed_where_it_stays_a_path() {
+    let last_of = |path_text: &str, more: &str| {
+        let ring = part(&moulding(-20.0, path_text, more), "moulding");
+        path(&ring).last().unwrap().clone()
+    };
+    let stadium = |end: &str, curve: &str| {
+        let ring = format!(
+            "[(0, 0, 0), (100, 0, 0)], \
+             [(100, 0, 0), (100, 100, 0), {{\"center\": (100, 50, 0), \"normal\": (0, 0, 1)}}], \
+             [(100, 100, 0), (0, 100, 0)], [(0, 100, 0), {end}, {curve}]"
+        );
+        last_of(&ring, "")
+    };
+    // Along the arc its end moves to the start of the ring; across it, it is no arc about
+    // the centre given any more, and the ring stays as it was typed, as does one whose arc
+    // would come in at an angle.
+    let centre = "{\"center\": (0, 50, 0), \"normal\": (0, 0, 1)}";
+    assert_eq!(stadium("(0.000005, 0, 0)", centre).end_mm, [0.0; 3]);
+    let off = stadium(
+        "(0, 0.005, 0)",
+        "{\"center\": (0, 50.0025, 0), \"normal\": (0, 0, 1)}",
+    );
+    assert_eq!(off.end_mm, [0.0, 0.005, 0.0]);
+    let through = stadium("(0, 0.005, 0)", "{\"through\": (-49.9975, 50.0025, 0)}");
+    assert_eq!(through.end_mm, [0.0, 0.005, 0.0]);
+    // Where the ring may turn sharply it is closed, and the arc is one through its new end.
+    let segment = "[(0, 0, 0), (100, 0, 0)], [(100, 0, 0), (100, 60, 0)], \
+                   [(100, 60, 0), (0, 60, 0)], [(0, 60, 0), (0.005, 0, 0)]";
+    assert_eq!(last_of(segment, "up = (0, 0, 1)").end_mm, [0.0; 3]);
+}
+
+/// A kernel would build it and count twice what lies in itself.
+#[test]
+fn a_profile_too_wide_for_a_bend_says_how_much_too_wide() {
+    // The strip lies to the right of a path that turns left, then with it to the left.
+    let bent = |at: f64| moulding(at, "(0, 0, 0), (100, 0, 0), (100, 100, 0)", "bend = 12");
+    let (min, max) = part(&bent(0.0), "moulding").local_bounds();
+    assert!(close(min, [0.0, -20.0, 0.0]) && close(max, [120.0, 100.0, 15.0]));
+    let refused = error(&bent(-20.0));
+    assert!(
+        refused.contains("segment 2 of the path bends with a radius of 12")
+            && refused.contains("reaches 20")
+            && refused.contains("larger bends"),
+        "{refused}"
+    );
+}
+
+/// An arc that ends a ring is an arc through the point the ring begins at.
+#[test]
+fn the_last_arc_of_a_ring_is_made_for_its_closed_end() {
+    let half =
+        |from: &str, to: &str, by: f64| format!("[{from}, {to}, {{\"through\": (50, {by}, 0)}}]");
+    let circle = format!(
+        "{}, {}",
+        half("(0, 0, 0)", "(100, 0, 0)", -50.0),
+        half("(100, 0, 0)", "(0.000005, 0, 0)", 50.0)
+    );
+    let ring = part(&moulding(-10.0, &circle, ""), "moulding");
+    let last = &path(&ring)[1];
+    let radius = |from: [f64; 3]| {
+        let centre = last.arc.unwrap().center_mm;
+        (from[0] - centre[0]).hypot(from[1] - centre[1])
+    };
+    assert_eq!(last.end_mm, [0.0; 3]);
+    assert!((radius(last.start_mm) - radius(last.end_mm)).abs() < 1e-9);
+}
+
+#[test]
+fn a_corner_that_cannot_be_mitred_says_what_to_change() {
+    let refused = |at: f64, path: &str, more: &str| error(&moulding(at, path, more));
+    let bent = "[(0, 0, 0), (100, 0, 0)], [(100, 0, 0), (100, 100, 0)]";
+    let without_up = refused(0.0, bent, "");
+    assert!(without_up.contains("up=[0.0, 0.0, 1.0]"), "{without_up}");
+    let leaning = refused(0.0, bent, "up = (0, 1, 2)");
+    assert!(
+        leaning.contains("only in a flat path: pass up= square to it"),
+        "{leaning}"
+    );
+    let back = refused(0.0, "(0, 0, 0), (100, 0, 0), (0, 10, 0)", "up = (0, 0, 1)");
+    assert!(back.contains("up to 150°"), "{back}");
+    let round = "[(0, 0, 0), (100, 0, 0)], [(100, 0, 0), (0, 0, 0), {\"through\": (50, 50, 0)}]";
+    let round = refused(0.0, round, "up = (0, 0, 1)");
+    assert!(round.contains("beside an arc"), "{round}");
+    let step = "(0, 0, 0), (100, 0, 0), (100, 39, 0), (0, 39, 0)";
+    let short = refused(-20.0, step, "up = (0, 0, 1)");
+    assert!(
+        short.contains("39.000 mm long") && short.contains("take 40.010 mm"),
+        "{short}"
+    );
+}
+
+/// The message names the segment as it was typed, though an arc of half a turn is two for the
+/// kernel.
+#[test]
+fn a_path_that_is_none_says_where_and_why() {
+    let hook = "[(0, 0, 0), (100, 0, 0)], \
+                [(100, 0, 0), (100, 60, 0), {\"center\": (100, 30, 0), \"normal\": (0, 0, 1)}]";
+    let cornered = error(&moulding(
+        0.0,
+        &format!("{hook}, [(100, 60, 0), (100, 200, 0)]"),
+        "",
+    ));
+    assert!(
+        cornered.contains("at [100.0, 60.0, 0.0]") && cornered.contains("90.0"),
+        "{cornered}"
+    );
+    let tight = error(&moulding(-40.0, hook, ""));
+    assert!(tight.contains("segment 2 of the path bends"), "{tight}");
+    // The curve sets off along the line and comes back past its end on its way or at its end.
+    let curve = |second: &str, end: &str| {
+        let path = format!(
+            "[(0, 0, 0), (100, 0, 0)], \
+             [(100, 0, 0), {end}, {{\"controls\": [(110, 0, 0), {second}]}}]"
+        );
+        error(&moulding(0.0, &path, ""))
+    };
+    let turned = curve("(200, 300, 0)", "(50, 300, 0)");
+    assert!(
+        turned.contains("curve of path segment 2 turns back"),
+        "{turned}"
+    );
+    let back = curve("(90, 300, 0)", "(120, 400, 0)");
+    assert!(
+        back.contains("doubles back at [100.0, 0.0, 0.0] after segment 1")
+            && back.contains("shorter segments"),
+        "{back}"
+    );
+}
+
+/// Without `up` a square wire turns on its way round, so the corners of one turn run into the
+/// next.
+#[test]
+fn a_square_spring_that_runs_into_itself_is_told_to_stand_upright() {
+    let spring = |more: &str| {
+        format!(
+            "sweep(\"spring\", profile = [(-2.5, -2.5), (2.5, -2.5), (2.5, 2.5), (-2.5, 2.5)], \
+             path = helix(radius = 20, pitch = 5, turns = 3){more})\n"
+        )
+    };
+    let refused = error(&spring(""));
+    assert!(
+        refused.contains("runs into itself") && refused.contains("up=<its axis>"),
+        "{refused}"
+    );
+    part(&spring(", up = (0, 0, 1)"), "spring");
 }
 
 const SPRING: &str = "sweep(\"spring\", profile = [(-1, -1), (1, -1), (1, 1), (-1, 1)], \

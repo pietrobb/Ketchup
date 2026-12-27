@@ -2,7 +2,11 @@ use super::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SceneQueryContext {
+    /// Every occurrence of the document below the group, those of its subgroups included.
     Group(GroupId),
+    /// The occurrence `instance_path` names and its direct parts. A path that ends in a
+    /// local group holds the parts below that group; `definition_id` is then the
+    /// definition the group belongs to.
     Definition {
         definition_id: DefinitionId,
         instance_path: InstancePath,

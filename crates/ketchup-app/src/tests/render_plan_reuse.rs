@@ -54,26 +54,9 @@ fn moving_a_part_reuses_its_exact_render_geometry_and_resizing_it_rebuilds() {
         "the reused geometry is the one built from scratch"
     );
     let package = app.exact.results.render_values(&moved).next().unwrap();
-    let positions = package
-        .vertices()
-        .iter()
-        .map(|vertex| vertex.position_mm.map(|value| value as f32))
-        .collect::<Vec<_>>();
-    let triangles = package
-        .triangles()
-        .iter()
-        .map(|triangle| triangle.vertex_indices)
-        .collect::<Vec<_>>();
-    let roles = package
-        .triangles()
-        .iter()
-        .map(|triangle| triangle.face_role)
-        .collect::<Vec<_>>();
     assert_eq!(
         app.render.cache.exact_overlay_edges(package).as_deref(),
-        Some(&renderer::feature_edge_triangles(
-            &positions, &triangles, &roles
-        )),
+        Some(&renderer::exact_feature_edges(package)),
         "the overlay takes the plan's feature edges of the moved part"
     );
 

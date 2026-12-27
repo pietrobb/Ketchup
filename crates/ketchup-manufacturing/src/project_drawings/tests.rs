@@ -416,6 +416,25 @@ fn a_table_of_storeys_gives_the_plans_and_levels_a_layered_floor_hides() {
     assert_eq!(levels(&laid)[..3], ["-0,250", "-0,050", "±0,000"]);
 }
 
+/// R1223og-AN-9: a floor halfway between two millimetres was a millimetre lower in the table
+/// than the dimension of the same height on the sheet.
+#[test]
+fn a_floor_halfway_between_millimetres_is_in_the_table_as_its_dimension_reads() {
+    let floors = ModelFloors {
+        floors_mm: vec![0.0, 2450.5],
+        storey_floors_mm: vec![0.0, 2450.5],
+        bottom_mm: 0.0,
+        top_mm: 5000.0,
+    };
+    let table = floors.table(1200.0);
+    let written = table.iter().map(|row| row.finished_floor_mm.to_string());
+    assert_eq!(
+        written.collect::<Vec<_>>(),
+        [super::whole_mm(0.0), super::whole_mm(2450.5)]
+    );
+    assert_eq!(table[1].structural_mm, 2451);
+}
+
 /// Review 2026-11-09 MF-300: the table of storeys was taken as given. Its
 /// structure over its floor was marked "+2,900", two equal rows drew the same
 /// plan twice, a storey over the roof a plan cutting nothing, a basement
@@ -1196,6 +1215,8 @@ fn sections_and_elevations_draw_the_vertical_dimensions() {
             to_mm,
             offset_mm: 500.0,
             height_mm: 2.5,
+            across: None,
+            anchors: None,
         },
     };
     let mut options = options(&room(), None);
@@ -1205,7 +1226,8 @@ fn sections_and_elevations_draw_the_vertical_dimensions() {
         dimension("beyond", [6000.0, 2000.0, 200.0], [6000.0, 2000.0, 2350.0]),
         // In front of both cuts.
         dimension("before", [1000.0, 1000.0, 200.0], [1000.0, 1000.0, 1200.0]),
-    ];
+    ]
+    .into();
     let set = drawing_set(&room(), &options).unwrap();
     let counts = |kind| &sheet_of(&set, kind).annotations;
     let plan = counts(SheetKind::Plan { storey: 0 });
@@ -1217,6 +1239,69 @@ fn sections_and_elevations_draw_the_vertical_dimensions() {
     let elevations = sheet_of(&set, SheetKind::Elevations);
     assert!(texts(&elevations.page).contains(&"2150"));
     assert!(texts(&elevations.lines).contains(&"2150"), "DXF");
+}
+
+/// A dimension whose part was deleted prints `?` in the plan and in an elevation, not the
+/// size it had, and the set names it once (R1223og-SN-2).
+#[test]
+fn a_dimension_of_a_deleted_part_prints_a_question_mark_and_is_named() {
+    use ketchup_model::annotation::AnnotationMark;
+    use ketchup_model::annotation::anchor::{DimensionAnchors, Place, PointAnchor, Side};
+    use ketchup_model::annotation::follow::followed;
+    use ketchup_model::document::{CanonicalCommand, CommandBatch, DocumentStore};
+    let gone = |local_mm| {
+        Some(PointAnchor {
+            part: None,
+            part_name: "Post".to_owned(),
+            body: None,
+            local_mm,
+            sides: [Side::Free; 3],
+            place: Place::Corner,
+        })
+    };
+    let dimension = |name: &str, from_mm, to_mm| Annotation {
+        name: name.to_owned(),
+        tags: std::collections::BTreeSet::new(),
+        mark: AnnotationMark::Dimension {
+            from_mm,
+            to_mm,
+            offset_mm: 500.0,
+            height_mm: 2.5,
+            across: None,
+            anchors: Some(Box::new(DimensionAnchors {
+                from: gone(from_mm),
+                to: gone(to_mm),
+            })),
+        },
+    };
+    let mut document = DocumentStore::new();
+    let annotations = vec![
+        dimension("length", [0.0, -500.0, 0.0], [5432.0, -500.0, 0.0]),
+        dimension("height", [6000.0, 2000.0, 200.0], [6000.0, 2000.0, 1987.0]),
+    ];
+    document
+        .apply_batch(&CommandBatch::new(vec![CanonicalCommand::SetAnnotations {
+            annotations,
+        }]))
+        .unwrap();
+    let mut options = options(&room(), None);
+    options.annotations = followed(&document.current(), &Default::default());
+    let set = drawing_set(&room(), &options).unwrap();
+    for (kind, name) in [
+        (SheetKind::Plan { storey: 0 }, "length"),
+        (SheetKind::Elevations, "height"),
+    ] {
+        let sheet = sheet_of(&set, kind);
+        assert_eq!(sheet.annotations.lost, [name], "{kind:?}");
+        for page in [&sheet.page, &sheet.lines] {
+            let texts = texts(page);
+            assert!(texts.contains(&"?"), "{kind:?}: {texts:?}");
+            assert!(!texts.contains(&"5432") && !texts.contains(&"1787"));
+        }
+    }
+    let mut lost = set.annotations().lost;
+    lost.sort();
+    assert_eq!(lost, ["height", "length"]);
 }
 
 /// MF-4: a half millimetre rounds up, as a drawing reads, not to the even neighbour.
@@ -2425,10 +2510,12 @@ fn each_storey_has_a_plan_sheet_of_its_own_with_its_annotations() {
             to_mm: [6000.0, -500.0, z],
             offset_mm: -500.0,
             height_mm: 2.5,
+            across: None,
+            anchors: None,
         },
     };
     let mut options = options(&house, None);
-    options.annotations = vec![dimension("ground", 0.0), dimension("upper", 2900.0)];
+    options.annotations = vec![dimension("ground", 0.0), dimension("upper", 2900.0)].into();
     options
         .title_block
         .insert(TitleField::Drawing, "Rodinný dom".to_owned());
@@ -2833,6 +2920,8 @@ fn anchor_plan() -> Vec<Annotation> {
                 to_mm: point(index + 1),
                 offset_mm: -1500.0,
                 height_mm: 2.5,
+                across: None,
+                anchors: None,
             },
         )
     }));
@@ -2867,7 +2956,7 @@ fn a_plan_of_its_own_draws_its_annotations_at_the_scale_it_is_given() {
     let options = DrawingSetOptions {
         plan_only: true,
         scale: Some(250),
-        annotations: anchor_plan(),
+        annotations: anchor_plan().into(),
         ..options(std::slice::from_ref(&marker), None)
     };
     let set = drawing_set(std::slice::from_ref(&marker), &options).unwrap();

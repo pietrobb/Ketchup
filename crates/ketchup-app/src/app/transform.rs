@@ -1,34 +1,13 @@
 //! Moving, rotating, scaling, copying, pasting, Push/Pull, patterns and alignment of the selection.
 
+use crate::app::directions::Way;
+use crate::app::scale_shape::scaled_shapes;
 use crate::app::underlay_snapping::{underlay_of, underlay_reference};
 use crate::*;
 use ketchup_geometry::linalg::CubicBezier;
 use ketchup_model::underlay::placement::axis_turn;
 
 impl KetchupApp {
-    pub(crate) fn selected_alignment_pair(&self) -> Option<(OccurrenceId, OccurrenceId)> {
-        let selected = self.selected_occurrence_ids();
-        if selected.len() != 2 {
-            return None;
-        }
-        let primary = self.selection.primary.as_ref()?;
-        if !primary.instance_path.is_root() {
-            return None;
-        }
-        let moving_id = primary.instance_path.root_occurrence();
-        selected.contains(&moving_id).then_some((
-            moving_id,
-            *selected
-                .iter()
-                .find(|candidate| **candidate != moving_id)
-                .expect("two selected occurrences include one reference"),
-        ))
-    }
-
-    pub(crate) fn end_transform_correction(&mut self) {
-        self.transform_tool.correction = None;
-    }
-
     pub(crate) fn record_transform_correction(
         &mut self,
         selection: CorrectionSelection,
@@ -106,34 +85,26 @@ impl KetchupApp {
         world_edit: Transform,
     ) -> Option<TransformPlan> {
         let base = parent.snapshot();
-        let (target, primary_occurrence_id) = match selection {
-            CorrectionSelection::Occurrences {
-                occurrence_ids,
-                primary_occurrence_id,
-            } => (
-                TransformTarget::Occurrences(
-                    occurrence_ids
-                        .iter()
-                        .copied()
-                        .map(InstancePath::root)
-                        .collect(),
-                ),
-                (*primary_occurrence_id).or_else(|| occurrence_ids.iter().next().copied())?,
-            ),
-            CorrectionSelection::Group(group_id) => (
-                TransformTarget::Group(*group_id),
-                self.selection.occurrences.iter().next()?.root_occurrence(),
-            ),
+        let primary_path = match selection.primary_occurrence_id {
+            Some(id) => InstancePath::root(id),
+            None => {
+                let mut scene = base.scene_query().into_iter();
+                scene
+                    .find(|part| selection.objects.holds(base, &part.instance_path))?
+                    .instance_path
+            }
         };
-        let primary = base.occurrence(primary_occurrence_id)?;
         TransformPlan::prepare(
             base,
             TransformRequest {
                 source_document_id: base.document_id(),
                 source_revision: base.revision_id(),
-                primary_occurrence: primary_occurrence_id,
-                primary_definition: primary.definition_id(),
-                target,
+                primary_definition: base
+                    .resolve_instance_path(&primary_path)
+                    .ok()?
+                    .definition_id,
+                primary_path,
+                target: TransformTarget::Objects(selection.objects.clone()),
                 world_edit,
             },
         )
@@ -362,10 +333,13 @@ impl KetchupApp {
             return Some(primary.clone());
         }
         let instance_path = self.selection.occurrences.iter().next()?.clone();
-        let snapshot = self.document.current();
-        let occurrence = snapshot.occurrence(instance_path.root_occurrence())?;
+        let part = (self
+            .document
+            .current()
+            .resolve_instance_path(&instance_path))
+        .ok()?;
         Some(SelectionId {
-            definition_id: occurrence.definition_id(),
+            definition_id: part.definition_id,
             instance_path,
             element: ElementId::Face {
                 axis: Axis::Z,
@@ -441,7 +415,8 @@ impl KetchupApp {
             );
             true
         } else if drag.copy {
-            self.copy_occurrences(&drag.selection, &drag.occurrence_paths, drag.delta_mm)
+            let grabbed = self.grabbed_object(&drag.selection);
+            self.copy_moved(&drag.objects, &grabbed, drag.delta_mm)
         } else {
             let Some(plan) = self.move_transform_plan(drag) else {
                 return false;
@@ -470,27 +445,12 @@ impl KetchupApp {
         }) {
             return true;
         }
+        let copies = MovedCopies::of(plan.batch());
         let Some(target) = self.commit_transform_plan(plan) else {
             return false;
         };
-        let selection = match target {
-            TransformTarget::Occurrences(paths) => {
-                self.selection
-                    .select_exact(primary_selection.clone(), false);
-                self.selection.occurrences.extend(paths.iter().cloned());
-                Some(CorrectionSelection::Occurrences {
-                    occurrence_ids: paths.iter().map(InstancePath::root_occurrence).collect(),
-                    primary_occurrence_id: None,
-                })
-            }
-            TransformTarget::Group(group_id) => {
-                self.select_group(group_id);
-                Some(CorrectionSelection::Group(group_id))
-            }
-            // Stays selected; a typed value after it starts a new move.
-            TransformTarget::Underlay(_) => None,
-        };
-        match selection {
+        // An underlay stays selected; a typed value after it starts a new move.
+        match self.reselect_moved(target, primary_selection) {
             Some(selection) => self.record_transform_correction(
                 selection,
                 CorrectionOperation::Move(MoveCorrection {
@@ -506,6 +466,7 @@ impl KetchupApp {
             "digest-move-committed",
             &BTreeMap::from([("distance", format_height(distance_mm))]),
         );
+        self.note_changed_copies(copies);
         true
     }
 
@@ -539,9 +500,9 @@ impl KetchupApp {
             );
         }
         if drag.copy {
-            return self.rotate_copy_occurrences(
-                &drag.selection,
-                &drag.occurrence_paths,
+            return self.copy_turned(
+                &drag.objects,
+                &self.grabbed_object(&drag.selection),
                 drag.centre_mm,
                 drag.axis,
                 drag.angle_degrees,
@@ -576,30 +537,15 @@ impl KetchupApp {
         }) {
             return true;
         }
+        let copies = MovedCopies::of(plan.batch());
         let Some(target) = self.commit_transform_plan(plan) else {
             return false;
         };
-        let selection = match target {
-            TransformTarget::Occurrences(paths) => {
-                self.selection
-                    .select_exact(primary_selection.clone(), false);
-                self.selection.occurrences = paths.clone();
-                Some(CorrectionSelection::Occurrences {
-                    occurrence_ids: paths.iter().map(InstancePath::root_occurrence).collect(),
-                    primary_occurrence_id: None,
-                })
-            }
-            TransformTarget::Group(group_id) => {
-                self.select_group(group_id);
-                Some(CorrectionSelection::Group(group_id))
-            }
-            TransformTarget::Underlay(_) => None,
-        };
-        match selection {
+        match self.reselect_moved(target, primary_selection) {
             Some(selection) => self.record_transform_correction(
                 selection,
                 CorrectionOperation::Rotate(RotateCorrection {
-                    copy_source_occurrence_ids: None,
+                    copied: None,
                     centre_mm,
                     axis,
                     angle_degrees,
@@ -607,6 +553,12 @@ impl KetchupApp {
             ),
             None => self.end_transform_correction(),
         }
+        self.say_rotated(axis, angle_degrees);
+        self.note_changed_copies(copies);
+        true
+    }
+
+    fn say_rotated(&mut self, axis: Axis, angle_degrees: f64) {
         self.status_key = "status-object-rotated";
         self.digest = self.catalog.format(
             "digest-rotate-committed",
@@ -614,8 +566,7 @@ impl KetchupApp {
                 ("angle", format_angle(angle_degrees)),
                 ("axis", self.catalog.text(axis_name_key(axis))),
             ]),
-        );
-        true
+        ) + &self.corrected_copy_note();
     }
 
     /// Turn the current selection by `angle_degrees` about the locked axis.
@@ -624,25 +575,12 @@ impl KetchupApp {
     /// typed angle and the headless shell reach it without synthesising a drag.
     pub fn rotate_selected(&mut self, angle_degrees: f64) -> bool {
         let snapshot = self.document.current();
-        let group_id = self.selection.selected_group;
-        let occurrence_paths = self.selected_instance_paths();
-        let applies: Box<dyn Fn(&InstancePath) -> bool> = match group_id {
-            Some(group_id) => Box::new(move |path: &InstancePath| {
-                Self::group_contains_occurrence(&snapshot, group_id, path.root_occurrence())
-            }),
-            None => {
-                let occurrence_paths = occurrence_paths.clone();
-                Box::new(move |path: &InstancePath| occurrence_paths.contains(path))
-            }
-        };
+        let objects = self.selected_objects();
+        let applies = |path: &InstancePath| objects.holds(&snapshot, path);
         let Some(centre_mm) = self.rotation_centre_for(&applies) else {
             return false;
         };
-        self.rotate_selected_around(
-            centre_mm,
-            self.gesture.transform.rotate_axis_lock.unwrap_or(Axis::Z),
-            angle_degrees,
-        )
+        self.rotate_selected_around(centre_mm, self.turning_axis(), angle_degrees)
     }
 
     pub(crate) fn rotate_selected_around(
@@ -658,7 +596,10 @@ impl KetchupApp {
         let Some(selection) = self.selected_move_reference() else {
             return false;
         };
-        let occurrence_paths = self.selected_instance_paths();
+        if self.local_move_refused() {
+            return false;
+        }
+        let objects = self.selected_objects();
         let Ok(world_edit) = world_rotation_transform(centre_mm, axis, angle_degrees) else {
             return false;
         };
@@ -666,8 +607,7 @@ impl KetchupApp {
             snapshot.document_id(),
             snapshot.revision_id(),
             &selection,
-            &occurrence_paths,
-            self.selection.selected_group,
+            &objects,
             world_edit,
         ) else {
             return false;
@@ -690,136 +630,35 @@ impl KetchupApp {
         };
         // Picking a different axis means the user wants another turn, not a
         // different value for the one already made.
-        if previous.axis != self.gesture.transform.rotate_axis_lock.unwrap_or(Axis::Z) {
+        let pinned = self.gesture.transform.rotate_axis_lock;
+        if pinned.is_some_and(|axis| axis != previous.axis) {
             return false;
         }
-        let Ok(rotation) =
-            world_rotation_transform(previous.centre_mm, previous.axis, angle_degrees)
+        let mut turn = previous;
+        turn.angle_degrees = angle_degrees;
+        if let Some(copied) = turn.copied.take() {
+            return self.apply_rotate_copy(copied, turn);
+        }
+        let Ok(rotation) = world_rotation_transform(turn.centre_mm, turn.axis, angle_degrees)
         else {
             return false;
         };
-        if previous.copy_source_occurrence_ids.is_none() {
-            if !self.commit_correction(&selection, rotation) {
-                return false;
-            }
-            return self.finish_rotation_correction(selection, previous, angle_degrees);
-        }
-        let Ok(parent) = self.document.tip_replacement_parent() else {
-            return false;
-        };
-        let base = parent.snapshot();
-        let batch = {
-            let Some(source_ids) = &previous.copy_source_occurrence_ids else {
-                return false;
-            };
-            let CorrectionSelection::Occurrences {
-                occurrence_ids: target_ids,
-                ..
-            } = &selection
-            else {
-                return false;
-            };
-            if source_ids.is_empty() || source_ids.len() != target_ids.len() {
-                return false;
-            }
-            let Some(expected_first_id) = base
-                .occurrences()
-                .map(|occurrence| occurrence.id().0)
-                .max()
-                .unwrap_or(0)
-                .checked_add(1)
-                .map(OccurrenceId)
-            else {
-                return false;
-            };
-            let mut commands = Vec::new();
-            let mut created_per_definition = BTreeMap::<DefinitionId, usize>::new();
-            for (index, (source_id, target_id)) in source_ids
-                .iter()
-                .copied()
-                .zip(target_ids.iter().copied())
-                .enumerate()
-            {
-                if expected_first_id
-                    .0
-                    .checked_add(index as u64)
-                    .map(OccurrenceId)
-                    != Some(target_id)
-                {
-                    return false;
-                }
-                let Some(source) = base.occurrence(source_id) else {
-                    return false;
-                };
-                let Some(definition) = base.definition(source.definition_id()) else {
-                    return false;
-                };
-                let Some(transform) =
-                    world_edit_in_parent_space(base, source.parent(), source.transform(), rotation)
-                else {
-                    return false;
-                };
-                let existing = base
-                    .scene_query()
-                    .into_iter()
-                    .filter(|item| item.definition_id == source.definition_id())
-                    .count();
-                let created = created_per_definition
-                    .entry(source.definition_id())
-                    .or_default();
-                *created += 1;
-                commands.push(CanonicalCommand::CreateOccurrence {
-                    id: target_id,
-                    definition_id: source.definition_id(),
-                    name: self.catalog.format(
-                        "model-copy-occurrence",
-                        &BTreeMap::from([
-                            ("name", definition.name().to_owned()),
-                            ("number", (existing + *created).to_string()),
-                        ]),
-                    ),
-                    transform,
-                    parent: source.parent(),
-                    tags: source.tags().clone(),
-                    visible: source.visible(),
-                });
-                if let Some(color) = source.color() {
-                    commands.push(CanonicalCommand::SetOccurrenceColor {
-                        id: target_id,
-                        color: Some(color),
-                    });
-                }
-            }
-            CommandBatch::new(commands)
-        };
-        if !self.commit_transform_correction(&parent, batch) {
+        if !self.commit_correction(&selection, rotation) {
             return false;
         }
-        self.finish_rotation_correction(selection, previous, angle_degrees)
+        self.record_rotation(selection, turn);
+        true
     }
 
-    fn finish_rotation_correction(
+    /// Keeps `rotation` for a typed angle and says what was turned.
+    pub(crate) fn record_rotation(
         &mut self,
         selection: CorrectionSelection,
-        previous: RotateCorrection,
-        angle_degrees: f64,
-    ) -> bool {
-        self.record_transform_correction(
-            selection,
-            CorrectionOperation::Rotate(RotateCorrection {
-                angle_degrees,
-                ..previous.clone()
-            }),
-        );
-        self.status_key = "status-object-rotated";
-        self.digest = self.catalog.format(
-            "digest-rotate-committed",
-            &BTreeMap::from([
-                ("angle", format_angle(angle_degrees)),
-                ("axis", self.catalog.text(axis_name_key(previous.axis))),
-            ]),
-        );
-        true
+        rotation: RotateCorrection,
+    ) {
+        let (axis, angle_degrees) = (rotation.axis, rotation.angle_degrees);
+        self.record_transform_correction(selection, CorrectionOperation::Rotate(rotation));
+        self.say_rotated(axis, angle_degrees);
     }
 
     pub(crate) fn correct_last_scale(&mut self, input: ScaleInput) -> bool {
@@ -837,37 +676,18 @@ impl KetchupApp {
             return false;
         };
         let base = parent.snapshot();
-        let applies = match &selection {
-            CorrectionSelection::Occurrences { occurrence_ids, .. } => scale_applies(
-                base,
-                occurrence_ids
-                    .iter()
-                    .copied()
-                    .map(InstancePath::root)
-                    .collect(),
-                None,
-            ),
-            CorrectionSelection::Group(group_id) => {
-                scale_applies(base, BTreeSet::new(), Some(*group_id))
-            }
+        let applies = |path: &InstancePath| selection.objects.holds(base, path);
+        let batch = self.scale_batch(base, &applies, previous.centre_mm, factors);
+        let Some(batch) = self.refused(batch) else {
+            return false;
         };
-        let name = self.catalog.text("model-scale-feature");
-        let batch = match scale_feature_batch(base, &applies, previous.centre_mm, factors, &name) {
-            Ok(batch) => batch,
-            Err(key) => {
-                self.digest = self.catalog.text(key);
-                return false;
-            }
-        };
-        if !self.commit_transform_correction(&parent, batch) {
+        let shapes = scaled_shapes(&batch);
+        let scaled = self.commit_transform_correction(&parent, batch);
+        if self.refused(scaled).is_none() {
             return false;
         }
         self.record_transform_correction(selection, CorrectionOperation::Scale(previous.clone()));
-        self.status_key = "status-object-scaled";
-        self.digest = self.catalog.format(
-            "digest-scale-committed",
-            &self.scale_digest_arguments(factors),
-        );
+        self.say_scaled(factors, &shapes);
         true
     }
 
@@ -909,7 +729,10 @@ impl KetchupApp {
         let Some(selection) = self.selected_move_reference() else {
             return false;
         };
-        let occurrence_paths = self.selected_instance_paths();
+        if self.local_move_refused() {
+            return false;
+        }
+        let objects = self.selected_objects();
         let Ok(world_edit) = Transform::from_translation(delta_mm.x, delta_mm.y, delta_mm.z) else {
             return false;
         };
@@ -917,8 +740,7 @@ impl KetchupApp {
             snapshot.document_id(),
             snapshot.revision_id(),
             &selection,
-            &occurrence_paths,
-            self.selection.selected_group,
+            &objects,
             world_edit,
         ) else {
             return false;
@@ -933,8 +755,7 @@ impl KetchupApp {
         let Some(selection) = self.selected_move_reference() else {
             return false;
         };
-        let occurrence_paths = self.selected_instance_paths();
-        self.copy_occurrences(&selection, &occurrence_paths, delta_mm)
+        self.copy_moved(&self.selected_objects(), &selection, delta_mm)
     }
 
     pub(crate) fn correct_move_copy_delta(&mut self, delta_mm: Vec3) -> bool {
@@ -945,186 +766,7 @@ impl KetchupApp {
             return false;
         };
         previous.delta_mm = delta_mm;
-        self.apply_move_copy_array(previous.clone(), previous.array_mode, previous.array_count)
-    }
-
-    pub(crate) fn paste_source_plan(&self) -> Option<PasteSourcePlan> {
-        self.paste_plan_at(Vec3::new(100.0, 100.0, 0.0))
-    }
-
-    fn paste_plan_at(&self, delta: Vec3) -> Option<PasteSourcePlan> {
-        if self.clipboard.occurrences.is_empty() || !self.selection.edit_context.is_empty() {
-            return None;
-        }
-        let source_occurrence_ids = self
-            .clipboard
-            .occurrences
-            .iter()
-            .copied()
-            .collect::<BTreeSet<_>>();
-        let source_occurrence_count = self.clipboard.occurrences.len();
-        if source_occurrence_count != source_occurrence_ids.len()
-            || !self
-                .clipboard
-                .occurrences
-                .iter()
-                .copied()
-                .eq(source_occurrence_ids.iter().copied())
-            || (!self.clipboard.cut_occurrences.is_empty()
-                && (self.clipboard.cut_occurrences.len() != source_occurrence_count
-                    || !self
-                        .clipboard
-                        .cut_occurrences
-                        .iter()
-                        .map(|item| item.source_occurrence_id)
-                        .eq(source_occurrence_ids.iter().copied())))
-        {
-            return None;
-        }
-        let snapshot = self.document.current();
-        let source_revision = snapshot.revision_id();
-        let mut next_id = snapshot
-            .occurrences()
-            .map(|occurrence| occurrence.id().0)
-            .max()
-            .unwrap_or(0)
-            .checked_add(1)?;
-        let mut additions_by_definition = BTreeMap::<DefinitionId, usize>::new();
-        let mut commands = Vec::new();
-        let mut pasted = Vec::new();
-
-        for source_id in source_occurrence_ids.iter().copied() {
-            let cut_source = self
-                .clipboard
-                .cut_occurrences
-                .iter()
-                .find(|item| item.source_occurrence_id == source_id);
-            let live_source = if cut_source.is_none() {
-                Some(snapshot.occurrence(source_id)?)
-            } else {
-                None
-            };
-            let (definition_id, source_transform, parent, tags, visible, color) =
-                if let Some(source) = cut_source {
-                    (
-                        source.definition_id,
-                        source.transform,
-                        source.parent,
-                        source.tags.clone(),
-                        source.visible,
-                        source.color,
-                    )
-                } else {
-                    let source = live_source?;
-                    (
-                        source.definition_id(),
-                        source.transform(),
-                        source.parent(),
-                        source.tags().clone(),
-                        source.visible(),
-                        source.color(),
-                    )
-                };
-            let definition = snapshot.definition(definition_id)?;
-            let transform = translated_transform(source_transform, delta).ok()?;
-            let existing = snapshot
-                .scene_query()
-                .into_iter()
-                .filter(|item| item.definition_id == definition_id)
-                .count();
-            let added = additions_by_definition.entry(definition_id).or_default();
-            *added += 1;
-            let target_id = OccurrenceId(next_id);
-            next_id = next_id.checked_add(1)?;
-            commands.push(CanonicalCommand::CreateOccurrence {
-                id: target_id,
-                definition_id,
-                name: self.catalog.format(
-                    "model-copy-occurrence",
-                    &BTreeMap::from([
-                        ("name", definition.name().to_owned()),
-                        ("number", (existing + *added).to_string()),
-                    ]),
-                ),
-                transform,
-                parent,
-                tags,
-                visible,
-            });
-            if let Some(color) = color {
-                commands.push(CanonicalCommand::SetOccurrenceColor {
-                    id: target_id,
-                    color: Some(color),
-                });
-            }
-            pasted.push((target_id, definition_id));
-        }
-        Some(PasteSourcePlan {
-            source_revision,
-            source_occurrence_ids,
-            source_occurrence_count,
-            commands,
-            pasted,
-        })
-    }
-
-    pub(crate) fn apply_paste_source_plan(&mut self, plan: PasteSourcePlan) -> bool {
-        if plan.source_revision != self.document.current().revision_id()
-            || plan.source_occurrence_count != plan.source_occurrence_ids.len()
-            || self.paste_source_plan().as_ref() != Some(&plan)
-        {
-            return false;
-        }
-        self.commit_paste(plan)
-    }
-
-    pub(super) fn paste_local_at(&mut self, delta: Vec3) -> bool {
-        self.paste_plan_at(delta)
-            .is_some_and(|plan| self.commit_paste(plan))
-    }
-
-    fn commit_paste(&mut self, plan: PasteSourcePlan) -> bool {
-        let PasteSourcePlan {
-            commands, pasted, ..
-        } = plan;
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(commands))
-            .is_err()
-        {
-            return false;
-        }
-
-        self.selection.clear();
-        self.selection
-            .occurrences
-            .extend(pasted.iter().map(|(id, _)| InstancePath::root(*id)));
-        if let Some((occurrence_id, definition_id)) = pasted.first().copied() {
-            self.selection.primary = Some(SelectionId {
-                definition_id,
-                instance_path: InstancePath::root(occurrence_id),
-                element: ElementId::Face {
-                    axis: Axis::Z,
-                    side: Side::Maximum,
-                },
-            });
-        }
-        self.status_key = "status-object-copied";
-        self.digest = self.catalog.format(
-            "digest-pasted-from-clipboard",
-            &BTreeMap::from([("count", pasted.len().to_string())]),
-        );
-        true
-    }
-
-    pub(crate) fn paste_clipboard(&mut self) -> bool {
-        if self.clipboard.drawing.is_some() {
-            self.receive_clipboard(&self.clipboard.text.clone());
-            return self.clipboard.pending.is_some();
-        }
-        let Some(plan) = self.paste_source_plan() else {
-            return false;
-        };
-        self.apply_paste_source_plan(plan)
+        self.apply_move_copy(previous)
     }
 
     pub fn rotate_selected_90(&mut self) -> bool {
@@ -1151,15 +793,12 @@ impl KetchupApp {
         let Ok(transform) = rotate_transform_90(occurrence.transform(), local_box) else {
             return false;
         };
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(vec![
-                CanonicalCommand::SetOccurrenceTransform {
-                    id: occurrence_id,
-                    transform,
-                },
-            ]))
-            .is_err()
-        {
+        if !self.commit_batch(&CommandBatch::new(vec![
+            CanonicalCommand::SetOccurrenceTransform {
+                id: occurrence_id,
+                transform,
+            },
+        ])) {
             return false;
         }
         self.status_key = "status-object-rotated";
@@ -1180,291 +819,11 @@ impl KetchupApp {
         self.push_pull.distance_input = value.into();
     }
 
-    pub(crate) fn prepare_smart_push_pull_proposal(
-        &self,
-        batch: CommandBatch,
-        principal: ProposalPrincipal,
-    ) -> Option<Proposal> {
-        let context = match principal {
-            ProposalPrincipal::ManualClient => ProposalContext::canonical_preview(),
-            ProposalPrincipal::LocalAssistant => ProposalContext::local_assistant_model(),
-            _ => return None,
-        };
-        self.prepare_smart_push_pull_proposal_with_context(batch, context)
-            .ok()
-    }
-
-    pub(crate) fn prepare_smart_push_pull_proposal_with_context(
-        &self,
-        batch: CommandBatch,
-        context: ProposalContext,
-    ) -> Result<Proposal, ProposalPrepareError> {
-        self.document.prepare_proposal_with_context(batch, context)
-    }
-
     pub(crate) fn push_pull_planning_snapshot(&self) -> Snapshot {
         match self.push_pull.smart_planning.as_ref() {
             Some(SmartPushPullPlanning::TipReplacement(parent)) => parent.snapshot().clone(),
             _ => self.document.current(),
         }
-    }
-
-    pub(crate) fn prepare_manual_push_pull_proposal(
-        &self,
-        batch: CommandBatch,
-    ) -> Option<SmartPushPullProposal> {
-        match self.push_pull.smart_planning.as_ref() {
-            Some(SmartPushPullPlanning::TipReplacement(parent)) => self
-                .document
-                .prepare_tip_replacement_proposal(
-                    parent,
-                    batch,
-                    ProposalContext::canonical_preview(),
-                )
-                .ok()
-                .map(SmartPushPullProposal::TipReplacement),
-            _ => self
-                .prepare_smart_push_pull_proposal(batch, ProposalPrincipal::ManualClient)
-                .map(SmartPushPullProposal::Append),
-        }
-    }
-
-    pub(crate) fn push_pull_planning_plan(&self) -> Option<PushPullPlanningPlan> {
-        match self.push_pull.smart_planning.as_ref()? {
-            SmartPushPullPlanning::Append => Some(PushPullPlanningPlan::Append),
-            SmartPushPullPlanning::TipReplacement(parent) => {
-                Some(PushPullPlanningPlan::TipReplacement {
-                    document_id: parent.document_id(),
-                    parent_revision: parent.parent_revision(),
-                    parent_digest: parent.parent_digest().to_owned(),
-                    superseded_revision: parent.superseded_revision(),
-                    superseded_digest: parent.superseded_digest().to_owned(),
-                })
-            }
-        }
-    }
-
-    pub(crate) fn push_pull_source_plan(&self, target: &SelectionId) -> Option<PushPullSourcePlan> {
-        let snapshot = self.document.current();
-        let planning_snapshot = self.push_pull_planning_snapshot();
-        let (topological_selection, topological_reference) =
-            match self.selection.topological.as_slice() {
-                [] => (None, None),
-                [(_, topological)] => {
-                    // Correcting an exact-face Push/Pull plans against its parent,
-                    // as that Push/Pull was planned; the face is bound to the parent.
-                    if let Some((source, _)) = self.corrected_push_pull_face(target) {
-                        return Some(PushPullSourcePlan {
-                            source_document_id: snapshot.document_id(),
-                            source_revision: snapshot.revision_id(),
-                            source_digest: snapshot.canonical_digest(),
-                            source_primary: self.selection.primary.clone(),
-                            source_selected_group: self.selection.selected_group,
-                            edit_context: self.selection.edit_context.clone(),
-                            planning: self.push_pull_planning_plan()?,
-                            // The pushed face as it is selected now; the plan
-                            // keeps the face it was taken from in the parent.
-                            target: target.clone(),
-                            ..source.clone()
-                        });
-                    }
-                    let resolved = topological
-                        .resolve_current(&snapshot, &self.exact.topology_results)
-                        .ok()?;
-                    if resolved.instance_path != target.instance_path
-                        || resolved.reference.definition_id != target.definition_id
-                        || resolved.reference.kind != TopologicalElementKind::Face
-                        || self
-                            .topological_push_pull_face_element(&snapshot, &resolved.reference)?
-                            != target.element
-                    {
-                        return None;
-                    }
-                    (Some(topological.clone()), Some(resolved.reference))
-                }
-                _ => return None,
-            };
-        let target_box = self.planar_source_box(target).or_else(|| {
-            self.active_boxes_for_snapshot(&planning_snapshot)
-                .into_iter()
-                .find(|item| item.instance_path == target.instance_path)
-                .or_else(|| {
-                    self.topological_push_pull_box(
-                        &snapshot,
-                        target,
-                        topological_reference.as_ref()?,
-                    )
-                })
-        })?;
-        if target_box.definition_id != target.definition_id {
-            return None;
-        }
-        Some(PushPullSourcePlan {
-            source_document_id: snapshot.document_id(),
-            source_revision: snapshot.revision_id(),
-            source_digest: snapshot.canonical_digest(),
-            source_primary: self.selection.primary.clone(),
-            source_selected_group: self.selection.selected_group,
-            edit_context: self.selection.edit_context.clone(),
-            planning: self.push_pull_planning_plan()?,
-            target: target.clone(),
-            topological_selection,
-            topological_reference,
-            target_box,
-        })
-    }
-
-    pub(crate) fn derive_push_pull_preview_plan(
-        &self,
-        source: &PushPullSourcePlan,
-        principal: ProposalPrincipal,
-        distance_expression: &str,
-        distance_mm: f64,
-    ) -> Option<(PushPullPreviewPlan, CommandBatch, SmartPushPullProposal)> {
-        if self.push_pull_source_plan(&source.target).as_ref() != Some(source)
-            || !distance_mm.is_finite()
-        {
-            return None;
-        }
-        if source.topological_reference.is_some() {
-            return self.derive_planar_preview(source, principal, distance_expression, distance_mm);
-        }
-        let current_extent_mm = face_extent(&source.target_box, Some(&source.target.element))?;
-        let new_extent = computed_length(current_extent_mm + distance_mm)?;
-        let new_extent_mm = new_extent.millimetres();
-        let preview_box =
-            resize_box_from_face(&source.target_box, &source.target.element, new_extent_mm)
-                .or_else(|| {
-                    (source.target_box.extrusion_feature_id.is_none()
-                        && new_extent_mm < 0.0
-                        && source.target.element
-                            == (ElementId::Face {
-                                axis: Axis::Z,
-                                side: Side::Maximum,
-                            }))
-                    .then(|| {
-                        let mut preview_box = source.target_box.clone();
-                        preview_box.origin_mm.z += new_extent_mm;
-                        preview_box.size_mm.z = -new_extent_mm;
-                        preview_box
-                    })
-                })?;
-        let planning_snapshot = self.push_pull_planning_snapshot();
-        let batch = push_pull_batch(
-            &planning_snapshot,
-            &source.target,
-            &source.target_box,
-            source.topological_reference.as_ref(),
-            PushPullAmount {
-                distance_mm,
-                new_extent_mm,
-                source_token: new_extent.source_token().to_owned(),
-            },
-            &self.catalog,
-        )?;
-        let proposal = if principal == ProposalPrincipal::ManualClient {
-            self.prepare_manual_push_pull_proposal(batch.clone())
-        } else {
-            self.prepare_smart_push_pull_proposal(batch.clone(), principal)
-                .map(SmartPushPullProposal::Append)
-        }?;
-        if proposal.batch() != &batch {
-            return None;
-        }
-        let shared_count = planning_snapshot
-            .scene_query()
-            .into_iter()
-            .find(|candidate| candidate.instance_path == source.target.instance_path)
-            .map_or(1, |candidate| candidate.shared_occurrence_count);
-        Some((
-            PushPullPreviewPlan {
-                source: source.clone(),
-                principal,
-                distance_expression: distance_expression.to_owned(),
-                distance_mm_bits: distance_mm.to_bits(),
-                current_extent_mm_bits: current_extent_mm.to_bits(),
-                new_extent_mm_bits: new_extent_mm.to_bits(),
-                commands: batch.commands().to_vec(),
-                preview_box,
-                shared_count,
-            },
-            batch,
-            proposal,
-        ))
-    }
-
-    pub(crate) fn prepare_box_push_pull_preview(
-        &mut self,
-        selection: SelectionId,
-        item: RenderBox,
-        distance_mm: f64,
-        principal: ProposalPrincipal,
-    ) -> bool {
-        let distance_expression = self.push_pull.distance_input.clone();
-        if parse_distance_mm(&distance_expression, self.window.decimal).map(f64::to_bits)
-            != Some(distance_mm.to_bits())
-        {
-            return false;
-        }
-        let Some(source) = self.push_pull_source_plan(&selection) else {
-            return false;
-        };
-        if source.target_box != item {
-            return false;
-        }
-        let Some((plan, batch, proposal)) = self.derive_push_pull_preview_plan(
-            &source,
-            principal,
-            &distance_expression,
-            distance_mm,
-        ) else {
-            // The source was read from this document just now, so the face
-            // itself cannot go so far, e.g. through the whole part.
-            self.digest = self.catalog.format(
-                "digest-push-pull-not-possible",
-                &BTreeMap::from([("distance", format_signed_mm(distance_mm))]),
-            );
-            return false;
-        };
-        let new_extent_mm = f64::from_bits(plan.new_extent_mm_bits);
-        let shared_count = plan.shared_count;
-        let digest = proposal.command_digest().to_owned();
-        self.push_pull.smart_proposal = Some(proposal);
-        self.tool_preview.close::<OccurrenceOperationPreview>();
-        if plan.source.topological_reference.is_some()
-            && self
-                .tool_preview
-                .get::<EphemeralBoxPreview>()
-                .is_none_or(|preview| preview.plan != plan)
-        {
-            self.push_pull.face_offset_preview_due =
-                Some(Instant::now() + Duration::from_millis(150));
-        }
-        let preview = EphemeralBoxPreview { plan, batch };
-        // Derived just now from this state, so its check need not derive it again.
-        let key = self.preview_check_key(&self.document.current(), &preview);
-        *self.push_pull.preview_check.borrow_mut() = Some((key, Some(digest)));
-        self.tool_preview.open(preview);
-        self.status_key = "status-preview";
-        self.digest = match &selection.element {
-            ElementId::Face { axis: Axis::Z, .. } => self.catalog.format(
-                "digest-push-pull-live",
-                &BTreeMap::from([
-                    ("distance", format_signed_mm(distance_mm)),
-                    ("height", format_height(new_extent_mm)),
-                    ("count", shared_count.to_string()),
-                ]),
-            ),
-            ElementId::Face { .. } | ElementId::TopologicalFace(_) => self.catalog.format(
-                "digest-push-pull-profile-live",
-                &BTreeMap::from([
-                    ("distance", format_signed_mm(distance_mm)),
-                    ("extent", format_height(new_extent_mm)),
-                ]),
-            ),
-            _ => self.catalog.text("digest-nothing-to-apply"),
-        };
-        true
     }
 
     #[must_use]
@@ -1501,8 +860,10 @@ impl KetchupApp {
     #[must_use]
     pub fn push_pull_preview_render_depth_mm(&self) -> Option<f64> {
         let preview = self.tool_preview.get::<EphemeralBoxPreview>()?;
-        let mesh = self
-            .canonical_profile_viewport_mesh(&self.document.current(), &preview.plan.preview_box)?;
+        let item = &preview.plan.preview_box;
+        let proxy_preview = self.drawn_preview().is_proxy(item);
+        let mesh =
+            self.canonical_profile_viewport_mesh(&self.document.current(), item, proxy_preview)?;
         let (minimum, maximum) = mesh.0.iter().map(|position| position[2]).fold(
             (f64::INFINITY, f64::NEG_INFINITY),
             |(minimum, maximum), z| (minimum.min(z), maximum.max(z)),
@@ -1519,8 +880,7 @@ impl KetchupApp {
     }
 
     pub(crate) fn clear_push_pull_preview(&mut self) {
-        self.push_pull.face_offset_evaluation = None;
-        self.push_pull.face_offset_preview_due = None;
+        self.exact.live.clear();
         self.tool_preview.close::<EphemeralBoxPreview>();
         self.push_pull.smart_proposal = None;
         self.push_pull.smart_planning = None;
@@ -1534,7 +894,7 @@ impl KetchupApp {
         let (target, batch) = plan.into_commit();
         match self.program_transform(&target, world_edit, false) {
             Some(result) => self.refused(result)?,
-            None => self.apply_batch_with_work_recovery(&batch).ok()?,
+            None => self.commit_batch(&batch).then_some(())?,
         }
         Some(target)
     }
@@ -1546,18 +906,7 @@ impl KetchupApp {
         selection: &CorrectionSelection,
         world_edit: Transform,
     ) -> bool {
-        let target = match selection {
-            CorrectionSelection::Occurrences { occurrence_ids, .. } => {
-                TransformTarget::Occurrences(
-                    occurrence_ids
-                        .iter()
-                        .copied()
-                        .map(InstancePath::root)
-                        .collect(),
-                )
-            }
-            CorrectionSelection::Group(group_id) => TransformTarget::Group(*group_id),
-        };
+        let target = TransformTarget::Objects(selection.objects.clone());
         if let Some(result) = self.program_transform(&target, world_edit, true) {
             return self.refused(result).is_some();
         }
@@ -1567,11 +916,12 @@ impl KetchupApp {
         let Some(plan) = self.correction_transform_plan(&parent, selection, world_edit) else {
             return false;
         };
-        self.commit_transform_correction(&parent, plan.into_commit().1)
+        let corrected = self.commit_transform_correction(&parent, plan.into_commit().1);
+        self.refused(corrected).is_some()
     }
 
-    /// `Some` when `result` succeeded; a refusal is shown in the digest.
-    pub(crate) fn refused(&mut self, result: Result<(), Rejection>) -> Option<()> {
+    /// What `result` holds; a refusal is shown in the digest.
+    pub(crate) fn refused<T>(&mut self, result: Result<T, Rejection>) -> Option<T> {
         result
             .map_err(|rejection| self.digest = rejection.reason_text().to_owned())
             .ok()
@@ -1581,18 +931,17 @@ impl KetchupApp {
         &mut self,
         parent: &TipReplacementParent,
         batch: CommandBatch,
-    ) -> bool {
-        let Ok(proposal) = self.document.prepare_tip_replacement_proposal(
-            parent,
-            batch,
-            ProposalContext::canonical_preview(),
-        ) else {
-            return false;
-        };
+    ) -> Result<(), Rejection> {
+        let context = ProposalContext::canonical_preview();
+        let proposal = self
+            .document
+            .prepare_tip_replacement_proposal(parent, batch, context)
+            .map_err(|error| failed("correction.prepare", error))?;
         self.complete_mutation_with_work_recovery(|document| {
             document.commit_tip_replacement_proposal(&proposal)
         })
-        .is_ok()
+        .map(|_| ())
+        .map_err(|error| failed("correction.commit", error))
     }
 
     pub(crate) fn push_pull_gesture_is_current(&self, drag: &PushPullDrag) -> bool {
@@ -1645,6 +994,10 @@ impl KetchupApp {
                 && distance.abs() >= 0.01
                 && depth.is_none_or(|depth| distance > -depth + 0.01))
             .then_some(distance);
+        }
+        if let Some(profile) = self.drawn_profile(&self.document.current(), &drag.selection) {
+            let distance = dot(target.position_mm - profile.middle, profile.normal);
+            return (distance.is_finite() && distance.abs() >= 0.01).then_some(distance);
         }
         let ElementId::Face {
             axis: source_axis,
@@ -1747,16 +1100,11 @@ impl KetchupApp {
         {
             self.confirm_push_pull_preview();
         } else if !self.push_pull_gesture_is_current(&drag) {
-        } else if matches!(
-            self.status_key,
-            "status-program-planning" | "status-exact-pending"
-        ) && parse_distance_mm(&self.push_pull.distance_input, self.window.decimal)
-            .is_some_and(|distance| distance.abs() >= 0.01)
+        } else if self.push_pull_step_waits()
+            && parse_distance_mm(&self.push_pull.distance_input, self.window.decimal)
+                .is_some_and(|distance| distance.abs() >= 0.01)
         {
-            // The drag adds a step, as its preview did; it does not correct the last one.
-            self.push_pull.last = None;
-            self.value_box.input = self.push_pull.distance_input.clone();
-            self.await_program_if_planning();
+            self.await_push_pull_step();
         } else {
             self.gesture.drag.open(PushPullAnchor(drag));
             self.digest = self.catalog.text("digest-push-pull-anchor-set");
@@ -1796,21 +1144,6 @@ impl KetchupApp {
             })
     }
 
-    /// Whether the live UI selection still belongs to this transform session.
-    /// Document freshness and target existence are owned by `TransformRequest`.
-    pub(crate) fn transform_selection_is_current(
-        &self,
-        occurrence_paths: &BTreeSet<InstancePath>,
-        group_id: Option<GroupId>,
-    ) -> bool {
-        if let Some(group_id) = group_id {
-            self.selection.selected_group == Some(group_id)
-        } else {
-            self.selection.selected_group.is_none()
-                && self.selected_instance_paths() == *occurrence_paths
-        }
-    }
-
     pub(crate) fn move_preview_is_current(&self, drag: &MoveDrag) -> bool {
         if !drag.copy && drag.profile_target.is_none() {
             return self.move_transform_plan(drag).is_some();
@@ -1819,8 +1152,7 @@ impl KetchupApp {
             drag.source_document_id,
             drag.source_revision,
             &drag.selection,
-            &drag.occurrence_paths,
-            drag.group_id,
+            &drag.objects,
         )
     }
 
@@ -1829,25 +1161,22 @@ impl KetchupApp {
         source_document_id: DocumentId,
         source_revision: u64,
         selection: &SelectionId,
-        occurrence_paths: &BTreeSet<InstancePath>,
-        group_id: Option<GroupId>,
+        objects: &ObjectSet,
         world_edit: Transform,
     ) -> Option<TransformRequest> {
-        self.transform_selection_is_current(occurrence_paths, group_id)
-            .then(|| TransformRequest {
+        (self.selected_objects() == *objects && self.objects_move_in_context(objects)).then(|| {
+            TransformRequest {
                 source_document_id,
                 source_revision,
-                primary_occurrence: selection.instance_path.root_occurrence(),
+                primary_path: selection.instance_path.clone(),
                 primary_definition: selection.definition_id,
-                target: match (&selection.element, group_id) {
-                    (ElementId::Underlay { underlay, .. }, _) => {
-                        TransformTarget::Underlay(*underlay)
-                    }
-                    (_, Some(group_id)) => TransformTarget::Group(group_id),
-                    (_, None) => TransformTarget::Occurrences(occurrence_paths.clone()),
+                target: match &selection.element {
+                    ElementId::Underlay { underlay, .. } => TransformTarget::Underlay(*underlay),
+                    _ => TransformTarget::Objects(objects.clone()),
                 },
                 world_edit,
-            })
+            }
+        })
     }
 
     pub(crate) fn transform_source_is_current(
@@ -1855,81 +1184,56 @@ impl KetchupApp {
         source_document_id: DocumentId,
         source_revision: u64,
         selection: &SelectionId,
-        occurrence_paths: &BTreeSet<InstancePath>,
-        group_id: Option<GroupId>,
+        objects: &ObjectSet,
     ) -> bool {
         self.transform_request(
             source_document_id,
             source_revision,
             selection,
-            occurrence_paths,
-            group_id,
+            objects,
             Transform::identity(),
         )
         .is_some_and(|request| request.matches_source(&self.document.current()))
     }
 
     pub(crate) fn move_transform_plan(&self, drag: &MoveDrag) -> Option<TransformPlan> {
-        if drag.copy
-            || drag.profile_target.is_some()
-            || (drag.group_id.is_none()
-                && matches!(
-                    self.selection.edit_context.last(),
-                    Some(EditContext::Definition { .. })
-                ))
-        {
+        if drag.copy || drag.profile_target.is_some() {
             return None;
         }
         let request = self.transform_request(
             drag.source_document_id,
             drag.source_revision,
             &drag.selection,
-            &drag.occurrence_paths,
-            drag.group_id,
+            &drag.objects,
             self.move_world_edit(drag)?,
         )?;
         TransformPlan::prepare(&self.document.current(), request)
     }
 
     pub(crate) fn rotate_transform_plan(&self, drag: &RotateDrag) -> Option<TransformPlan> {
-        if drag.copy
-            || (drag.group_id.is_none()
-                && matches!(
-                    self.selection.edit_context.last(),
-                    Some(EditContext::Definition { .. })
-                ))
-        {
+        if drag.copy {
             return None;
         }
         let request = self.transform_request(
             drag.source_document_id,
             drag.source_revision,
             &drag.selection,
-            &drag.occurrence_paths,
-            drag.group_id,
+            &drag.objects,
             self.rotate_world_edit(drag)?,
         )?;
         TransformPlan::prepare(&self.document.current(), request)
     }
 
     pub(crate) fn scale_transform_plan(&self, drag: &ScaleDrag) -> Option<TransformPlan> {
-        if drag.group_id.is_none()
-            && (matches!(
-                self.selection.edit_context.last(),
-                Some(EditContext::Definition { .. })
-            ) || drag
-                .occurrence_paths
-                .iter()
-                .any(|path| !self.occurrence_in_active_context(path)))
-        {
+        let mut parts = drag.objects.occurrences.iter();
+        if !parts.all(|path| self.occurrence_in_active_context(path)) {
             return None;
         }
         let request = self.transform_request(
             drag.source_document_id,
             drag.source_revision,
             &drag.selection,
-            &drag.occurrence_paths,
-            drag.group_id,
+            &drag.objects,
             world_scale_transform(drag.centre_mm, drag.factors).ok()?,
         )?;
         TransformPlan::prepare(&self.document.current(), request)
@@ -1942,9 +1246,11 @@ impl KetchupApp {
         pointer: Pos2,
         rect: Rect,
         copy: bool,
-        group_id: Option<GroupId>,
     ) -> Option<MoveProfileTarget> {
-        if copy || group_id.is_some() {
+        if copy
+            || !self.selection.groups.is_empty()
+            || !self.is_own_object(&selection.instance_path)
+        {
             return None;
         }
         let ray = self.view_ray(pointer, rect)?;
@@ -2085,8 +1391,7 @@ impl KetchupApp {
             drag.source_document_id,
             drag.source_revision,
             &drag.selection,
-            &drag.occurrence_paths,
-            drag.group_id,
+            &drag.objects,
         )
     }
 
@@ -2095,15 +1400,7 @@ impl KetchupApp {
         drag: &MoveDrag,
         instance_path: &InstancePath,
     ) -> bool {
-        if let Some(group_id) = drag.group_id {
-            Self::group_contains_occurrence(
-                &self.document.current(),
-                group_id,
-                instance_path.root_occurrence(),
-            )
-        } else {
-            drag.occurrence_paths.contains(instance_path)
-        }
+        drag.objects.holds(&self.document.current(), instance_path)
     }
 
     pub(crate) fn move_preview_transform_overrides(&self) -> BTreeMap<InstancePath, Transform> {
@@ -2230,6 +1527,17 @@ impl KetchupApp {
         }
     }
 
+    /// The selected part when one is in front, else the part of the marked point, or the one
+    /// under the pointer when that point is of a part outside the open group: the edge of a
+    /// vase on the table that is moved.
+    fn reached_at_pointer(&self, snap: Option<&SnapResult>) -> Option<SelectionId> {
+        let selected = self.selected_face_in_front();
+        let marked = snap.map(|snap| snap.reference.clone());
+        (selected.into_iter().chain(marked))
+            .chain(self.hover.target.clone())
+            .find(|selection| self.part_is_reached(&selection.instance_path))
+    }
+
     pub(crate) fn begin_move_drag_at(&mut self, pointer: Pos2, rect: Rect, copy: bool) -> bool {
         if let Some(id) = self.selected_underlay() {
             return self.begin_underlay_move(id, pointer, rect, copy);
@@ -2237,19 +1545,13 @@ impl KetchupApp {
         let snapshot = self.document.current();
         let circular_profile = (!copy)
             .then(|| self.circular_cut_profile_target_at_screen(&snapshot, pointer, rect))
-            .flatten();
+            .flatten()
+            .filter(|(hole, ..)| self.is_own_object(&hole.instance_path));
+        let snap = self.grabbed_snap(pointer, rect);
         let Some(selection) = circular_profile
             .as_ref()
             .map(|(selection, _, _)| selection.clone())
-            .or_else(|| {
-                self.hover
-                    .snap
-                    .as_ref()
-                    .filter(|snap| snap.kind != SnapKind::Face)
-                    .map(|snap| snap.reference.clone())
-                    .or_else(|| self.hover.target.clone())
-                    .filter(|selection| self.occurrence_in_active_context(&selection.instance_path))
-            })
+            .or_else(|| self.reached_at_pointer(snap.as_ref()))
         else {
             self.digest = self.catalog.text("digest-move-start-missed");
             return false;
@@ -2257,21 +1559,20 @@ impl KetchupApp {
         if circular_profile.is_some() || !self.selection.contains(&selection.instance_path) {
             self.select_from_viewport(Some(selection.clone()), false);
         }
+        let picked = self.hover.pick.as_ref().and_then(|pick| {
+            let on_part = |hit: &&ExactHit| hit.reference.instance_path == selection.instance_path;
+            Some(pick.overlapping.iter().find(on_part)?.position_mm)
+        });
         let plane_z = circular_profile
             .as_ref()
             .map(|(_, _, position)| position.z)
             .or_else(|| {
-                self.hover
-                    .pick
-                    .as_ref()
-                    .filter(|pick| pick.primary.reference.instance_path == selection.instance_path)
-                    .map(|pick| pick.primary.position_mm.z)
-                    .or_else(|| {
-                        self.active_boxes()
-                            .into_iter()
-                            .find(|item| item.instance_path == selection.instance_path)
-                            .map(|item| item.origin_mm.z)
-                    })
+                picked.map(|point| point.z).or_else(|| {
+                    self.active_boxes()
+                        .into_iter()
+                        .find(|item| item.instance_path == selection.instance_path)
+                        .map(|item| item.origin_mm.z)
+                })
             });
         let Some(plane_z) = plane_z else {
             return false;
@@ -2280,27 +1581,19 @@ impl KetchupApp {
             .as_ref()
             .map(|(_, _, position)| *position)
             .or_else(|| {
-                self.hover
-                    .snap
-                    .as_ref()
-                    .filter(|snap| {
-                        snap.kind != SnapKind::Face
-                            && snap.reference.instance_path == selection.instance_path
-                    })
+                snap.as_ref()
                     .map(|snap| snap.position_mm)
                     .or_else(|| self.screen_to_plane(pointer, rect, plane_z))
+                    .or(picked)
             });
         let Some(pointer_start_world) = pointer_start_world else {
             return false;
         };
         self.value_box.input = "0".to_owned();
-        let group_id = self.selection.selected_group;
         let profile_target = circular_profile
             .as_ref()
             .map(|(_, target, _)| target.clone())
-            .or_else(|| {
-                self.move_profile_target_at(&snapshot, &selection, pointer, rect, copy, group_id)
-            });
+            .or_else(|| self.move_profile_target_at(&snapshot, &selection, pointer, rect, copy));
         // The press itself is where the travel starts. Waiting for the first
         // pointer sample instead would silently drop the opening slice of the
         // gesture, and the body would land short of where it was dragged.
@@ -2308,19 +1601,25 @@ impl KetchupApp {
             let ray = self.view_ray(pointer, rect)?;
             axis_travel_along(&ray, pointer_start_world, axis)
         });
-        let occurrence_paths = if profile_target.is_some() {
-            BTreeSet::from([selection.instance_path.clone()])
+        let objects = if profile_target.is_some() {
+            ObjectSet::loose(BTreeSet::from([selection.instance_path.clone()]))
+        } else if self.local_move_refused() {
+            return false;
         } else {
-            self.selected_instance_paths()
+            self.selected_objects()
         };
+        if copy && !self.may_copy(&objects) {
+            self.gesture.transform.move_copy = false;
+            return false;
+        }
         self.set_move_session(
             ToolSessionPhase::Gesture,
             MoveDrag {
                 source_document_id: snapshot.document_id(),
                 source_revision: snapshot.revision_id(),
                 selection,
-                occurrence_paths,
-                group_id,
+                copy,
+                objects,
                 profile_target,
                 pointer_start_world,
                 plane_z: pointer_start_world.z,
@@ -2328,73 +1627,33 @@ impl KetchupApp {
                 axis_reference,
                 pinned_way: None,
                 delta_mm: Vec3::ZERO,
-                copy: group_id.is_none() && copy,
             },
         );
         true
     }
 
-    /// Re-read the live translation from the pointer, either along the pinned
-    /// axis or across the horizontal plane the gesture started on.
+    /// Re-read the live translation from the pointer, either along the pinned axis or as
+    /// [`Self::track_free_move`] does.
     ///
     /// The first sample after a pin only establishes where the gesture sits on
     /// that axis, so pinning mid-drag never makes the body jump.
-    pub(crate) fn track_move(&self, drag: &mut MoveDrag, pointer: Pos2, rect: Rect, free: bool) {
+    pub(crate) fn track_move(&self, drag: &mut MoveDrag, pointer: Pos2, rect: Rect, axial: bool) {
         let Some(axis) = drag.axis else {
-            if let Some(snap) = self.hover.snap.as_ref().filter(|snap| {
-                // An underlay's lines share one path; those of what moves are not
-                // offered as snaps at all (UI-63).
-                snap.kind != SnapKind::Face
-                    && (matches!(snap.reference.element, ElementId::Underlay { .. })
-                        || snap.reference.instance_path != drag.selection.instance_path)
-            }) {
-                drag.delta_mm = snap.position_mm - drag.pointer_start_world;
-            } else if let Some((world, axes, frame)) = underlay_of(&drag.selection)
-                .and_then(|id| {
-                    // A drawing is dragged in its own plane, upright for a view, and takes
-                    // only the datum points on that plane as targets (UO-69).
-                    let (x_axis, y_axis, _) =
-                        self.document.current().underlay(id)?.view.plane.axes();
-                    let start = drag.pointer_start_world;
-                    let world = self.screen_to_underlay_plane(id, pointer, rect, Some(start))?;
-                    let frame = WorkplaneFrame {
-                        origin_mm: start.to_array(),
-                        x_axis,
-                        y_axis,
-                        normal: cross(x_axis, y_axis),
-                    };
-                    Some((world, [Vec3::from(x_axis), Vec3::from(y_axis)], Some(frame)))
-                })
-                .or_else(|| {
-                    let world = self.screen_to_plane(pointer, rect, drag.plane_z)?;
-                    let axes = [Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0)];
-                    Some((world, axes, None))
-                })
-            {
-                let delta = continuous_move_delta(drag.pointer_start_world, world, free, axes);
-                let destination = drag.pointer_start_world + delta;
-                drag.delta_mm = if free {
-                    delta
-                } else {
-                    self.move_inference_target_at_screen(pointer, rect, frame, destination)
-                        .map_or(delta, |target| target - drag.pointer_start_world)
-                };
-            }
+            self.track_free_move(drag, pointer, rect, axial);
             return;
         };
-        let Some(ray) = self.view_ray(pointer, rect) else {
-            return;
-        };
-        let Some(travel) = axis_travel_along(&ray, drag.pointer_start_world, axis) else {
-            return;
-        };
-        let Some(reference) = drag.axis_reference else {
-            drag.axis_reference = Some(travel);
-            drag.delta_mm = Vec3::ZERO;
-            return;
-        };
-        let distance = travel - reference;
-        drag.delta_mm = axis_direction(axis) * distance;
+        let way = Way::along(drag.pointer_start_world, axis);
+        // A marked point says how far along the axis the grabbed one goes. From then on the
+        // part keeps level with the pointer too, or it would leap back beside the mark.
+        if let Some(snap) = self.move_target(drag) {
+            drag.axis_reference = Some(0.0);
+            drag.delta_mm = way.unit * way.travel(snap.position_mm);
+        } else if let Some(travel) = self
+            .view_ray(pointer, rect)
+            .and_then(|ray| axis_travel_along(&ray, way.start, axis))
+        {
+            drag.delta_mm = way.unit * (travel - *drag.axis_reference.get_or_insert(travel));
+        }
     }
 
     pub(crate) fn apply_transform_input_event(
@@ -2404,12 +1663,13 @@ impl KetchupApp {
     ) {
         match (tool, event) {
             (ActiveTool::Move, TransformInputEvent::ToggleCopy) => {
-                let copy_allowed = self.selection.selected_group.is_none();
-                self.gesture.transform.move_copy =
-                    copy_allowed && !self.gesture.transform.move_copy;
-                let copy_mode = self.gesture.transform.move_copy;
+                let copy = !self.gesture.transform.move_copy;
+                if copy && !self.may_copy(&self.selected_objects()) {
+                    return;
+                }
+                self.gesture.transform.move_copy = copy;
                 if let Some(drag) = self.move_session_mut() {
-                    drag.copy = drag.group_id.is_none() && copy_mode;
+                    drag.copy = copy;
                 }
                 let delta_mm = self
                     .move_session()
@@ -2427,20 +1687,19 @@ impl KetchupApp {
                 );
             }
             (ActiveTool::Rotate, TransformInputEvent::ToggleCopy) => {
-                let copy_allowed = self.selection.selected_group.is_none();
-                self.gesture.transform.rotate_copy =
-                    copy_allowed && !self.gesture.transform.rotate_copy;
-                let copy_mode = self.gesture.transform.rotate_copy;
-                if let Some(drag) = self.rotate_session_mut() {
-                    drag.copy = drag.group_id.is_none() && copy_mode;
+                let copy = !self.gesture.transform.rotate_copy;
+                if copy && !self.may_copy(&self.selected_objects()) {
+                    return;
                 }
-                let (angle, axis) = self.rotate_session().map_or(
-                    (
-                        0.0,
-                        self.gesture.transform.rotate_axis_lock.unwrap_or(Axis::Z),
-                    ),
-                    |(drag, _)| (drag.angle_degrees, drag.axis),
-                );
+                self.gesture.transform.rotate_copy = copy;
+                if let Some(drag) = self.rotate_session_mut() {
+                    drag.copy = copy;
+                }
+                let (angle, axis) = self
+                    .rotate_session()
+                    .map_or((0.0, self.turning_axis()), |(drag, _)| {
+                        (drag.angle_degrees, drag.axis)
+                    });
                 self.digest = self.catalog.format(
                     if self.gesture.transform.rotate_copy {
                         "digest-rotate-copy-live"
@@ -2579,26 +1838,19 @@ impl KetchupApp {
     /// or `None` after naming why no factor could commit one.
     fn new_scale_drag(&mut self, selection: SelectionId, drives: [bool; 3]) -> Option<ScaleDrag> {
         let snapshot = self.document.current();
-        let group_id = self.selection.selected_group;
-        let occurrence_paths = self.selected_instance_paths();
-        let applies = scale_applies(&snapshot, occurrence_paths.clone(), group_id);
+        let objects = self.selected_objects();
+        let applies = |path: &InstancePath| objects.holds(&snapshot, path);
         let probe = drives.map(|driven| if driven { 2.0 } else { 1.0 });
-        let name = self.catalog.text("model-scale-feature");
-        if let Err(key) = scale_feature_batch(&snapshot, &applies, Vec3::ZERO, probe, &name) {
-            self.digest = self.catalog.text(key);
-            return None;
-        }
+        let probed = self.scale_batch(&snapshot, &applies, Vec3::ZERO, probe);
+        self.refused(probed)?;
         let [minimum, maximum] = self.rotation_bounds_for(&applies)?;
         Some(ScaleDrag {
             source_document_id: snapshot.document_id(),
             source_revision: snapshot.revision_id(),
             selection,
-            occurrence_paths,
-            group_id,
+            objects,
             centre_mm: (minimum + maximum) * 0.5,
-            centre_screen: Pos2::ZERO,
-            reference_screen: Vec2::ZERO,
-            along_reference: false,
+            reference: ScaleReference::Free(0.0),
             drives,
             factors: [1.0; 3],
             extent_mm: (maximum - minimum).to_array(),
@@ -2620,7 +1872,7 @@ impl KetchupApp {
             self.hover
                 .target
                 .clone()
-                .filter(|selection| self.occurrence_in_active_context(&selection.instance_path))
+                .filter(|selection| self.part_is_reached(&selection.instance_path))
         }) else {
             self.digest = self.catalog.text("digest-scale-start-missed");
             return false;
@@ -2635,37 +1887,23 @@ impl KetchupApp {
         let Some(mut drag) = self.new_scale_drag(selection, drives) else {
             return false;
         };
-        let reference = match grip {
-            Some((grip, bounds)) => {
-                drag.centre_mm = grip.pivot(bounds, about_centre);
-                drag.along_reference = true;
-                self.project(grip.point(bounds), rect)
-            }
-            None => pointer,
-        };
-        drag.centre_screen = self.project(drag.centre_mm, rect);
-        drag.reference_screen = reference - drag.centre_screen;
-        if drag.reference_screen.length() < 2.0 {
+        let mut from = pointer;
+        if let Some((grip, bounds)) = grip {
+            drag.centre_mm = grip.pivot(bounds, about_centre);
+            drag.reference = ScaleReference::Grip(grip.point(bounds) - drag.centre_mm);
+            from = self.project(grip.point(bounds), rect);
+        }
+        let reach = from.distance(self.project(drag.centre_mm, rect));
+        if grip.is_none() {
+            drag.reference = ScaleReference::Free(reach);
+        }
+        if reach < 2.0 {
             self.digest = self.catalog.text("digest-scale-start-too-close");
             return false;
         }
         self.value_box.input = "1".to_owned();
         self.set_scale_session(ToolSessionPhase::Gesture, drag);
         true
-    }
-
-    pub(crate) fn advance_scale(drag: &mut ScaleDrag, pointer: Pos2) {
-        let offset = pointer - drag.centre_screen;
-        let reference = drag.reference_screen;
-        let factor = if drag.along_reference {
-            offset.dot(reference) / reference.length_sq()
-        } else {
-            offset.length() / reference.length()
-        };
-        let factor = f64::from(factor);
-        if factor.is_finite() {
-            drag.drive(factor.clamp(0.01, 1_000.0));
-        }
     }
 
     pub(crate) fn commit_scale_drag(&mut self, drag: &ScaleDrag) -> bool {
@@ -2677,36 +1915,17 @@ impl KetchupApp {
             return false;
         }
         let snapshot = self.document.current();
-        let applies = scale_applies(&snapshot, drag.occurrence_paths.clone(), drag.group_id);
-        let name = self.catalog.text("model-scale-feature");
-        let batch =
-            match scale_feature_batch(&snapshot, &applies, drag.centre_mm, drag.factors, &name) {
-                Ok(batch) => batch,
-                Err(key) => {
-                    self.digest = self.catalog.text(key);
-                    return false;
-                }
-            };
-        if self.apply_batch_with_work_recovery(&batch).is_err() {
+        let applies = |path: &InstancePath| drag.objects.holds(&snapshot, path);
+        let batch = self.scale_batch(&snapshot, &applies, drag.centre_mm, drag.factors);
+        let Some(batch) = self.refused(batch) else {
+            return false;
+        };
+        if !self.commit_batch(&batch) {
             return false;
         }
-        let selection = match drag.group_id {
-            Some(group_id) => {
-                self.select_group(group_id);
-                CorrectionSelection::Group(group_id)
-            }
-            None => {
-                self.selection.select_exact(drag.selection.clone(), false);
-                self.selection.occurrences = drag.occurrence_paths.clone();
-                CorrectionSelection::Occurrences {
-                    occurrence_ids: drag
-                        .occurrence_paths
-                        .iter()
-                        .map(InstancePath::root_occurrence)
-                        .collect(),
-                    primary_occurrence_id: None,
-                }
-            }
+        let target = TransformTarget::Objects(drag.objects.clone());
+        let Some(selection) = self.reselect_moved(target, &drag.selection) else {
+            return false;
         };
         self.record_transform_correction(
             selection,
@@ -2716,11 +1935,7 @@ impl KetchupApp {
                 extent_mm: drag.extent_mm,
             }),
         );
-        self.status_key = "status-object-scaled";
-        self.digest = self.catalog.format(
-            "digest-scale-committed",
-            &self.scale_digest_arguments(drag.factors),
-        );
+        self.say_scaled(drag.factors, &scaled_shapes(&batch));
         true
     }
 
@@ -2775,15 +1990,7 @@ impl KetchupApp {
         drag: &RotateDrag,
         instance_path: &InstancePath,
     ) -> bool {
-        if let Some(group_id) = drag.group_id {
-            Self::group_contains_occurrence(
-                &self.document.current(),
-                group_id,
-                instance_path.root_occurrence(),
-            )
-        } else {
-            drag.occurrence_paths.contains(instance_path)
-        }
+        drag.objects.holds(&self.document.current(), instance_path)
     }
 
     pub(crate) fn rotate_preview_transform_overrides(&self) -> BTreeMap<InstancePath, Transform> {
@@ -2793,35 +2000,7 @@ impl KetchupApp {
             .unwrap_or_default()
     }
 
-    pub(crate) fn rotation_preview_transforms(
-        &self,
-        copy: bool,
-    ) -> BTreeMap<InstancePath, Transform> {
-        if !copy {
-            return self.rotate_preview_transform_overrides();
-        }
-        let Some(drag) = self.active_rotate_gesture().filter(|drag| drag.copy) else {
-            return BTreeMap::new();
-        };
-        let Ok(rotation) = world_rotation_transform(drag.centre_mm, drag.axis, drag.angle_degrees)
-        else {
-            return BTreeMap::new();
-        };
-        self.document
-            .current()
-            .scene_query()
-            .into_iter()
-            .filter(|occurrence| self.rotate_drag_applies_to_path(drag, &occurrence.instance_path))
-            .map(|occurrence| {
-                (
-                    occurrence.instance_path,
-                    rotation.compose(occurrence.transform),
-                )
-            })
-            .collect()
-    }
-
-    /// Every occurrence transform the live Move and Rotate previews replace.
+    /// Every occurrence transform the live previews replace.
     ///
     /// Only one of the two gestures can be running at a time, so this is a
     /// plain union rather than a composition.
@@ -2830,6 +2009,7 @@ impl KetchupApp {
         overrides.extend(self.move_preview_transform_overrides());
         overrides.extend(self.rotate_preview_transform_overrides());
         overrides.extend(self.scale_preview_transform_overrides());
+        overrides.extend(self.arrange_preview_transform_overrides());
         overrides
     }
 
@@ -2862,18 +2042,7 @@ impl KetchupApp {
             .occurrences()
             .iter()
             .filter(|occurrence| occurrence.visible && applies(&occurrence.instance_path))
-            .filter_map(|occurrence| {
-                let [minimum, maximum] = self.definition_local_bounds(
-                    &snapshot,
-                    occurrence.body.definition_id,
-                    occurrence.local_box,
-                    true,
-                )?;
-                let size = maximum - minimum;
-                Some(box_corners(size.x, size.y, size.z).map(|corner| {
-                    transform_model_point(occurrence.canonical_world_transform, corner + minimum)
-                }))
-            })
+            .filter_map(|occurrence| self.own_box_corners(&snapshot, occurrence))
             .flatten()
             .collect::<Vec<_>>();
         bounds_of(corners.into_iter())
@@ -2888,16 +2057,19 @@ impl KetchupApp {
         rect: Rect,
         free: bool,
     ) {
-        let Some(world) = self.screen_to_rotation_plane(pointer, rect, drag.centre_mm, drag.axis)
-        else {
-            return;
-        };
-        let arm = world - drag.centre_mm;
-        let Some(reference_mm) = drag.reference_mm else {
+        let (Some(reference_mm), Some((arm, marked))) = (
+            drag.reference_mm,
+            self.rotation_arm_at_screen(pointer, rect, drag.centre_mm, drag.axis),
+        ) else {
             return;
         };
         if let Some(angle) = rotation_angle_degrees(reference_mm, arm, drag.axis) {
-            drag.angle_degrees = snapped_rotation_degrees(angle, free);
+            // Turned to a marked point the angle is that point's own, not the nearest step.
+            drag.angle_degrees = if marked {
+                angle
+            } else {
+                snapped_rotation_degrees(angle, free)
+            };
         }
     }
 
@@ -2912,41 +2084,26 @@ impl KetchupApp {
         let selected = underlay
             .map(|id| underlay_reference(id, 0))
             .or_else(|| self.selected_move_reference());
-        let Some(selection) = selected.clone().or_else(|| {
-            self.hover
-                .snap
-                .as_ref()
-                .map(|snap| snap.reference.clone())
-                .or_else(|| self.hover.target.clone())
-                .filter(|selection| self.occurrence_in_active_context(&selection.instance_path))
-        }) else {
+        let at_pointer = || self.reached_at_pointer(self.hover.snap.as_ref());
+        let Some(selection) = selected.clone().or_else(at_pointer) else {
             self.digest = self.catalog.text("digest-rotate-start-missed");
             return false;
         };
         if selected.is_none() {
             self.select_from_viewport(Some(selection.clone()), false);
         }
+        if self.local_move_refused() {
+            return false;
+        }
         let snapshot = self.document.current();
-        let group_id = self.selection.selected_group;
-        let occurrence_paths = self.selected_instance_paths();
-        let axis = self.gesture.transform.rotate_axis_lock.unwrap_or(Axis::Z);
-        let applies: Box<dyn Fn(&InstancePath) -> bool> = match group_id {
-            Some(group_id) => {
-                let snapshot = snapshot.clone();
-                Box::new(move |path: &InstancePath| {
-                    Self::group_contains_occurrence(&snapshot, group_id, path.root_occurrence())
-                })
-            }
-            None => {
-                let occurrence_paths = occurrence_paths.clone();
-                Box::new(move |path: &InstancePath| occurrence_paths.contains(path))
-            }
-        };
+        let objects = self.selected_objects();
+        let axis = self.turning_axis();
+        let applies = |path: &InstancePath| objects.holds(&snapshot, path);
         let centre_mm = self
             .scene_snap_at_screen(pointer, rect, 8.0, None)
             .map(|snap| snap.position_mm)
             .or_else(|| {
-                self.datum_snap_at_screen(pointer, rect, None)
+                self.seen_datum_snap_at_screen(pointer, rect, None)
                     .map(|(point, _)| point)
             })
             .or_else(|| self.surface_point_at_screen(pointer, rect))
@@ -2966,6 +2123,11 @@ impl KetchupApp {
         let Some(centre_mm) = centre_mm else {
             return false;
         };
+        let copy = copy || self.gesture.transform.rotate_copy;
+        if copy && !self.may_copy(&objects) {
+            self.gesture.transform.rotate_copy = false;
+            return false;
+        }
         let reference_mm = None;
         self.value_box.input = "0".to_owned();
         self.set_rotate_session(
@@ -2974,13 +2136,12 @@ impl KetchupApp {
                 source_document_id: snapshot.document_id(),
                 source_revision: snapshot.revision_id(),
                 selection,
-                occurrence_paths,
-                group_id,
+                copy,
+                objects,
                 centre_mm,
                 axis,
                 reference_mm,
                 angle_degrees: 0.0,
-                copy: group_id.is_none() && (copy || self.gesture.transform.rotate_copy),
             },
         );
         true
@@ -3001,7 +2162,7 @@ impl KetchupApp {
             self.end_transform_correction();
         }
         self.gesture.transform.rotate_axis_lock = axis;
-        let resolved = axis.unwrap_or(Axis::Z);
+        let resolved = self.turning_axis();
         if let Some(drag) = self.rotate_session_mut() {
             drag.axis = resolved;
             drag.reference_mm = None;
@@ -3045,16 +2206,10 @@ impl KetchupApp {
                 angle_degrees: drag.angle_degrees,
             });
         }
-        let axis = self.gesture.transform.rotate_axis_lock.unwrap_or(Axis::Z);
-        let bounds = if let Some(group_id) = self.selection.selected_group {
-            let snapshot = self.document.current();
-            self.rotation_bounds_for(&|path: &InstancePath| {
-                Self::group_contains_occurrence(&snapshot, group_id, path.root_occurrence())
-            })?
-        } else {
-            let target = self.selected_move_reference()?.instance_path;
-            self.rotation_bounds_for(&|path: &InstancePath| *path == target)?
-        };
+        let axis = self.shown_turning_axis();
+        let (snapshot, objects) = (self.document.current(), self.selected_objects());
+        let bounds =
+            self.rotation_bounds_for(&|path: &InstancePath| objects.holds(&snapshot, path))?;
         Some(RotationGuide {
             centre_mm: (bounds[0] + bounds[1]) * 0.5,
             axis,
@@ -3062,40 +2217,6 @@ impl KetchupApp {
             start_degrees: None,
             angle_degrees: 0.0,
         })
-    }
-
-    pub(crate) fn prioritize_push_pull_profile_pick(&self, pick: &mut PickResult) {
-        if self.active_tool != ActiveTool::PushPull {
-            return;
-        }
-        let snapshot = self.document.current();
-        let profiles = self
-            .active_boxes()
-            .into_iter()
-            .filter(|item| {
-                item.extrusion_feature_id.is_none()
-                    && snapshot.feature(item.profile_feature_id).is_some_and(
-                        |feature| match feature.kind() {
-                            FeatureKind::Profile { closed, .. } => *closed,
-                            FeatureKind::Sketch(_) => true,
-                            _ => false,
-                        },
-                    )
-            })
-            .map(|item| item.instance_path)
-            .collect::<BTreeSet<_>>();
-        let Some(index) = pick.overlapping.iter().position(|hit| {
-            matches!(hit.reference.element, ElementId::Face { .. })
-                && profiles.contains(&hit.reference.instance_path)
-        }) else {
-            return;
-        };
-        pick.overlapping.rotate_left(index);
-        pick.primary = pick.overlapping[0].clone();
-        if pick.snap.kind == SnapKind::Face {
-            pick.snap.reference = pick.primary.reference.clone();
-            pick.snap.position_mm = pick.primary.position_mm;
-        }
     }
 }
 
@@ -3161,7 +2282,11 @@ pub(crate) const fn alignment_axis_label(axis: Axis) -> &'static str {
 /// axis points almost straight at the eye, where the reading would be noise
 /// anyway.
 pub(crate) fn axis_travel_along(ray: &Ray, anchor: Vec3, axis: Axis) -> Option<f64> {
-    let unit = axis_direction(axis);
+    travel_along(ray, anchor, axis_direction(axis))
+}
+
+/// [`axis_travel_along`] for the line through `anchor` in the direction `unit`.
+pub(crate) fn travel_along(ray: &Ray, anchor: Vec3, unit: Vec3) -> Option<f64> {
     let separation = anchor - ray.origin;
     let ray_length_squared = dot(ray.direction, ray.direction);
     let alignment = dot(unit, ray.direction);
@@ -3208,146 +2333,6 @@ fn world_scale_transform(centre_mm: Vec3, factors: [f64; 3]) -> Result<Transform
         0.0,
         1.0,
     ])
-}
-
-/// The Scale features that grow every visible part `applies` picks about
-/// `centre_mm` by the world `factors`, one per axis. Each part stretches
-/// its own definition along that definition's axes, so its placement still
-/// only moves and turns it. Refuses, naming why by catalog key, a part whose
-/// definition other copies share, an assembly, a part without an exact solid,
-/// a tapped thread, a stretch the part's axes cannot carry (a shear), and a
-/// placement that already scales.
-pub(crate) fn scale_feature_batch(
-    snapshot: &Snapshot,
-    applies: &dyn Fn(&InstancePath) -> bool,
-    centre_mm: Vec3,
-    world: [f64; 3],
-    name: &str,
-) -> Result<CommandBatch, &'static str> {
-    use ketchup_model::exact_product::{exact_body_terminal_features, producer_exact_graph};
-    if !world
-        .iter()
-        .all(|factor| factor.is_finite() && *factor > 0.0)
-    {
-        return Err("digest-scale-invalid-factor");
-    }
-    let change = world
-        .iter()
-        .map(|factor| (factor - 1.0).abs())
-        .fold(0.0, f64::max);
-    let snap = |value: f64| {
-        world
-            .into_iter()
-            .chain([1.0])
-            .find(|exact| (value - exact).abs() <= ROUNDING * exact)
-            .unwrap_or(value)
-    };
-    let mut next_id = snapshot
-        .features()
-        .map(|feature| feature.id().0)
-        .max()
-        .unwrap_or(0);
-    let mut commands = Vec::new();
-    for part in snapshot.scene_query() {
-        if !applies(&part.instance_path) {
-            continue;
-        }
-        let definition = snapshot
-            .definition(part.definition_id)
-            .ok_or("digest-scale-start-missed")?;
-        if part.shared_occurrence_count > 1 {
-            return Err("digest-scale-refused-shared");
-        }
-        if !definition.local_occurrence_ids().is_empty() {
-            return Err("digest-scale-refused-assembly");
-        }
-        // A modelled bolt's thread is cut before the Scale, which would stretch it too.
-        let threaded = |id: FeatureId| {
-            snapshot
-                .feature(id)
-                .is_some_and(|feature| feature.definition_id() == part.definition_id)
-        };
-        if snapshot.hole_threads().any(|(id, _)| threaded(id))
-            || snapshot.shaft_threads().any(|(id, _)| threaded(id))
-        {
-            return Err("digest-scale-refused-thread");
-        }
-        if snapshot.features().any(|feature| {
-            feature.definition_id() == part.definition_id
-                && matches!(feature.kind(), FeatureKind::SheetMetal(_))
-        }) {
-            return Err("digest-scale-refused-sheet-metal");
-        }
-        if !part.transform.is_rigid() {
-            return Err("digest-scale-refused-placement");
-        }
-        // Definition coordinates y map to the world as R y + t: the world
-        // stretch S about p is R^T S R about R^T (p - t) in the definition,
-        // and only a diagonal R^T S R stretches along its own axes.
-        let m = part.transform.matrix();
-        let r = |row: usize, column: usize| m[row * 4 + column];
-        let mut factors = [1.0; 3];
-        for (i, local) in factors.iter_mut().enumerate() {
-            for j in 0..3 {
-                let value: f64 = (0..3).map(|k| r(k, i) * world[k] * r(k, j)).sum();
-                if i == j {
-                    *local = snap(value);
-                } else if change > 0.0 && value.abs() > APPROXIMATION * change {
-                    return Err("digest-scale-refused-shear");
-                }
-            }
-        }
-        let offset = [
-            centre_mm.x - r(0, 3),
-            centre_mm.y - r(1, 3),
-            centre_mm.z - r(2, 3),
-        ];
-        let origin_mm = std::array::from_fn(|i| (0..3).map(|k| r(k, i) * offset[k]).sum());
-        // A definition whose features end in no solid has nothing to stretch.
-        let bodies = exact_body_terminal_features(snapshot, part.definition_id).unwrap_or_default();
-        if bodies.is_empty()
-            || bodies
-                .values()
-                .any(|target| producer_exact_graph(snapshot, part.definition_id, *target).is_err())
-        {
-            return Err("digest-scale-refused-no-solid");
-        }
-        for target in bodies.into_values() {
-            next_id += 1;
-            commands.push(CanonicalCommand::CreateFeature {
-                id: FeatureId(next_id),
-                definition_id: part.definition_id,
-                name: name.to_owned(),
-                kind: FeatureKind::Scale {
-                    target,
-                    origin_mm,
-                    factors,
-                },
-            });
-        }
-    }
-    if commands.is_empty() {
-        return Err("digest-scale-start-missed");
-    }
-    Ok(CommandBatch::new(commands))
-}
-
-/// Whether a Scale of the selected `paths`, or of every part of `group_id`,
-/// reaches the part at `path`.
-pub(crate) fn scale_applies(
-    snapshot: &Snapshot,
-    paths: BTreeSet<InstancePath>,
-    group_id: Option<GroupId>,
-) -> Box<dyn Fn(&InstancePath) -> bool> {
-    match group_id {
-        Some(group_id) => {
-            let snapshot = snapshot.clone();
-            Box::new(move |path: &InstancePath| {
-                KetchupApp::group_contains_occurrence(&snapshot, group_id, path.root_occurrence())
-            })
-        }
-        None => Box::new(move |path: &InstancePath| paths.contains(path)),
-    }
 }
 
 /// A factor Scale accepts: positive and at most the drag's upper bound.
@@ -3415,12 +2400,7 @@ pub(crate) const fn axis_name_key(axis: Axis) -> &'static str {
 }
 
 pub(crate) fn format_angle(angle_degrees: f64) -> String {
-    let rounded = (angle_degrees * 10.0).round() / 10.0;
-    if (rounded - rounded.round()).abs() < f64::EPSILON {
-        format!("{}", rounded.round() as i64)
-    } else {
-        format!("{rounded:.1}")
-    }
+    format_decimals(angle_degrees, 3)
 }
 
 fn snapped_rotation_degrees(angle_degrees: f64, free: bool) -> f64 {
@@ -3475,218 +2455,7 @@ pub(crate) fn computed_length(mm: f64) -> Option<Dimension> {
         .or_else(|| Dimension::new(mm.to_string(), mm).ok())
 }
 
-/// How far a Push/Pull moves a face: the distance, the extent it gives a sketch or
-/// extrusion, and the text the user typed for that extent.
-pub(crate) struct PushPullAmount {
-    pub(crate) distance_mm: f64,
-    pub(crate) new_extent_mm: f64,
-    pub(crate) source_token: String,
-}
-
-pub(crate) fn push_pull_batch(
-    snapshot: &Snapshot,
-    selection: &SelectionId,
-    item: &RenderBox,
-    topological_reference: Option<&TopologicalElementRef>,
-    amount: PushPullAmount,
-    catalog: &LocaleCatalog,
-) -> Option<CommandBatch> {
-    let PushPullAmount {
-        distance_mm,
-        new_extent_mm,
-        source_token,
-    } = amount;
-    let resolved = snapshot
-        .resolve_instance_path(&selection.instance_path)
-        .ok()?;
-    if resolved.definition_id != selection.definition_id
-        || item.definition_id != selection.definition_id
-        || item.instance_path != selection.instance_path
-    {
-        return None;
-    }
-    if let Some(reference) = topological_reference {
-        let producer = snapshot.feature(reference.producer_feature_id)?;
-        if producer.definition_id() == selection.definition_id
-            && producer.kind().produces_body()
-            && snapshot
-                .definition(selection.definition_id)?
-                .feature_ids()
-                .last()
-                == Some(&reference.producer_feature_id)
-            && reference.definition_id == selection.definition_id
-            && reference.kind == TopologicalElementKind::Face
-        {
-            // Pulling the end cap of an extrusion lengthens the extrusion: one
-            // smooth body instead of a second prism fused on with a seam.
-            if let FeatureKind::Pad(PadSpec {
-                direction: FeatureDirection::AlongNormal | FeatureDirection::OppositeNormal,
-                extent: FeatureExtent::Blind(extent),
-                operation: PadOperation::NewBody,
-                ..
-            }) = producer.kind()
-                && reference.producer_element_id == ExactFaceRole::Top.semantic_role()
-            {
-                let length = computed_length(extent.millimetres() + distance_mm)?;
-                if length.millimetres() <= 0.01 {
-                    return None;
-                }
-                return Some(CommandBatch::new(vec![
-                    CanonicalCommand::SetFeatureDimension {
-                        id: reference.producer_feature_id,
-                        dimension: length,
-                    },
-                ]));
-            }
-            let id = FeatureId(
-                snapshot
-                    .features()
-                    .map(|feature| feature.id().0)
-                    .max()
-                    .unwrap_or(0)
-                    .checked_add(1)?,
-            );
-            return Some(CommandBatch::new(vec![CanonicalCommand::CreateFeature {
-                id,
-                definition_id: selection.definition_id,
-                name: catalog.text("model-face-offset-feature"),
-                kind: FeatureKind::FaceOffset {
-                    target: reference.producer_feature_id,
-                    face: FaceRef::from(reference.clone()),
-                    distance: Dimension::new(distance_mm.to_string(), distance_mm).ok()?,
-                },
-            }]));
-        }
-    }
-    let profile = snapshot.feature(item.profile_feature_id)?;
-    if profile.definition_id() != selection.definition_id {
-        return None;
-    }
-    if let Some(extrusion_id) = item.extrusion_feature_id {
-        let extrusion = snapshot.feature(extrusion_id)?;
-        if extrusion.definition_id() != selection.definition_id
-            || !matches!(
-                extrusion.kind(),
-                FeatureKind::Pad(PadSpec { profile: PadProfile::Feature(profile), extent: FeatureExtent::Blind(_), operation: PadOperation::NewBody, .. }) if *profile == item.profile_feature_id
-            )
-        {
-            return None;
-        }
-    }
-    let ElementId::Face { axis, side } = selection.element else {
-        return None;
-    };
-    if let FeatureKind::Sketch(sketch) = profile.kind() {
-        if item.extrusion_feature_id.is_some() || new_extent_mm <= 0.01 {
-            return None;
-        }
-        let workplane = snapshot.feature(sketch.workplane)?;
-        if workplane.definition_id() != selection.definition_id {
-            return None;
-        }
-        let FeatureKind::Workplane(workplane) = workplane.kind() else {
-            return None;
-        };
-        let expected_face = face_element_from_normal(Vec3::new(
-            workplane.frame.normal[0],
-            workplane.frame.normal[1],
-            workplane.frame.normal[2],
-        ));
-        if selection.element != expected_face {
-            return None;
-        }
-        let [region] = sketch.solved_regions().ok()?.try_into().ok()?;
-        if !region.holes.is_empty() {
-            return None;
-        }
-        let id = FeatureId(
-            snapshot
-                .features()
-                .map(|feature| feature.id().0)
-                .max()
-                .unwrap_or(0)
-                .checked_add(1)?,
-        );
-        return Some(CommandBatch::new(vec![CanonicalCommand::CreateFeature {
-            id,
-            definition_id: selection.definition_id,
-            name: catalog.text("model-pad-feature"),
-            kind: FeatureKind::Pad(PadSpec {
-                profile: PadProfile::SketchRegion {
-                    sketch: item.profile_feature_id,
-                    region: region.id,
-                },
-                direction: FeatureDirection::AlongNormal,
-                extent: FeatureExtent::Blind(Dimension::new(source_token, new_extent_mm).ok()?),
-                operation: PadOperation::NewBody,
-            }),
-        }]));
-    }
-    let mut commands = Vec::new();
-    match axis {
-        Axis::Z => {
-            let dimension = Dimension::new(source_token, new_extent_mm).ok()?;
-            if let Some(extrusion_id) = item.extrusion_feature_id {
-                commands.push(CanonicalCommand::SetFeatureDimension {
-                    id: extrusion_id,
-                    dimension,
-                });
-            } else {
-                let extrusion_id = FeatureId(
-                    snapshot
-                        .features()
-                        .map(|feature| feature.id().0)
-                        .max()
-                        .unwrap_or(0)
-                        .checked_add(1)?,
-                );
-                commands.push(CanonicalCommand::CreateFeature {
-                    id: extrusion_id,
-                    definition_id: selection.definition_id,
-                    name: catalog.text("model-default-extrusion"),
-                    kind: FeatureKind::extrusion(item.profile_feature_id, dimension),
-                });
-            }
-        }
-        Axis::X | Axis::Y => {
-            let points_mm = profile.kind().polygon_points()?;
-            let index = usize::from(matches!(axis, Axis::Y));
-            let coordinate = |point: &[f64; 2]| point[index];
-            let minimum = points_mm.iter().map(coordinate).min_by(f64::total_cmp)?;
-            let maximum = points_mm.iter().map(coordinate).max_by(f64::total_cmp)?;
-            let old_extent = maximum - minimum;
-            let mut resized = points_mm.clone();
-            for point in &mut resized {
-                let normalized = (coordinate(point) - minimum) / old_extent;
-                let value = minimum + normalized * new_extent_mm;
-                point[index] = value;
-            }
-            commands.push(CanonicalCommand::SetProfilePoints {
-                id: item.profile_feature_id,
-                points_mm: resized,
-            });
-        }
-    }
-    if side == Side::Minimum {
-        if !selection.instance_path.is_root() {
-            return None;
-        }
-        let occurrence_id = selection.instance_path.root_occurrence();
-        let occurrence = snapshot.occurrence(occurrence_id)?;
-        let delta = match axis {
-            Axis::X => Vec3::new(item.size_mm.x - new_extent_mm, 0.0, 0.0),
-            Axis::Y => Vec3::new(0.0, item.size_mm.y - new_extent_mm, 0.0),
-            Axis::Z => Vec3::new(0.0, 0.0, item.size_mm.z - new_extent_mm),
-        };
-        commands.push(CanonicalCommand::SetOccurrenceTransform {
-            id: occurrence_id,
-            transform: translated_transform(occurrence.transform(), delta).ok()?,
-        });
-    }
-    Some(CommandBatch::new(commands))
-}
-
-fn inverse_transform_point(transform: Transform, point: Vec3) -> Option<Vec3> {
+pub(crate) fn inverse_transform_point(transform: Transform, point: Vec3) -> Option<Vec3> {
     let inverse = transform.affine().invert().ok()?;
     Some(inverse.transform_point(point))
 }
@@ -3844,7 +2613,7 @@ impl ScaleDrag {
     }
 
     /// Sets every driven axis to `factor` and leaves the others at 1.
-    fn drive(&mut self, factor: f64) {
+    pub(crate) fn drive(&mut self, factor: f64) {
         self.factors = self.drives.map(|driven| if driven { factor } else { 1.0 });
     }
 }

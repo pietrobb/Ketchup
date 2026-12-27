@@ -1,5 +1,7 @@
 use super::*;
 
+pub use super::part_references::{HeldPart, PartHolder};
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CanonicalError {
     EmptySourceToken,
@@ -83,6 +85,9 @@ pub enum CanonicalError {
     OccurrenceInAssemblyMate(OccurrenceId),
     OccurrenceInAssemblyJoint(OccurrenceId),
     OccurrenceInPinJoint(OccurrenceId),
+    /// Another entry of the document names the part by the place a change of the structure
+    /// would take from it, and would be lost.
+    PartHeld(HeldPart),
     PinJointNotFound(PinJointId),
     PinJoint(PinJointError),
     AssemblyRecipeNotFound,
@@ -190,6 +195,11 @@ pub enum CanonicalError {
     InvalidAnnotation {
         name: String,
         problem: crate::annotation::AnnotationProblem,
+    },
+    /// The guide at this place in the document's list, from 0.
+    InvalidGuide {
+        index: usize,
+        problem: crate::guide::GuideProblem,
     },
     InvalidClassificationDimension(ClassificationDimensionId),
     ClassificationDimensionNotFound(ClassificationDimensionId),
@@ -311,6 +321,7 @@ impl CanonicalError {
             Self::OccurrenceInAssemblyMate(..) => "canonical.occurrence_in_assembly_mate",
             Self::OccurrenceInAssemblyJoint(..) => "canonical.occurrence_in_assembly_joint",
             Self::OccurrenceInPinJoint(..) => "canonical.occurrence_in_pin_joint",
+            Self::PartHeld(held) => held.holder.code(),
             Self::PinJointNotFound(..) => "canonical.pin_joint_not_found",
             Self::PinJoint(..) => "canonical.pin_joint",
             Self::AssemblyRecipeNotFound => "canonical.assembly_recipe_not_found",
@@ -418,6 +429,7 @@ impl CanonicalError {
             Self::UnderlayPlacementOutOfRange(..) => "canonical.underlay_placement_out_of_range",
             Self::InvalidUnderlay(..) => "canonical.invalid_underlay",
             Self::InvalidAnnotation { .. } => "canonical.invalid_annotation",
+            Self::InvalidGuide { .. } => "canonical.invalid_guide",
             Self::InvalidClassificationDimension(..) => {
                 "canonical.invalid_classification_dimension"
             }
@@ -494,7 +506,7 @@ impl CanonicalError {
             Self::InvalidRevolve => "revolve axis or angle is invalid",
             Self::InvalidPlanarOffset => "planar offset distance or bounded profile is invalid",
             Self::InvalidSweep => {
-                "sweep requires one bounded closed profile and a compatible non-degenerate open path"
+                "sweep requires one bounded closed profile and a connected path that goes on smoothly; a flat path with up square to it may also turn sharply where two lines meet that are longer than the mitre takes from them"
             }
             Self::InvalidWeldmentMember => {
                 "weldment member requires a bounded closed profile, a canonical spatial path, and orientation in [-180, 180) degrees"
@@ -689,6 +701,7 @@ impl fmt::Display for CanonicalError {
             Self::OccurrenceInPinJoint(id) => {
                 write!(formatter, "occurrence {} is still used by a pin joint", id.0)
             }
+            Self::PartHeld(held) => write!(formatter, "{held}"),
             Self::PinJointNotFound(id) => {
                 write!(formatter, "pin joint {} does not exist", id.0)
             }
@@ -850,6 +863,9 @@ impl fmt::Display for CanonicalError {
             Self::InvalidUnderlay(id) => invalid_underlay(formatter, *id),
             Self::InvalidAnnotation { name, problem } => {
                 write!(formatter, "annotation {name:?} {problem}")
+            }
+            Self::InvalidGuide { index, problem } => {
+                write!(formatter, "guide {} {problem}", index + 1)
             }
             Self::InvalidClassificationDimension(id) => {
                 write!(formatter, "classification dimension {} is invalid", id.0)

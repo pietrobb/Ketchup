@@ -75,6 +75,11 @@ impl KetchupApp {
         }
     }
 
+    /// Whether the window of a conversion that runs or waits for an answer is open.
+    pub(crate) const fn mesh_conversion_waits(&self) -> bool {
+        self.mesh_conversion_state.task.is_some() || self.mesh_conversion_state.pending.is_some()
+    }
+
     pub(super) fn cancel_mesh_conversion(&mut self) {
         if let Some(task) = self.mesh_conversion_state.task.take() {
             task.cancel();
@@ -228,7 +233,7 @@ impl KetchupApp {
             };
             let mut cancel = false;
             egui::Window::new(self.catalog.text("dialog-mesh-conversion-title"))
-                .id(egui::Id::new("mesh-conversion-progress"))
+                .id(egui::Id::new(crate::app::dialog_keys::MESH_PROGRESS))
                 .collapsible(false)
                 .resizable(false)
                 .show(context, |ui| {
@@ -284,7 +289,7 @@ impl KetchupApp {
         let mut confirm = false;
         let mut cancel = false;
         egui::Window::new(self.catalog.text("dialog-mesh-conversion-title"))
-            .id(egui::Id::new("mesh-conversion-review"))
+            .id(egui::Id::new(crate::app::dialog_keys::MESH_REVIEW))
             .collapsible(false)
             .resizable(false)
             .show(context, |ui| {
@@ -316,7 +321,7 @@ impl KetchupApp {
             self.cancel_mesh_conversion();
             self.digest = self.catalog.text("digest-cancelled");
         } else if confirm {
-            self.confirm_mesh_conversion();
+            self.in_turn(Self::confirm_mesh_conversion);
         }
     }
 }

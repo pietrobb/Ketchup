@@ -146,6 +146,34 @@ fn check_loft_path(
     Ok(())
 }
 
+/// The profile and the path of a Sweep belong to its definition.
+fn check_sweep_inputs(
+    snapshot: &Snapshot,
+    definition_id: DefinitionId,
+    operation_name: &str,
+    inputs: [FeatureId; 2],
+) -> AssistantPlanningResult<()> {
+    for input in inputs {
+        let source = snapshot.feature(input).ok_or_else(|| {
+            assistant_canonical_rejection(
+                CanonicalError::FeatureNotFound(input),
+                operation_name,
+                &format!("feature:{}", input.0),
+            )
+        })?;
+        if source.definition_id() != definition_id {
+            return Err(assistant_planning_rejection(
+                "planning.cad_feature_input_ownership_invalid",
+                operation_name,
+                "feature_inputs",
+                "The requested Sweep inputs belong to a different definition.",
+                "Target a supported profile and path in the requested definition.",
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn plan_feature_kind(
     snapshot: &Snapshot,
     topology_results: &ExactResultRegistry,
@@ -318,35 +346,15 @@ pub(crate) fn plan_feature_kind(
         AssistantCadBodyFeature::Sweep {
             profile_feature_id,
             path_feature_id,
+            up,
         } => {
-            let profile = FeatureId(*profile_feature_id);
-            let path = FeatureId(*path_feature_id);
-            let profile_source = snapshot.feature(profile).ok_or_else(|| {
-                assistant_canonical_rejection(
-                    CanonicalError::FeatureNotFound(profile),
-                    operation_name,
-                    &format!("feature:{}", profile.0),
-                )
-            })?;
-            let path_source = snapshot.feature(path).ok_or_else(|| {
-                assistant_canonical_rejection(
-                    CanonicalError::FeatureNotFound(path),
-                    operation_name,
-                    &format!("feature:{}", path.0),
-                )
-            })?;
-            if profile_source.definition_id() != definition_id
-                || path_source.definition_id() != definition_id
-            {
-                return Err(assistant_planning_rejection(
-                    "planning.cad_feature_input_ownership_invalid",
-                    operation_name,
-                    "feature_inputs",
-                    "The requested Sweep inputs belong to a different definition.",
-                    "Target a supported profile and path in the requested definition.",
-                ));
+            let [profile, path] = [*profile_feature_id, *path_feature_id].map(FeatureId);
+            check_sweep_inputs(snapshot, definition_id, operation_name, [profile, path])?;
+            FeatureKind::Sweep {
+                profile,
+                path,
+                up: *up,
             }
-            FeatureKind::sweep(profile, path)
         }
         AssistantCadBodyFeature::WeldmentMember {
             profile_feature_id,

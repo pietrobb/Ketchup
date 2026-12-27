@@ -6,9 +6,9 @@
 
 use super::dimension::{DimensionDrawing, DimensionStyle};
 use super::drawn::AddedObject;
-use super::edits::{UnderlayObjectError, drawable_layer, top_level, with_edits, with_edits_on};
+use super::edits::{UnderlayObjectError, drawable_layer, with_edits_on};
 use super::objects::{Affine, ObjectDetail, ObjectKind, apply};
-use super::read_dimension::ReadDimension;
+use super::read_dimension::{ReadDimension, plan_redimension};
 use super::retext::{TextEdit, TextFace, TextFont};
 use super::text::{TextHorizontal, TextVertical, UnderlayText};
 use super::{UnderlayId, UnderlayLines, UnderlayPlanError};
@@ -354,37 +354,7 @@ pub fn plan_underlay_leader_edit(
     object: u32,
     leader: Leader,
 ) -> Result<CommandBatch, UnderlayObjectError> {
-    let underlay = snapshot
-        .underlay(id)
-        .ok_or(UnderlayObjectError::Plan(UnderlayPlanError::NotFound(id)))?;
-    if !leader.is_valid() {
-        return Err(UnderlayObjectError::InvalidLeader);
-    }
-    let found = top_level(&lines.objects().objects, object)?;
-    if lines.leader(&underlay.edits, object).is_none() {
-        return Err(UnderlayObjectError::NotALeader(object));
-    }
-    let mut edits = underlay.edits.clone();
-    match found.added_by {
-        Some(added_by) => match edits.added.get_mut(super::index(added_by)) {
-            Some(
-                AddedObject::Leader { leader: own, .. }
-                | AddedObject::Redimensioned {
-                    dimension: ReadDimension::Leader(own),
-                    ..
-                },
-            ) => *own = leader,
-            _ => return Err(UnderlayObjectError::NotALeader(object)),
-        },
-        None => edits.place_read(
-            object,
-            &AddedObject::Redimensioned {
-                of: object,
-                dimension: ReadDimension::Leader(leader),
-            },
-        ),
-    }
-    Ok(with_edits(underlay, edits))
+    plan_redimension(snapshot, id, lines, object, ReadDimension::Leader(leader))
 }
 
 impl UnderlayLines {

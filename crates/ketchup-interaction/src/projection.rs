@@ -5,6 +5,7 @@ use ketchup_model::document::{
     DefinitionId, DocumentId, FeatureId, FeatureKind, GroupId, InstancePath, OccurrenceId,
     ProfileSegment, SceneOccurrence, SceneQueryBudgetExceeded, Snapshot, Transform,
 };
+use ketchup_model::profile_offset::segment_bounds;
 use ketchup_model::tolerance::ROUNDING;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -389,25 +390,8 @@ fn segment_profile_bounds(segments: &[ProfileSegment]) -> Option<(f64, f64, f64,
     let mut points = Vec::new();
     for segment in segments {
         match segment {
-            ProfileSegment::Line { start_mm, end_mm } => {
-                points.extend([*start_mm, *end_mm]);
-            }
-            ProfileSegment::CircularArc {
-                start_mm,
-                end_mm,
-                center_mm,
-                ..
-            } => {
-                let radius = (start_mm[0] - center_mm[0]).hypot(start_mm[1] - center_mm[1]);
-                if !radius.is_finite() {
-                    return None;
-                }
-                points.extend([
-                    *start_mm,
-                    *end_mm,
-                    [center_mm[0] - radius, center_mm[1] - radius],
-                    [center_mm[0] + radius, center_mm[1] + radius],
-                ]);
+            ProfileSegment::Line { .. } | ProfileSegment::CircularArc { .. } => {
+                points.extend(segment_bounds(segment)?);
             }
             ProfileSegment::CubicBezier {
                 start_mm,

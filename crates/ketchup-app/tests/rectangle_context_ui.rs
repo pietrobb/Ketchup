@@ -9,7 +9,7 @@ use ketchup_interaction::{LocaleCatalog, Vec3};
 use ketchup_model::{
     document::{
         CanonicalCommand, CommandBatch, DefinitionId, Dimension, DocumentStore, FeatureId,
-        FeatureKind, GroupId, OccurrenceId, Transform,
+        FeatureKind, GroupId, OccurrenceId, Snapshot, Transform,
     },
     exact_brep_graph::ExactBRepGraph,
     persistence,
@@ -28,7 +28,7 @@ fn tool(shell: &mut Shell, plane: PrincipalPlane) {
     );
 }
 
-fn transform(t: Transform, p: Vec3) -> Vec3 {
+pub(crate) fn transform(t: Transform, p: Vec3) -> Vec3 {
     let m = t.matrix();
     Vec3::new(
         m[0] * p.x + m[1] * p.y + m[2] * p.z + m[3],
@@ -37,9 +37,15 @@ fn transform(t: Transform, p: Vec3) -> Vec3 {
     )
 }
 
-fn local_corners(shell: &Shell) -> (DefinitionId, Vec<Vec3>) {
+pub(crate) fn local_corners(shell: &Shell) -> (DefinitionId, Vec<Vec3>) {
     let snapshot = shell.app().document_snapshot();
     let feature = snapshot.features().last().unwrap();
+    // A rectangle of its own is a placed profile; one drawn into an opened
+    // component is a sketch on a workplane, as the component has no placement.
+    if let Some(points) = feature.kind().polygon_points() {
+        let points = points.into_iter().map(|[x, y]| Vec3::new(x, y, 0.0));
+        return (feature.definition_id(), points.collect());
+    }
     let FeatureKind::Sketch(sketch) = feature.kind() else {
         panic!("rectangle sketch missing: {:?}", feature.kind())
     };
@@ -64,7 +70,7 @@ fn local_corners(shell: &Shell) -> (DefinitionId, Vec<Vec3>) {
     (feature.definition_id(), points)
 }
 
-fn assert_corner(points: &[Vec3], expected: Vec3) {
+pub(crate) fn assert_corner(points: &[Vec3], expected: Vec3) {
     assert!(
         points.iter().any(|p| {
             let d = *p - expected;
@@ -74,7 +80,7 @@ fn assert_corner(points: &[Vec3], expected: Vec3) {
     );
 }
 
-fn draw(shell: &mut Shell, plane: PrincipalPlane) -> [Vec3; 4] {
+pub(crate) fn draw(shell: &mut Shell, plane: PrincipalPlane) -> [Vec3; 4] {
     tool(shell, plane);
     let start = Vec3::ZERO;
     let end = match plane {
@@ -164,7 +170,7 @@ fn empty_document_datum_rectangle_has_exact_corners_and_one_persisted_undo() {
     }
 }
 
-fn fixture(path: &std::path::Path) -> Transform {
+pub(crate) fn fixture(path: &std::path::Path) -> Transform {
     let mut document = DocumentStore::new();
     let outer = Transform::from_translation(30.0, -40.0, 20.0)
         .unwrap()
@@ -243,7 +249,8 @@ fn group_datum_rectangle_creates_a_separate_part_in_parent_space() {
         shell.click_menu_command("menu-view", AppCommand::ZoomFit);
         let centre = shell.top_face_centre(1);
         shell.double_click_at(centre);
-        assert_eq!(shell.app().edit_context_depth(), 1);
+        shell.double_click_at(centre);
+        assert_eq!(shell.app().edit_context_depth(), 2);
         let before = shell.app().document_snapshot();
         let expected = draw(&mut shell, plane);
         let (definition, local) = local_corners(&shell);
@@ -269,9 +276,8 @@ fn group_datum_rectangle_creates_a_separate_part_in_parent_space() {
         }
     }
 }
-/// Review 2026-10-19 P3: the rectangle's workplane and the Push/Pull Pad were
-/// named "Rectangle workplane" and "Pad" in every language, so the Slovak
-/// feature history showed them in English.
+/// Review 2026-10-19 P3: what the rectangle and its Push/Pull add was named in
+/// English in every language, so the Slovak feature history showed it so.
 #[test]
 fn datum_rectangle_and_its_pad_are_named_in_the_interface_language() {
     let mut shell = Shell::with_catalog_and_dialogs(
@@ -298,15 +304,28 @@ fn datum_rectangle_and_its_pad_are_named_in_the_interface_language() {
             .collect::<Vec<_>>()
     };
     assert_eq!(
-        name_of(|kind| matches!(kind, FeatureKind::Workplane(_))),
-        [shell.catalog().text("model-rectangle-workplane")]
+        name_of(|kind| matches!(kind, FeatureKind::Profile { .. })),
+        [shell.catalog().text("model-default-profile")]
     );
     assert_eq!(
         name_of(|kind| matches!(kind, FeatureKind::Pad(_))),
-        [shell.catalog().text("model-pad-feature")],
+        [shell.catalog().text("model-default-extrusion")],
         "{}",
         shell.app().action_digest()
     );
+}
+
+/// `local` bounds of the one part of `snapshot`, in the model.
+fn placed_bounds(snapshot: &Snapshot, local: [[f64; 3]; 2]) -> [[f64; 3]; 2] {
+    let occurrence = snapshot.occurrences().next().unwrap();
+    let world = snapshot
+        .world_transform_for_occurrence(occurrence.id())
+        .unwrap();
+    let [a, b] = local.map(|corner| world.transform_point(corner));
+    [
+        [0, 1, 2].map(|axis| a[axis].min(b[axis])),
+        [0, 1, 2].map(|axis| a[axis].max(b[axis])),
+    ]
 }
 
 #[test]
@@ -342,7 +361,7 @@ fn standalone_datum_rectangle_can_be_hovered_and_push_pulled() {
             ExactBRepGraph::from_snapshot(&snapshot, producer.definition_id(), producer.id())
                 .unwrap();
         assert_eq!(
-            graph.producer_bounds_mm().unwrap().unwrap(),
+            placed_bounds(&snapshot, graph.producer_bounds_mm().unwrap().unwrap()),
             match plane {
                 PrincipalPlane::Xz => [[0.0, -10.0, 0.0], [30.0, 0.0, 15.0]],
                 PrincipalPlane::Yz => [[0.0, 0.0, 0.0], [10.0, 30.0, 15.0]],
@@ -374,10 +393,11 @@ fn nested_shared_definition_rectangle_uses_active_context_and_world_to_local_fra
         shell.click_menu_command("menu-file", AppCommand::Open);
         shell.click_menu_command("menu-view", AppCommand::ZoomFit);
         let centre = shell.top_face_centre(1);
-        shell.double_click_at(centre);
-        assert_eq!(shell.app().edit_context_depth(), 1);
-        shell.double_click_at(centre);
-        assert_eq!(shell.app().edit_context_depth(), 2);
+        // The outer group, the inner one and the part itself.
+        for depth in 1..=3 {
+            shell.double_click_at(centre);
+            assert_eq!(shell.app().edit_context_depth(), depth);
+        }
         let expected = draw(&mut shell, plane);
         let (definition, local) = local_corners(&shell);
         assert_eq!(

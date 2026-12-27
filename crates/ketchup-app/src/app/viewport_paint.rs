@@ -427,9 +427,13 @@ impl KetchupApp {
             } else if self.active_tool == ActiveTool::PushPull
                 && !face.previewed
                 && self.selection.primary.as_ref() == Some(&face.selection)
+                && !self.takes_a_ring_of(&face.selection)
             {
                 Color32::from_rgb(194, 89, 48)
-            } else if !face.previewed && self.selection.contains(&face.selection.instance_path) {
+            } else if !face.previewed
+                && self.selection.contains(&face.selection.instance_path)
+                && !self.takes_a_ring_of(&face.selection)
+            {
                 Color32::from_rgb(154, 91, 67)
             } else if !face.previewed && self.painted_hover_target() == Some(&face.selection) {
                 Color32::from_rgb(76, 111, 158)
@@ -491,6 +495,7 @@ impl KetchupApp {
         self.paint_open_underlay_group(painter, rect);
         self.paint_preselected_underlay_objects(painter, rect);
         self.paint_picked_underlay_objects(painter, rect);
+        self.paint_loose_dimension_ends(painter, rect);
         self.paint_underlay_grips(painter, rect);
         self.paint_underlay_dimension_preview(painter, rect);
         self.paint_print_window_preview(painter, rect);

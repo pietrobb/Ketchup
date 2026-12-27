@@ -46,7 +46,7 @@ impl KetchupApp {
     /// picked with, no group is selected and the dimension still exists.
     pub(crate) fn picked_dimension_id(&self) -> Option<PersistentDimensionId> {
         let (id, with) = self.picked_dimension.as_ref()?;
-        if *with != self.selected_instance_paths() || self.selection.selected_group.is_some() {
+        if *with != self.selected_instance_paths() || !self.selection.groups.is_empty() {
             return None;
         }
         let snapshot = self.document.current();
@@ -181,7 +181,8 @@ impl KetchupApp {
                 ]),
             );
             if ui.button(label).clicked() {
-                self.create_dimension(candidate);
+                let asked = (candidate.feature_id, candidate.path.clone());
+                self.once_in_turn(&asked, move |app| app.create_dimension(candidate));
             }
         }
         let picked = self.picked_dimension_id();
@@ -265,7 +266,7 @@ impl KetchupApp {
                 unit,
                 decimal_places,
             };
-            self.commit_dock_operation(operation);
+            self.in_turn(move |app| app.commit_dock_operation(operation));
         }
     }
 
@@ -306,7 +307,7 @@ impl KetchupApp {
         self.clear_selection();
         self.picked_space = None;
         self.picked_joint = None;
-        self.picked_annotation = None;
+        self.picked_mark = None;
         self.picked_dimension = Some((id, BTreeSet::new()));
     }
 

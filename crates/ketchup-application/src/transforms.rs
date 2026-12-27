@@ -1,43 +1,7 @@
+use crate::diagnostics::{AssistantRejection, assistant_planning_rejection};
 use ketchup_geometry::linalg::length;
 use ketchup_interaction::Vec3;
-use ketchup_model::document::{
-    CanonicalCommand, CanonicalError, DefinitionId, GroupId, Occurrence, OccurrenceId, Snapshot,
-    Transform,
-};
-use std::collections::{BTreeMap, BTreeSet};
-
-/// Names of new copies: the part's name and the next number not yet used,
-/// "Leg 2", "Leg 3", so no copy has the name of its source or of another part.
-pub(crate) struct CopyNames {
-    taken: BTreeSet<String>,
-    numbers: BTreeMap<DefinitionId, usize>,
-}
-
-impl CopyNames {
-    pub(crate) fn new(snapshot: &Snapshot) -> Self {
-        let mut taken = BTreeSet::new();
-        let mut numbers = BTreeMap::new();
-        for occurrence in snapshot.occurrences() {
-            taken.insert(occurrence.name().to_owned());
-            *numbers.entry(occurrence.definition_id()).or_insert(0) += 1;
-        }
-        Self { taken, numbers }
-    }
-
-    pub(crate) fn next(&mut self, snapshot: &Snapshot, definition_id: DefinitionId) -> String {
-        let base = snapshot
-            .definition(definition_id)
-            .map_or("", |definition| definition.name());
-        let number = self.numbers.entry(definition_id).or_insert(0);
-        loop {
-            *number += 1;
-            let name = format!("{base} {number}");
-            if self.taken.insert(name.clone()) {
-                return name;
-            }
-        }
-    }
-}
+use ketchup_model::document::{CanonicalError, GroupId, Occurrence, Snapshot, Transform};
 
 pub fn translated_transform(
     transform: Transform,
@@ -75,6 +39,44 @@ pub fn world_edit_in_parent_space(
     rotation_in_parent_space(world_edit, parent_world, local)
 }
 
+/// `local` in `parent` moved by `delta` along the world axes, however the group is turned.
+pub fn moved_in_parent_space(
+    snapshot: &Snapshot,
+    parent: Option<GroupId>,
+    local: Transform,
+    delta: Vec3,
+) -> Result<Transform, CanonicalError> {
+    if parent.is_none() {
+        return translated_transform(local, delta);
+    }
+    let world_edit = Transform::from_translation(delta.x, delta.y, delta.z)?;
+    world_edit_in_parent_space(snapshot, parent, local, world_edit)
+        .ok_or(CanonicalError::InvalidTransform)
+}
+
+/// The placement of `occurrence` moved by `delta` along the world axes, or the
+/// refusal `code` naming `what` could not be represented.
+pub(crate) fn moved_placement(
+    snapshot: &Snapshot,
+    occurrence: &Occurrence,
+    delta: Vec3,
+    operation_name: &str,
+    code: &'static str,
+    what: &str,
+) -> Result<Transform, AssistantRejection> {
+    let (parent, local) = (occurrence.parent(), occurrence.transform());
+    moved_in_parent_space(snapshot, parent, local, delta).map_err(|error| {
+        assistant_planning_rejection(
+            code,
+            operation_name,
+            &format!("occurrence:{}", occurrence.id().0),
+            format!("The requested {what} could not be represented."),
+            "Use a finite bounded distance.",
+        )
+        .caused_by(&error)
+    })
+}
+
 pub fn world_plane_mirror_transform(
     origin_mm: Vec3,
     normal: Vec3,
@@ -105,66 +107,6 @@ pub fn world_plane_mirror_transform(
     }
     matrix[15] = 1.0;
     Transform::from_matrix(matrix)
-}
-
-/// Why a mirrored copy of an occurrence cannot be added.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MirrorCopyError {
-    /// The occurrence is not in the snapshot.
-    MissingOccurrence,
-    /// The world placement of the occurrence's parent group is unknown.
-    ParentTransform,
-    /// The mirrored placement is not a valid transform in the parent.
-    Transform,
-}
-
-/// Commands that add occurrence `id` named `name`: a copy of `source` mirrored
-/// by `world_mirror` in the same parent, with its tag, visibility and colour.
-pub fn mirrored_copy_commands(
-    snapshot: &Snapshot,
-    source: OccurrenceId,
-    world_mirror: Transform,
-    id: OccurrenceId,
-    name: String,
-) -> Result<Vec<CanonicalCommand>, MirrorCopyError> {
-    let source = snapshot
-        .occurrence(source)
-        .ok_or(MirrorCopyError::MissingOccurrence)?;
-    let parent_transform = source
-        .parent()
-        .map_or(Some(Transform::identity()), |parent| {
-            snapshot.world_transform_for_group(parent)
-        })
-        .ok_or(MirrorCopyError::ParentTransform)?;
-    let transform = rotation_in_parent_space(world_mirror, parent_transform, source.transform())
-        .ok_or(MirrorCopyError::Transform)?;
-    Ok(copy_commands(source, id, name, transform))
-}
-
-/// Commands that add occurrence `id` named `name`: a copy of `source` placed
-/// by `transform` in the same parent, with its tag, visibility and colour.
-pub(crate) fn copy_commands(
-    source: &Occurrence,
-    id: OccurrenceId,
-    name: String,
-    transform: Transform,
-) -> Vec<CanonicalCommand> {
-    let mut commands = vec![CanonicalCommand::CreateOccurrence {
-        id,
-        definition_id: source.definition_id(),
-        name,
-        transform,
-        parent: source.parent(),
-        tags: source.tags().clone(),
-        visible: source.visible(),
-    }];
-    if source.color().is_some() {
-        commands.push(CanonicalCommand::SetOccurrenceColor {
-            id,
-            color: source.color(),
-        });
-    }
-    commands
 }
 
 pub fn world_axis_rotation_transform(

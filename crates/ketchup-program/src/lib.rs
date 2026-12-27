@@ -30,6 +30,7 @@ mod execution_budget;
 pub mod expect;
 mod extent;
 mod face_at;
+mod face_label;
 pub mod faces;
 pub mod frame;
 pub mod imported;
@@ -52,6 +53,7 @@ pub mod sheet;
 pub mod shop_drawing;
 pub mod site;
 pub mod source_edit;
+pub mod source_statements;
 pub mod table;
 pub mod takeoff;
 pub mod thermal;
@@ -69,6 +71,7 @@ pub use eval::{
 };
 pub use exact::{ExactPair, ExactShapes, exact_candidates, needs_exact_check, rechecked};
 pub use execution_budget::{MAX_HEAP_BYTES as EVALUATION_HEAP_BYTES, MAX_TIME as EVALUATION_TIME};
+pub use face_at::FaceSample;
 
 /// How long evaluating a program and every check of its model may take
 /// together, in the window's worker and in `ketchup-program check` alike

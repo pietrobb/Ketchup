@@ -2003,6 +2003,8 @@ fn the_plan_dxf_writes_the_decimal_separator_of_the_sheet_language() {
                     to_mm: [1234.5, -2000.0, 0.0],
                     offset_mm: 500.0,
                     height_mm: 2.5,
+                    across: None,
+                    anchors: None,
                 },
             }],
         }]))

@@ -3,7 +3,7 @@
 use crate::*;
 
 impl CommandRegistry {
-    pub(crate) const COMMANDS: [CommandSpec; 167] = [
+    pub(crate) const COMMANDS: [CommandSpec; 170] = [
         CommandSpec {
             id: AppCommand::New,
             label_key: "file-new",
@@ -323,12 +323,6 @@ impl CommandRegistry {
             implemented: true,
         },
         CommandSpec {
-            id: AppCommand::Loft,
-            label_key: "feature-loft",
-            tool: Some(ActiveTool::Loft),
-            implemented: true,
-        },
-        CommandSpec {
             id: AppCommand::Revolve,
             label_key: "feature-revolve",
             tool: Some(ActiveTool::Revolve),
@@ -428,6 +422,12 @@ impl CommandRegistry {
             id: AppCommand::ContinuedDimensionIntoUnderlay,
             label_key: "tool-continued-dimension-into-underlay",
             tool: Some(ActiveTool::UnderlayContinuedDimension),
+            implemented: true,
+        },
+        CommandSpec {
+            id: AppCommand::BaselineDimensionIntoUnderlay,
+            label_key: "tool-baseline-dimension-into-underlay",
+            tool: Some(ActiveTool::UnderlayBaselineDimension),
             implemented: true,
         },
         CommandSpec {
@@ -577,6 +577,12 @@ impl CommandRegistry {
         CommandSpec {
             id: AppCommand::Delete,
             label_key: "action-delete",
+            tool: None,
+            implemented: true,
+        },
+        CommandSpec {
+            id: AppCommand::DeleteGuides,
+            label_key: "command-delete-guides",
             tool: None,
             implemented: true,
         },
@@ -791,6 +797,12 @@ impl CommandRegistry {
             implemented: true,
         },
         CommandSpec {
+            id: AppCommand::View(ViewFlag::Guides),
+            label_key: "view-guides",
+            tool: None,
+            implemented: true,
+        },
+        CommandSpec {
             id: AppCommand::View(ViewFlag::WhiteBackground),
             label_key: "view-white-background",
             tool: None,
@@ -931,6 +943,12 @@ impl CommandRegistry {
         CommandSpec {
             id: AppCommand::ViewProjection,
             label_key: "view-projection",
+            tool: None,
+            implemented: true,
+        },
+        CommandSpec {
+            id: AppCommand::Section,
+            label_key: "section-open",
             tool: None,
             implemented: true,
         },

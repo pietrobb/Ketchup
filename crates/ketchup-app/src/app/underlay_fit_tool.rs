@@ -20,6 +20,11 @@ pub(crate) struct UnderlayFitGesture {
 }
 
 impl UnderlayFitGesture {
+    /// Whether the document is still the one the points were picked on, if any were.
+    pub(crate) fn is_current(&self, revision: u64) -> bool {
+        self.from.is_none() || self.revision == revision
+    }
+
     pub(crate) fn clear_points(&mut self) {
         self.from = None;
         self.to.clear();
@@ -64,9 +69,7 @@ impl KetchupApp {
     /// lines, the next two model points; the fourth places the underlay.
     pub(crate) fn pick_underlay_fit_point(&mut self, pointer: Pos2, rect: Rect) {
         let revision = self.document_revision();
-        if self.gesture.underlay_fit.from.is_some()
-            && self.gesture.underlay_fit.revision != revision
-        {
+        if !self.gesture.underlay_fit.is_current(revision) {
             self.gesture.underlay_fit.clear_points();
             self.status_key = "status-fit-underlay-first-line";
             self.digest = self.catalog.text("digest-fit-underlay-picks-dropped");

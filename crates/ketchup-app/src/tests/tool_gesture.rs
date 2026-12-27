@@ -34,8 +34,7 @@ fn move_drag(app: &KetchupApp, delta_mm: Vec3) -> MoveDrag {
         source_document_id: snapshot.document_id(),
         source_revision: snapshot.revision_id(),
         selection: app.selected_move_reference().unwrap(),
-        occurrence_paths: app.selected_instance_paths(),
-        group_id: None,
+        objects: ObjectSet::loose(app.selected_instance_paths()),
         profile_target: None,
         pointer_start_world: Vec3::ZERO,
         plane_z: 0.0,
@@ -57,8 +56,7 @@ fn rotate_drag(app: &KetchupApp, axis: Axis) -> RotateDrag {
         centre_mm: app
             .rotation_centre_for(&|path| occurrence_paths.contains(path))
             .unwrap(),
-        occurrence_paths,
-        group_id: None,
+        objects: ObjectSet::loose(occurrence_paths),
         axis,
         reference_mm: None,
         angle_degrees: 0.0,
@@ -85,11 +83,8 @@ fn scale_drag(app: &KetchupApp, axis: Axis) -> ScaleDrag {
         centre_mm: app
             .rotation_centre_for(&|path| occurrence_paths.contains(path))
             .unwrap(),
-        occurrence_paths,
-        group_id: None,
-        centre_screen: Pos2::ZERO,
-        reference_screen: Vec2::ZERO,
-        along_reference: false,
+        objects: ObjectSet::loose(occurrence_paths),
+        reference: ScaleReference::Free(0.0),
         drives,
         factors: [1.0; 3],
         extent_mm: size.to_array(),
@@ -227,7 +222,6 @@ fn a_value_typed_for_a_shape_the_document_left_is_refused() {
     let mut app = KetchupApp::new();
     app.dispatch_command(AppCommand::Line);
     let snapshot = app.document.current();
-    app.gesture.sketch.armed = true;
     app.gesture.sketch.start = Some(Vec3::new(0.0, 0.0, 20.0));
     app.gesture.sketch.source = Some((snapshot.document_id(), snapshot.revision_id()));
     assert!(app.create_box());
@@ -296,27 +290,14 @@ fn standing_register_gestures() -> Vec<(&'static str, KetchupApp)> {
     assert!(finish.general_finish_preview_is_current());
 
     let mut sweep = KetchupApp::new();
-    assert!(sweep.create_sweep_inputs(
-        vec![[-5.0, -10.0], [5.0, -10.0], [5.0, 10.0], [-5.0, 10.0]],
-        [0.0, 0.0],
-        [0.0, 125.0],
-    ));
-    sweep.dispatch_command(AppCommand::Sweep);
-    assert!(sweep.sweep_preview_is_current());
-
-    let mut loft = KetchupApp::new();
-    assert!(loft.create_loft_inputs(vec![
-        (
-            vec![[-20.0, -10.0], [20.0, -10.0], [20.0, 10.0], [-20.0, 10.0]],
-            0.0,
-        ),
-        (
-            vec![[-10.0, -5.0], [10.0, -5.0], [10.0, 5.0], [-10.0, 5.0]],
-            80.0,
-        ),
+    assert!(sweep.create_closed_polyline(vec![
+        [-5.0, -10.0],
+        [5.0, -10.0],
+        [5.0, 10.0],
+        [-5.0, 10.0]
     ]));
-    loft.dispatch_command(AppCommand::Loft);
-    assert!(loft.loft_preview_is_current());
+    sweep.dispatch_command(AppCommand::Sweep);
+    assert_eq!(sweep.sweep_path_picks(), Some(0));
 
     let mut helix = KetchupApp::new();
     helix.dispatch_command(AppCommand::Helix);
@@ -326,12 +307,11 @@ fn standing_register_gestures() -> Vec<(&'static str, KetchupApp)> {
         ("Offset", offset),
         ("Shell", finish),
         ("Sweep", sweep),
-        ("Loft", loft),
         ("Helix", helix),
     ]
 }
 
-/// Review 2026-10-17 P3-G: Revolve, Offset, Shell/Fillet/Chamfer, Sweep, Loft
+/// Review 2026-10-17 P3-G: Revolve, Offset, Shell/Fillet/Chamfer, Sweep
 /// and Helix were listed by hand in Esc and Ctrl+Z and never checked for a
 /// source that moved on. Through [`GESTURES`] each now answers like Move:
 /// Ctrl+Z and Esc end a standing gesture without touching the document, and
@@ -359,8 +339,8 @@ fn every_registered_gesture_ends_on_ctrl_z_and_esc_and_drops_when_stale() {
 
     for (tool, mut app) in standing_register_gestures() {
         app.selection.clear();
-        if tool == "Helix" {
-            // The Helix stands on no selection, so nothing can leave it.
+        if matches!(tool, "Helix" | "Sweep") {
+            // They stand on no selection, so nothing can leave them.
             assert!(app.gesture_holds_undo(), "{tool}");
             continue;
         }

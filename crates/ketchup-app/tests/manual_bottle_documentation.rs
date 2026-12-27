@@ -3,7 +3,10 @@ use crate::harness;
 use eframe::egui::Key;
 use harness::Shell;
 use ketchup_app::{AppCommand, dialogs::ScriptedFileDialogs};
-use ketchup_model::document::{OccurrenceId, ProfileSegment, SpatialPathSegment};
+use ketchup_model::document::{
+    CanonicalCommand, CommandBatch, DefinitionId, FeatureId, FeatureKind, LoftSection,
+    OccurrenceId, ProfileSegment, SpatialPathSegment, Transform,
+};
 use std::path::{Path, PathBuf};
 
 fn exact_worker_path() -> PathBuf {
@@ -116,15 +119,74 @@ fn front_panel_profile(half_width: f64, centre_y: f64, half_depth: f64) -> Vec<[
         .collect()
 }
 
-fn commit_selected_loft(shell: &mut Shell) {
-    shell.click_menu_command("menu-model", AppCommand::Loft);
-    assert!(
-        shell.app().loft_preview_parameters().is_some(),
-        "{}",
-        shell.app().action_digest()
+/// One more part with `features` of its own, placed as it was drawn.
+fn add_part(shell: &mut Shell, name: &str, kinds: Vec<FeatureKind>) {
+    let snapshot = shell.app().document_snapshot();
+    let last = |ids: &mut dyn Iterator<Item = u64>| ids.max().unwrap_or(0);
+    let definition_id = DefinitionId(last(&mut snapshot.definitions().map(|d| d.id().0)) + 1);
+    let mut commands = vec![CanonicalCommand::CreateDefinition {
+        id: definition_id,
+        name: name.to_owned(),
+    }];
+    commands.extend(
+        kinds
+            .into_iter()
+            .zip(next_feature_id(shell).0..)
+            .map(|(kind, id)| CanonicalCommand::CreateFeature {
+                id: FeatureId(id),
+                definition_id,
+                name: format!("{name} {id}"),
+                kind,
+            }),
     );
-    shell.press_key(Key::Enter);
-    assert!(shell.app().latest_loft_parameters().is_some());
+    commands.push(CanonicalCommand::CreateOccurrence {
+        id: OccurrenceId(last(&mut snapshot.occurrences().map(|o| o.id().0)) + 1),
+        definition_id,
+        name: name.to_owned(),
+        transform: Transform::identity(),
+        parent: None,
+        tags: Default::default(),
+        visible: true,
+    });
+    let batch = CommandBatch::new(commands);
+    assert!(shell.app_mut().headless_apply_batch(&batch));
+}
+
+fn next_feature_id(shell: &Shell) -> FeatureId {
+    let snapshot = shell.app().document_snapshot();
+    let last = snapshot.features().map(|feature| feature.id().0).max();
+    FeatureId(last.unwrap_or(0) + 1)
+}
+
+/// A part with the splines through `sections` and the Loft that joins them.
+fn add_loft(shell: &mut Shell, sections: Vec<(Vec<[f64; 2]>, f64)>) {
+    let first = next_feature_id(shell).0;
+    let mut kinds: Vec<_> = (sections.iter())
+        .map(|(points, _)| FeatureKind::closed_spline(points))
+        .collect();
+    let sections = (first..)
+        .zip(&sections)
+        .map(|(id, (_, elevation_mm))| LoftSection {
+            profile: FeatureId(id),
+            elevation_mm: *elevation_mm,
+        });
+    kinds.push(FeatureKind::loft(sections.collect()));
+    add_part(shell, "Loft", kinds);
+}
+
+/// A part with `profile` swept along `path`.
+fn add_sweep(shell: &mut Shell, profile: Vec<ProfileSegment>, path: Vec<SpatialPathSegment>) {
+    let profile_id = next_feature_id(shell);
+    let path_id = FeatureId(profile_id.0 + 1);
+    let kinds = vec![
+        FeatureKind::Profile {
+            segments: profile,
+            closed: true,
+        },
+        FeatureKind::SpatialPath { segments: path },
+        FeatureKind::sweep(profile_id, path_id),
+    ];
+    add_part(shell, "Thread", kinds);
 }
 
 fn latest_occurrence_id(shell: &Shell) -> OccurrenceId {
@@ -201,23 +263,22 @@ fn headless_asymmetric_ketchup_bottle_is_documented_from_scratch() {
     shell.press_key(Key::Delete);
     assert_eq!(shell.app().occurrence_count(), 0);
 
-    assert!(shell.app_mut().create_loft_inputs(vec![
-        (oval_profile(24.0, 11.5), 0.0),
-        (oval_profile(27.5, 13.2), 4.0),
-        (oval_profile(30.0, 14.5), 16.0),
-        (oval_profile(30.5, 14.7), 42.0),
-        (oval_profile(30.0, 14.5), 78.0),
-        (oval_profile(28.5, 13.8), 96.0),
-        (oval_profile(25.0, 12.5), 106.0),
-        (oval_profile(20.0, 11.0), 114.0),
-        (oval_profile(14.0, 9.5), 120.0),
-        (oval_profile(10.5, 8.5), 125.0),
-    ]));
+    add_loft(
+        &mut shell,
+        vec![
+            (oval_profile(24.0, 11.5), 0.0),
+            (oval_profile(27.5, 13.2), 4.0),
+            (oval_profile(30.0, 14.5), 16.0),
+            (oval_profile(30.5, 14.7), 42.0),
+            (oval_profile(30.0, 14.5), 78.0),
+            (oval_profile(28.5, 13.8), 96.0),
+            (oval_profile(25.0, 12.5), 106.0),
+            (oval_profile(20.0, 11.0), 114.0),
+            (oval_profile(14.0, 9.5), 120.0),
+            (oval_profile(10.5, 8.5), 125.0),
+        ],
+    );
     assert_eq!(shell.app().occurrence_count(), 1);
-    shell.click_menu_command("menu-view", AppCommand::HomeView);
-    shell.click_menu_command("menu-view", AppCommand::ZoomFit);
-    capture_headless_window(&mut shell, &artifact_dir.join("01-body-sections.png"));
-    commit_selected_loft(&mut shell);
     shell
         .app_mut()
         .connect_exact_worker(exact_worker_path())
@@ -225,16 +286,18 @@ fn headless_asymmetric_ketchup_bottle_is_documented_from_scratch() {
     wait_for_exact_bodies(&mut shell, 1);
     shell.click_menu_command("menu-view", AppCommand::ViewFront);
     shell.click_menu_command("menu-view", AppCommand::ZoomFit);
-    capture_headless_window(&mut shell, &artifact_dir.join("02-slender-body.png"));
+    capture_headless_window(&mut shell, &artifact_dir.join("01-slender-body.png"));
 
-    assert!(shell.app_mut().create_loft_inputs(vec![
-        (oval_profile(7.0, 3.2), -2.0),
-        (oval_profile(18.0, 8.0), 0.0),
-        (oval_profile(15.0, 6.5), 3.0),
-        (oval_profile(5.0, 2.4), 6.5),
-    ]));
+    add_loft(
+        &mut shell,
+        vec![
+            (oval_profile(7.0, 3.2), -2.0),
+            (oval_profile(18.0, 8.0), 0.0),
+            (oval_profile(15.0, 6.5), 3.0),
+            (oval_profile(5.0, 2.4), 6.5),
+        ],
+    );
     let punt_cutter_id = latest_occurrence_id(&shell);
-    commit_selected_loft(&mut shell);
     wait_for_exact_bodies(&mut shell, 2);
     shell.click_menu_command("menu-view", AppCommand::ViewBottom);
     shell.click_menu_command("menu-view", AppCommand::ZoomFit);
@@ -249,25 +312,28 @@ fn headless_asymmetric_ketchup_bottle_is_documented_from_scratch() {
     wait_for_exact_bodies(&mut shell, 1);
     shell.click_menu_command("menu-view", AppCommand::ViewBottom);
     shell.click_menu_command("menu-view", AppCommand::ZoomFit);
-    capture_headless_window(&mut shell, &artifact_dir.join("03-concave-punt.png"));
+    capture_headless_window(&mut shell, &artifact_dir.join("02-concave-punt.png"));
 
-    assert!(shell.app_mut().create_loft_inputs(vec![
-        (oval_profile(9.5, 9.5), 122.0),
-        (oval_profile(9.5, 9.5), 149.0),
-    ]));
+    add_loft(
+        &mut shell,
+        vec![
+            (oval_profile(9.5, 9.5), 122.0),
+            (oval_profile(9.5, 9.5), 149.0),
+        ],
+    );
     let neck_id = latest_occurrence_id(&shell);
-    commit_selected_loft(&mut shell);
     wait_for_exact_bodies(&mut shell, 2);
 
-    assert!(shell.app_mut().create_spatial_sweep(
+    add_sweep(
+        &mut shell,
         circular_profile(0.65),
         helical_path(0.0, 9.8, 125.0, 6.0, 3),
-    ));
+    );
     let neck_thread_id = latest_occurrence_id(&shell);
     wait_for_exact_bodies(&mut shell, 3);
     shell.click_menu_command("menu-view", AppCommand::HomeView);
     shell.click_menu_command("menu-view", AppCommand::ZoomFit);
-    capture_headless_window(&mut shell, &artifact_dir.join("04-smooth-thread.png"));
+    capture_headless_window(&mut shell, &artifact_dir.join("03-smooth-thread.png"));
     combine_occurrences(
         &mut shell,
         AppCommand::SolidUnion,
@@ -278,12 +344,14 @@ fn headless_asymmetric_ketchup_bottle_is_documented_from_scratch() {
     );
     wait_for_exact_bodies(&mut shell, 2);
 
-    assert!(shell.app_mut().create_loft_inputs(vec![
-        (oval_profile(7.3, 7.3), 120.0),
-        (oval_profile(7.3, 7.3), 149.0),
-    ]));
+    add_loft(
+        &mut shell,
+        vec![
+            (oval_profile(7.3, 7.3), 120.0),
+            (oval_profile(7.3, 7.3), 149.0),
+        ],
+    );
     let neck_bore_id = latest_occurrence_id(&shell);
-    commit_selected_loft(&mut shell);
     wait_for_exact_bodies(&mut shell, 3);
     shell.click_menu_command("menu-view", AppCommand::ViewFront);
     shell.click_menu_command("menu-view", AppCommand::ZoomFit);
@@ -297,15 +365,17 @@ fn headless_asymmetric_ketchup_bottle_is_documented_from_scratch() {
     );
     wait_for_exact_bodies(&mut shell, 2);
 
-    assert!(shell.app_mut().create_loft_inputs(vec![
-        (oval_profile(9.5, 9.5), 146.5),
-        (oval_profile(9.8, 9.8), 147.5),
-        (oval_profile(10.1, 10.1), 148.4),
-        (oval_profile(10.0, 10.0), 149.2),
-        (oval_profile(9.6, 9.6), 150.0),
-    ]));
+    add_loft(
+        &mut shell,
+        vec![
+            (oval_profile(9.5, 9.5), 146.5),
+            (oval_profile(9.8, 9.8), 147.5),
+            (oval_profile(10.1, 10.1), 148.4),
+            (oval_profile(10.0, 10.0), 149.2),
+            (oval_profile(9.6, 9.6), 150.0),
+        ],
+    );
     let pouring_lip_id = latest_occurrence_id(&shell);
-    commit_selected_loft(&mut shell);
     wait_for_exact_bodies(&mut shell, 3);
     combine_occurrences(
         &mut shell,
@@ -317,15 +387,17 @@ fn headless_asymmetric_ketchup_bottle_is_documented_from_scratch() {
     );
     wait_for_exact_bodies(&mut shell, 2);
 
-    assert!(shell.app_mut().create_loft_inputs(vec![
-        (oval_profile(7.3, 7.3), 146.0),
-        (oval_profile(7.35, 7.35), 147.4),
-        (oval_profile(7.5, 7.5), 148.3),
-        (oval_profile(7.7, 7.7), 149.2),
-        (oval_profile(8.0, 8.0), 151.0),
-    ]));
+    add_loft(
+        &mut shell,
+        vec![
+            (oval_profile(7.3, 7.3), 146.0),
+            (oval_profile(7.35, 7.35), 147.4),
+            (oval_profile(7.5, 7.5), 148.3),
+            (oval_profile(7.7, 7.7), 149.2),
+            (oval_profile(8.0, 8.0), 151.0),
+        ],
+    );
     let pouring_bore_id = latest_occurrence_id(&shell);
-    commit_selected_loft(&mut shell);
     wait_for_exact_bodies(&mut shell, 3);
     combine_occurrences(
         &mut shell,
@@ -338,42 +410,43 @@ fn headless_asymmetric_ketchup_bottle_is_documented_from_scratch() {
     wait_for_exact_bodies(&mut shell, 2);
     shell.click_menu_command("menu-view", AppCommand::ViewFront);
     shell.click_menu_command("menu-view", AppCommand::ZoomFit);
-    capture_headless_window(&mut shell, &artifact_dir.join("05-rounded-opening.png"));
+    capture_headless_window(&mut shell, &artifact_dir.join("04-rounded-opening.png"));
 
-    assert!(shell.app_mut().create_loft_inputs(vec![
-        (front_panel_profile(12.0, 10.0, 5.5), 18.0),
-        (front_panel_profile(18.0, 10.0, 5.5), 22.0),
-        (front_panel_profile(22.0, 10.0, 5.5), 32.0),
-        (front_panel_profile(22.0, 10.0, 5.5), 72.0),
-        (front_panel_profile(19.0, 9.5, 5.3), 88.0),
-        (front_panel_profile(11.0, 9.0, 5.0), 98.0),
-    ]));
+    add_loft(
+        &mut shell,
+        vec![
+            (front_panel_profile(12.0, 10.0, 5.5), 18.0),
+            (front_panel_profile(18.0, 10.0, 5.5), 22.0),
+            (front_panel_profile(22.0, 10.0, 5.5), 32.0),
+            (front_panel_profile(22.0, 10.0, 5.5), 72.0),
+            (front_panel_profile(19.0, 9.5, 5.3), 88.0),
+            (front_panel_profile(11.0, 9.0, 5.0), 98.0),
+        ],
+    );
     assert_eq!(shell.app().occurrence_count(), 3);
     let label_id = latest_occurrence_id(&shell);
     shell.click_menu_command("menu-view", AppCommand::HomeView);
     shell.click_menu_command("menu-view", AppCommand::ZoomFit);
-    capture_headless_window(
-        &mut shell,
-        &artifact_dir.join("06-front-inlay-sections.png"),
-    );
-    commit_selected_loft(&mut shell);
     wait_for_exact_bodies(&mut shell, 3);
     shell.click_menu_command("menu-view", AppCommand::ViewFront);
     shell.click_menu_command("menu-view", AppCommand::ZoomFit);
-    capture_headless_window(&mut shell, &artifact_dir.join("07-complete-front.png"));
+    capture_headless_window(&mut shell, &artifact_dir.join("05-complete-front.png"));
 
-    assert!(shell.app_mut().create_loft_inputs(vec![
-        (oval_profile_at(48.0, 9.9, 9.9), 3.0),
-        (oval_profile_at(48.0, 9.9, 9.9), 38.0),
-    ]));
+    add_loft(
+        &mut shell,
+        vec![
+            (oval_profile_at(48.0, 9.9, 9.9), 3.0),
+            (oval_profile_at(48.0, 9.9, 9.9), 38.0),
+        ],
+    );
     let cap_core_id = latest_occurrence_id(&shell);
-    commit_selected_loft(&mut shell);
     wait_for_exact_bodies(&mut shell, 4);
 
-    assert!(shell.app_mut().create_spatial_sweep(
+    add_sweep(
+        &mut shell,
         circular_profile(0.8),
         helical_path(48.0, 10.25, 6.0, 6.0, 3),
-    ));
+    );
     let cap_thread_groove_id = latest_occurrence_id(&shell);
     wait_for_exact_bodies(&mut shell, 5);
     combine_occurrences(
@@ -386,14 +459,16 @@ fn headless_asymmetric_ketchup_bottle_is_documented_from_scratch() {
     );
     wait_for_exact_bodies(&mut shell, 4);
 
-    assert!(shell.app_mut().create_loft_inputs(vec![
-        (oval_profile_at(48.0, 13.8, 13.8), 0.0),
-        (ribbed_cap_profile(48.0, 14.5), 4.0),
-        (ribbed_cap_profile(48.0, 14.5), 34.0),
-        (oval_profile_at(48.0, 13.8, 13.8), 37.0),
-    ]));
+    add_loft(
+        &mut shell,
+        vec![
+            (oval_profile_at(48.0, 13.8, 13.8), 0.0),
+            (ribbed_cap_profile(48.0, 14.5), 4.0),
+            (ribbed_cap_profile(48.0, 14.5), 34.0),
+            (oval_profile_at(48.0, 13.8, 13.8), 37.0),
+        ],
+    );
     let cap_id = latest_occurrence_id(&shell);
-    commit_selected_loft(&mut shell);
     wait_for_exact_bodies(&mut shell, 5);
     shell.click_menu_command("menu-view", AppCommand::ViewFront);
     shell.click_menu_command("menu-view", AppCommand::ZoomFit);
@@ -408,7 +483,7 @@ fn headless_asymmetric_ketchup_bottle_is_documented_from_scratch() {
     wait_for_exact_bodies(&mut shell, 4);
     shell.click_menu_command("menu-view", AppCommand::ViewBottom);
     shell.click_menu_command("menu-view", AppCommand::ZoomFit);
-    capture_headless_window(&mut shell, &artifact_dir.join("08-threaded-cap.png"));
+    capture_headless_window(&mut shell, &artifact_dir.join("06-threaded-cap.png"));
 
     for (occurrence_id, color) in [
         (OccurrenceId(1), [181, 28, 25]),
@@ -437,7 +512,7 @@ fn headless_asymmetric_ketchup_bottle_is_documented_from_scratch() {
     );
     shell.click_menu_command("menu-view", AppCommand::HomeView);
     shell.click_menu_command("menu-view", AppCommand::ZoomFit);
-    capture_headless_window(&mut shell, &artifact_dir.join("09-colored-bottle.png"));
+    capture_headless_window(&mut shell, &artifact_dir.join("07-colored-bottle.png"));
 
     let final_digest = shell.app().canonical_digest();
     shell.click_menu_command("menu-file", AppCommand::SaveAs);

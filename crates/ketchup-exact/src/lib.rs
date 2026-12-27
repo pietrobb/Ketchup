@@ -65,6 +65,7 @@ const fn native_tolerances() -> ffi::NativeTolerances {
         surface_blend_curvature_share: SURFACE_BLEND_CURVATURE_SHARE,
         planar_profile_segments: ketchup_tolerance::limits::PLANAR_PROFILE_SEGMENTS,
         import_repair_mm: ketchup_tolerance::IMPORT_REPAIR_TOLERANCE_MM,
+        smooth_edge_angle_rad: ketchup_tolerance::SMOOTH_EDGE_ANGLE_RAD,
     }
 }
 
@@ -86,6 +87,7 @@ mod ffi {
         surface_blend_curvature_share: f64,
         planar_profile_segments: usize,
         import_repair_mm: f64,
+        smooth_edge_angle_rad: f64,
     }
 
     /// How two surfaces meet along the edges they share: the largest gap,
@@ -305,6 +307,19 @@ mod ffi {
         x_mm: f64,
         y_mm: f64,
         z_mm: f64,
+    }
+
+    /// The surface's outward unit normal at a mesh vertex; zero where it has none.
+    struct NativeMeshNormal {
+        x: f32,
+        y: f32,
+        z: f32,
+    }
+
+    /// A side of a mesh triangle, by its vertices.
+    struct NativeMeshSide {
+        first: u32,
+        second: u32,
     }
 
     struct NativeMeshTriangle {
@@ -648,6 +663,8 @@ mod ffi {
         fn mesh_diagnostic(self: &NativeMeshResult) -> String;
         fn mesh_vertices(self: &NativeMeshResult) -> Vec<NativeMeshVertex>;
         fn mesh_triangles(self: &NativeMeshResult) -> Vec<NativeMeshTriangle>;
+        fn mesh_normals(self: &NativeMeshResult) -> Vec<NativeMeshNormal>;
+        fn mesh_smooth_sides(self: &NativeMeshResult) -> Vec<NativeMeshSide>;
 
         fn volume_mesh_body_native(
             body: &NativeOperationResult,

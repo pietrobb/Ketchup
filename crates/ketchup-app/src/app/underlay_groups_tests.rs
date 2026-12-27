@@ -194,7 +194,7 @@ fn group_from_menu(drawing: bool) {
         assert_eq!(picked(&harness).len(), 2);
         assert!(app.picked_underlay_objects_grouped());
     } else {
-        assert!(app.selected_group_id().is_some());
+        assert!(app.selection.single_group().is_some());
         assert_eq!(app.selection_count(), 2);
     }
 }

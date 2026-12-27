@@ -26,7 +26,12 @@ impl KetchupApp {
             // The pointer is in the drawing area, not over a row of Layers.
             self.hover.layer_row = None;
         }
-        let waits_for_click = self.active_tool == ActiveTool::Select && self.gesture.drag.is_none();
+        // A press not yet drawn on to a window is a click so far.
+        let clicking = (self.gesture.drag)
+            .get::<SelectionWindowDrag>()
+            .is_some_and(|drag| !drag.is_drawn());
+        let waits_for_click =
+            self.active_tool == ActiveTool::Select && (self.gesture.drag.is_none() || clicking);
         let Some(pointer) = pointer.filter(|_| waits_for_click) else {
             self.hover.underlay_object = None;
             return;

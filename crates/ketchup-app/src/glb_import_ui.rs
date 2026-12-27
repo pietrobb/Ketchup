@@ -243,14 +243,7 @@ impl KetchupApp {
             self.modal.close::<PendingGlbImport>();
             self.digest = self.catalog.text("digest-cancelled");
         } else if import {
-            let pending = self
-                .modal
-                .remove::<PendingGlbImport>()
-                .expect("the GLB review window has a pending import");
-            if let Err(error) = self.import_glb_from(&pending) {
-                // The import has shown the refusal; logged with its cause (TST-140).
-                ketchup_rejection::log!("GLB import refused: {error}");
-            }
+            self.import_reviewed("GLB", Self::import_glb_from);
         }
     }
 }

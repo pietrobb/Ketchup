@@ -209,7 +209,7 @@ fn assistant_cam_setup_reviews_exact_simulation_and_exports_through_accesskit() 
         "menu-file-manufacturing",
         AppCommand::ReviewCamExport,
     );
-    let cancel = shell.catalog().text("dialog-cancel");
+    let cancel = shell.catalog().text("action-cancel");
     wait_for_visible_label(&mut shell, &cancel);
     shell.click_button_label(&cancel);
     assert!(!output.exists());
@@ -342,7 +342,7 @@ fn static_fea_review_runs_through_offscreen_accesskit_without_mutation() {
         "menu-tools-analysis",
         AppCommand::ReviewStaticFea,
     );
-    let cancel = shell.catalog().text("dialog-cancel");
+    let cancel = shell.catalog().text("action-cancel");
     wait_for_visible_label(&mut shell, &cancel);
     shell.click_button_label(&cancel);
     assert_eq!(canonical_state(&shell), baseline);
@@ -480,7 +480,13 @@ fn local_pdm_runs_beside_the_window_and_a_cancelled_release_leaves_no_file() {
     let gate = shell.app_mut().headless_hold_next_pdm_job();
     shell.click_button_label_once(&confirm);
     gate.wait();
-    shell.click_button_label_once(&stop);
+    // The running release has its own Cancel in the middle of the window; its review, at
+    // the left edge, has another.
+    shell.step();
+    let middle = shell.viewport_rect().center();
+    let mut stops = shell.row_rects(&stop).into_iter();
+    let stop = stops.find(|button| button.center().distance(middle) < 200.0);
+    shell.click_at_once(stop.unwrap().center());
     gate.wait();
     shell.wait_for_digest("digest-cancelled");
     assert_eq!(files_under(&repository), Vec::<std::path::PathBuf>::new());
@@ -529,7 +535,7 @@ fn local_pdm_root_child_and_verified_open_run_through_offscreen_accesskit() {
         "menu-tools-analysis",
         AppCommand::ReviewLocalPdm,
     );
-    let cancel = shell.catalog().text("dialog-cancel");
+    let cancel = shell.catalog().text("action-cancel");
     wait_for_visible_label(&mut shell, &cancel);
     shell.click_button_label(&cancel);
     assert!(!repository.exists());

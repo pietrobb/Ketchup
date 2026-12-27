@@ -6,6 +6,7 @@ use crate::harness::{Shell, ctrl};
 
 use std::collections::BTreeMap;
 
+use crate::solids_by_hand::assert_close;
 use eframe::egui::Key;
 use ketchup_app::AppCommand;
 use ketchup_interaction::Vec3;
@@ -255,17 +256,18 @@ fn ellipse_takes_centre_and_both_half_axes_by_drag_click_or_typing_in_one_undo_s
 #[track_caller]
 fn latest_spline(shell: &Shell) -> Vec<Vec3> {
     let (transform, segments) = shell.app().latest_profile().unwrap();
-    let [ProfileSegment::Spline { points_mm }] = segments.as_slice() else {
-        panic!("a drawn spline is one spline segment, got {segments:?}");
-    };
-    assert_eq!(
-        points_mm.first(),
-        points_mm.last(),
-        "the spline closes on its first point"
-    );
-    points_mm[..points_mm.len() - 1]
+    // One cubic per placed point, each starting where the one before ends.
+    segments
         .iter()
-        .map(|point| world(&transform, *point))
+        .zip(segments.iter().cycle().skip(1))
+        .map(|(segment, next)| {
+            assert!(
+                matches!(segment, ProfileSegment::CubicBezier { .. }),
+                "a drawn spline is made of cubics, got {segments:?}"
+            );
+            assert_eq!(segment.end_mm(), next.start_mm(), "the spline is closed");
+            world(&transform, segment.start_mm())
+        })
         .collect()
 }
 
@@ -454,7 +456,9 @@ fn mirror_copies_the_selection_across_the_clicked_face_or_a_typed_offset_in_one_
     assert_eq!(shell.app().canonical_digest(), first_digest);
 
     // A typed offset moves the plane off the face before Enter mirrors.
+    // The copy was selected and Undo took it, so the part is picked again.
     shell.key(Key::Z, ctrl());
+    shell.key(Key::A, ctrl());
     shell.move_pointer(top);
     shell.type_text("10");
     shell.press_key(Key::Enter);
@@ -563,12 +567,7 @@ fn offset_follows_the_pointer_or_a_typed_distance_for_any_closed_profile_in_one_
     let at = |shell: &Shell, x: f64, y: f64| {
         shell.app().viewport_position(Vec3::new(x, y, 0.0)).unwrap()
     };
-    let previewed = |shell: &Shell| {
-        shell
-            .app()
-            .planar_offset_preview_parameters()
-            .map(|(_, distance, _)| distance)
-    };
+    let previewed = |shell: &Shell| shell.app().planar_offset_preview_mm();
 
     shell.press_key(Key::F);
     assert_eq!(
@@ -595,8 +594,18 @@ fn offset_follows_the_pointer_or_a_typed_distance_for_any_closed_profile_in_one_
     // A click commits what the pointer showed, as one Undo step.
     shell.click_at(at(&shell, 125.0, 10.0));
     assert_eq!(shell.app().document_revision(), before_revision + 1);
-    let (_, _, clicked) = shell.app().latest_planar_offset_parameters().unwrap();
-    assert_eq!(clicked, shrunk);
+    // The L of 3900 mm² and 320 mm round, its five sharp corners and the inner one.
+    let area = |distance: f64| {
+        let corners = if distance > 0.0 {
+            1.25 * std::f64::consts::PI - 1.0
+        } else {
+            5.0 - 0.25 * std::f64::consts::PI
+        };
+        3900.0 + 320.0 * distance + corners * distance * distance
+    };
+    let drawn = crate::group_shapes_ui::drawn_outlines(&shell);
+    assert_eq!(drawn.len(), 2, "the drawn outline stays");
+    assert_close(drawn[1].0, area(shrunk), 1e-6, "clicked");
     let clicked_digest = shell.app().canonical_digest();
     shell.key(Key::Z, ctrl());
     assert_eq!(shell.app().canonical_digest(), before_digest);
@@ -611,8 +620,8 @@ fn offset_follows_the_pointer_or_a_typed_distance_for_any_closed_profile_in_one_
     shell.move_pointer(at(&shell, 125.0, 10.0));
     assert_eq!(previewed(&shell), Some(4.25));
     shell.press_key(Key::Enter);
-    let (_, _, typed) = shell.app().latest_planar_offset_parameters().unwrap();
-    assert_eq!(typed, 4.25);
+    let drawn = crate::group_shapes_ui::drawn_outlines(&shell);
+    assert_close(drawn[1].0, area(4.25), 1e-6, "typed");
     shell.key(Key::Z, ctrl());
     assert_eq!(shell.app().canonical_digest(), before_digest);
 

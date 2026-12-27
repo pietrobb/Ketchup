@@ -1189,18 +1189,19 @@ impl<'a> GraphCompiler<'a> {
         path: FeatureId,
         up: Option<[f64; 3]>,
     ) -> Result<ExactBRepOperation, ExactBRepGraphError> {
+        let up = up
+            .map(|up| normalize_within(up, ROUNDING).ok_or(ExactBRepGraphError::InvalidParameter))
+            .transpose()?;
         let spatial = match self.snapshot.feature(path).map(|feature| feature.kind()) {
-            Some(FeatureKind::SpatialPath { segments }) => Some(spatial_path(
+            Some(FeatureKind::SpatialPath { segments }) => Some(section_path(
                 path,
                 segments,
+                up,
                 self.snapshot.tolerance().linear_mm(),
             )?),
             Some(FeatureKind::Sketch(_)) => Some(self.compile_sketch_spatial_path(path)?),
             _ => None,
         };
-        let up = up
-            .map(|up| normalize_within(up, ROUNDING).ok_or(ExactBRepGraphError::InvalidParameter))
-            .transpose()?;
         Ok(match (spatial, up) {
             (Some(spatial), up) => ExactBRepOperation::SpatialSweep {
                 profile: self.compile_section_profile(profile, &spatial, up)?,

@@ -1,5 +1,7 @@
 use super::*;
-use ketchup_geometry::linalg::{cross, dot};
+use ketchup_geometry::linalg::{CubicBezier, cross, dot};
+use ketchup_geometry::mitre::{self, MitrePiece, Reach, goes_on};
+use ketchup_geometry::self_overlap::{SectionPiece, reach_across, self_overlap};
 use ketchup_tolerance::limits;
 
 pub(super) fn planar_segment_endpoints(segment: &PlanarProfileSegment) -> ([f64; 2], [f64; 2]) {
@@ -655,65 +657,136 @@ pub(super) fn spatial_sweep_path_metrics(
     }
 }
 
-pub(super) fn spatial_sweep_path_self_intersects(
-    segments: &[SpatialProfileSegment],
-    metrics: &[(f64, [f64; 3], [f64; 3])],
+/// Whether two pieces of a path that goes on smoothly from one to the other cross or lie on
+/// each other.
+fn spatial_sweep_path_joint_self_intersects(
+    [left, right]: [&SpatialProfileSegment; 2],
+    [arriving, leaving]: [&SpatialSweepPathMetric; 2],
 ) -> bool {
-    if segments
-        .windows(2)
-        .zip(metrics.windows(2))
-        .any(|(segments, metrics)| {
-            !spatial_sweep_path_join_is_separated(&segments[0], &segments[1], metrics[0].2)
-        })
-    {
-        return true;
-    }
-    if let (Some((first, last)), Some(last_metric)) =
-        (segments.first().zip(segments.last()), metrics.last())
-        && spatial_segment_endpoints(first).0 == spatial_segment_endpoints(last).1
-        && !spatial_sweep_path_join_is_separated(last, first, last_metric.2)
-    {
-        return true;
-    }
-    if segments.windows(2).zip(metrics.windows(2)).any(
-        |(segments, metrics)| {
-            matches!(
-                (&segments[0], &segments[1]),
-                (
-                    SpatialProfileSegment::CircularArc {
-                        start_mm,
-                        center_mm: left_center,
-                        ..
-                    },
-                    SpatialProfileSegment::CircularArc {
-                        center_mm: right_center,
-                        ..
-                    }
-                ) if left_center == right_center
-                    && metrics[0].0 + metrics[1].0
-                        >= std::f64::consts::TAU * spatial_length(spatial_sub(*start_mm, *left_center))
-                            - ROUNDING
-            )
-        },
-    ) {
-        return true;
-    }
     // Axis-aligned bounds are only a broad phase for spatial curves. The native
     // OCCT operation performs the authoritative edge-distance intersection test.
-    false
+    !spatial_sweep_path_join_is_separated(left, right, arriving.2)
+        || matches!(
+            (left, right),
+            (
+                SpatialProfileSegment::CircularArc { start_mm, center_mm, .. },
+                SpatialProfileSegment::CircularArc { center_mm: right_center, .. },
+            ) if center_mm == right_center
+                && arriving.0 + leaving.0
+                    >= std::f64::consts::TAU * spatial_length(spatial_sub(*start_mm, *center_mm))
+                        - ROUNDING
+        )
 }
 
+/// A piece of the outline of a section.
+fn section_piece(segment: &PlanarProfileSegment) -> SectionPiece {
+    match *segment {
+        PlanarProfileSegment::Line { start_mm, end_mm } => SectionPiece::Line([start_mm, end_mm]),
+        PlanarProfileSegment::CircularArc {
+            start_mm,
+            end_mm,
+            center_mm,
+            clockwise,
+        } => SectionPiece::Arc {
+            start: start_mm,
+            end: end_mm,
+            center: center_mm,
+            clockwise,
+        },
+        PlanarProfileSegment::CubicBezier {
+            start_mm,
+            control_1_mm,
+            control_2_mm,
+            end_mm,
+        } => SectionPiece::Curve(CubicBezier::new([
+            start_mm,
+            control_1_mm,
+            control_2_mm,
+            end_mm,
+        ])),
+    }
+}
+
+/// What a corner of a path depends on in one of its pieces.
+fn mitre_piece(
+    segment: &SpatialProfileSegment,
+    &(length_mm, start, end): &SpatialSweepPathMetric,
+) -> MitrePiece {
+    let (straight, spans, axis) = match *segment {
+        SpatialProfileSegment::Line { start_mm, end_mm } => (true, vec![start_mm, end_mm], None),
+        SpatialProfileSegment::CircularArc {
+            start_mm,
+            end_mm,
+            center_mm,
+            normal,
+            ..
+        } => (false, vec![start_mm, center_mm, end_mm], Some(normal)),
+        SpatialProfileSegment::CubicBezier {
+            start_mm,
+            control_1_mm,
+            control_2_mm,
+            end_mm,
+        } => (
+            false,
+            vec![start_mm, control_1_mm, control_2_mm, end_mm],
+            None,
+        ),
+    };
+    MitrePiece {
+        straight,
+        length_mm,
+        directions: [start, end],
+        spans,
+        axis,
+    }
+}
+
+/// Checks a path that goes on smoothly from piece to piece.
 pub(super) fn validate_spatial_sweep_path(
     segments: &[SpatialProfileSegment],
     operation: &'static str,
     input: &str,
 ) -> Result<Vec<SpatialSweepPathMetric>, GeometryError> {
-    let invalid = |diagnostic: &str| {
+    validate_spatial_path(segments, None, operation, input)
+}
+
+/// Checks a path `section` is swept along: the solid does not run into itself, and with the
+/// height of the section on `up` two lines may meet at a corner that can be mitred.
+pub(super) fn validate_section_path(
+    segments: &[SpatialProfileSegment],
+    section: &[PlanarProfileSegment],
+    up: Option<[f64; 3]>,
+    operation: &'static str,
+    input: &str,
+) -> Result<(), GeometryError> {
+    let section = section.iter().map(section_piece).collect::<Vec<_>>();
+    let mitred = up.map(|up| (up, reach_across(&section)));
+    let metrics = validate_spatial_path(segments, mitred, operation, input)?;
+    let pieces = (segments.iter().zip(&metrics))
+        .map(|(segment, metric)| mitre_piece(segment, metric))
+        .collect::<Vec<_>>();
+    self_overlap(&pieces, up, &section).map_or(Ok(()), |overlap| {
+        Err(parameter_error(
+            GeometryErrorCode::InvalidProfile,
+            operation,
+            input,
+            format!("Spatial Sweep refused: {overlap}"),
+        ))
+    })
+}
+
+fn validate_spatial_path(
+    segments: &[SpatialProfileSegment],
+    mitred: Option<([f64; 3], Reach)>,
+    operation: &'static str,
+    input: &str,
+) -> Result<Vec<SpatialSweepPathMetric>, GeometryError> {
+    let invalid = |diagnostic: String| {
         parameter_error(
             GeometryErrorCode::InvalidProfile,
             operation,
             input,
-            diagnostic.to_owned(),
+            diagnostic,
         )
     };
     let (Some((first, last)), true) = (
@@ -721,40 +794,48 @@ pub(super) fn validate_spatial_sweep_path(
         segments.len() <= limits::PATH_SEGMENTS,
     ) else {
         return Err(invalid(
-            "Spatial Sweep requires between one and 64 path segments",
+            "Spatial Sweep requires between one and 64 path segments".to_owned(),
         ));
     };
     let metrics = segments
         .iter()
         .map(|segment| spatial_sweep_path_metrics(segment, operation, input))
         .collect::<Result<Vec<_>, _>>()?;
-    let closed = spatial_segment_endpoints(first).0 == spatial_segment_endpoints(last).1;
-    for (segments, metrics) in segments.windows(2).zip(metrics.windows(2)) {
-        if spatial_segment_endpoints(&segments[0]).1 != spatial_segment_endpoints(&segments[1]).0 {
-            return Err(invalid("Spatial Sweep path segments are disconnected"));
-        }
-        if dot(metrics[0].2, metrics[1].1) < 1.0 - ROUNDING
-            || spatial_length(cross(metrics[0].2, metrics[1].1)) > ROUNDING
-        {
-            return Err(invalid(
-                "Spatial Sweep path segments must be C1 tangent-continuous",
-            ));
-        }
-    }
-    if let (true, Some((first_metric, last_metric))) = (closed, metrics.first().zip(metrics.last()))
+    if (segments.windows(2))
+        .any(|pair| spatial_segment_endpoints(&pair[0]).1 != spatial_segment_endpoints(&pair[1]).0)
     {
-        let outgoing = last_metric.2;
-        let incoming = first_metric.1;
-        if dot(outgoing, incoming) < 1.0 - ROUNDING
-            || spatial_length(cross(outgoing, incoming)) > ROUNDING
-        {
+        return Err(invalid(
+            "Spatial Sweep path segments are disconnected".to_owned(),
+        ));
+    }
+    let closed = spatial_segment_endpoints(first).0 == spatial_segment_endpoints(last).1;
+    if let Some((up, reach)) = mitred {
+        let pieces = (segments.iter().zip(&metrics))
+            .map(|(segment, metric)| mitre_piece(segment, metric))
+            .collect::<Vec<_>>();
+        mitre::corners(&pieces, closed, Some(up))
+            .and_then(|corners| mitre::check_lengths(&pieces, closed, &corners, reach))
+            .map_err(|refusal| invalid(format!("Spatial Sweep refused: {refusal}")))?;
+    }
+    let joints = (0..segments.len()).zip((1..segments.len()).chain(closed.then_some(0)));
+    for (from, to) in joints {
+        if !goes_on(metrics[from].2, metrics[to].1) {
+            if mitred.is_some() {
+                continue;
+            }
+            return Err(invalid(format!(
+                "Spatial Sweep path must be C1 tangent-continuous after segment {}",
+                from + 1
+            )));
+        }
+        if spatial_sweep_path_joint_self_intersects(
+            [&segments[from], &segments[to]],
+            [&metrics[from], &metrics[to]],
+        ) {
             return Err(invalid(
-                "Closed Spatial Sweep path seam must be C1 tangent-continuous",
+                "Spatial Sweep path must not self-intersect".to_owned(),
             ));
         }
-    }
-    if spatial_sweep_path_self_intersects(segments, &metrics) {
-        return Err(invalid("Spatial Sweep path must not self-intersect"));
     }
     validate_length(
         metrics.iter().map(|metric| metric.0).sum(),

@@ -12,12 +12,14 @@ use ketchup_model::document::{
     CanonicalError, Definition, Feature, FeatureKind, ProfileSegment, Snapshot, Transform,
 };
 pub(crate) use ketchup_model::drawing_export::layers::R12Layers;
+use ketchup_model::exact_product::ExactResultRegistry;
 use ketchup_model::import::{DxfImportError, DxfImportOptions, inspect_dxf, read_dxf_underlay};
 
 use crate::dxf_annotations::{
     DEFAULT_PLAN_SCALE, MAX_PLAN_SCALE, PlanAnnotations, plan_annotations,
 };
 use ketchup_model::annotation::DecimalMark;
+use ketchup_model::annotation::follow::{FollowedAnnotations, followed};
 
 pub const DXF_PROFILE_EXPORT_SCHEMA_V1: &str = "ketchup.dxf-profile-export.v1";
 const MAX_EXPORT_PROFILES: usize = 170;
@@ -32,6 +34,8 @@ pub struct DxfProfileExport {
     /// Visible parts left out of the plan because their profiles do not lie in
     /// a plane parallel to XY under a uniform scale, each named once.
     pub omitted_parts: Vec<String>,
+    /// Dimensions written as `?`, because what they measured is gone or not evaluated.
+    pub lost_dimensions: Vec<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -120,19 +124,27 @@ struct ExportProfile {
 /// so two profiles on the same layer cannot be joined by a receiving importer.
 /// The app writes the same drawing as DWG through `ketchup-dwg`, which the
 /// report calls out. The visible annotations are drawn
-/// at 1:100 with a decimal point, see [`export_visible_plan_dxf`].
+/// at 1:100 with a decimal point, see [`export_visible_plan_dxf`]; a dimension that needs an
+/// evaluated body to know where it is prints `?`.
 pub fn export_visible_profiles_dxf(
     snapshot: &Snapshot,
 ) -> Result<DxfProfileExport, DxfProfileExportError> {
-    export_visible_plan_dxf(snapshot, DEFAULT_PLAN_SCALE, DecimalMark::Point)
+    let annotations = followed(snapshot, &ExactResultRegistry::default());
+    export_visible_plan_dxf(
+        snapshot,
+        &annotations,
+        DEFAULT_PLAN_SCALE,
+        DecimalMark::Point,
+    )
 }
 
-/// [`export_visible_profiles_dxf`] with the visible annotations drawn at `1:scale`:
+/// [`export_visible_profiles_dxf`] with the visible ones of `annotations` drawn at `1:scale`:
 /// their texts as TEXT, their dimensions as DIMENSION, each on the layer of its tag,
 /// their values with `separator` before the decimal, as the sheets of the
 /// document write it (review 2026-11-04 r19 P3).
 pub fn export_visible_plan_dxf(
     snapshot: &Snapshot,
+    annotations: &FollowedAnnotations,
     scale: f64,
     separator: DecimalMark,
 ) -> Result<DxfProfileExport, DxfProfileExportError> {
@@ -267,7 +279,8 @@ pub fn export_visible_plan_dxf(
         renamed_layers.extend(part_renamed);
         profiles.append(&mut part_profiles);
     }
-    let annotations = plan_annotations(snapshot, scale, separator, &mut r12_layers);
+    let followed = annotations;
+    let annotations = plan_annotations(snapshot, followed, scale, separator, &mut r12_layers);
     if profiles.is_empty() && annotations.is_empty() {
         return Err(match omitted_parts.into_iter().next() {
             Some(part) => DxfProfileExportError::UnsupportedTransform { part },
@@ -323,17 +336,26 @@ pub fn export_visible_plan_dxf(
         snapshot.canonical_digest(),
         omitted_parts.len(),
         omitted_parts.join("; "),
-        annotation_report(&annotations, scale),
+        annotation_report(&annotations, followed, scale),
     );
     Ok(DxfProfileExport {
         dxf,
         loss_report,
         omitted_parts,
+        lost_dimensions: annotations.lost,
     })
 }
 
 /// The lines of the loss report about the annotations.
-fn annotation_report(annotations: &PlanAnnotations, scale: f64) -> String {
+fn annotation_report(
+    annotations: &PlanAnnotations,
+    followed: &FollowedAnnotations,
+    scale: f64,
+) -> String {
+    let lost = annotations.lost.iter().filter_map(|name| {
+        let why = followed.why_unknown(name)?;
+        Some(format!("lost_dimension={name}: {why}\n"))
+    });
     format!(
         "scale=1:{scale}\ntext_height=height on paper times the scale, in model millimetres\n\
          annotation_text_count={}\nannotation_dimension_count={}\nannotation_leader_count={}\n\
@@ -342,7 +364,8 @@ fn annotation_report(annotations: &PlanAnnotations, scale: f64) -> String {
          extension lines and the value Ketchup measured); a reader that redraws it measures in plan\n\
          dimension_value_override_count={}\ndimension_outside_plan_count={}\n\
          leaders=a LINE and a SOLID arrowhead, then the TEXT\n\
-         annotation_layers=the name of the annotation's tag, or Annotations without one\n",
+         annotation_layers=the name of the annotation's tag, or Annotations without one\n\
+         lost_dimensions={}\n{}",
         annotations.texts,
         annotations.dimensions,
         annotations.leaders,
@@ -350,6 +373,8 @@ fn annotation_report(annotations: &PlanAnnotations, scale: f64) -> String {
         annotations.hidden,
         annotations.value_overrides,
         annotations.outside_plan,
+        annotations.lost.len(),
+        lost.collect::<String>(),
     )
 }
 

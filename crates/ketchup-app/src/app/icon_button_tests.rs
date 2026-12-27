@@ -70,9 +70,31 @@ fn every_icon_button_glyph_exists_in_the_ui_font() {
         .collect();
     assert!(missing.is_empty(), "glyphs without a font: {missing:?}");
     assert!(
-        !harness.ctx.fonts(|fonts| fonts.has_glyphs(&font, "◇")),
+        !harness.ctx.fonts(|fonts| fonts.has_glyphs(&font, "丁")),
         "the check must be able to see a missing glyph"
     );
+}
+
+/// The arrows and the ▸ of the hints were empty boxes (R1223og-DR-11).
+#[test]
+fn every_character_of_the_texts_exists_in_the_ui_font() {
+    let harness = harness();
+    let font = egui::FontId::proportional(14.0);
+    let locales = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../locales");
+    let mut read = 0;
+    let mut missing = BTreeSet::new();
+    for entry in std::fs::read_dir(locales).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|extension| extension != "ftl") {
+            continue;
+        }
+        read += 1;
+        let text = std::fs::read_to_string(&path).unwrap();
+        let visible = text.chars().filter(|c| !c.is_whitespace());
+        missing.extend(visible.filter(|c| !harness.ctx.fonts(|fonts| fonts.has_glyph(&font, *c))));
+    }
+    assert_eq!(read, 5);
+    assert!(missing.is_empty(), "characters without a font: {missing:?}");
 }
 
 /// A button that shows only a symbol ("+", "↻") goes through `icon_button`,

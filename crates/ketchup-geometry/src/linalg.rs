@@ -9,7 +9,7 @@
 
 use std::ops::{Add, AddAssign, Div, Mul, Neg, Sub, SubAssign};
 
-use ketchup_tolerance::NEGLIGIBLE;
+use ketchup_tolerance::{NEGLIGIBLE, ROUNDING};
 
 /// A matrix for which [`Mat3::is_singular`] holds has no inverse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -226,6 +226,41 @@ pub fn normalize_within<V: Vector3>(vector: V, min_length: f64) -> Option<V> {
     (length.is_finite() && length > min_length).then(|| V::from(vector / length))
 }
 
+/// `vector` turned by `angle` radians about the unit direction `axis` (right hand).
+#[must_use]
+pub fn rotate<V: Vector3>(vector: V, axis: V, angle: f64) -> V {
+    let (sine, cosine) = angle.sin_cos();
+    add(
+        add(scale(vector, cosine), scale(cross(axis, vector), sine)),
+        scale(axis, dot(axis, vector) * (1.0 - cosine)),
+    )
+}
+
+/// The axes of a section whose path sets off in the unit direction `along` while nothing says
+/// what is up: `along × z`, or `along × y` when it runs along z, and the one square to both.
+/// `None` for no direction.
+#[must_use]
+pub fn level_axes(along: [f64; 3]) -> Option<[[f64; 3]; 2]> {
+    let level = [[0.0, 0.0, 1.0], [0.0, 1.0, 0.0]]
+        .map(|reference| cross(along, reference))
+        .into_iter()
+        .find(|level| length(*level) > ROUNDING)?;
+    let level = normalize(level)?;
+    Some([level, normalize(cross(level, along))?])
+}
+
+/// The share of the way from `start` to `end` at which their line comes nearest to `point`.
+#[must_use]
+pub fn nearest_share_of_segment<V: Vector3>(point: V, start: V, end: V) -> f64 {
+    let along = sub(end, start);
+    let squared = length_squared(along);
+    if squared > 0.0 {
+        (dot(sub(point, start), along) / squared).clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
 /// The centre of the circle through `a`, `b` and `c`, or `None` when the
 /// three points are collinear (the sine of the angle at `a` is at most
 /// [`NEGLIGIBLE`]) or not finite.
@@ -242,6 +277,43 @@ pub fn circumcenter<V: Vector3>(a: V, b: V, c: V) -> Option<V> {
     let offset = (normal.cross(ab) * ac.length_squared() + ac.cross(normal) * ab.length_squared())
         / denominator;
     Some(V::from(a + offset))
+}
+
+/// The distance from `point` to the nearest point of a triangle, its inside, edges and
+/// corners included.
+#[must_use]
+pub fn point_triangle_distance<V: Vector3>(point: V, [a, b, c]: [V; 3]) -> f64 {
+    let (point, a, b, c): (Vec3, Vec3, Vec3, Vec3) = (point.into(), a.into(), b.into(), c.into());
+    let (ab, ac) = (b - a, c - a);
+    let ap = point - a;
+    let (d1, d2) = (ab.dot(ap), ac.dot(ap));
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return ap.length();
+    }
+    let bp = point - b;
+    let (d3, d4) = (ab.dot(bp), ac.dot(bp));
+    if d3 >= 0.0 && d4 <= d3 {
+        return bp.length();
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        return point.distance(a + ab * (d1 / (d1 - d3)));
+    }
+    let cp = point - c;
+    let (d5, d6) = (ab.dot(cp), ac.dot(cp));
+    if d6 >= 0.0 && d5 <= d6 {
+        return cp.length();
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        return point.distance(a + ac * (d2 / (d2 - d6)));
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && d4 - d3 >= 0.0 && d5 - d6 >= 0.0 {
+        return point.distance(b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6))));
+    }
+    let share = 1.0 / (va + vb + vc);
+    point.distance(a + ab * (vb * share) + ac * (vc * share))
 }
 
 /// The dot product of two plane vectors.
@@ -706,6 +778,24 @@ mod tests {
 
     fn close(left: f64, right: f64) -> bool {
         (left - right).abs() <= 1.0e-9
+    }
+
+    #[test]
+    fn the_distance_to_a_triangle_is_to_its_nearest_corner_edge_or_inside() {
+        let triangle = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]];
+        for (point, expected) in [
+            ([-3.0, -4.0, 0.0], 5.0),
+            ([13.0, -4.0, 0.0], 5.0),
+            ([-4.0, 13.0, 0.0], 5.0),
+            ([5.0, -2.0, 0.0], 2.0),
+            ([-2.0, 5.0, 0.0], 2.0),
+            ([10.0, 10.0, 0.0], 50.0_f64.sqrt()),
+            ([2.0, 3.0, -7.0], 7.0),
+            ([5.0, 5.0, 0.0], 0.0),
+        ] {
+            let found = point_triangle_distance(point, triangle);
+            assert!(close(found, expected), "{point:?}: {found}");
+        }
     }
 
     fn close_affine(left: Affine3, right: Affine3) -> bool {

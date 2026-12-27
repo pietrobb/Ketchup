@@ -157,6 +157,7 @@ fn box_mesh() -> StepImportMesh {
             face_ordinal,
         })
         .collect(),
+        shading: Default::default(),
     }
 }
 

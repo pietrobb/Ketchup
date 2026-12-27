@@ -295,6 +295,22 @@ std::unique_ptr<NativeOperationResult> loft_stretched_to_rail(
     const TopoDS_Wire& guide, const TopoDS_Wire& rail, const std::vector<TopoDS_Wire>& wires,
     std::uint8_t continuity, bool make_solid);
 
+// The outline of a section at `origin` with its first coordinate along `u` and
+// its second along `v`; null when it makes no wire (native_sweep.cc).
+TopoDS_Wire section_wire(
+    rust::Slice<const NativeSegment> profile, const gp_Pnt& origin, const gp_Vec& u,
+    const gp_Vec& v);
+
+// Sweeps `section` along the spine of `pipe` to a solid, its height on `up` or,
+// without, with the least twist; false when it fails (native_sweep.cc).
+bool build_pipe(BRepOffsetAPI_MakePipeShell& pipe, const TopoDS_Wire& section, const gp_Vec* up);
+
+// A profile swept along a flat path square to `up` that turns sharply after the
+// lines at `corners`, mitred there (native_mitred_sweep.cc).
+std::unique_ptr<NativeOperationResult> mitred_sweep(
+    rust::Slice<const NativeSegment> profile, rust::Slice<const NativeSegment> path,
+    const gp_Vec& up, const std::set<std::size_t>& corners, bool closed);
+
 // Every edge of a convex polyhedron rounded by `radius` when the rounds use up
 // whole faces; a null shape for any other body (native_full_round.cc).
 TopoDS_Shape full_round_of_convex_polyhedron(const TopoDS_Shape& body, double radius);

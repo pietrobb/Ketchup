@@ -187,10 +187,11 @@ impl ExactBackend {
         Ok(output)
     }
 
-    /// Sweeps a closed profile along a tangent-continuous spatial path.
-    /// With `up` (a unit direction) the profile's v stays on `up` and its u
-    /// on `tangent × up`; without, it is carried square to the path
-    /// without twist.
+    /// Sweeps a closed profile along a spatial path. With `up` (a unit
+    /// direction) the profile's v stays on `up` and its u on `tangent × up`;
+    /// without, it is carried square to the path without twist. The path is
+    /// tangent-continuous; a flat one square to `up` may turn sharply where
+    /// two lines meet, and is mitred there.
     pub fn sweep_spatial_profile(
         &self,
         profile: &[PlanarProfileSegment],
@@ -207,12 +208,12 @@ impl ExactBackend {
             input.push_str(&format!(":up{:?}", digest_bits(&up)));
         }
         validate_mixed_profile(profile, operation, &input)?;
-        validate_spatial_sweep_path(path, operation, &input)?;
         if let Some(up) = up {
             for (name, coordinate) in [("up_x", up[0]), ("up_y", up[1]), ("up_z", up[2])] {
                 validate_coordinate(coordinate, name, operation, &input)?;
             }
         }
+        validate_section_path(path, profile, up, operation, &input)?;
         let output = collect_output(
             ffi::sweep_spatial_profile_native(
                 &native_planar_segments(profile),

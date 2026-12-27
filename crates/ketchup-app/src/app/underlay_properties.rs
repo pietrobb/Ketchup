@@ -4,7 +4,8 @@
 //! lineweight are changed by choosing from a list, one Undo step each. Where the objects
 //! differ the card says so. The right-click menu's Properties opens the dock to it.
 
-use super::underlay_edit::{FindRegions, FollowedChange, UnderlayEditError};
+use super::underlay_edit::{FindRegions, UnderlayEditError};
+use super::underlay_loose_dimensions::DrawingEdited;
 use super::underlay_text_card::{parse_decimal, round_to};
 use crate::*;
 use ketchup_model::underlay::colors::{OFFERED_INDEXES, ObjectColor, plan_underlay_color};
@@ -79,7 +80,7 @@ pub(crate) fn picked_properties(
                         .iter()
                         .map(|(name, linetype)| (name.as_str(), linetype)),
                 );
-            drawn_style(lines, &index, *id, known)
+            drawn_style(lines, edits, &index, *id, known)
         })
         .collect::<Vec<_>>();
     let layer = Shared::of(
@@ -351,16 +352,16 @@ impl KetchupApp {
         ui.separator();
         match chosen {
             Some(Change::Layer(layer)) => {
-                self.layer_picked_underlay_objects(&layer);
+                self.choice_in_turn(move |app| app.layer_picked_underlay_objects(&layer));
             }
             Some(Change::Color(color)) => {
-                self.color_picked_underlay_objects(color);
+                self.choice_in_turn(move |app| app.color_picked_underlay_objects(color));
             }
             Some(Change::Linetype(given)) => {
-                self.give_picked_underlay_linetype(&given);
+                self.choice_in_turn(move |app| app.give_picked_underlay_linetype(&given));
             }
             Some(Change::Weight(weight)) => {
-                self.weigh_picked_underlay_objects(weight);
+                self.choice_in_turn(move |app| app.weigh_picked_underlay_objects(weight));
             }
             Some(Change::BadScale) => {
                 self.digest = self.catalog.text("digest-underlay-linetype-scale-number");
@@ -478,7 +479,7 @@ impl KetchupApp {
     /// the drawing are still being found, `retry` makes it once they are.
     fn report_property_change(
         &mut self,
-        result: Result<Vec<FollowedChange>, UnderlayEditError>,
+        result: Result<DrawingEdited, UnderlayEditError>,
         property: &str,
         value: String,
         count: impl Fn(&Self) -> usize,

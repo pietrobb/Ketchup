@@ -9,7 +9,8 @@ use std::sync::Arc;
 use ketchup_geometry::linalg::dot2;
 
 use super::UnderlayLines;
-use super::objects::{ObjectDetail, ObjectPart, UnderlayObject};
+use super::fill::UnderlayFill;
+use super::objects::{ObjectDetail, UnderlayObject, ring_contains};
 use super::text::UnderlayText;
 
 mod window;
@@ -175,24 +176,15 @@ impl<'a> ObjectIndex<'a> {
             };
             let (start, end) = (as_index(part.points.start), as_index(part.points.end));
             let ends = layer.polyline_ends();
-            // The style of the polyline the point at `at` belongs to: the one ending after it.
-            let style = |at: usize| {
-                let polyline = ends.partition_point(|polyline_end| *polyline_end <= at);
-                (layer.polyline_styles().get(polyline)).map_or(u32::MAX, |style| *style)
-            };
+            let mut polyline = ends.partition_point(|polyline_end| *polyline_end <= start);
             let mut run_start = start;
-            // A polyline ends inside the range where one of its ends lies.
-            for polyline_end in ends {
-                if *polyline_end > run_start && *polyline_end < end {
-                    runs.push((
-                        style(run_start),
-                        &layer.points_mm()[run_start..*polyline_end],
-                    ));
-                    run_start = *polyline_end;
-                }
-            }
-            if end > run_start {
-                runs.push((style(run_start), &layer.points_mm()[run_start..end]));
+            // Of the polylines of the layer only those its range meets are looked at.
+            while run_start < end {
+                let run_end = ends.get(polyline).map_or(end, |ends| (*ends).min(end));
+                let style = (layer.polyline_styles().get(polyline)).map_or(u32::MAX, |s| *s);
+                runs.push((style, &layer.points_mm()[run_start..run_end]));
+                run_start = run_end;
+                polyline += 1;
             }
         }
         runs.retain(|(_, run)| run.len() >= 2);
@@ -213,6 +205,21 @@ impl<'a> ObjectIndex<'a> {
                 layer
                     .texts()
                     .get(as_index(part.texts.start)..as_index(part.texts.end))
+            })
+            .flatten()
+            .collect()
+    }
+
+    /// The areas it paints itself.
+    #[must_use]
+    pub fn own_fills(&self, id: u32) -> Vec<&'a UnderlayFill> {
+        (self.object(id).into_iter())
+            .flat_map(|object| &object.parts)
+            .filter_map(|part| {
+                let layer = self.lines.layers().get(as_index(part.layer))?;
+                layer
+                    .fills()
+                    .get(as_index(part.fills.start)..as_index(part.fills.end))
             })
             .flatten()
             .collect()
@@ -247,9 +254,10 @@ impl<'a> ObjectIndex<'a> {
     }
 
     /// The object drawn last of those that draw a text `text_holds` says holds `point_mm`
-    /// on a layer `shown` keeps, or else of those that paint a fill there: a click on a
-    /// label inside a hatched room picks the label. Texts and fills draw no straight
-    /// pieces, so [`Self::object_drawing`] never finds them.
+    /// on a layer `shown` keeps, or else the smallest of those that paint a fill or lay a
+    /// hatch pattern there, for a column hatched under the pattern of the floor shows
+    /// through it: a click on a label inside a hatched room picks the label. No snap leads
+    /// to them ([`super::snap`]).
     #[must_use]
     pub fn object_with_area_at(
         &self,
@@ -259,33 +267,47 @@ impl<'a> ObjectIndex<'a> {
     ) -> Option<u32> {
         let objects = &self.lines.objects().objects;
         let layers = self.lines.layers();
-        let hit = |holds: &dyn Fn(&super::LayerLines, &ObjectPart) -> bool| {
-            objects
-                .iter()
-                .rposition(|object| {
-                    !object.removed
-                        && object.parts.iter().any(|part| {
-                            let layer = as_index(part.layer);
-                            shown(layer)
-                                && layers.get(layer).is_some_and(|lines| holds(lines, part))
-                        })
-                })
-                .and_then(|index| u32::try_from(index).ok())
-        };
         let range = |range: &std::ops::Range<u32>| as_index(range.start)..as_index(range.end);
-        hit(&|layer, part| {
-            layer
-                .texts()
-                .get(range(&part.texts))
-                .is_some_and(|texts| texts.iter().any(|text| text_holds(text, point_mm)))
-        })
-        .or_else(|| {
-            hit(&|layer, part| {
-                layer
-                    .fills()
-                    .get(range(&part.fills))
-                    .is_some_and(|fills| fills.iter().any(|fill| fill.contains(point_mm)))
-            })
+        let label = objects.iter().rposition(|object| {
+            !object.removed
+                && object.parts.iter().any(|part| {
+                    let layer = as_index(part.layer);
+                    shown(layer)
+                        && (layers.get(layer))
+                            .and_then(|lines| lines.texts().get(range(&part.texts)))
+                            .is_some_and(|texts| {
+                                texts.iter().any(|text| text_holds(text, point_mm))
+                            })
+                })
+        });
+        let label = label.and_then(|index| u32::try_from(index).ok());
+        label.or_else(|| {
+            let mut best = None::<(f64, u32)>;
+            let mut painted = false;
+            for (index, object) in objects.iter().enumerate().rev() {
+                let mut parts = (object.parts.iter())
+                    .filter(|part| !object.removed && shown(as_index(part.layer)));
+                let paints = (parts.clone()).any(|part| {
+                    (layers.get(as_index(part.layer)))
+                        .and_then(|layer| layer.fills().get(range(&part.fills)))
+                        .is_some_and(|fills| fills.iter().any(|fill| fill.contains(point_mm)))
+                });
+                // Nothing painted shows under what is painted over it.
+                let holds = if paints {
+                    !std::mem::replace(&mut painted, true)
+                } else {
+                    parts.next().is_some() && pattern_covers(object, point_mm)
+                };
+                let id = u32::try_from(index).ok().filter(|_| holds);
+                let Some((id, [low, high])) = id.and_then(|id| Some((id, self.bounds(id)?))) else {
+                    continue;
+                };
+                let area = (high[0] - low[0]) * (high[1] - low[1]);
+                if best.is_none_or(|(smallest, _)| area < smallest) {
+                    best = Some((area, id));
+                }
+            }
+            best.map(|(_, id)| id)
         })
     }
 
@@ -393,7 +415,8 @@ impl<'a> ObjectIndex<'a> {
     }
 
     /// `id` and every object below it.
-    fn below(&self, id: u32) -> Vec<u32> {
+    #[must_use]
+    pub fn below(&self, id: u32) -> Vec<u32> {
         let mut all = vec![id];
         let mut next = 0;
         while let Some(current) = all.get(next).copied() {
@@ -491,6 +514,12 @@ fn within(point: [f64; 2], a: [f64; 2], b: [f64; 2], tolerance: f64) -> bool {
         0.0
     };
     (from_a[0] - along[0] * t).hypot(from_a[1] - along[1] * t) <= tolerance
+}
+
+/// Whether `object` lays a hatch pattern over `point`: inside an odd number of its rings.
+fn pattern_covers(object: &UnderlayObject, point: [f64; 2]) -> bool {
+    matches!(&object.detail, ObjectDetail::Hatch { solid: false, rings, .. }
+        if rings.iter().filter(|ring| ring_contains(ring, point)).count() % 2 == 1)
 }
 
 /// Whether two rectangles share a point.
