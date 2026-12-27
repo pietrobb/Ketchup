@@ -242,7 +242,7 @@ impl Report {
                 motion::MOTION_UNVERIFIED,
                 expect::EXPECTATION_UNVERIFIED,
             ]
-            .contains(&issue.kind.as_ref())
+            .contains(&issue.kind)
         });
         match (self.ok, self.statics()) {
             _ if !self.unused_overrides.is_empty() => 2,
