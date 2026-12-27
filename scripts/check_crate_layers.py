@@ -88,7 +88,7 @@ FROZEN_MODULES = {
     "crates/ketchup-application/src/validation.rs": 4044,
     "crates/ketchup-assistant/src/sidecar.rs": 3794,
     "crates/ketchup-geometry/src/sketch.rs": 3055,
-    "crates/ketchup-headless/src/protocol.rs": 2857,
+    "crates/ketchup-headless/src/protocol.rs": 2855,
     "crates/ketchup-model/src/drawing.rs": 4442,
     "crates/ketchup-model/src/exact_product.rs": 3984,
     "crates/ketchup-model/src/persistence.rs": 4245,
