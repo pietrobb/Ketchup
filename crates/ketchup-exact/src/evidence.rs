@@ -237,6 +237,10 @@ pub struct ExactMeshTriangle {
 pub struct ExactTessellation {
     pub vertices_mm: Vec<[f64; 3]>,
     pub triangles: Vec<ExactMeshTriangle>,
+    /// The surface's outward unit normal at each vertex; zero where it has none.
+    pub normals: Vec<[f32; 3]>,
+    /// The triangle sides, by vertices, along edges where two faces meet smoothly.
+    pub smooth_sides: Vec<[u32; 2]>,
 }
 
 pub const EXACT_VOLUME_MESH_SCHEMA: &str = "ketchup.exact-volume-mesh.v1";

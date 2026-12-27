@@ -1,7 +1,6 @@
 //! Push/Pull of the area between outlines: between the border of a face or a drawn outline and
 //! the closed outlines drawn inside it, which stay where they are. Volumes and bounds are read
 //! from the document evaluated again.
-#![cfg(unix)]
 
 use crate::group_shapes_ui::{
     BOX_MM3, INNER, drawn_outlines, grouped, moved, open_groups, placed as in_group,

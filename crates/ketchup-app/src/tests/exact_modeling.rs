@@ -1904,6 +1904,7 @@ fn solid_tool_preview_survives_accepted_exact_bounds_refresh_and_commits_once() 
         &StepImportMesh {
             vertices_mm,
             triangles,
+            shading: Default::default(),
         },
     )
     .unwrap();

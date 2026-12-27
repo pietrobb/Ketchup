@@ -2,8 +2,8 @@
 
 use crate::protocol::{
     ExportReceipt, FailureDetail, Frame, GraphInput, MAX_REPLY_FRAME_BYTES,
-    MAX_REQUEST_FRAME_BYTES, MeshReceipt, SourceFile, VolumeMeshReceipt, WorkerFailure,
-    WorkerImportPart, WorkerReply, WorkerRequest, protocol_identity, read_frame, write_frame,
+    MAX_REQUEST_FRAME_BYTES, SourceFile, VolumeMeshReceipt, WorkerFailure, WorkerImportPart,
+    WorkerReply, WorkerRequest, protocol_identity, read_frame, write_frame,
 };
 use crate::{
     CamSimulationWireCollision, CamSimulationWireEvidence, CamSimulationWireRequest,
@@ -34,7 +34,7 @@ use ketchup_model::exact_brep_graph::{
 };
 use ketchup_model::exact_product::{EXACT_BREP_GRAPH_EVALUATOR_V1, ExactFaceRole};
 use ketchup_model::graph::{is_sha256_hex, sha256_hex};
-use ketchup_model::import::{MAX_STEP_MESH_TRIANGLES, StepImportMesh, StepMeshTriangle};
+use ketchup_model::import::MAX_STEP_MESH_TRIANGLES;
 use ketchup_model::sheet_metal::{SheetMetalError, SheetMetalShape};
 use ketchup_model::tolerance::limits;
 use ketchup_model::tolerance::{APPROXIMATION, DEFAULT_LINEAR_TOLERANCE_MM, MAX_COORDINATE_MM};
@@ -50,6 +50,7 @@ type WorkerResult = Result<WorkerReply, WorkerFailure>;
 
 mod body_evidence;
 mod cam_simulation;
+mod display_mesh;
 mod failure;
 mod graph_documents;
 mod graph_outputs;
@@ -61,6 +62,7 @@ mod source_document;
 mod surfaces;
 
 use body_evidence::{body_edges, body_faces, imported_mesh_response};
+use display_mesh::write_display_mesh;
 use failure::{backend_failure, geometry_failure};
 use loft::exact_brep_loft_node;
 use source_document::{BuiltPart, SourceDocument, XdeFormat};
@@ -340,37 +342,6 @@ fn exact_brep_graph_mesh_response(
         &output.body.result_fingerprint,
         "tessellate_exact_brep_graph",
     )
-}
-
-/// Writes a display mesh to the caller's file and describes it by count and digest.
-fn write_display_mesh(
-    mesh: ketchup_exact::ExactTessellation,
-    output_path: &Path,
-    result_fingerprint: &str,
-    operation: &str,
-) -> WorkerResult {
-    let mesh = StepImportMesh {
-        vertices_mm: mesh.vertices_mm,
-        triangles: mesh
-            .triangles
-            .into_iter()
-            .map(|triangle| StepMeshTriangle {
-                vertex_indices: triangle.vertex_indices,
-                face_ordinal: triangle.face_ordinal,
-            })
-            .collect(),
-    };
-    let encoded = mesh.encode();
-    std::fs::write(output_path, &encoded)
-        .map_err(|error| backend_failure(operation, &error.to_string()))?;
-    Ok(WorkerReply::Mesh(MeshReceipt {
-        result_fingerprint: result_fingerprint.to_owned(),
-        vertex_count: mesh.vertices_mm.len() as u32,
-        triangle_count: mesh.triangles.len() as u32,
-        sha256: sha256_hex(&encoded),
-        faces: Vec::new(),
-        edges: Vec::new(),
-    }))
 }
 
 fn exact_brep_graph_volume_mesh_response(

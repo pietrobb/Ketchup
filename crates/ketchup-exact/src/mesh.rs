@@ -79,6 +79,16 @@ impl ExactBackend {
         Ok(ExactTessellation {
             vertices_mm,
             triangles,
+            normals: mesh
+                .mesh_normals()
+                .into_iter()
+                .map(|normal| [normal.x, normal.y, normal.z])
+                .collect(),
+            smooth_sides: mesh
+                .mesh_smooth_sides()
+                .into_iter()
+                .map(|side| [side.first, side.second])
+                .collect(),
         })
     }
 

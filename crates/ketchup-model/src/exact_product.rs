@@ -11,7 +11,7 @@ use crate::exact_brep_graph::{
     ExactBRepPlanarSegment,
 };
 use crate::graph::{DerivedIdentity, sha256_hex};
-use crate::import::StepImportMesh;
+use crate::import::{MeshShading, StepImportMesh};
 use crate::tolerance::{APPROXIMATION, MAX_COORDINATE_MM, ROUNDING, TolerancePolicy};
 use crate::topology::{
     TopologicalElementKind, TopologicalElementRef, TopologicalReferenceError,
@@ -167,6 +167,7 @@ pub struct ExactBRepGraphPackage {
     pub vertices: Arc<[ExactVertex]>,
     pub triangles: Arc<[ExactTriangle]>,
     pub triangle_face_ordinals: Arc<[u32]>,
+    pub shading: Arc<MeshShading>,
     pub topological_references: Arc<[TopologicalElementRef]>,
     pub face_evidence: Arc<[ExactBRepGraphFaceEvidence]>,
     pub edge_evidence: Arc<[ExactBRepGraphEdgeEvidence]>,
@@ -569,6 +570,7 @@ impl ExactBRepGraphPackage {
                 .iter()
                 .map(|triangle| triangle.face_ordinal)
                 .collect(),
+            shading: Arc::clone(&mesh.shading),
             topological_references: topological_references.into(),
             face_evidence: evidence.faces.into(),
             edge_evidence: evidence.edges.into(),
@@ -942,16 +944,6 @@ impl ExactBodyPackage {
             TopologicalElementKind::Face,
             self.triangle_face_ordinal(triangle_index)?,
         )
-    }
-
-    /// Ordinal among the face references of the face this triangle belongs to.
-    #[must_use]
-    pub fn triangle_face_ordinal(&self, triangle_index: usize) -> Option<u32> {
-        match self {
-            Self::Graph(package) => package.triangle_face_ordinals.get(triangle_index),
-            Self::Imported(package) => package.triangle_face_ordinals.get(triangle_index),
-        }
-        .copied()
     }
 
     #[must_use]
@@ -3986,6 +3978,7 @@ fn exact_circle_profile(segments: &[ProfileSegment], closed: bool) -> Option<Exa
 
 mod cosmetic_threads;
 mod imported;
+mod mesh_faces;
 pub use imported::{ImportedBodyMesh, ImportedExactPackage};
 #[cfg(test)]
 mod tests;

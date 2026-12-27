@@ -342,6 +342,7 @@ fn install_general_finish_graph_result(shell: &mut Shell, producer_feature_id: F
         &StepImportMesh {
             vertices_mm,
             triangles,
+            shading: Default::default(),
         },
     )
     .unwrap();

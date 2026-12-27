@@ -2,7 +2,7 @@
 //! tessellation, as the desktop renderer draws them.
 
 use super::{ExactProductError, MeshExportSource, Vec3};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// How the triangles sharing one edge meet.
 struct EdgeUse {
@@ -14,7 +14,8 @@ struct EdgeUse {
     crease: bool,
 }
 
-// The same face-boundary / 0.95 normal-dot rule used by the desktop renderer.
+// The same face-boundary / 0.95 normal-dot rule used by the desktop renderer, which
+// draws no edge where two faces of an exact body meet smoothly.
 // These are presentation segments of the accepted tessellation, not exact CAD edges.
 pub(super) fn feature_edges(
     source: MeshExportSource<'_>,
@@ -66,8 +67,13 @@ pub(super) fn feature_edges(
                 });
         }
     }
+    let smooth = match source {
+        MeshExportSource::Exact(package) => package.shading().smooth_edges(),
+        MeshExportSource::Canonical { .. } => BTreeSet::new(),
+    };
     Ok(uses
         .into_iter()
+        .filter(|(edge, _)| !smooth.contains(edge))
         .filter(|(_, usage)| {
             usage.count == 1
                 || if usage.all_faces_known {

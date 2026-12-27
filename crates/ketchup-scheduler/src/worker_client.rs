@@ -646,6 +646,7 @@ impl ExactWorkerClient {
             output_path,
             receipt.vertex_count,
             receipt.triangle_count,
+            receipt.smooth_side_count,
         )?;
         if sha256_hex(&encoded) != receipt.sha256 {
             return Err(WorkerError::Transport(format!(

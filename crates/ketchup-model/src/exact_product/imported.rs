@@ -38,6 +38,7 @@ pub struct ImportedExactPackage {
     pub vertices: Arc<[ExactVertex]>,
     pub triangles: Arc<[ExactTriangle]>,
     pub triangle_face_ordinals: Arc<[u32]>,
+    pub shading: Arc<MeshShading>,
     pub topological_references: Arc<[TopologicalElementRef]>,
     /// The faces and edges measured on the solid, as on a body made here;
     /// empty when the worker did not measure them.
@@ -187,6 +188,7 @@ impl ImportedExactPackage {
                 .iter()
                 .map(|triangle| triangle.face_ordinal)
                 .collect(),
+            shading: Arc::clone(&mesh.shading),
             topological_references: topological_references.into(),
             face_evidence: faces.into(),
             edge_evidence: edges.into(),

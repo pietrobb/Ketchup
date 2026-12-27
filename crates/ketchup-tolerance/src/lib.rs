@@ -112,6 +112,12 @@ pub const IMPORT_REPAIR_TOLERANCE_MM: f64 = 1.0e-2;
 /// several times finer than the 0.5 degree tangency check of class-A surfacing reviews.
 pub const SURFACE_BLEND_ANGLE_RAD: f64 = 1.0e-3;
 
+/// Angle between the normals of two faces along the edge they share, in radians, up to
+/// which the edge is smooth: the picture draws no line there and shades across it. About
+/// 0.6 degree, over the 0.5 degree to which other CAD systems export tangent faces, and
+/// below any crease made on purpose.
+pub const SMOOTH_EDGE_ANGLE_RAD: f64 = 0.01;
+
 /// Difference allowed between the curvatures of a blend surface and the surface it meets
 /// with curvature (G2) continuity, across the seam, as a share of the larger of the
 /// meeting surface's curvature and one over the seam length. Five per cent keeps

@@ -951,6 +951,7 @@ fn pending_native_capture_rejects_exact_registry_replacement_without_document_mu
             face_ordinal,
         })
         .collect(),
+        shading: Default::default(),
     };
     let package = |fingerprint: &str| {
         ExactBodyPackage::Graph(

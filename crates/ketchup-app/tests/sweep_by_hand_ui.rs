@@ -1,14 +1,13 @@
 //! A drawn outline swept along what is picked in the window, driven like a user does: the
 //! solid is evaluated again from the document, so its volume and bounds count
 //! (R1223og-PP-G2, R1223og-PP-11).
-#![cfg(unix)]
 
 use crate::finish_live_ui::{shows, volumes};
 use crate::harness;
 use crate::program_delete_ui::Program;
 use crate::solids_by_hand::{
     assert_close, boxed_with, click, empty, hint_card_shows, idle, point_at,
-    program_owns_the_document, quitting_worker, solids, typed, v, worker,
+    program_owns_the_document, solids, typed, v, worker,
 };
 use eframe::egui::Key;
 use harness::{Shell, ctrl};
@@ -749,6 +748,7 @@ fn a_part_without_solid_is_named_while_it_is_there_and_in_each_document() {
 
 /// A worker that ends in the middle of its work says nothing about the shape: the part is no
 /// word of the status line and is there as soon as one answers.
+#[cfg(unix)]
 #[test]
 fn a_part_the_worker_did_not_get_to_is_not_called_impossible() {
     let directory = tempfile::tempdir().unwrap();
@@ -756,7 +756,7 @@ fn a_part_the_worker_did_not_get_to_is_not_called_impossible() {
     let before = shell.app().action_digest().to_owned();
     shell
         .app_mut()
-        .headless_force_exact_worker_path(quitting_worker(directory.path()));
+        .headless_force_exact_worker_path(crate::solids_by_hand::quitting_worker(directory.path()));
     let cube = rectangle([0.0; 2], [30.0; 2]);
     solid(&mut shell, moved_aside(), cube);
     // It is asked for again after a second.
@@ -779,6 +779,7 @@ fn a_part_the_worker_did_not_get_to_is_not_called_impossible() {
     assert_eq!(shell.app().action_digest(), before);
 }
 
+#[cfg(unix)]
 fn moved_aside() -> Transform {
     placed([200.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])
 }

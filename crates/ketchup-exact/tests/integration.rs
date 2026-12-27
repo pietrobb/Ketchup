@@ -4,6 +4,7 @@
 mod backend;
 mod boundary_surface;
 mod crmath;
+mod display_mesh;
 mod face_measurement;
 mod finish_census;
 mod loft_rail;

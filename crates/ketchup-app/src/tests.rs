@@ -144,6 +144,7 @@ fn install_graph_result(
         &StepImportMesh {
             vertices_mm,
             triangles,
+            shading: Default::default(),
         },
     )
     .unwrap();

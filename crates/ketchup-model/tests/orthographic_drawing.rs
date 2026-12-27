@@ -154,6 +154,7 @@ fn graph_registry_with_circle(
             face_ordinal,
         })
         .collect(),
+        shading: Default::default(),
     };
     let package = ExactBRepGraphPackage::from_worker_evidence(
         &graph,

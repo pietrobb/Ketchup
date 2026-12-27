@@ -384,6 +384,7 @@ fn imported_exact_publication_is_source_bound_best_effort_and_backend_guarded() 
             vertex_indices: [0, 1, 2],
             face_ordinal: 0,
         }],
+        shading: Default::default(),
     };
     let imported =
         ImportedExactPackage::from_snapshot(&snapshot, DEFINITION, source.to_vec(), mesh.clone())
@@ -474,6 +475,7 @@ fn rebinding_an_imported_part_shares_its_mesh_and_references() {
             vertex_indices: [0, 1, 2],
             face_ordinal: 0,
         }],
+        shading: Default::default(),
     };
     let mut document = DocumentStore::new();
     document
@@ -544,6 +546,7 @@ fn serialized_reference_survives_recompute_undo_redo_and_byte_stable_save_open()
             vertex_indices: [0, 1, 2],
             face_ordinal: 0,
         }],
+        shading: Default::default(),
     };
     let mut document = DocumentStore::new();
     document

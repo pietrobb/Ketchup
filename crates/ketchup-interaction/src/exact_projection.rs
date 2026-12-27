@@ -990,6 +990,7 @@ mod tests {
                 vertex_indices: [0, 1, 2],
                 face_ordinal: 0,
             }],
+            shading: Default::default(),
         };
         let package = Arc::new(ExactBodyPackage::Graph(
             ExactBRepGraphPackage::from_worker_evidence(
@@ -1121,6 +1122,7 @@ mod tests {
                 vertex_indices: [0, 1, 2],
                 face_ordinal: 0,
             }],
+            shading: Default::default(),
         };
         let mut document = DocumentStore::new();
         document
