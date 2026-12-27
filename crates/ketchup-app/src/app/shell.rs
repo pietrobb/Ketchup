@@ -71,6 +71,7 @@ impl KetchupApp {
                 write_log: Default::default(),
                 client_export: None,
                 client_overwrite: false,
+                client_parts: None,
                 replace_asks: Default::default(),
                 plugin_consents: Vec::new(),
                 plugin_menu: live_bridge::plugin_menu::PluginMenu::new(),
@@ -438,7 +439,14 @@ impl KetchupApp {
         &self,
         snapshot: &Snapshot,
     ) -> Result<Vec<CurrentVisibleMesh>, ExportError> {
-        self.current_mesh_scene(snapshot, false)
+        match &self.live.client_parts {
+            Some(chosen) => {
+                Self::mesh_scene_of(snapshot, &self.exact.results, "chosen body", |occurrence| {
+                    chosen.holds(occurrence)
+                })
+            }
+            None => self.current_mesh_scene(snapshot, false),
+        }
     }
 
     pub(crate) fn current_mesh_scene(
@@ -454,10 +462,27 @@ impl KetchupApp {
         results: &ExactResultRegistry,
         include_hidden: bool,
     ) -> Result<Vec<CurrentVisibleMesh>, ExportError> {
+        let subject = if include_hidden {
+            "body"
+        } else {
+            "visible body"
+        };
+        Self::mesh_scene_of(snapshot, results, subject, |occurrence| {
+            include_hidden || occurrence.visible
+        })
+    }
+
+    /// The meshes of the `wanted` occurrences; `subject` names what is missing when none has one.
+    fn mesh_scene_of(
+        snapshot: &Snapshot,
+        results: &ExactResultRegistry,
+        subject: &'static str,
+        wanted: impl Fn(&SceneOccurrence) -> bool,
+    ) -> Result<Vec<CurrentVisibleMesh>, ExportError> {
         let occurrences = snapshot
             .scene_query()
             .into_iter()
-            .filter(|occurrence| include_hidden || occurrence.visible)
+            .filter(|occurrence| wanted(occurrence))
             .filter(|occurrence| {
                 snapshot
                     .definition(occurrence.definition_id)
@@ -471,13 +496,7 @@ impl KetchupApp {
             })
             .collect::<Vec<_>>();
         if occurrences.is_empty() {
-            return Err(ExportError::NothingToExport {
-                subject: if include_hidden {
-                    "body"
-                } else {
-                    "visible body"
-                },
-            });
+            return Err(ExportError::NothingToExport { subject });
         }
 
         // Resolved once: per occurrence this rescanned every result of the

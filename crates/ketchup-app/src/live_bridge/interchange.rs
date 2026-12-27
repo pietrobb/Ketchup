@@ -6,7 +6,10 @@
 //! file waits for the user in the window, and writes nothing if the client
 //! disconnected before the user confirmed.
 
-use super::{LiveBridge, Request, Stamp, drawings::local_absolute_path, failure, record_rejection};
+use super::{
+    LiveBridge, Request, Stamp, chosen_parts::ChosenParts, drawings::local_absolute_path, failure,
+    record_rejection,
+};
 use crate::app::import_file::{import_format, parse_unit};
 use crate::app::presentation_export::PresentationRequest;
 use crate::export_bundle::{ExportError, Written};
@@ -366,8 +369,8 @@ pub(super) fn export_code(error: &ExportError) -> &'static str {
     }
 }
 
-/// The parameters of `file action=export`: the visible model in one File menu
-/// export format.
+/// The parameters of `file action=export`: the visible model, or the parts it
+/// names, in one File menu export format.
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExportRequest {
@@ -384,6 +387,11 @@ pub struct ExportRequest {
     /// For cam_nc: the operations of the program, each naming a face of the plan's part.
     #[serde(default)]
     pub cam_operations: Option<Vec<CamFaceOperationRequest>>,
+    /// Write only these parts, and those of `tags`, shown or hidden.
+    #[serde(default)]
+    pub parts: Option<Vec<String>>,
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
     /// Replace a file and loss report Kečup wrote at `path`, unchanged since.
     #[serde(default)]
     pub overwrite: bool,
@@ -400,6 +408,8 @@ pub(super) struct ExportTarget {
     pub(super) cam_dialect: Option<CamPostprocessorDialect>,
     /// The operations of a cam_nc program, in order; none faces the stock.
     pub(super) cam_operations: Vec<CamOperation>,
+    /// The parts to write instead of the visible ones, when the client chose them.
+    pub(super) chosen: Option<Arc<ChosenParts>>,
 }
 
 impl LiveBridge {
@@ -596,10 +606,12 @@ impl LiveBridge {
             overwrite,
             cam_dialect,
             cam_operations,
+            chosen,
         } = Self::export_target(app, request, ui_busy)?;
         Self::require_request_authority(cancelled)?;
         app.live.client_export = Some(Arc::clone(cancelled));
         app.live.client_overwrite = overwrite;
+        app.live.client_parts = chosen.clone();
         let exported = match (drawing_scale, cam_dialect) {
             (Some(scale), _) => app.export_current_plan_dxf_to(Path::new(&path), scale),
             (None, Some(dialect)) => app.export_current_cam_program_to(
@@ -612,7 +624,12 @@ impl LiveBridge {
         };
         app.live.client_export = None;
         app.live.client_overwrite = false;
-        Self::exported(&path, &export_format, exported)
+        app.live.client_parts = None;
+        let mut answer = Self::exported(&path, &export_format, exported)?;
+        if let Some(chosen) = chosen {
+            chosen.describe(&mut answer);
+        }
+        Ok(answer)
     }
 
     /// The path and format of an export request the window takes now.
@@ -629,6 +646,8 @@ impl LiveBridge {
             image,
             cam_dialect,
             cam_operations,
+            parts,
+            tags,
             overwrite,
         }) = request
         else {
@@ -741,6 +760,7 @@ impl LiveBridge {
                 json!({"path": path}),
             ));
         }
+        let chosen = ChosenParts::of_request(app, &export_format, parts, tags)?.map(Arc::new);
         Ok(ExportTarget {
             path,
             export_format,
@@ -748,6 +768,7 @@ impl LiveBridge {
             overwrite,
             cam_dialect,
             cam_operations,
+            chosen,
         })
     }
 

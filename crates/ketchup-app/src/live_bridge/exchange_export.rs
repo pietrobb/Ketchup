@@ -24,6 +24,7 @@ pub(super) struct ExchangeExportJob {
     path: String,
     export_format: String,
     overwrite: bool,
+    chosen: Option<Arc<super::chosen_parts::ChosenParts>>,
     receiver: mpsc::Receiver<ClientExchangeExport>,
 }
 
@@ -95,13 +96,15 @@ impl LiveBridge {
         };
         let started = Self::export_target(app, request, ui_busy).and_then(|target| {
             Self::require_request_authority(&cancelled)?;
-            let receiver = app
-                .start_client_exchange_export(
-                    format,
-                    Path::new(&target.path),
-                    Arc::clone(&cancelled),
-                    context,
-                )
+            app.live.client_parts = target.chosen.clone();
+            let receiver = app.start_client_exchange_export(
+                format,
+                Path::new(&target.path),
+                Arc::clone(&cancelled),
+                context,
+            );
+            app.live.client_parts = None;
+            let receiver = receiver
                 .map_err(|error| Self::export_failed(&target.path, &target.export_format, error))?;
             Ok((target, receiver))
         });
@@ -114,6 +117,7 @@ impl LiveBridge {
                     path: target.path,
                     export_format: target.export_format,
                     overwrite: target.overwrite,
+                    chosen: target.chosen,
                     receiver,
                 }));
                 context.request_repaint_after(Duration::from_millis(10));
@@ -151,7 +155,12 @@ impl LiveBridge {
         };
         take_error_details();
         let written = app.finish_client_exchange_export(export, &job.cancelled, job.overwrite);
-        let result = Self::exported(&job.path, &job.export_format, written);
+        let result = Self::exported(&job.path, &job.export_format, written).map(|mut answer| {
+            if let Some(chosen) = &job.chosen {
+                chosen.describe(&mut answer);
+            }
+            answer
+        });
         Self::reply(app, job.id, &job.reply, result);
         context.request_repaint();
     }

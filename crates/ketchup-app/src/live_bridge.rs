@@ -65,6 +65,7 @@ use std::{
 mod admission;
 pub mod bootstrap;
 mod busy;
+pub(crate) mod chosen_parts;
 pub mod consent;
 mod document_context;
 mod drawing_edit;

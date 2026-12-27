@@ -37,6 +37,8 @@ struct ExchangeExportJob {
     model: Arc<Vec<(ExactBodyPackage, SceneOccurrence)>>,
     executable: PathBuf,
     blobs: ketchup_model::persistence::Blobs,
+    /// The parts a client chose, which `model` holds instead of the visible ones.
+    chosen: Option<Arc<crate::live_bridge::chosen_parts::ChosenParts>>,
 }
 
 impl ExchangeExportJob {
@@ -176,6 +178,7 @@ impl KetchupApp {
             model: Arc::new(model),
             executable,
             blobs: self.file.container_data.blobs().clone(),
+            chosen: self.live.client_parts.clone(),
         })
     }
 
@@ -221,7 +224,14 @@ impl KetchupApp {
                     .into(),
             );
         }
-        self.publish_exchange_export(job.format, &job.path, &job.snapshot, &job.model, bytes)
+        self.publish_exchange_export(
+            job.format,
+            &job.path,
+            &job.snapshot,
+            &job.model,
+            job.chosen.as_deref(),
+            bytes,
+        )
     }
 
     /// Starts the export a client asked for on a thread, so the window keeps
@@ -345,6 +355,7 @@ impl KetchupApp {
                 &task.path,
                 &task.snapshot,
                 &task.model,
+                None,
                 bytes,
             )
         });
@@ -359,9 +370,10 @@ impl KetchupApp {
         path: &Path,
         snapshot: &Snapshot,
         model: &[(ExactBodyPackage, SceneOccurrence)],
+        chosen: Option<&crate::live_bridge::chosen_parts::ChosenParts>,
         bytes: Vec<u8>,
     ) -> Result<Written, ExportError> {
-        let (report, domain, consent) = match format {
+        let (mut report, domain, consent) = match format {
             ExchangeFormat::Step => (
                 exact_model_step_loss_report(snapshot, model),
                 &b"ketchup.current-model-step-export.v1"[..],
@@ -394,6 +406,9 @@ impl KetchupApp {
             ),
         };
         let report_path = path.with_extension(format!("{}.loss.txt", format.key()));
+        if let Some(chosen) = chosen {
+            report.push_str(&chosen.loss_line());
+        }
         let report = crate::export_bundle::loss_report_naming(&report, &bytes);
         let evidence = super::export::export_bundle_evidence(
             domain,

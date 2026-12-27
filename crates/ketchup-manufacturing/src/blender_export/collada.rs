@@ -42,6 +42,14 @@ pub fn model_dae_export(
     {
         return Err(ExactProductError::StaleResult);
     }
+    model_dae_export_including_hidden(snapshot, instances)
+}
+
+/// [`model_dae_export`] of the supplied geometry even when the current layer state hides it.
+pub fn model_dae_export_including_hidden(
+    snapshot: &Snapshot,
+    instances: &[MeshGlbInstance<'_>],
+) -> Result<DaeExport, ExactProductError> {
     validate_instances(snapshot, instances)?;
 
     // A mirrored instance shares the geometry of an unmirrored one under its mirroring

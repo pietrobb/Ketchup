@@ -21,6 +21,8 @@ fn export(path: &Path) -> Request {
         image: None,
         cam_dialect: None,
         cam_operations: None,
+        parts: None,
+        tags: None,
         overwrite: false,
     })
 }
