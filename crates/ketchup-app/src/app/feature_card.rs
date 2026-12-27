@@ -452,6 +452,68 @@ hole(lid, "z+", at=(90, 50), diameter=4, depth=10, through=True, id="bez_popisu"
         assert_machining_told(&mut opened, false, "after opening the file");
     }
 
+    /// The window of a lever joined to the lid is told, not the lever. The hole of a body cut out
+    /// of the lid is not in the lid, so the floor it would have opened in is that body's.
+    #[test]
+    fn a_cut_in_a_joined_body_is_told_too() {
+        let describe = |part: &str, [title, note]: [&str; 2]| {
+            format!("describe({part}, title=\"{title}\", note=\"{note}\")\n")
+        };
+        for (bodies, finish) in [(true, false), (false, false), (true, true), (false, true)] {
+            let told = |part, card| {
+                if bodies {
+                    describe(part, card)
+                } else {
+                    String::new()
+                }
+            };
+            let source = [
+                "lid = box(\"kryt\", (100, 60, 10))\n",
+                "lever = box(\"packa\", (20, 20, 15), at=(70, 10, 10))\n",
+                &told("lever", LEVER),
+                "window = cut(lever, profile=[[\"s\", (5, 5), (15, 5)], [\"e\", (15, 5), (15, 15)], [\"n\", (15, 15), (5, 15)], [\"w\", (5, 15), (5, 5)]], name=\"okno\", through=True)\n",
+                &describe("window", HOOK),
+                "union(lid, lever)\n",
+                "recess = box(\"vyrez\", (30, 30, 10), at=(10, 20, 4), tool=True)\n",
+                &told("recess", SLOT),
+                "pin = hole(recess, \"z-\", at=(15, 15), diameter=6, depth=3, id=\"cap\")\n",
+                &describe("pin", CABLE),
+                "subtract(lid, recess)\n",
+                if finish {
+                    "fillet(lid, edges=[(\"x-\", \"y-\")], radius=3)\n"
+                } else {
+                    ""
+                },
+                "box(\"plain\", (20, 30, 40), at=(200, 0, 0))\n",
+            ]
+            .concat();
+            let mut app = app(&source);
+            for when in ["owned by the program", "detached"] {
+                if when == "detached" {
+                    scale(&mut app, "plain");
+                    assert!(app.document.current_rule_program().is_none());
+                    evaluate_exact(&mut app);
+                }
+                let body = |title| if bodies { vec![title] } else { vec![] };
+                for (min, max, count, expected) in [
+                    ([74.9, 14.9, 11.0], [85.1, 25.1, 24.0], 4, vec![HOOK[0]]),
+                    ([69.9, 15.0, 11.0], [70.1, 25.0, 24.0], 1, body(LEVER[0])),
+                    // The floor and a wall of the recess.
+                    ([20.0, 30.0, 3.9], [30.0, 40.0, 7.1], 1, body(SLOT[0])),
+                    ([9.9, 30.0, 5.0], [10.1, 40.0, 9.0], 1, body(SLOT[0])),
+                    ([1.0, 60.0, 1.0], [99.0, 60.0, 9.0], 1, vec![]),
+                ] {
+                    let faces = faces_within(&app, min, max);
+                    assert!(faces.len() >= count, "{when}: {min:?}: {}", faces.len());
+                    for face in faces {
+                        assert!(app.select_topological_locator(face), "{when}: {min:?}");
+                        assert_eq!(shown(&mut app), expected, "{when}: {min:?}\n{source}");
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_click_in_a_group_names_the_feature_too() {
         let mut app = app(&format!(

@@ -127,11 +127,26 @@ impl Part {
     }
 
     /// This part with each hole, pocket and cut `describe()` says something of as a body
-    /// subtracted from it, called and described like the operation.
+    /// subtracted from it, called and described like the operation; those of a body joined to
+    /// it too.
     #[must_use]
     pub fn with_described_machining(&self) -> Self {
+        self.with_machining_told(true)
+    }
+
+    /// With `whole` false only the booleans of this body are told: of a tool that is subtracted
+    /// or intersected the solid takes the shape and the booleans, not the holes and cuts.
+    fn with_machining_told(&self, whole: bool) -> Self {
         let mut part = self.clone();
         for (index, operation) in part.operations.iter_mut().enumerate() {
+            if let ProgramOperation::Boolean(boolean) = operation {
+                let joined = boolean.kind == ProgramBooleanKind::Union;
+                boolean.tool = boolean.tool.with_machining_told(joined);
+                continue;
+            }
+            if !whole {
+                continue;
+            }
             let cards = self.cards_of(operation.name());
             if cards.iter().all(|(_, text)| text.is_none()) {
                 continue;
@@ -178,15 +193,18 @@ impl Part {
     /// Whether [`Part::face_features`] has any body, hole, pocket or cut to tell.
     #[must_use]
     pub fn has_described_features(&self) -> bool {
-        self.has_described_bodies()
-            || (self.operations.iter())
-                .flat_map(|operation| self.cards_of(operation.name()))
-                .any(|(_, text)| text.is_some())
+        self.tells_features(true)
     }
 
-    fn has_described_bodies(&self) -> bool {
-        self.booleans()
-            .any(|boolean| boolean.tool.is_described() || boolean.tool.has_described_bodies())
+    /// `whole` as in [`Part::with_machining_told`].
+    fn tells_features(&self, whole: bool) -> bool {
+        self.booleans().any(|boolean| {
+            let joined = boolean.kind == ProgramBooleanKind::Union;
+            boolean.tool.is_described() || boolean.tool.tells_features(joined)
+        }) || whole
+            && (self.operations.iter())
+                .flat_map(|operation| self.cards_of(operation.name()))
+                .any(|(_, text)| text.is_some())
     }
 
     /// The described body the face called `name` comes from; `name` is the program's or the
