@@ -253,6 +253,12 @@ impl Report {
         }
     }
 
+    /// Whether the program this report describes makes a part called `name`.
+    #[must_use]
+    pub fn has_part(&self, name: &str) -> bool {
+        self.part_prints.contains_key(name)
+    }
+
     /// Replaces the issues (e.g. after an exact check) and recounts them. A
     /// report whose checks did not finish is not `ok`: nothing says it is.
     pub fn set_issues(&mut self, mut issues: Vec<Issue>) {

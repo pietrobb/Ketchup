@@ -1415,6 +1415,7 @@ impl KetchupApp {
         let ui_busy = ui_busy(context);
         bridge.poll_apply_and_verify_job(self, context, ui_busy);
         bridge.poll_program_check_job(self, context);
+        bridge.follow_view_changes(self);
         for _ in 0..4 {
             let Ok(queued) = bridge.queue.try_recv() else {
                 break;
@@ -1431,7 +1432,11 @@ impl KetchupApp {
             if queued.cancelled.load(Ordering::Acquire) {
                 continue;
             }
-            if !program_check::edits_nothing(&queued.request) {
+            // Another client's request would find the window busy with the check.
+            let same_client = bridge.session == queued.session;
+            if !(program_check::edits_nothing(&queued.request)
+                || same_client && program_check::changes_only_the_view(&queued.request))
+            {
                 bridge.supersede_answered_check();
             }
             if bridge.session != queued.session
@@ -1447,6 +1452,7 @@ impl KetchupApp {
                 continue;
             }
             bridge.activate_client(queued.session);
+            bridge.follow_view_changes(self);
             let stamp = self.live_bridge_stamp();
             let begun = (queued.id, stamp.clone(), self.file.container_data.clone());
             bridge.started.insert(queued.session, begun);

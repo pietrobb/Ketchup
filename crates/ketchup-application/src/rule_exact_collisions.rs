@@ -259,6 +259,26 @@ fn revision(snapshot: &Snapshot) -> (u64, u64) {
     (snapshot.document_id().0, snapshot.revision_id())
 }
 
+fn name_hidden(exact: &mut Value, hidden: &BTreeSet<String>) {
+    let named: Vec<_> = hidden.iter().take(REPORTED_HIDDEN_PARTS).collect();
+    exact["hidden_parts"] = json!(named);
+    exact["hidden_parts_total"] = json!(hidden.len());
+}
+
+/// Names the parts hidden in `snapshot` in the answer `exact` of an earlier check of the
+/// same model, whose layers were switched since; an answer that names none stays as it is.
+pub fn refresh_hidden_parts(exact: &mut Value, snapshot: &Snapshot, report: &Report) {
+    if exact.get("hidden_parts").is_none() {
+        return;
+    }
+    let hidden = (snapshot.scene_query().into_iter())
+        .filter(|part| !part.visible)
+        .filter_map(|part| crate::rule_program_part_name(snapshot, &part.instance_path))
+        .filter(|name| report.has_part(name))
+        .collect();
+    name_hidden(exact, &hidden);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn verify_candidates(
     snapshot: &Snapshot,
@@ -391,13 +411,7 @@ fn verify_candidates(
         apply_exact_pairs(report, model, shapes, &answer, deadline, &cancel);
     summary["measured_part_count"] = json!(checked.len());
     summary["kept_part_count"] = json!(kept.len());
-    summary["hidden_parts"] = json!(
-        hidden
-            .iter()
-            .take(REPORTED_HIDDEN_PARTS)
-            .collect::<Vec<_>>()
-    );
-    summary["hidden_parts_total"] = json!(hidden.len());
+    name_hidden(&mut summary, &hidden);
     if let Some(motions) = crate::collision::settle_motion_conditions(
         snapshot,
         model,
