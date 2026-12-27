@@ -94,14 +94,30 @@ struct Loop {
     line: usize,
     /// Where it sets each variable first, and whether as what it loops over.
     sets: BTreeMap<String, (usize, bool)>,
-    /// Set by now in every pass that gets here.
-    set_in_pass: BTreeSet<String>,
+    pass: Pass,
     /// Used in a pass before it is set there: the loop carries it on, as a sum does.
     carried: BTreeSet<String>,
     /// Where a function called in the loop uses a variable.
     used_by_function: BTreeMap<String, usize>,
-    /// Some pass may end early.
-    jumps: bool,
+    /// This loop and those in it the walk is in, the innermost last.
+    ends: Vec<Ends>,
+}
+
+/// What a pass of the outermost loop has set by now.
+#[derive(Clone, Default)]
+struct Pass {
+    set: BTreeSet<String>,
+    /// Those of `set` no `break` or `continue` leaves unset.
+    always: BTreeSet<String>,
+}
+
+/// How the passes of a loop may end early.
+struct Ends {
+    /// Always set before the loop.
+    before: BTreeSet<String>,
+    /// Always set at each `continue` so far.
+    at_continue: Option<BTreeSet<String>>,
+    breaks: bool,
 }
 
 struct Walk<'a> {
@@ -154,14 +170,31 @@ impl Walk<'_> {
                     self.in_loop = Some(Loop {
                         line: self.line(statement.span),
                         sets: BTreeMap::new(),
-                        set_in_pass: BTreeSet::new(),
+                        pass: Pass::default(),
                         carried: BTreeSet::new(),
                         used_by_function: BTreeMap::new(),
-                        jumps: false,
+                        ends: Vec::new(),
+                    });
+                }
+                if let Some(each) = &mut self.in_loop {
+                    each.ends.push(Ends {
+                        before: each.pass.always.clone(),
+                        at_continue: None,
+                        breaks: false,
                     });
                 }
                 self.target(&each.var, false, true);
                 self.statement(&each.body);
+                if let Some(each) = &mut self.in_loop
+                    && let Some(ends) = each.ends.pop()
+                {
+                    // What a loop with a `break` sets is what it searches for.
+                    if ends.breaks {
+                        each.pass.always = ends.before;
+                    } else if let Some(set) = ends.at_continue {
+                        each.pass.always.retain(|name| set.contains(name));
+                    }
+                }
                 if outermost {
                     self.leave_loop();
                 }
@@ -184,9 +217,20 @@ impl Walk<'_> {
                     self.set(&name.ident, self.line(name.span), false, false);
                 }
             }
-            StmtP::Break | StmtP::Continue => {
-                if let Some(each) = &mut self.in_loop {
-                    each.jumps = true;
+            StmtP::Break => {
+                if let Some(ends) = self.in_loop.as_mut().and_then(|each| each.ends.last_mut()) {
+                    ends.breaks = true;
+                }
+            }
+            StmtP::Continue => {
+                if let Some(each) = &mut self.in_loop
+                    && let Some(ends) = each.ends.last_mut()
+                {
+                    let always = &each.pass.always;
+                    match &mut ends.at_continue {
+                        Some(set) => set.retain(|name| always.contains(name)),
+                        None => ends.at_continue = Some(always.clone()),
+                    }
                 }
             }
             StmtP::Return(_) | StmtP::Pass => {}
@@ -195,24 +239,24 @@ impl Walk<'_> {
 
     /// Either branch may have run: what one of them did to a variable may be so.
     fn branches(&mut self, then: &AstStmt, otherwise: Option<&AstStmt>) {
-        let set_in_pass =
-            |walk: &Self| (walk.in_loop.as_ref()).map(|each| each.set_in_pass.clone());
+        let pass = |walk: &Self| (walk.in_loop.as_ref()).map(|each| each.pass.clone());
         // A loop changes the variables only once it is left.
         let variables = (self.in_loop.is_none()).then(|| self.variables.clone());
-        let set = set_in_pass(self);
+        let before = pass(self);
         self.statement(then);
         let after_then = variables.map_or_else(BTreeMap::new, |variables| {
             std::mem::replace(&mut self.variables, variables)
         });
-        let set_by_then = set_in_pass(self);
-        if let (Some(each), Some(set)) = (&mut self.in_loop, set) {
-            each.set_in_pass = set;
+        let by_then = pass(self);
+        if let (Some(each), Some(before)) = (&mut self.in_loop, before) {
+            each.pass = before;
         }
         if let Some(otherwise) = otherwise {
             self.statement(otherwise);
         }
-        if let (Some(each), Some(set)) = (&mut self.in_loop, set_by_then) {
-            each.set_in_pass.retain(|name| set.contains(name));
+        if let (Some(each), Some(then)) = (&mut self.in_loop, by_then) {
+            each.pass.set.retain(|name| then.set.contains(name));
+            (each.pass.always).retain(|name| then.always.contains(name));
         }
         for (name, then) in after_then {
             match self.variables.get_mut(&name) {
@@ -246,7 +290,8 @@ impl Walk<'_> {
         if let Some(each) = &mut self.in_loop {
             let first = each.sets.entry(name.to_owned()).or_insert((line, looped));
             first.1 |= looped;
-            each.set_in_pass.insert(name.to_owned());
+            each.pass.set.insert(name.to_owned());
+            each.pass.always.insert(name.to_owned());
             return;
         }
         let variable = Variable {
@@ -288,10 +333,10 @@ impl Walk<'_> {
         if let Some(each) = &mut self.in_loop {
             if by_function {
                 each.used_by_function.entry(name.to_owned()).or_insert(line);
-            } else if !each.set_in_pass.contains(name) {
+            } else if !each.pass.set.contains(name) {
                 each.carried.insert(name.to_owned());
             }
-            if each.set_in_pass.contains(name) {
+            if each.pass.set.contains(name) {
                 return;
             }
         }
@@ -327,7 +372,7 @@ impl Walk<'_> {
                 continue;
             };
             // One set only in some passes and not used before is what a search finds.
-            let always = looped || (each.set_in_pass.contains(&name) && !each.jumps);
+            let always = looped || each.pass.always.contains(&name);
             let meant =
                 each.carried.contains(&name) || variable.awaits_value || !(variable.used || always);
             if meant {
@@ -513,6 +558,19 @@ mod tests {
             ),
             one("y", [1, 3, 5, 7])
         );
+        // Set in every pass, though some end early after it or a loop in the loop does.
+        assert_eq!(
+            told(
+                "y = 5\nfor r in [1, 2]:\n    y = r\n    if r == 2:\n        continue\n    print(r)\nprint(y)\n"
+            ),
+            one("y", [1, 2, 3, 7])
+        );
+        assert_eq!(
+            told(
+                "y = 5\nfor a in [1]:\n    y = a\n    for b in [2]:\n        if b:\n            break\nprint(y)\n"
+            ),
+            one("y", [1, 2, 3, 7])
+        );
         // Told once, whatever uses it.
         assert_eq!(
             told("y = 5\nfor r in [1]:\n    y = r\nprint(y)\nprint(y)\n"),
@@ -554,6 +612,9 @@ mod tests {
             // A search, and one told to await its value.
             "f = 0\nfor r in [1]:\n    if r:\n        f = r\nprint(f)\n",
             "f = 0\nfor r in [1]:\n    f = r\n    if r:\n        break\nprint(f)\n",
+            "f = 0\nfor r in [1]:\n    if r:\n        continue\n    f = r\nprint(f)\n",
+            "f = 0\nfor a in [1]:\n    for b in [2]:\n        if b:\n            continue\n        f = b\nprint(f)\n",
+            "f = 0\nfor a in [1]:\n    for b in [2]:\n        f = b\n        if b:\n            break\nprint(f)\n",
             "f = None\nfor r in [1]:\n    f = r\nprint(f)\n",
             "f = None\nfor f in [1]:\n    pass\nprint(f)\n",
             // Set again before it is used, or not used again.
