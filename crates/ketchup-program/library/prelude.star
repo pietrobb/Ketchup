@@ -68,7 +68,8 @@ def sheet_feature_control_frame(name, sheet, view, line, characteristic, toleran
 #     describe(hole(lid, "z+", at=(20, 20), diameter=4, depth=6), title="Screw hole", note="Holds the lid.")
 #     describe(pocket(lid, "z+", rect=(50, 20, 80, 26), depth=4), title="Cable groove")
 #     describe(cut(lid, profile=window, through=True), title="Window", note="Shows the display.")
-#     See topic machining for groove(), hole_row(), pocket_shape(), boss() and the rest.
+#     See topic machining for groove(), hole_row(), pocket_shape(), boss() and the rest, topic
+#     joinery for the holes of dowels() and hinge().
 #   Every body (box, extrude, revolve, sweep, loft) takes material=, color=
 #   (0-255 channels), attributes= (a dict of strings), tags= and grounded=False.
 #   tags= names document tags (layers), one name or a list, e.g. tags=["concept", "roof"].
@@ -1117,8 +1118,10 @@ def boss(part, face, profile, height, name = "boss", keep = [], title = None, no
 #     and the part keeps its weight. Parts tagged `fixed` (cladding screwed to the
 #     studs, insulation held between them) hang from or lean on members as if joined,
 #     and what they touch below takes none of their load.
-#   dowels(a, b, dowel="8x35", count=, margin=50, spacing=250, clearance=1.5, rest=6, offset=0)
-#     drills matching holes into two touching parts and records the joint.
+#   dowels(a, b, dowel="8x35", count=, margin=50, spacing=250, clearance=1.5, rest=6, offset=0,
+#         title=, note=)
+#     drills matching holes into two touching parts and records the joint. title= and note= say,
+#     in the user's language, what its holes are for: shown when one is clicked, as describe() is.
 #     offset is signed mm along the selected row (positive towards increasing contact u/v).
 #     It shifts both mating patterns from the margin-based centres, without changing count or depth.
 #     Returns world centres and logs nonzero offsets; no automatic staggering or safety claim.
@@ -1130,7 +1133,8 @@ def boss(part, face, profile, height, name = "boss", keep = [], title = None, no
 #     longer than its dowel end; e.g. 8x35 side-to-shelf: 12 mm + 26 mm.
 #   hinge(door, side, count=None, margin=None, cup=35, cup_depth=13,
 #         cup_edge=4, setback=37, pitch=32, plate_hole=5, plate_depth=12,
-#         max_gap=4, name=None)  -> world centres of the cups
+#         max_gap=4, name=None, title=, note=, plate_title=, plate_note=)
+#     -> world centres of the cups
 #     concealed cup hinges on the door edge next to `side`, inset or overlay:
 #     cup holes in the door's inner face (cup_edge mm from its edge), two
 #     mounting-plate holes per hinge in the side's inner face, setback mm
@@ -1138,6 +1142,8 @@ def boss(part, face, profile, height, name = "boss", keep = [], title = None, no
 #     door across its reveal (up to max_gap mm), so it is not floating.
 #     count defaults by door height (<= 900 mm: 2, 1600: 3, 2000: 4, else 5),
 #     margin (door end to cup centre) to min(100, a quarter of the height).
+#     title= and note= say what the cup holes are for, plate_title= and plate_note= the same
+#     of the mounting-plate holes, as in dowels().
 #   contact(a, b) (see placement) finds the face they share.
 
 # name: (diameter, length) in mm
@@ -1432,7 +1438,8 @@ def joint_link(operations, hardware = []):
     """
     return struct(operations = operations, hardware = hardware)
 
-def dowels(a, b, dowel = "8x35", count = None, margin = 50, spacing = 250, clearance = 1.5, rest = 6, offset = 0):
+def dowels(a, b, dowel = "8x35", count = None, margin = 50, spacing = 250, clearance = 1.5, rest = 6, offset = 0,
+           title = None, note = None):
     """Dowels a and b along the face where they touch.
 
     Holes are drilled into both parts from the shared face, so moving a part
@@ -1446,7 +1453,8 @@ def dowels(a, b, dowel = "8x35", count = None, margin = 50, spacing = 250, clear
     consuming end margin; it never changes its count, direction or depths.
     Returned world centres and the printed offset announce the placement.
     Opposing-hole validation still reports unsafe placements; this does not
-    certify assembly feasibility or load capacity.
+    certify assembly feasibility or load capacity. `title` and `note` say what
+    the holes are for.
     """
     if dowel not in DOWELS:
         fail("dowels(): unknown dowel %r; use one of %s" % (dowel, sorted(DOWELS.keys())))
@@ -1473,6 +1481,8 @@ def dowels(a, b, dowel = "8x35", count = None, margin = 50, spacing = 250, clear
     for i, point in enumerate(points):
         first = hole(a, c.face_a, world = point, diameter = diameter, depth = depth_a, id = "dowel:%s:%d" % (part_info(b).name, i + 1))
         second = hole(b, c.face_b, world = point, diameter = diameter, depth = depth_b, id = "dowel:%s:%d" % (part_info(a).name, i + 1))
+        for made in [first, second]:
+            _described(made, title, note)
         links.append(joint_link([first, second]))
     joint(a, b, kind = "dowel", fasteners = points, fastener = "dowel " + dowel, links = links)
     if offset != 0:
@@ -1565,7 +1575,8 @@ def _own_axis(info, direction):
 HINGES_BY_HEIGHT = [(900, 2), (1600, 3), (2000, 4)]
 
 def hinge(door, side, count = None, margin = None, cup = 35, cup_depth = 13, cup_edge = 4,
-          setback = 37, pitch = 32, plate_hole = 5, plate_depth = 12, max_gap = 4, name = None):
+          setback = 37, pitch = 32, plate_hole = 5, plate_depth = 12, max_gap = 4, name = None,
+          title = None, note = None, plate_title = None, plate_note = None):
     """Concealed cup hinges hanging `door` on `side` (inset or overlay).
 
     The hinge edge is the door edge towards the side; the door's inner face is
@@ -1573,7 +1584,9 @@ def hinge(door, side, count = None, margin = None, cup = 35, cup_depth = 13, cup
     cup_edge mm from that edge; each hinge's mounting plate takes two holes in
     the side's face towards the door, setback mm behind the door's inner face
     and pitch mm apart. The hinge joint carries the door across a reveal of up
-    to max_gap mm. Each cup and its two plate holes are explicitly linked to their hinge. Returns the cup centres (world)."""
+    to max_gap mm. Each cup and its two plate holes are explicitly linked to their hinge.
+    `title` and `note` say what the cups are for, `plate_title` and `plate_note` the plate holes.
+    Returns the cup centres (world)."""
     di, si = part_info(door), part_info(side)
     to_side = vec_sub(vec_add(si.min, si.max), vec_add(di.min, di.max))
     across = getattr(si, "xyz"[_thinnest(si)])
@@ -1616,12 +1629,14 @@ def hinge(door, side, count = None, margin = None, cup = 35, cup_depth = 13, cup
         local[l] = height_at
         centre = _world(di, local)
         cups.append(centre)
-        operations = [hole(door, door_face, world = centre, diameter = cup, depth = cup_depth, id = "%s:cup:%d" % (label, i + 1))]
+        bored = hole(door, door_face, world = centre, diameter = cup, depth = cup_depth, id = "%s:cup:%d" % (label, i + 1))
+        operations = [_described(bored, title, note)]
         plate = vec_add(centre, vec_scale(inward, setback))
         plate = vec_add(plate, vec_scale(across, plane - _dot(plate, across)))
         for j, offset in enumerate([-pitch / 2.0, pitch / 2.0]):
-            operations.append(hole(side, side_face, world = vec_add(plate, vec_scale(along, offset)), diameter = plate_hole,
-                 depth = plate_depth, id = "%s:plate:%d.%d" % (label, i + 1, j + 1)))
+            drilled = hole(side, side_face, world = vec_add(plate, vec_scale(along, offset)), diameter = plate_hole,
+                 depth = plate_depth, id = "%s:plate:%d.%d" % (label, i + 1, j + 1))
+            operations.append(_described(drilled, plate_title, plate_note))
         links.append(joint_link(operations))
     # The reveal found, not one stated: over 1 mm, so that a hair of it is still a near_gap.
     joint(door, side, kind = "hinge", fasteners = cups, fastener = "hinge %s mm with plate" % cup, links = links, max_gap = max(gap + 0.5, 1.1), name = label)

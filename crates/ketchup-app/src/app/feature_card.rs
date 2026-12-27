@@ -467,6 +467,48 @@ describe(groove(lid, "z+", along="y", width=4, depth=3, offset=10, margin=5), ti
         }
     }
 
+    /// The holes a joint drills into both of its parts; the part clicked is the one called "kryt".
+    #[test]
+    fn a_click_in_a_hole_of_a_dowel_or_a_hinge_names_it() {
+        for (side, other) in [("kryt", "b"), ("a", "kryt")] {
+            let dowelled = format!(
+                r#"
+a = board("{side}", (18, 300, 600))
+b = board("{other}", (400, 300, 18), at=(18, 0, 0))
+dowels(a, b, dowel="8x30", margin=50, title="{}", note="{}")
+"#,
+                SLOT[0], SLOT[1]
+            );
+            let hinged = format!(
+                r#"
+s = board("{side}", (18, 350, 600))
+d = board("{other}", (560, 18, 560), at=(20, 0, 20))
+hinge(d, s, count=2, margin=100, title="{}", note="{}", plate_title="{}", plate_note="{}")
+"#,
+                CABLE[0], CABLE[1], LEVER[0], LEVER[1]
+            );
+            // Two dowels, two cups or two plates of two holes, each with a wall and a floor.
+            let (dowelled_size, hinge_size, hinge_hole, hinge_faces) = if side == "kryt" {
+                ([18.0, 300.0, 600.0], [18.0, 350.0, 600.0], LEVER[0], 8)
+            } else {
+                ([400.0, 300.0, 18.0], [560.0, 18.0, 560.0], CABLE[0], 4)
+            };
+            for (source, size, expected, count) in [
+                (dowelled, dowelled_size, SLOT[0], 4),
+                (hinged, hinge_size, hinge_hole, hinge_faces),
+            ] {
+                let mut app = app(&source);
+                // A face whose centre lies inside the board is one of a hole.
+                let faces = faces_within(&app, [0.1; 3], size.map(|side| side - 0.1));
+                assert!(faces.len() >= count, "{expected}: {}", faces.len());
+                for face in faces {
+                    assert!(app.select_topological_locator(face), "{expected}");
+                    assert_eq!(shown(&mut app), [expected], "{source}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn described_machining_stays_told_when_an_edit_detaches_the_program() {
         let mut app = app(&machined("box(\"plain\", (20, 30, 40), at=(200, 0, 0))\n"));
