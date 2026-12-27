@@ -1592,7 +1592,7 @@ fn a_wall_to_another_leg_of_a_cut_the_hole_meets_is_told() {
 }
 
 /// The walls beside one operation, by the face each stands to. One that runs on
-/// round a corner, or along a side drawn in pieces, is one wall.
+/// along a side drawn in pieces is one wall, round a corner it is another.
 #[test]
 fn the_walls_beside_one_operation_are_told_by_face() {
     let walls = |machining: &str| {
@@ -1632,10 +1632,13 @@ fn the_walls_beside_one_operation_are_told_by_face() {
                 format!("{PLATE}pocket(p,'z+',rect=(1,30,60,70),depth=16,id='s')\n"),
                 vec!["1 beside it to face x-", "2 under it to face z-"],
             ),
-            // At a rounded one: round its middle it is one wall all along.
+            // At a rounded one: as at a sharp one, the round is a part of either.
             (
                 format!("{rounded}{}", bore("end", "6,6")),
-                vec!["1.999 beside it to face corner1"],
+                vec![
+                    "2 beside it to face segment1",
+                    "2 beside it to face segment4",
+                ],
             ),
             (
                 format!("{rounded}{}", bore("end", "5.5,7")),
@@ -1644,12 +1647,16 @@ fn the_walls_beside_one_operation_are_told_by_face() {
                     "3.021 beside it to face segment1",
                 ],
             ),
-            // As thick round the corner as along both sides.
+            // As thick along both sides as round the corner: accepting one of
+            // them is not accepting the other.
             (
                 format!(
                     "{rounded}cut(p,profile=round_corners([(2,2),(60,2),(60,60),(2,60)],4),depth=9,name='s')\n"
                 ),
-                vec!["1.999 beside it to face corner1"],
+                vec![
+                    "2 beside it to face segment1",
+                    "2 beside it to face segment4",
+                ],
             ),
             // One wall along a side in three pieces, and one to an inner corner.
             (
@@ -1682,7 +1689,7 @@ fn the_walls_beside_one_operation_are_told_by_face() {
 }
 
 /// Review run 1805: one wall between two sides of a profile is one warning,
-/// however many sides it runs along, and two walls are two.
+/// however many sides it runs straight along, and two walls are two.
 #[test]
 fn the_walls_between_the_sides_of_one_profile_are_told_by_the_sides() {
     let walls = |source: &str| -> Vec<String> {
@@ -1717,8 +1724,9 @@ fn the_walls_between_the_sides_of_one_profile_are_told_by_the_sides() {
                (47,30),(47,80),(20,80)],depth=9,name='u')\n";
     for turned in ["", "mirror(p,axis='x')\n", "mirror(p,axis='z')\n"] {
         for (shape, expected) in [
-            // One wall: bent, along sides in pieces, tapered over a bend.
-            (drawn(bent), vec!["2: a and g"]),
+            // Bent by a right angle it is two, the bend a part of either.
+            (drawn(bent), vec!["2: a and g", "2: c and e"]),
+            // One wall: along sides in pieces, tapered over a slight bend.
             (
                 drawn(
                     "[(0,0),(60,0),(60,60),(12,60),(12,20),(2,20),(2,35),(2,60),(0,60),(0,40),(0,30)]",
@@ -1734,12 +1742,15 @@ fn the_walls_between_the_sides_of_one_profile_are_told_by_the_sides() {
                 drawn("[(0,0),(60,0),(60,60),(40,60),(30,2),(20,60),(0,60)]"),
                 vec!["2: segment1 and segment4"],
             ),
-            // Round a corner another wall, unless as thick.
+            // Round a corner another wall, also when as thick.
             (
                 channel(2, 3),
                 vec!["2: segment6 and segment8", "3: segment1 and segment5"],
             ),
-            (channel(3, 3), vec!["3: segment1 and segment5"]),
+            (
+                channel(3, 3),
+                vec!["3: segment1 and segment5", "3: segment6 and segment8"],
+            ),
             // Thin at both ends of a side that stands off in between.
             (
                 drawn("[(0,0),(60,0),(60,60),(13,60),(13,20),(2,20),(12,60),(3,100),(0,100)]"),
@@ -1764,7 +1775,7 @@ fn the_walls_between_the_sides_of_one_profile_are_told_by_the_sides() {
 }
 
 /// Review run 1807: the walls between two operations, by the sides of each they
-/// stand between. One that runs on along the next side is one wall.
+/// stand between, also when they are as thick as each other (1808).
 #[test]
 fn the_walls_between_two_operations_are_told_by_their_sides() {
     let walls = |machining: &str| {
@@ -1794,7 +1805,7 @@ fn the_walls_between_two_operations_are_told_by_their_sides() {
     let bevel = |edges: &str| format!("chamfer(p,edges=[{edges}],distance=3,name='ends')\n");
     for turned in ["", "mirror(p,axis='x')\n", "mirror(p,axis='z')\n"] {
         for (machining, expected) in [
-            // Beside both legs and the base; as thick round a corner it is one.
+            // Beside both legs and the base, three walls also when as thick.
             (
                 u.clone() + &pocket("b", "z+", "42,43,77.5,80", 9.0),
                 vec![
@@ -1805,7 +1816,11 @@ fn the_walls_between_two_operations_are_told_by_their_sides() {
             ),
             (
                 u.clone() + &pocket("b", "z+", "42,42,78,80", 9.0),
-                vec!["2: b.u_min and u.segment6"],
+                vec![
+                    "2: b.u_max and u.segment4",
+                    "2: b.u_min and u.segment6",
+                    "2: b.v_min and u.segment5",
+                ],
             ),
             // From the back: over one leg, and aside of the other; aside of both.
             (

@@ -33,10 +33,9 @@ const OPEN_END: f64 = 0.02;
 // not a tolerance: about 6 degrees.
 const LEAN: f64 = 0.1;
 /// The cosine of the greatest turn over which a side carries that opening on,
-/// and the lean past a rounded corner that turned no further; also of that over
-/// which a wall to one face carries on along the next.
+/// and the lean past a rounded corner that turned no further.
 // not a tolerance: about 45 degrees, more than between the pieces of an arc.
-pub(super) const CARRIES_ON: f64 = 0.7;
+const CARRIES_ON: f64 = 0.7;
 
 /// A wall's thickness and the two places it stands between.
 pub(super) type Gap = (f64, [f64; 3], [f64; 3]);

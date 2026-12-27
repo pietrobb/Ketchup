@@ -3,9 +3,9 @@
 //! thinnest stood for the other, and accepting it hid that (review run 1807).
 
 use super::PROBE_MM;
-use super::faces_met::of_their_own;
+use super::faces_met::{ONE_WALL, flat, of_their_own, rounds};
 use super::finishes::{Piece, Taken};
-use super::walls::{Bore, CARRIES_ON, Gap, Shape, stands};
+use super::walls::{Bore, Gap, Shape, stands};
 use crate::contact::polygon::{contains, edges};
 use crate::frame::closest_points;
 use ketchup_geometry::linalg::{dot, dot2, length, point_segment_distance2, scale, sub, sub2};
@@ -129,6 +129,13 @@ impl Shape<'_> {
         self.sides.ends.contains(&side)
     }
 
+    /// The directions the pieces of `side` run in.
+    fn runs(&self, side: usize) -> Vec<[f64; 3]> {
+        (self.sided().filter(|(of, _)| *of == side))
+            .map(|(_, (start, end))| flat(sub2(end, start)))
+            .collect()
+    }
+
     /// How far `corner` is from the shape across z.
     fn off(&self, corner: Point) -> f64 {
         if contains(&self.outline, corner) {
@@ -142,7 +149,6 @@ impl Shape<'_> {
     /// Whether `side` comes within `reach` of the line across z from `start` to
     /// `end`.
     fn passes(&self, side: usize, (start, end): (Point, Point), reach: f64) -> bool {
-        let flat = |at: Point| [at[0], at[1], 0.0];
         (self.sided().filter(|(of, _)| *of == side)).any(|(_, (a, b))| {
             let (p, q) = closest_points(flat(a), flat(b), flat(start), flat(end));
             length(sub(q, p)) <= reach
@@ -209,19 +215,22 @@ pub(super) fn sorted<T: Read>(
 
 /// Of `walls` those that are walls of their own, as with the walls to the faces
 /// (`Faces::own_walls`): not one that `carries_on` another in about its
-/// direction or with its thickness. Round the corner between a side and an end
-/// (`turns`) the direction changes along one wall.
+/// direction. Round the corner between a side and an end (`turns`) the
+/// direction changes along one wall. `runs` are the directions of the sides.
 fn own_walls(
     walls: Vec<Wall>,
+    runs: impl Fn(Ends) -> [Vec<[f64; 3]>; 2],
     turns: impl Fn(&Wall, &Wall) -> bool,
     carries_on: impl Fn(&Wall, &Wall) -> bool,
 ) -> Vec<Wall> {
+    let read: Vec<(f64, bool)> = (walls.iter())
+        .map(|wall| (wall.gap.0, rounds(wall.along(), &runs(wall.ends))))
+        .collect();
     let own = of_their_own(
-        walls.len(),
-        |index| walls[index].gap.0,
+        &read,
         |a, b| {
             let [a, b] = [a, b].map(|index| &walls[index]);
-            turns(a, b) || dot(a.along(), b.along()) > CARRIES_ON
+            turns(a, b) || dot(a.along(), b.along()) > ONE_WALL
         },
         |wall, other| carries_on(&walls[wall], &walls[other]),
     );
@@ -267,6 +276,7 @@ pub(super) fn of_recesses(walls: Vec<Wall>, [a, b]: [&Shape<'_>; 2], lift: f64) 
     };
     own_walls(
         walls,
+        |[s, t]| [a.runs(s), b.runs(t)],
         |_, first| over(first),
         |wall, other| {
             let ways = [past(a, b, wall.ends[0]), past(b, a, wall.ends[1])];
@@ -287,6 +297,7 @@ pub(super) fn of_bore(walls: Vec<Wall>, bore: &Bore, shape: &Shape<'_>) -> Vec<W
     let line = [bore.entry, bore.end()].map(|at| [at[0], at[1]]);
     own_walls(
         walls,
+        |[_, side]| [Vec::new(), shape.runs(side)],
         |_, first| over(first),
         |wall, other| {
             let joints = (shape.joints(wall.ends[1]).into_iter())
@@ -343,6 +354,13 @@ impl<'a> Edges<'a> {
 
     pub fn edge(&self, piece: usize) -> usize {
         self.pieces[piece].0
+    }
+
+    /// The directions the pieces of `edge` run in.
+    fn runs(&self, edge: usize) -> Vec<[f64; 3]> {
+        (self.pieces.iter().filter(|(of, _)| *of == edge))
+            .map(|(_, piece)| piece.prism.axes[2])
+            .collect()
     }
 
     /// The edges that `edge` runs into, each with how thick the wall is there.
@@ -405,6 +423,10 @@ pub(super) fn of_finish(
     };
     own_walls(
         walls,
+        |[side, edge]| {
+            let side = shape.map_or_else(Vec::new, |shape| shape.runs(side));
+            [side, edges.runs(edge)]
+        },
         |a, b| is_end(a) || is_end(b),
         |wall, other| {
             let ways = [

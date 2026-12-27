@@ -2,8 +2,8 @@
 //! one for all its sides, the thinnest stood for every other, and accepting it
 //! hid them (review run 1805).
 
-use super::faces_met::of_their_own;
-use super::walls::{self, CARRIES_ON};
+use super::faces_met::{ONE_WALL, of_their_own};
+use super::walls;
 use super::width::{self, Wall};
 use super::{DOWN, Finding, PROBE_MM, Recess, Stands, thin};
 use crate::model::Part;
@@ -74,7 +74,7 @@ pub(super) fn find(
         sides: [a, b],
         thinnest,
         ..
-    } in own_walls(walls, names.len())
+    } in own_walls(walls, &opening.pieces, names.len())
     {
         let sides = format!("{} and {}", names[a], names[b]);
         let place = [
@@ -88,19 +88,17 @@ pub(super) fn find(
 
 /// Of the walls between two sides each those that are walls of their own. One
 /// that only carries on where its sides run into those of a thinner one, in
-/// about its direction or with its thickness, is a part of that one, as with the
-/// walls to the faces (`Faces::own_walls`). The outline has `count` sides.
-fn own_walls(mut walls: Vec<Wall>, count: usize) -> Vec<Wall> {
-    // Those as thick as each other in the order of their sides: the chords of a
-    // curve read a little off.
-    walls.sort_by_key(|wall| {
-        let steps = (wall.thinnest.width / CONTACT_FIT_MM).round();
-        (steps.to_bits(), wall.sides)
-    });
+/// about its direction, is a part of that one, as with the walls to the faces
+/// (`Faces::own_walls`). The outline has `count` sides, one for each of `pieces`
+/// or a curve of several.
+fn own_walls(walls: Vec<Wall>, pieces: &[usize], count: usize) -> Vec<Wall> {
+    let curved = |side: &usize| pieces.iter().filter(|of| *of == side).count() > 1;
+    let read: Vec<(f64, bool)> = (walls.iter())
+        .map(|wall| (wall.thinnest.width, wall.sides.iter().any(curved)))
+        .collect();
     let own = of_their_own(
-        walls.len(),
-        |index| walls[index].thinnest.width,
-        |a, b| dot2(walls[a].thinnest.along(), walls[b].thinnest.along()).abs() > CARRIES_ON,
+        &read,
+        |a, b| dot2(walls[a].thinnest.along(), walls[b].thinnest.along()).abs() > ONE_WALL,
         |wall, other| carries_on(&walls[wall], &walls[other], count),
     );
     (walls.into_iter().zip(own))

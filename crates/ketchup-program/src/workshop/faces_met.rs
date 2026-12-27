@@ -3,15 +3,22 @@
 //! thinnest stood for all of them, and accepting it hid the others (review run
 //! 1803).
 
-use super::walls::{CARRIES_ON, Gap};
-use super::{PROBE_MM, outline_corners, side_names};
+use super::walls::Gap;
+use super::{CORNER_SINE, PROBE_MM, outline_corners, side_names};
 use crate::faces::profile_outline;
 use crate::model::{Part, ProgramPartBody};
-use ketchup_geometry::linalg::{cross2, dot, dot2, point_segment_distance2, scale, sub, sub2};
-use ketchup_model::tolerance::CONTACT_FIT_MM;
+use ketchup_geometry::linalg::{
+    cross2, dot, dot2, length, point_segment_distance2, scale, sub, sub2,
+};
+use ketchup_model::tolerance::{CONTACT_FIT_MM, ROUNDING};
 use std::collections::BTreeMap;
 
 type Point = [f64; 2];
+
+/// The cosine of the greatest turn over which a wall carries on as the same one.
+// not a tolerance: about 37 degrees, less than half a right angle, so that no
+// wall across a corner makes one of those on its two sides.
+pub(super) const ONE_WALL: f64 = 0.8;
 
 /// The faces of an extruded part as they stand on the finished part.
 pub(super) struct Faces {
@@ -109,9 +116,8 @@ impl Faces {
 
     /// Of the thinnest walls to each face those that are walls of their own. One
     /// no thinner than where the face runs into the next one only carries on the
-    /// wall there, when that has its thickness or its direction: round a corner
-    /// it is another wall. `off` is how far the machining is from a corner of the
-    /// outline.
+    /// wall there, when that has its direction: round a corner it is another
+    /// wall. `off` is how far the machining is from a corner of the outline.
     pub fn own_walls(
         &self,
         walls: BTreeMap<usize, Gap>,
@@ -125,51 +131,89 @@ impl Faces {
             .map(|(ends, corner)| (ends, off(self.outline[corner])))
             .collect();
         let direction = |(wall, from, to): &Gap| scale(sub(*to, *from), 1.0 / wall);
-        let mut order: Vec<usize> = walls.keys().copied().collect();
-        order.sort_by(|a, b| walls[a].0.total_cmp(&walls[b].0));
-        let gap = |index: usize| &walls[&order[index]];
+        let met: Vec<usize> = walls.keys().copied().collect();
+        let gap = |index: usize| &walls[&met[index]];
+        let read: Vec<(f64, bool)> = (met.iter())
+            .map(|face| {
+                let runs = (self.sides())
+                    .filter(|(side, ..)| side == face)
+                    .map(|(_, start, end)| flat(sub2(end, start)))
+                    .collect();
+                let gap = &walls[face];
+                (gap.0, rounds(direction(gap), &[runs]))
+            })
+            .collect();
         let own = of_their_own(
-            order.len(),
-            |index| gap(index).0,
-            |a, b| dot(direction(gap(a)), direction(gap(b))) > CARRIES_ON,
+            &read,
+            |a, b| dot(direction(gap(a)), direction(gap(b))) > ONE_WALL,
             |wall, other| {
                 (joints.iter()).any(|(ends, off)| {
-                    ends.contains(&order[wall])
-                        && ends.contains(&order[other])
+                    ends.contains(&met[wall])
+                        && ends.contains(&met[other])
                         && gap(wall).0 >= off - CONTACT_FIT_MM
                 })
             },
         );
-        (order.iter().zip(own))
+        (met.iter().zip(own))
             .filter(|(_, own)| *own)
             .map(|(face, _)| (*face, walls[face]))
             .collect()
     }
 }
 
-/// Which of `count` walls, the thinnest one first, are walls of their own: not
-/// one that carries another on, in about its direction or as thick as it.
+pub(super) fn flat(step: Point) -> [f64; 3] {
+    [step[0], step[1], 0.0]
+}
+
+/// Whether a wall across `along` between `sides`, each by the directions its
+/// pieces run in, goes round a corner: along a curve, or from corner to corner,
+/// square to neither side. The end of a recess, or a hole, has no pieces.
+pub(super) fn rounds(along: [f64; 3], sides: &[Vec<[f64; 3]>]) -> bool {
+    let unit = |step: &[f64; 3]| scale(*step, 1.0 / length(*step));
+    let bends = |side: &Vec<[f64; 3]>| {
+        (side.iter()).any(|step| dot(unit(&side[0]), unit(step)) < 1.0 - ROUNDING)
+    };
+    let askew = |step: &[f64; 3]| dot(along, unit(step)).abs() > CORNER_SINE;
+    let mut steps = sides.iter().flatten().peekable();
+    sides.iter().any(bends) || steps.peek().is_some() && steps.all(askew)
+}
+
+/// Which of `walls`, each with its thickness and whether it `rounds` a corner,
+/// are walls of their own: not one that carries another on in about its
+/// direction. As thick as the one round the corner it is still another: an edit
+/// that makes it so has not put it right (review run 1808). Round the corner, no
+/// thinner than the straight wall it carries on, it is the end of that one.
 pub(super) fn of_their_own(
-    count: usize,
-    thickness: impl Fn(usize) -> f64,
+    walls: &[(f64, bool)],
     alike: impl Fn(usize, usize) -> bool,
     carries_on: impl Fn(usize, usize) -> bool,
 ) -> Vec<bool> {
-    let as_thick = |a: usize, b: usize| (thickness(a) - thickness(b)).abs() <= CONTACT_FIT_MM;
+    let as_thick = |a: usize, b: usize| (walls[a].0 - walls[b].0).abs() <= CONTACT_FIT_MM;
+    let one = |wall: usize, first: usize| walls[wall].1 && !walls[first].1 || alike(wall, first);
+    // The thinnest one first, of those as thick a straight one, whose thickness
+    // is not read off chords.
+    let mut order: Vec<usize> = (0..walls.len()).collect();
+    order.sort_by_key(|wall| {
+        let (thickness, round) = walls[*wall];
+        let read = thickness + if round { CONTACT_FIT_MM } else { 0.0 };
+        ((read / CONTACT_FIT_MM).round().to_bits(), round)
+    });
     // The first wall of those each one is a part of.
-    let mut part_of: Vec<usize> = Vec::new();
-    for wall in 0..count {
-        let mut firsts: Vec<usize> = (0..wall)
-            .filter(|other| carries_on(wall, *other))
-            .map(|other| part_of[other])
-            .filter(|first| as_thick(wall, *first) || alike(wall, *first))
+    let mut part_of: Vec<usize> = (0..walls.len()).collect();
+    for (at, wall) in order.iter().copied().enumerate() {
+        let mut firsts: Vec<usize> = (order[..at].iter())
+            .filter(|other| carries_on(wall, **other))
+            .map(|other| part_of[*other])
+            .filter(|first| one(wall, *first))
             .collect();
-        firsts.sort_unstable();
-        let first = firsts.first().copied().unwrap_or(wall);
-        part_of.push(first);
+        firsts.sort_by_key(|first| order.iter().position(|other| other == first));
+        let Some(first) = firsts.first().copied() else {
+            continue;
+        };
+        part_of[wall] = first;
         // As thick as both, it makes one of two walls read before it.
         if as_thick(wall, first) {
-            firsts.retain(|other| as_thick(wall, *other));
+            firsts.retain(|other| as_thick(wall, *other) && alike(*other, first));
             for of in &mut part_of {
                 if firsts.contains(of) {
                     *of = first;
@@ -177,7 +221,7 @@ pub(super) fn of_their_own(
             }
         }
     }
-    (0..count).map(|wall| part_of[wall] == wall).collect()
+    (0..walls.len()).map(|wall| part_of[wall] == wall).collect()
 }
 
 /// Keeps `gap` as the wall to `key` when it is the thinnest one there.

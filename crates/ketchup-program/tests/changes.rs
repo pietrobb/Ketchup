@@ -1969,6 +1969,167 @@ fn a_second_thin_wall_between_two_operations_is_told_and_not_accepted_with_the_f
     }
 }
 
+/// Review run 1808: a wall an edit thinned to the thickness of the one round the
+/// corner was told as put right, and accepted with that one.
+#[test]
+fn a_wall_as_thin_as_the_one_round_the_corner_is_told_and_not_accepted_with_it() {
+    let kind = "wall_too_thin";
+    let shop = "workshop(cutters=[(8,40)], corner_radius=4, min_wall=4)\n";
+    let plate = format!("{shop}p = box('plate', (200, 100, 18), grounded=True)\n");
+    let legs = format!(
+        "{plate}cut(p, profile=[(20,20),(100,20),(100,80),(80,80),(80,40),(40,40),(40,80),(20,80)], \
+         depth=9, name='u')\n"
+    );
+    let pocket =
+        |on: &str, rect: &str| format!("{on}pocket(p, 'z+', rect=({rect}), depth=9, id='b')\n");
+    let hole =
+        |y: u32| format!("{legs}hole(p, 'z+', at=(47, {y}), diameter=10, depth=9, id='h')\n");
+    let channel = |under: u32| {
+        format!(
+            "{shop}p = extrude('plate', profile=[(0,0),(60,0),(60,60),(40,60),(40,{under}),(2,{under}),\
+             (2,60),(0,60)], distance=18, grounded=True)\n"
+        )
+    };
+    // Round a rounded corner, and across one cut off at 45 degrees.
+    let corner = |outline: &str, recess: &str| {
+        format!(
+            "{shop}p = extrude('plate', profile={outline}, distance=18, grounded=True)\n\
+             cut(p, profile={recess}, depth=9, name='b')\n"
+        )
+    };
+    let round = |y: u32| {
+        corner(
+            "round_corners([(0,0),(200,0),(200,100),(0,100)], 6)",
+            &format!("round_corners([(2,{y}),(60,{y}),(60,60),(2,60)], 4)"),
+        )
+    };
+    let slanted = |y: u32| {
+        corner(
+            "[(12,0),(200,0),(200,100),(0,100),(0,12)]",
+            &format!("[(13,{y}),(60,{y}),(60,60),(2,60),(2,13)]"),
+        )
+    };
+    let bevel = |y: u32| {
+        format!(
+            "{plate}chamfer(p, edges=[['z+','x-'],['z+','y-']], distance=3, name='ends')\n{}",
+            pocket("", &format!("5, {y}, 100, 70"))
+        )
+    };
+    // `<thickness> <where>` of a wall as its warning says it.
+    let brief = |message: &str| {
+        let Some((_, said)) = message.split_once(": ") else {
+            return String::new();
+        };
+        let (wall, rest) = said.split_once(" mm of material is left ").unwrap();
+        let place = rest.split_once(';').unwrap().0;
+        let place = ["them, at ", "to face ", "its sides "]
+            .iter()
+            .find_map(|before| place.split_once(before))
+            .unwrap()
+            .1;
+        format!("{wall} {place}")
+    };
+    let mut failed = Vec::new();
+    for (before, after, operations, meant, others) in [
+        (
+            pocket(&legs, "42, 43, 77.5, 80"),
+            pocket(&legs, "42, 42, 78, 80"),
+            "['b', 'u']",
+            "b.u_min and u.segment6",
+            vec![
+                ("2.5", "2", "b.u_max and u.segment4"),
+                ("3", "2", "b.v_min and u.segment5"),
+            ],
+        ),
+        (
+            hole(48),
+            hole(47),
+            "['h', 'u']",
+            "u.segment6",
+            vec![("3", "2", "u.segment5")],
+        ),
+        (
+            channel(3),
+            channel(2),
+            "'own outline', side='beside'",
+            "segment6 and segment8",
+            vec![("3", "2", "segment1 and segment5")],
+        ),
+        (
+            pocket(&plate, "2, 3, 60, 60"),
+            pocket(&plate, "2, 2, 60, 60"),
+            "'b', side='beside'",
+            "x-",
+            vec![("3", "2", "y-")],
+        ),
+        (
+            bevel(6),
+            bevel(5),
+            "['b', 'ends']",
+            "b.u_min and ends.z+/x-",
+            vec![("3", "2", "b.v_min and ends.z+/y-")],
+        ),
+        (
+            round(3),
+            round(2),
+            "'b', side='beside'",
+            "segment4",
+            vec![("3", "2", "segment1")],
+        ),
+        (
+            slanted(3),
+            slanted(2),
+            "'b', side='beside'",
+            "segment4",
+            vec![("3", "2", "segment1"), ("2.121", "2.121", "segment5")],
+        ),
+    ] {
+        let accept = format!(
+            "accept_limit(p, {operations}, kind='{kind}', face='{meant}', value=2, reason='meant')\n"
+        );
+        for accept in ["", &accept] {
+            let [before, after] = [&before, &after].map(|source| format!("{source}{accept}"));
+            let now = report(&after);
+            let mut walls: Vec<String> = (now.issues.iter())
+                .filter(|issue| issue.kind == kind)
+                .map(|issue| brief(&issue.message))
+                .collect();
+            walls.sort();
+            let missed = now.bom.limits_missed.get(kind).map_or(0, Vec::len);
+            let rows = |from: &str, to: &str| {
+                let mut rows: Vec<_> = (told(&between(from, to), kind).into_iter())
+                    .map(|(change, was, is)| (format!("{change:?}"), brief(&was), brief(&is)))
+                    .collect();
+                rows.sort();
+                rows
+            };
+            let observed = (walls, missed, rows(&before, &after), rows(&after, &before));
+            let mut walls: Vec<String> = (others.iter())
+                .map(|(_, is, place)| format!("{is} {place}"))
+                .collect();
+            if accept.is_empty() {
+                walls.push(format!("2 {meant}"));
+            }
+            walls.sort();
+            let changed = |back: bool| {
+                let mut rows: Vec<_> = (others.iter())
+                    .filter(|(was, is, _)| was != is)
+                    .map(|(was, is, place)| [was, is].map(|wall| format!("{wall} {place}")))
+                    .map(|[was, is]| if back { (is, was) } else { (was, is) })
+                    .map(|(was, is)| ("Changed".to_owned(), was, is))
+                    .collect();
+                rows.sort();
+                rows
+            };
+            let expected = (walls.clone(), walls.len(), changed(false), changed(true));
+            if observed != expected {
+                failed.push((accept.to_owned(), observed, expected));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
 /// What became of one hole's wall is not told as what became of another's.
 #[test]
 fn a_wall_put_right_is_not_paired_with_one_that_got_worse() {
