@@ -1,5 +1,5 @@
 //! What the clicked face belongs to: the described body that was cut out of the part or
-//! joined to it. A face of the part itself, or of several bodies at once, has none. They stay
+//! joined to it, or the described hole, pocket or cut. A face of the part itself, or of several bodies at once, has none. They stay
 //! when an edit detaches the program.
 use super::kept_cards::CardsUnread;
 use crate::app_state::ExactCacheKey;
@@ -8,7 +8,7 @@ use crate::program_evaluation::Lookup;
 use crate::*;
 use ketchup_model::topology::TopologicalElementRef;
 
-/// The body a face comes from: its name in the program and what `describe()` says about it.
+/// The body or operation a face comes from: its name in the program and what `describe()` says about it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FeatureCard {
     pub(crate) body: String,
@@ -58,7 +58,8 @@ impl KetchupApp {
         }
         let path = &target.instance_path;
         let read = |part: &ketchup_program::model::Part, as_built| {
-            program_pick::feature(self, &snapshot, path, &target.reference, part, as_built).map(
+            let part = part.with_described_machining();
+            program_pick::feature(self, &snapshot, path, &target.reference, &part, as_built).map(
                 |body| FeatureCard {
                     body: body.name.clone(),
                     title: body.title().map(str::to_owned),
@@ -340,6 +341,115 @@ union(lid, lever)
                 assert_eq!(shown(&mut app), [CABLE[0]], "{tool}");
             }
         }
+    }
+
+    /// The faces of the lid whose centre lies in the box from `min` to `max`.
+    fn faces_within(app: &KetchupApp, min: [f64; 3], max: [f64; 3]) -> Vec<TopologicalPickLocator> {
+        let snapshot = app.document.current();
+        let part = (snapshot.scene_query().into_iter())
+            .find(|part| {
+                (snapshot.occurrence(part.instance_path.root_occurrence()))
+                    .is_some_and(|root| root.name() == "kryt")
+            })
+            .expect("lid");
+        let package = (app.exact.topology_results)
+            .get_render(&snapshot, part.definition_id)
+            .expect("exact solid");
+        (package.face_evidence().iter())
+            .filter(|face| {
+                (0..3).all(|axis| (min[axis]..=max[axis]).contains(&face.centroid_mm[axis]))
+            })
+            .map(|face| TopologicalPickLocator {
+                instance_path: part.instance_path.clone(),
+                producer_feature_id: package.producer_feature_id(),
+                kind: ketchup_model::topology::TopologicalElementKind::Face,
+                ordinal: face.face_ordinal,
+            })
+            .collect()
+    }
+
+    /// A lid with a blind hole, a groove and a window made by hole(), pocket() and cut(), and
+    /// a hole nothing is said of.
+    fn machined(rest: &str) -> String {
+        format!(
+            r#"
+lid = box("kryt", (100, 60, 10))
+describe(lid, title="{LID}")
+screw = hole(lid, "z+", at=(20, 20), diameter=4, depth=6, id="skrutka")
+describe(screw, title="{}", note="{}")
+groove = pocket(lid, "z+", rect=(50, 20, 80, 26), depth=4, id="drazka")
+describe(groove, title="{}", note="{}")
+window = cut(lid, profile=[["s", (10, 40), (30, 40)], ["e", (30, 40), (30, 50)], ["n", (30, 50), (10, 50)], ["w", (10, 50), (10, 40)]], name="okno", through=True)
+describe(window, title="{}", note="{}")
+hole(lid, "z+", at=(90, 50), diameter=4, depth=10, through=True, id="bez_popisu")
+{rest}"#,
+            CABLE[0], CABLE[1], SLOT[0], SLOT[1], HOOK[0], HOOK[1]
+        )
+    }
+
+    /// Clicks every wall and floor of the machining of [`machined`].
+    fn assert_machining_told(app: &mut KetchupApp, mirrored: bool, when: &str) {
+        for (min, max, count, expected) in [
+            ([18.0, 18.0, 3.0], [22.0, 22.0, 9.5], 2, vec![CABLE[0]]),
+            ([49.9, 19.9, 5.0], [80.1, 26.1, 9.5], 5, vec![SLOT[0]]),
+            ([9.9, 39.9, 1.0], [30.1, 50.1, 9.5], 4, vec![HOOK[0]]),
+            ([88.0, 48.0, 1.0], [92.0, 52.0, 9.5], 1, vec![]),
+            // A side of the lid itself.
+            ([1.0, 60.0, 1.0], [99.0, 60.0, 9.0], 1, vec![]),
+        ] {
+            let (mut low, mut high) = (min, max);
+            if mirrored {
+                (low[0], high[0]) = (100.0 - max[0], 100.0 - min[0]);
+            }
+            let faces = faces_within(app, low, high);
+            assert!(faces.len() >= count, "{when}: {min:?}: {}", faces.len());
+            for face in faces {
+                assert!(app.select_topological_locator(face), "{when}: {min:?}");
+                assert_eq!(shown(app), expected, "{when}: {min:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_click_in_a_hole_a_pocket_or_a_cut_names_it() {
+        let finish = "fillet(lid, edges=[(\"x-\", \"y-\")], radius=3)\n";
+        // After another operation the holes are no longer drilled with the body, and a copy is
+        // a solid the kernel made under the name of the first part.
+        let later = machined(finish).replace(
+            "screw = hole",
+            "subtract(lid, box(\"roh\", (5, 5, 20), at=(95, 0, -5), tool=True))\nscrew = hole",
+        );
+        let copied = format!("{}move(lid, by=(0, 0, 500))\n", machined(finish))
+            .replace("lid = box(\"kryt\"", "lid = box(\"iny\"")
+            + "copy(lid, \"kryt\")\n";
+        for (source, mirrored) in [
+            (machined(""), false),
+            (machined("mirror(lid, axis=\"x\")\n"), true),
+            // With a finished edge the exact kernel names the faces.
+            (machined(finish), false),
+            (later, false),
+            (copied, false),
+        ] {
+            let mut app = app(&source);
+            assert_machining_told(&mut app, mirrored, &source);
+        }
+    }
+
+    #[test]
+    fn described_machining_stays_told_when_an_edit_detaches_the_program() {
+        let mut app = app(&machined("box(\"plain\", (20, 30, 40), at=(200, 0, 0))\n"));
+        scale(&mut app, "plain");
+        assert!(app.document.current_rule_program().is_none());
+        evaluate_exact(&mut app);
+        assert_machining_told(&mut app, false, "after the edit");
+        let folder = tempfile::tempdir().expect("folder");
+        let path = folder.path().join("card.ketchup");
+        assert!(app.save_document_to(&path), "{}", app.digest);
+        drop(app);
+        let mut opened = KetchupApp::new();
+        assert!(opened.open_document_from(&path), "{}", opened.digest);
+        evaluate_exact(&mut opened);
+        assert_machining_told(&mut opened, false, "after opening the file");
     }
 
     #[test]

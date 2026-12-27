@@ -4,7 +4,10 @@
 use crate::face_at::{FaceSample, lying_on, on_surface};
 use crate::face_label::{finish_faces, split_outside, split_suffix};
 use crate::faces::FaceFrame;
-use crate::model::{Part, ProgramOperation, ProgramPartBody};
+use crate::model::{
+    CARD_NOTE, CARD_TITLE, Part, ProgramBoolean, ProgramBooleanKind, ProgramOperation,
+    ProgramPartBody, operation_card,
+};
 
 /// The body all of `found` name; `None` when they differ or one names none.
 fn alike<'a>(mut found: impl Iterator<Item = Option<&'a Part>>) -> Option<&'a Part> {
@@ -14,11 +17,25 @@ fn alike<'a>(mut found: impl Iterator<Item = Option<&'a Part>>) -> Option<&'a Pa
         .then_some(first)
 }
 
+/// The face of the hole or pocket tool `tool` in the kernel's `name` when it was machined
+/// together with the body: the planner calls it `<part> hole <id> pocket` or
+/// `<part> pocket <id> cut` there, after the part the solid was first made for.
+fn panel_face<'a>(name: &'a str, tool: &str) -> Option<&'a str> {
+    let made = match tool.split_once(' ')?.0 {
+        "hole" => "pocket",
+        "pocket" => "cut",
+        _ => return None,
+    };
+    let (_, face) = name.split_once(&format!(" {tool} {made}."))?;
+    Some(face)
+}
+
 impl Part {
     /// For each of `faces`, the described body of the boolean that made it, the innermost one
     /// where that body was itself made of others. `None` for a face of the part itself or of a
     /// body `describe()` says nothing of, and where several bodies share the face. With
     /// `as_built` false the solid was changed since, so a face on no known surface may be new.
+    /// Holes, pockets and cuts are told of [`Part::with_described_machining`] only.
     #[must_use]
     pub fn face_features(&self, faces: &[FaceSample<'_>], as_built: bool) -> Vec<Option<&Self>> {
         if !self.is_solid() || self.booleans().next().is_none() {
@@ -109,11 +126,67 @@ impl Part {
         self.title().is_some() || self.note().is_some()
     }
 
-    /// Whether [`Part::face_features`] has any body to tell.
+    /// This part with each hole, pocket and cut `describe()` says something of as a body
+    /// subtracted from it, called and described like the operation.
+    #[must_use]
+    pub fn with_described_machining(&self) -> Self {
+        let mut part = self.clone();
+        for (index, operation) in part.operations.iter_mut().enumerate() {
+            let cards = self.cards_of(operation.name());
+            if cards.iter().all(|(_, text)| text.is_none()) {
+                continue;
+            }
+            let mut tool = match operation {
+                ProgramOperation::Hole(hole) => self.hole_tool(hole).tool,
+                ProgramOperation::Pocket(pocket) => self.pocket_tool(pocket).tool,
+                ProgramOperation::Cut(cut) => self.cut_tool(index, cut),
+                _ => continue,
+            };
+            // The kernel's faces carry the name of the tool, those of a cut its own.
+            let name = match operation {
+                ProgramOperation::Cut(cut) => cut.name.clone(),
+                _ => std::mem::take(&mut tool.name),
+            };
+            tool.name = operation.name().to_owned();
+            for (key, text) in cards {
+                if let Some(text) = text {
+                    tool.attributes.insert(key.to_owned(), text.clone());
+                }
+            }
+            *operation = ProgramOperation::Boolean(Box::new(ProgramBoolean {
+                name,
+                kind: ProgramBooleanKind::Subtract,
+                tool,
+            }));
+        }
+        part
+    }
+
+    /// The title and the note of the operation called `id`.
+    fn cards_of(&self, id: &str) -> [(&'static str, Option<&String>); 2] {
+        [CARD_TITLE, CARD_NOTE].map(|key| (key, self.attributes.get(&operation_card(key, id))))
+    }
+
+    /// Whether `describe()` says the same of the holes, pockets and cuts of both parts.
+    #[must_use]
+    pub fn machining_described_like(&self, other: &Self) -> bool {
+        self.operations.len() == other.operations.len()
+            && (self.operations.iter().zip(&other.operations))
+                .all(|(own, others)| self.cards_of(own.name()) == other.cards_of(others.name()))
+    }
+
+    /// Whether [`Part::face_features`] has any body, hole, pocket or cut to tell.
     #[must_use]
     pub fn has_described_features(&self) -> bool {
+        self.has_described_bodies()
+            || (self.operations.iter())
+                .flat_map(|operation| self.cards_of(operation.name()))
+                .any(|(_, text)| text.is_some())
+    }
+
+    fn has_described_bodies(&self) -> bool {
         self.booleans()
-            .any(|boolean| boolean.tool.is_described() || boolean.tool.has_described_features())
+            .any(|boolean| boolean.tool.is_described() || boolean.tool.has_described_bodies())
     }
 
     /// The described body the face called `name` comes from; `name` is the program's or the
@@ -140,7 +213,9 @@ impl Part {
     /// guessed at.
     fn feature_of_operation(&self, name: &str) -> Option<&Self> {
         let mut made = self.operations.iter().filter_map(|operation| {
-            let face = name.strip_prefix(operation.name())?.strip_prefix('.')?;
+            let face = (name.strip_prefix(operation.name()))
+                .and_then(|face| face.strip_prefix('.'))
+                .or_else(|| panel_face(name, operation.name()))?;
             Some((operation, face))
         });
         let (operation, face) = made.next()?;

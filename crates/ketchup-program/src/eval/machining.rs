@@ -98,10 +98,7 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
                     thread,
                 }),
             )?;
-            Ok(heap.alloc(AllocStruct([
-                ("part", heap.alloc(name.as_str())),
-                ("id", heap.alloc(id)),
-            ])))
+            Ok(card::operation_ref(heap, &name, id))
         })
     }
 
@@ -115,7 +112,7 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
         #[starlark(require = named)] depth: Value<'v>,
         #[starlark(require = named)] id: Option<Value<'v>>,
         eval: &mut Evaluator<'v, '_, '_>,
-    ) -> anyhow::Result<NoneType> {
+    ) -> anyhow::Result<Value<'v>> {
         let heap = eval.heap();
         let name = part_name(part, heap)?;
         let face = face_name(face, heap, Some(&name))?;
@@ -143,7 +140,7 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
             add_operation(
                 part,
                 ProgramOperation::Pocket(Pocket {
-                    id,
+                    id: id.clone(),
                     face,
                     rect_mm,
                     corner_mm: frame.point([u_min, v_min]),
@@ -153,7 +150,7 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
                     depth_mm: depth,
                 }),
             )?;
-            Ok(NoneType)
+            Ok(card::operation_ref(heap, &name, id))
         })
     }
 

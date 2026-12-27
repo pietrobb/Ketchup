@@ -20,6 +20,11 @@ pub const CARD_NAMESPACE: &str = "card:";
 pub const CARD_TITLE: &str = "card:title";
 /// The part attribute holding what it is for.
 pub const CARD_NOTE: &str = "card:note";
+
+/// The attribute of a part with the [`CARD_TITLE`] or [`CARD_NOTE`] of its operation `id`.
+pub(crate) fn operation_card(key: &str, id: &str) -> String {
+    format!("{key}@{id}")
+}
 /// The part attribute naming the local axis ("x", "y" or "z") a bar's length
 /// runs along (library `member()`).
 pub const LENGTH_AXIS: &str = "length_axis";
