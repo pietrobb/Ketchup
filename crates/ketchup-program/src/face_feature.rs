@@ -211,9 +211,7 @@ impl Part {
     /// exact kernel's, which joins the names of faces that became one with `+`.
     fn feature_of_face(&self, name: &str) -> Option<&Self> {
         // The `+` of the program's own `x+` ends a name and joins nothing.
-        let joined = split_outside(name, '+')
-            .into_iter()
-            .filter(|face| !face.is_empty());
+        let joined = (self.joined_faces(name).into_iter()).filter(|face| !face.is_empty());
         alike(joined.map(|face| {
             let face = split_suffix(face).map_or(face, |(face, _)| face);
             match finish_faces(face) {
@@ -225,6 +223,43 @@ impl Part {
                 None => self.feature_of_operation(face),
             }
         }))
+    }
+
+    /// `name` split at every `+` that joins two faces, not at one an operation is called by, as
+    /// `countersink z+ 20 20`.
+    fn joined_faces<'a>(&self, name: &'a str) -> Vec<&'a str> {
+        let mut called = Vec::new();
+        self.operations_called_with_plus(&mut called);
+        let in_a_name = |at: usize| {
+            called.iter().any(|operation| {
+                (operation.match_indices('+'))
+                    .filter_map(|(plus, _)| name.get(at.checked_sub(plus)?..))
+                    .filter_map(|rest| rest.strip_prefix(operation))
+                    .any(|rest| rest.starts_with(['.', ' ']))
+            })
+        };
+        let (mut from, mut at, mut faces) = (0, 0, Vec::new());
+        for piece in split_outside(name, '+') {
+            at += piece.len();
+            if at == name.len() || !in_a_name(at) {
+                faces.push(&name[from..at]);
+                from = at + 1;
+            }
+            at += 1;
+        }
+        faces
+    }
+
+    /// The operations with a `+` in their name, those of the bodies of the booleans too.
+    fn operations_called_with_plus<'a>(&'a self, found: &mut Vec<&'a str>) {
+        for operation in &self.operations {
+            if operation.name().contains('+') {
+                found.push(operation.name());
+            }
+            if let ProgramOperation::Boolean(boolean) = operation {
+                boolean.tool.operations_called_with_plus(found);
+            }
+        }
     }
 
     /// The body behind `<operation>.<face>`. A name two operations could have begun is not

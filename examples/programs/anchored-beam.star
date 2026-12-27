@@ -32,7 +32,8 @@ for sx in [-1, 1]:
         x, y = sx * ANCHOR[0], sy * ANCHOR[1]
         rod = threaded_rod("anchor %d %d" % (sx, sy), "M12", 400, at = (x, y, -300))
         subtract(footing, rod)
-        hole(plate, "z+", world = (x, y, PLATE), diameter = 14, depth = PLATE, through = True)
+        rod_hole = hole(plate, "z+", world = (x, y, PLATE), diameter = 14, depth = PLATE, through = True)
+        describe(rod_hole, title = "Anchor hole", note = "An M12 rod cast into the footing passes through it and holds the plate down.")
         washer("anchor washer %d %d" % (sx, sy), "M12", at = (x, y, PLATE))
         nut("anchor nut %d %d" % (sx, sy), "M12", at = (x, y, PLATE + 2.5))
 
