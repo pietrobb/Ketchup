@@ -110,6 +110,11 @@ pub struct PlaneBending {
 
 type ElementMatrix = [[f64; 8]; 8];
 
+/// A grid index as a number; a grid of [`MAX_PLANE_CELLS`] stays far below 2³².
+fn number(index: usize) -> f64 {
+    u32::try_from(index).map_or(f64::INFINITY, f64::from)
+}
+
 impl PlaneSection {
     fn index(&self, [column, row]: [usize; 2]) -> usize {
         column * self.cells[1] + row
@@ -138,7 +143,7 @@ impl PlaneSection {
             .flat_map(|column| (0..self.cells[1]).map(move |row| [column, row]))
             .filter(|&cell| self.solid[self.index(cell)])
             .filter_map(|cell| {
-                let centre = self.place(cell.map(|index| index as f64 + 0.5));
+                let centre = self.place(cell.map(|index| number(index) + 0.5));
                 Some((self.within_reach(centre, point)?, cell))
             })
             .min_by(|left, right| left.0.total_cmp(&right.0))
@@ -266,7 +271,7 @@ impl Mesh {
             .iter()
             .enumerate()
             .filter_map(|(node, position)| {
-                let place = section.place(position.map(|index| index as f64));
+                let place = section.place(position.map(number));
                 Some((section.within_reach(place, point)?, node))
             })
             .min_by(|left, right| left.0.total_cmp(&right.0))
@@ -288,7 +293,7 @@ impl Mesh {
             .nodes
             .iter()
             .enumerate()
-            .filter(|(_, position)| section.place(position.map(|index| index as f64))[1] <= held_to)
+            .filter(|(_, position)| section.place(position.map(number))[1] <= held_to)
             .map(|(node, _)| node)
             .collect::<Vec<_>>();
         // One node could still turn about itself.
@@ -414,7 +419,7 @@ impl PlaneBending {
     pub fn surface_strain(&self, between_mm: [f64; 2], length_mm: f64) -> Option<f64> {
         let mut sides = [Vec::new(), Vec::new()];
         for (row, strip) in self.strip().into_iter().enumerate() {
-            let place = self.section.place([0.0, row as f64 + 0.5])[1];
+            let place = self.section.place([0.0, number(row) + 0.5])[1];
             if place <= between_mm[0] || place >= between_mm[1] {
                 continue;
             }
@@ -424,7 +429,7 @@ impl PlaneBending {
                 return None;
             }
             // The outermost centre is half a cell under the surface.
-            let to_surface = thickness as f64 / (thickness - 1) as f64;
+            let to_surface = number(thickness) / number(thickness - 1);
             let depth = SURFACE_CELLS.min(thickness);
             let largest = |columns: Range<usize>| {
                 columns
@@ -435,11 +440,14 @@ impl PlaneBending {
             sides[0].push(largest(strip.start..strip.start + depth));
             sides[1].push(largest(strip.end - depth..strip.end));
         }
-        let count = ((length_mm / self.section.cell_mm).round() as usize).max(1);
+        // The whole number of cells nearest the length, at least one.
+        let shortest = length_mm - self.section.cell_mm / 2.0;
+        let count = (1..=self.section.cells[1])
+            .find(|&count| number(count) * self.section.cell_mm > shortest)?;
         sides
             .iter()
             .flat_map(|side| side.windows(count))
-            .map(|window| window.iter().sum::<f64>() / count as f64)
+            .map(|window| window.iter().sum::<f64>() / number(count))
             .max_by(f64::total_cmp)
     }
 
