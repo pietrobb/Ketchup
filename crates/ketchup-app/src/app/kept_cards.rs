@@ -109,8 +109,10 @@ impl KeptFeatures {
                 continue;
             };
             // Copies share a solid, and mostly what is said of its features.
-            let shared = (shapes.get(&item.definition_id).copied())
-                .filter(|shape| kept.shapes[*shape].part.booleans().eq(part.booleans()));
+            let shared = (shapes.get(&item.definition_id).copied()).filter(|shape| {
+                let kept = &kept.shapes[*shape].part;
+                kept.booleans().eq(part.booleans()) && kept.machining_described_like(part)
+            });
             let shape = shared.unwrap_or_else(|| {
                 kept.shapes.push(KeptShape {
                     built: built_of(snapshot, item.definition_id),

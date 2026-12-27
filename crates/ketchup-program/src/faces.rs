@@ -1050,7 +1050,7 @@ impl Part {
 
     /// `cut`, the operation at `index`, as a subtracted prism: down from the
     /// top of the body where the mirrors before it left it.
-    fn cut_tool(&self, index: usize, cut: &ProgramCut) -> Part {
+    pub(crate) fn cut_tool(&self, index: usize, cut: &ProgramCut) -> Part {
         let (min, max) = self.body_bounds();
         let mut z = [min[2], max[2]];
         for operation in &self.operations[..index] {
