@@ -24,7 +24,7 @@ pub(super) struct ExchangeExportJob {
     path: String,
     export_format: String,
     overwrite: bool,
-    chosen: Option<Arc<super::chosen_parts::ChosenParts>>,
+    chosen: Option<Arc<super::interchange::chosen_parts::ChosenParts>>,
     receiver: mpsc::Receiver<ClientExchangeExport>,
 }
 

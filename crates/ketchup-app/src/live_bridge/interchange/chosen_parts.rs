@@ -2,8 +2,8 @@
 //! shown or hidden. The scenes of the exporters take them instead of the visible
 //! parts, so the client hides and shows nothing in the user's window.
 
-use super::failure;
 use crate::KetchupApp;
+use crate::live_bridge::failure;
 use crate::program_evaluation::Lookup;
 use ketchup_application::rule_program_part_name;
 use ketchup_model::document::{
@@ -27,6 +27,28 @@ pub(crate) struct ChosenParts {
     names: BTreeSet<String>,
 }
 
+/// Why a choice was refused, with the facts the answer gives as its details.
+pub(super) struct Refused {
+    code: &'static str,
+    reason: String,
+    details: Value,
+}
+
+impl Refused {
+    fn new(code: &'static str, reason: impl Into<String>, details: Value) -> Self {
+        Self {
+            code,
+            reason: reason.into(),
+            details,
+        }
+    }
+
+    /// Records the refusal for the client's answer and returns its code.
+    pub(super) fn told(self) -> &'static str {
+        failure(self.code, self.reason, self.details)
+    }
+}
+
 impl ChosenParts {
     /// The parts a request names by `parts` and by the `tags` they carry, together;
     /// none when it names neither. A name nothing answers to refuses the export.
@@ -35,12 +57,12 @@ impl ChosenParts {
         export_format: &str,
         parts: Option<Vec<String>>,
         tags: Option<Vec<String>>,
-    ) -> Result<Option<Self>, &'static str> {
+    ) -> Result<Option<Self>, Refused> {
         if parts.is_none() && tags.is_none() {
             return Ok(None);
         }
         if !FORMATS.contains(&export_format) {
-            return Err(failure(
+            return Err(Refused::new(
                 "invalid_params",
                 format!(
                     "parts and tags choose what a {} export writes.",
@@ -49,10 +71,10 @@ impl ChosenParts {
                 json!({"export_format": export_format}),
             ));
         }
-        let parts = BTreeSet::from_iter(parts.unwrap_or_default());
-        let tags = BTreeSet::from_iter(tags.unwrap_or_default());
+        let parts = BTreeSet::from_iter(parts.into_iter().flatten());
+        let tags = BTreeSet::from_iter(tags.into_iter().flatten());
         if parts.is_empty() && tags.is_empty() {
-            return Err(failure(
+            return Err(Refused::new(
                 "invalid_params",
                 "parts or tags names at least one part or tag; leave both out to export the visible parts.",
                 json!({}),
@@ -66,8 +88,7 @@ impl ChosenParts {
         };
         let program_parts = evaluated
             .as_ref()
-            .map(|evaluated| evaluated.model.parts_by_name())
-            .unwrap_or_default();
+            .map_or_else(BTreeMap::new, |evaluated| evaluated.model.parts_by_name());
         let tag_names = snapshot
             .tags()
             .filter(|tag| tags.contains(tag.name()))
@@ -118,7 +139,7 @@ impl ChosenParts {
             }
         }
         if !unknown_parts.is_empty() || !unknown_tags.is_empty() {
-            return Err(failure(
+            return Err(Refused::new(
                 "entity_not_found",
                 "No part with a body has the names or tags in details, so nothing was exported.",
                 json!({"unknown_parts": unknown_parts, "unknown_tags": unknown_tags}),
@@ -145,7 +166,7 @@ impl ChosenParts {
     }
 
     /// Says in the `answer` of an export which parts it wrote.
-    pub(super) fn describe(&self, answer: &mut Value) {
+    pub(in crate::live_bridge) fn describe(&self, answer: &mut Value) {
         answer["basis"] = json!("chosen_parts");
         answer["exported_part_count"] = json!(self.paths.len());
         answer["exported_parts"] =
@@ -155,19 +176,19 @@ impl ChosenParts {
 
 /// The evaluation of the program that owns the document, waited for as the request
 /// answers in the same call; none when no program owns it.
-fn evaluated_program(app: &KetchupApp) -> Result<Option<Arc<Evaluated>>, &'static str> {
+fn evaluated_program(app: &KetchupApp) -> Result<Option<Arc<Evaluated>>, Refused> {
     let Some(program) = app.document.current_rule_program() else {
         return Ok(None);
     };
     app.wait_for_program_evaluation();
     match app.program_evaluations.try_get(program) {
         Lookup::Ready(Ok(evaluated)) => Ok(Some(evaluated)),
-        Lookup::Ready(Err(error)) => Err(failure(
+        Lookup::Ready(Err(error)) => Err(Refused::new(
             "export_refused",
             "The program does not evaluate, so the parts of a tag are not known; name them by parts.",
             json!({"program_error": error.to_string()}),
         )),
-        Lookup::Pending => Err(failure(
+        Lookup::Pending => Err(Refused::new(
             "busy",
             "The program is still being evaluated, so the parts of a tag are not known yet.",
             json!({}),

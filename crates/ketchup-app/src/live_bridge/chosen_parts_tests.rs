@@ -179,12 +179,11 @@ fn a_step_export_that_runs_as_a_job_keeps_the_choice() {
     assert!(app.live.client_parts.is_none());
     let deadline = Instant::now() + Duration::from_secs(60);
     let answer = loop {
-        if let Ok(answer) = answers.try_recv() {
+        if let Ok(answer) = answers.recv_timeout(Duration::from_millis(2)) {
             break answer;
         }
         assert!(Instant::now() < deadline, "the export did not finish");
         bridge.poll_program_check_job(&mut app, &context);
-        std::thread::sleep(Duration::from_millis(1));
     };
     assert!(answer.ok, "{answer:?}");
     assert_eq!(answer.result.unwrap()["exported_parts"], json!(["lid"]));

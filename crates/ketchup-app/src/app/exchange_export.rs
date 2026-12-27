@@ -38,7 +38,7 @@ struct ExchangeExportJob {
     executable: PathBuf,
     blobs: ketchup_model::persistence::Blobs,
     /// The parts a client chose, which `model` holds instead of the visible ones.
-    chosen: Option<Arc<crate::live_bridge::chosen_parts::ChosenParts>>,
+    chosen: Option<Arc<crate::live_bridge::interchange::chosen_parts::ChosenParts>>,
 }
 
 impl ExchangeExportJob {
@@ -370,7 +370,7 @@ impl KetchupApp {
         path: &Path,
         snapshot: &Snapshot,
         model: &[(ExactBodyPackage, SceneOccurrence)],
-        chosen: Option<&crate::live_bridge::chosen_parts::ChosenParts>,
+        chosen: Option<&crate::live_bridge::interchange::chosen_parts::ChosenParts>,
         bytes: Vec<u8>,
     ) -> Result<Written, ExportError> {
         let (mut report, domain, consent) = match format {

@@ -6,14 +6,13 @@
 //! file waits for the user in the window, and writes nothing if the client
 //! disconnected before the user confirmed.
 
-use super::{
-    LiveBridge, Request, Stamp, chosen_parts::ChosenParts, drawings::local_absolute_path, failure,
-    record_rejection,
-};
+pub(crate) mod chosen_parts;
+use super::{LiveBridge, Request, Stamp, drawings::local_absolute_path, failure, record_rejection};
 use crate::app::import_file::{import_format, parse_unit};
 use crate::app::presentation_export::PresentationRequest;
 use crate::export_bundle::{ExportError, Written};
 use crate::{ImportError, ImportFormat, ImportKind, ImportLengthUnit, KetchupApp};
+use chosen_parts::{ChosenParts, Refused};
 use ketchup_application::rejections::rejected;
 use ketchup_manufacturing::dxf_annotations::MAX_PLAN_SCALE;
 use ketchup_manufacturing::presentation::{
@@ -760,7 +759,9 @@ impl LiveBridge {
                 json!({"path": path}),
             ));
         }
-        let chosen = ChosenParts::of_request(app, &export_format, parts, tags)?.map(Arc::new);
+        let chosen = ChosenParts::of_request(app, &export_format, parts, tags)
+            .map_err(Refused::told)?
+            .map(Arc::new);
         Ok(ExportTarget {
             path,
             export_format,

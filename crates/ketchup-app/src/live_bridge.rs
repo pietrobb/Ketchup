@@ -65,7 +65,6 @@ use std::{
 mod admission;
 pub mod bootstrap;
 mod busy;
-pub(crate) mod chosen_parts;
 pub mod consent;
 mod document_context;
 mod drawing_edit;
@@ -78,7 +77,7 @@ mod image_request;
 pub use image_request::{
     CaptureMode, ImageDetailTarget, ImageFraming, ImageRequest, ImageStyle, ImageView, View,
 };
-mod interchange;
+pub(crate) mod interchange;
 use interchange::ReadAlready;
 mod program_access;
 mod program_changes;
