@@ -30,8 +30,11 @@ The full example is [`examples/programs/cabinet.star`](../examples/programs/cabi
 | AI agent (MCP, `ketchup-app --mcp`) | `program` with `action=apply` in the open window; `action=docs` lists the library topics, `name=<topic>` returns one |
 
 `ketchup-program check` exits with 0 when the program has no error-level issue and its
-statics, if it has any, are verified; 1 for an error-level issue or a failing member or
-joint; 3 when nothing fails but a member or joint is not verified, a load reaches no
+statics, if it has any, are verified; 1 for an error-level issue, a failing member or
+joint or machining that misses a limit of `workshop()` no `accept_limit()` states as meant;
+3 when nothing fails but a member or joint is not verified, machining is not checked against
+the declared `workshop()` (`workshop_tools` in the summary names the parts, also those whose
+`workshop()` gives no `min_wall`), a load reaches no
 member (`statics_verdict` in the summary), a bought part's STEP file is not read
 (`import_unread`) or a condition the program states is still open (`motion_unverified`,
 `expectation_unverified`: this command measures no exact solids, the window and
