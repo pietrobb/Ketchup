@@ -750,6 +750,32 @@ fn a_clean_calculation_passes_with_code_zero_and_no_warnings() {
     );
 }
 
+/// Review run 1816: a stated motion nobody checked is no pass, and the page
+/// says so instead of blaming the statics alone.
+#[test]
+fn a_calculation_names_an_open_condition_of_the_program_as_not_verified() {
+    let report = report(&format!(
+        "{CZECH_BEAM}a = box(\"a\", (10, 10, 10), at = (0, 9000, 0), grounded = True)\n\
+         b = box(\"b\", (10, 10, 10), at = (50, 9000, 0), grounded = True)\n\
+         joint(a, b, kind = \"motion\", name = \"travel\", motion = slide((1, 0, 0), 0, 100))\n\
+         expect_motion(\"travel\")\n"
+    ));
+    assert_eq!(report.statics(), ketchup_program::Statics::Verified);
+    assert_eq!(report.exit_code(), 3, "{:?}", report.issues);
+    for (language, says) in [
+        (
+            Language::Slovak,
+            "<b>NEOVERENÉ</b> (návratový kód 3) — nič nie je nevyhovujúce",
+        ),
+        (Language::Slovak, "podmienka, ktorú uvádza program"),
+        (Language::Czech, "podmínka, kterou uvádí program"),
+    ] {
+        let html = document("calculation.star", &report, language);
+        assert!(html.contains(says), "{html}");
+        assert!(html.contains("motion_unverified"), "{html}");
+    }
+}
+
 /// R1119og-PG-802: battens screwed to the beam and to free posts 40 x 40 x
 /// 2 400 touch its top, but the posts are too slender to hold it, so the check
 /// counts no brace and the beam is not verified. The calculation listed the

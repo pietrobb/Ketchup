@@ -336,7 +336,8 @@ fn boxes_are_never_given_as_the_measured_distance_of_shaped_solids() {
         assert_eq!(stated[0].kind, "expectation_unverified", "{condition}");
         assert!(stated[0].message.contains("not measured"), "{stated:?}");
         assert!(stated[0].hint.contains("Do not move"), "{stated:?}");
-        assert_eq!(report.exit_code(), 0, "{:#?}", report.issues);
+        // Not a pass either (review run 1816).
+        assert_eq!(report.exit_code(), 3, "{:#?}", report.issues);
     }
 }
 

@@ -5,8 +5,8 @@
 //! parameters, cut list, hardware and machining. Exit code 0 when the program
 //! evaluates without error-level issues and its statics, if any, are verified;
 //! 1 when it has error-level issues or a member or joint fails; 3 when nothing
-//! fails but some member or joint is not verified or some load reaches no
-//! member; 2 when it cannot be evaluated, its checks take longer than the
+//! fails but some member or joint is not verified, some load reaches no member
+//! or a condition the program states is not verified; 2 when it cannot be evaluated, its checks take longer than the
 //! window's deadline (`time_limit`, 60 s), or not as asked: a `--set` name the
 //! program has no parameter of, said on stderr with the parameter it is likely
 //! meant for.

@@ -152,21 +152,25 @@ fn invalid_or_coupled_motion_cannot_silently_pass() {
 #[test]
 fn a_motion_condition_that_cannot_be_checked_is_an_error_and_any_other_asks_for_the_solids() {
     let parts = "a=box('a',(10,10,10))\nb=box('b',(10,10,10),at=(50,0,0))\njoint(a,b,kind='motion',name='travel',motion=slide((1,0,0),0,100))\n";
-    for (condition, kind, says) in [
+    // The exit code is no pass while the motion is open (review run 1816).
+    for (condition, kind, says, code) in [
         (
             "expect_motion('travel')",
             "motion_unverified",
             "from 0 to 100 mm",
+            3,
         ),
         (
             "expect_motion('travel',end=120)",
             "motion_condition_invalid",
             "leaves the limits",
+            1,
         ),
         (
             "expect_motion('swing')",
             "motion_condition_invalid",
             "no motion named",
+            1,
         ),
     ] {
         let source = format!("{parts}{condition}");
@@ -177,6 +181,7 @@ fn a_motion_condition_that_cannot_be_checked_is_an_error_and_any_other_asks_for_
         assert_eq!(issues.len(), 1, "{condition}: {issues:?}");
         assert_eq!(issues[0].kind, kind, "{condition}");
         assert!(issues[0].message.contains(says), "{issues:?}");
+        assert_eq!(report.exit_code(), code, "{condition}");
         assert!(ketchup_program::needs_exact_check(&evaluated.model));
     }
     for (condition, says) in [

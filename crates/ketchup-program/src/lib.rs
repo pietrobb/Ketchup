@@ -227,6 +227,8 @@ impl Report {
     /// verified or a load reaches no member, else 0. A build-up whose thermal
     /// check is not verified (e.g. Glaser finds condensation, review
     /// 2026-11-20 ac TH-900) exits 3 like statics; a failed one is an error.
+    /// So does a condition the program states that nothing settled (review run
+    /// 1816: a motion straight into another part exited 0 without the solids).
     #[must_use]
     pub fn exit_code(&self) -> u8 {
         let thermal_unverified = self
@@ -234,12 +236,19 @@ impl Report {
             .buildups
             .iter()
             .any(|check| check.status == "not_verified");
-        let unread_import = (self.issues.iter()).any(|issue| issue.kind == validate::IMPORT_UNREAD);
+        let open = (self.issues.iter()).any(|issue| {
+            [
+                validate::IMPORT_UNREAD,
+                motion::MOTION_UNVERIFIED,
+                expect::EXPECTATION_UNVERIFIED,
+            ]
+            .contains(&issue.kind.as_ref())
+        });
         match (self.ok, self.statics()) {
             _ if !self.unused_overrides.is_empty() => 2,
             (false, _) | (_, Statics::Failed) => 1,
             (true, Statics::NotVerified) => 3,
-            _ if thermal_unverified || unread_import => 3,
+            _ if thermal_unverified || open => 3,
             _ => 0,
         }
     }
