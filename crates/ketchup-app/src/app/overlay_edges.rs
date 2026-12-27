@@ -191,7 +191,10 @@ const CURVE_PIECE_PIXELS: f32 = 4.0;
 
 /// `points` with where each is on the screen: none when all lie beside `rect` on one side,
 /// else without those of a curve too near the one before them to be told from it.
-fn seen_points(points: impl Iterator<Item = (Vec3, Pos2)>, rect: Rect) -> Vec<(Vec3, Pos2)> {
+pub(crate) fn seen_points(
+    points: impl Iterator<Item = (Vec3, Pos2)>,
+    rect: Rect,
+) -> Vec<(Vec3, Pos2)> {
     let mut points = points.collect::<Vec<_>>();
     let all = |beside: &dyn Fn(Pos2) -> bool| points.iter().all(|(_, at)| beside(*at));
     if all(&|at| at.x < rect.left())
@@ -285,7 +288,7 @@ impl KetchupApp {
 
     /// The edge drawn on its own that the pointer is at, in what is open and with no part in
     /// front of it there. It has no surface to be pointed at, whatever the snap points are.
-    fn open_edge_at_screen(&self, pointer: Pos2, rect: Rect) -> Option<SelectionId> {
+    pub(crate) fn open_edge_at_screen(&self, pointer: Pos2, rect: Rect) -> Option<SelectionId> {
         let snapshot = self.document.current();
         self.refresh_interaction_projection_cache(&snapshot);
         let cache = self.hover.projection_cache.borrow();

@@ -57,7 +57,9 @@ impl KetchupApp {
             | AppCommand::CircularPattern
             | AppCommand::Hide
             | AppCommand::HideOthers
-            | AppCommand::Unhide => true,
+            | AppCommand::Unhide
+            | AppCommand::PlanarOffset
+            | AppCommand::Sweep => true,
             _ => false,
         };
         stops && !self.component_is_closed()
@@ -109,13 +111,24 @@ impl KetchupApp {
             AppCommand::Hide if any_part => "command-unavailable-already-hidden",
             AppCommand::HideOthers if any_part => "command-unavailable-no-other-visible",
             AppCommand::Unhide => "command-unavailable-pick-hidden",
-            AppCommand::PlanarOffset | AppCommand::Revolve => self
+            AppCommand::PlanarOffset => self
+                .profile_unavailable_key()
+                .unwrap_or("command-unavailable-no-outline"),
+            AppCommand::Revolve => self
                 .profile_unavailable_key()
                 .unwrap_or("command-unavailable-pick-outline"),
-            AppCommand::Sweep => "digest-sweep-invalid-inputs",
-            AppCommand::Loft => "digest-loft-invalid-inputs",
+            AppCommand::Sweep => "command-unavailable-no-outline",
             AppCommand::Shell | AppCommand::Fillet | AppCommand::Chamfer => {
                 "command-unavailable-no-solid"
+            }
+            AppCommand::SolidSubtract
+            | AppCommand::SolidTrim
+            | AppCommand::SolidUnion
+            | AppCommand::SolidIntersect
+            | AppCommand::SolidSplit
+                if self.holds_two_finished_solids() =>
+            {
+                "command-unavailable-finished-solids"
             }
             AppCommand::SolidSubtract
             | AppCommand::SolidTrim
@@ -124,6 +137,20 @@ impl KetchupApp {
             | AppCommand::SolidSplit => "command-unavailable-two-solids",
             _ => self.unavailable_drawing_key(id),
         }
+    }
+
+    /// Whether two parts have their solid, so that what stops a solid tool is how they are made:
+    /// the edges and faces a fillet or a shell names are not found in the joined part.
+    fn holds_two_finished_solids(&self) -> bool {
+        let snapshot = self.document.current();
+        (self.active_boxes().iter())
+            .filter(|part| part.instance_path.is_root())
+            .filter(|part| {
+                let render = &self.exact.results;
+                (render.get_render(&snapshot, part.definition_id)).is_some()
+            })
+            .count()
+            >= 2
     }
 
     /// [`Self::unavailable_key`] of the commands that work in a drawing, else that they take

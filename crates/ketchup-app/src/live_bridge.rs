@@ -1984,10 +1984,9 @@ impl LiveBridge {
             .filter_map(|producer| {
                 let (reason, refused) = [&producer.render, &producer.topology]
                     .into_iter()
-                    .find_map(|status| match status {
-                        Status::Current | Status::Evaluated => None,
-                        Status::Failed { reason } => Some((reason, true)),
-                        Status::NotEvaluated { reason } => Some((reason, false)),
+                    .find_map(|status| {
+                        let refused = !matches!(status, Status::NotEvaluated { .. });
+                        Some((status.reason()?, refused))
                     })?;
                 Some(json!({
                     "definition_id": producer.key.definition_id.0,

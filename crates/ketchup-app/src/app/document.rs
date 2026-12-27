@@ -95,7 +95,6 @@ impl KetchupApp {
         self.solid_tools.target = None;
         self.solid_tools.revolve = None;
         self.clear_helix_preview();
-        self.solid_tools.loft_input_sections = None;
         self.solid_tools.pocket_editor_feature = None;
         self.solid_tools.pocket_depth_input.clear();
         self.solid_tools.pocket_depth_source.clear();
@@ -153,6 +152,8 @@ impl KetchupApp {
         self.render.forget_plans();
         self.exact.source = None;
         self.exact.retry_at = None;
+        self.exact.refused.clear();
+        self.exact.named_refused = None;
         self.status_key = "status-ready";
     }
 

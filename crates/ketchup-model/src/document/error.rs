@@ -506,7 +506,7 @@ impl CanonicalError {
             Self::InvalidRevolve => "revolve axis or angle is invalid",
             Self::InvalidPlanarOffset => "planar offset distance or bounded profile is invalid",
             Self::InvalidSweep => {
-                "sweep requires one bounded closed profile and a compatible non-degenerate open path"
+                "sweep requires one bounded closed profile and a connected path that goes on smoothly; a flat path with up square to it may also turn sharply where two lines meet that are longer than the mitre takes from them"
             }
             Self::InvalidWeldmentMember => {
                 "weldment member requires a bounded closed profile, a canonical spatial path, and orientation in [-180, 180) degrees"

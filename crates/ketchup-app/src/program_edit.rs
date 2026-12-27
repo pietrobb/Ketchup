@@ -64,6 +64,13 @@ fn session_error(error: WorkRecoveryMutationError<SessionError>) -> RuleProgramA
 }
 
 impl KetchupApp {
+    /// The program that owns the document.
+    #[cfg(feature = "testing")]
+    #[must_use]
+    pub fn headless_program_source(&self) -> Option<&str> {
+        (self.document.current_rule_program()).map(|program| program.source.as_str())
+    }
+
     /// Evaluates `source` and publishes only what changed, keeping every
     /// unchanged part's identity. The program report is not computed here:
     /// on a large model it takes far longer than the edit. A document no program owns is replaced only

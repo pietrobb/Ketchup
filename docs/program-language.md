@@ -133,7 +133,7 @@ face in the same `program` terms, for "this face" of a closed group.
 | `joint(a, b, kind=, fasteners=, fastener=, volume=, max_gap=, name=, links=[], bearing=, rating=, hardware=, axis=)` | a declared connection; links explicitly associate operations and optional physical hardware; `hardware` {item: count} is what one connection is bought as when no rating counts it; sliding hardware (`kind="drawer slide"`, `"runner"` and their Slovak, Czech and German names) takes its world travel direction `axis=(x, y, z)` and holds a part up only when that lies level (within 0.5°), and never braces a member |
 | `expect(name, terms=, op=, value=, tolerance=, unit=, hint=)` | a condition on the final model: a sum of `reach`/`distance`/`contact_area` measures compared with a value; the library's `expect_contact`, `expect_gap`, `expect_flush`, `expect_symmetric` and `expect_inside` are built on it |
 | `extrude(name, profile=, distance=, at=, tool=)`, `revolve(name, profile=, axis=, angle=, at=, tool=)` | a closed profile in the local XY plane padded along local +z or turned about `axis` |
-| `sweep(name, profile=, path=, bend=None, up=None, at=, tool=)`, `loft(name, sections=[(profile, z), ...], at=, tool=)` | a closed profile carried along a smooth path; a solid through 2 to 16 stacked sections |
+| `sweep(name, profile=, path=, bend=None, up=None, at=, tool=)`, `loft(name, sections=[(profile, z), ...], at=, tool=)` | a closed profile carried along a smooth path, or mitred at the sharp corners of a flat one given `up=` square to it; a solid through 2 to 16 stacked sections |
 | `helix(radius=, pitch=, turns=, at=(0, 0, 0), axis=(0, 0, 1), start_angle=0, left=False)` | a sweep path; swept with `up=axis` the profile keeps its axial section on every turn, so a thread profile (`v_thread`, `trapezoid_thread`, `round_thread`) makes a thread |
 | `fillet(part, edges=[[face_a, face_b], ...], radius=, name=)`, `chamfer(part, edges=, distance=, name=)`, `cut(part, profile=, depth=, name=, through=False)`, `push_pull(part, face=, distance=, name=)` (or `to=` instead of `distance=` on a cap of an extruded part: the part becomes that long between its caps, whatever made it as long so far) | operations on extruded and revolved parts |
 | `shell(part, thickness=, open=[faces], name=)` | the part hollowed to walls `thickness` thick, open at the listed faces; the inner wall along face F is `<name>.F`. `open` lists at least one face, each once (a closed hollow is refused); `thickness` is under half the part's thinnest size; a lofted part opens at `start` and `end`, its first and last section, while a swept part has no named faces and is refused; `name` has no `#`, `,`, `(`, `)`, `.` or `:` |
@@ -731,8 +731,9 @@ again or repair a separated joint; contact validation still reports that separat
 ## Current limits
 
 - Parts are cuboids, extruded or revolved profiles (lines and exact circular
-  arcs; `round_corners` rounds a point loop), profiles swept along a smooth
-  path of lines and arcs (`sweep`, corners rounded with `bend=`) or lofted
+  arcs; `round_corners` rounds a point loop), profiles swept along a path of
+  lines and arcs (`sweep`, corners rounded with `bend=` or, in a flat path,
+  mitred with `up=`) or lofted
   through stacked sections (`loft`), and their booleans; any part can be
   rotated. Fillet, chamfer, cut and push_pull apply to extruded and revolved
   parts only; paths are planar or spatial lines and arcs, not splines.

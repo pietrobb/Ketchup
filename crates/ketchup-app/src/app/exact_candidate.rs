@@ -104,7 +104,9 @@ fn refusal_reason(report: &EvaluationReport) -> Option<&str> {
         .producers
         .iter()
         .find_map(|producer| match &producer.render {
-            EvidenceStatus::Failed { reason } => Some(reason.as_str()),
+            EvidenceStatus::Failed { reason } | EvidenceStatus::Refused { reason } => {
+                Some(reason.as_str())
+            }
             _ => None,
         })
 }
@@ -236,9 +238,14 @@ impl ExactCandidate {
         self.render.get_render(&snapshot, definition_id).cloned()
     }
 
+    /// The solid evaluated for the shape the edit changes.
+    pub(crate) fn changed_package(&self) -> Option<Arc<ExactBodyPackage>> {
+        self.package(self.definition_id)
+    }
+
     /// The volume of the solid evaluated.
     pub(crate) fn volume_mm3(&self) -> Option<f64> {
-        let package = self.package(self.definition_id)?;
+        let package = self.changed_package()?;
         Some(body_volume_mm3(&package))
     }
 
@@ -296,7 +303,9 @@ impl KetchupApp {
     /// Why the edit of the finished `candidate` cannot be made. The live preview and Enter
     /// ask the same, so that neither says what the other does not do.
     pub(crate) fn candidate_refusal(&self, candidate: &ExactCandidate) -> Option<Rejection> {
-        let failure = candidate.failure.clone()?;
+        let Some(failure) = candidate.failure.clone() else {
+            return self.loose_groove_refusal(candidate);
+        };
         (!matches!(candidate.unfinished, Unfinished::NothingToBuild))
             .then(|| self.exact_refusal(candidate, failure))
     }
@@ -413,7 +422,9 @@ impl KetchupApp {
         if self.report_calculating(refusal) {
             return;
         }
-        ketchup_rejection::log!("exact edit refused: {}", refusal.causes().join(": "));
+        if !refusal.causes().is_empty() {
+            ketchup_rejection::log!("exact edit refused: {}", refusal.causes().join(": "));
+        }
         self.status_key = "digest-exact-refused";
         let reason = refusal.reason_text().to_owned();
         self.digest = self
@@ -427,7 +438,13 @@ impl KetchupApp {
     pub(crate) fn tool_hint(&self) -> String {
         if self.confirmation_running() {
             self.catalog.text("status-exact-calculating")
-        } else if self.status_key == "digest-exact-refused" && self.tool_preview.is_some() {
+        } else if self.status_key == "digest-exact-refused"
+            && (self.tool_preview.is_some()
+                || matches!(
+                    self.active_tool,
+                    ActiveTool::Sweep | ActiveTool::PlanarOffset
+                ))
+        {
             self.digest.clone()
         } else {
             self.catalog.text(self.tool_hint_key())

@@ -308,6 +308,77 @@ std::unique_ptr<NativeOperationResult> sweep_planar_profile_native(
   });
 }
 
+TopoDS_Wire section_wire(
+    rust::Slice<const NativeSegment> profile, const gp_Pnt& origin, const gp_Vec& u,
+    const gp_Vec& v) {
+  const auto section_point = [&](double across, double height) {
+    return origin.Translated(u.Multiplied(across).Added(v.Multiplied(height)));
+  };
+  const double full_turn = 2.0 * std::acos(-1.0);
+  BRepBuilderAPI_MakeWire profile_builder;
+  for (std::size_t index = 0; index < profile.size(); ++index) {
+    const NativeSegment& segment = profile[index];
+    if (!same_point(segment.end, profile[(index + 1) % profile.size()].start)) return {};
+    const gp_Pnt start = section_point(segment.start.x, segment.start.y);
+    const gp_Pnt end = section_point(segment.end.x, segment.end.y);
+    TopoDS_Edge edge;
+    if (segment.kind == NativeSegmentKind::Line) {
+      BRepBuilderAPI_MakeEdge builder(start, end);
+      if (builder.IsDone()) edge = builder.Edge();
+    } else if (segment.kind == NativeSegmentKind::CircularArc) {
+      const double center_u = segment.center.x;
+      const double center_v = segment.center.y;
+      const double start_angle = std::atan2(
+          segment.start.y - center_v, segment.start.x - center_u);
+      const double end_angle = std::atan2(
+          segment.end.y - center_v, segment.end.x - center_u);
+      double sweep = end_angle - start_angle;
+      if (segment.clockwise) {
+        if (sweep >= 0.0) sweep -= full_turn;
+      } else if (sweep <= 0.0) {
+        sweep += full_turn;
+      }
+      const double radius = std::hypot(
+          segment.start.x - center_u, segment.start.y - center_v);
+      const gp_Pnt middle = section_point(
+          center_u + radius * std::cos(start_angle + sweep / 2.0),
+          center_v + radius * std::sin(start_angle + sweep / 2.0));
+      GC_MakeArcOfCircle arc_builder(start, middle, end);
+      if (arc_builder.IsDone()) {
+        BRepBuilderAPI_MakeEdge builder(arc_builder.Value());
+        if (builder.IsDone()) edge = builder.Edge();
+      }
+    } else if (segment.kind == NativeSegmentKind::CubicBezier) {
+      TColgp_Array1OfPnt poles(1, 4);
+      poles.SetValue(1, start);
+      poles.SetValue(2, section_point(segment.control_1.x, segment.control_1.y));
+      poles.SetValue(3, section_point(segment.control_2.x, segment.control_2.y));
+      poles.SetValue(4, end);
+      occ::handle<Geom_BezierCurve> curve = new Geom_BezierCurve(poles);
+      BRepBuilderAPI_MakeEdge builder(curve);
+      if (builder.IsDone()) edge = builder.Edge();
+    }
+    if (edge.IsNull()) return {};
+    profile_builder.Add(edge);
+  }
+  if (!profile_builder.IsDone() || !BRepCheck_Analyzer(profile_builder.Wire()).IsValid()) return {};
+  return profile_builder.Wire();
+}
+
+bool build_pipe(BRepOffsetAPI_MakePipeShell& pipe, const TopoDS_Wire& section, const gp_Vec* up) {
+  if (up == nullptr) {
+    // Corrected Frenet is OCCT's deterministic minimum-twist transport mode.
+    pipe.SetMode(false);
+  } else {
+    pipe.SetMode(gp_Dir(*up));
+  }
+  pipe.SetTolerance(tolerances().linear_mm, tolerances().linear_mm, tolerances().rounding);
+  pipe.Add(section, false, false);
+  if (!pipe.IsReady()) return false;
+  pipe.Build();
+  return pipe.IsDone() && pipe.MakeSolid();
+}
+
 std::unique_ptr<NativeOperationResult> sweep_spatial_profile_native(
     rust::Slice<const NativeSegment> profile_segments,
     rust::Slice<const NativeSegment> path_segments,
@@ -422,6 +493,18 @@ std::unique_ptr<NativeOperationResult> sweep_spatial_profile_native(
       return true;
     };
 
+    const auto goes_on = [&](std::size_t from, std::size_t to) {
+      return end_tangents[from].Dot(start_tangents[to]) >= 1.0 - epsilon
+          && end_tangents[from].Crossed(start_tangents[to]).Magnitude() <= epsilon;
+    };
+    // Two lines square to a fixed up are mitred where they meet; the caller
+    // has checked the turn and the lengths of the lines.
+    const auto is_mitred = [&](std::size_t from, std::size_t to) {
+      return !up.empty() && path_segments[from].kind == NativeSegmentKind::Line
+          && path_segments[to].kind == NativeSegmentKind::Line;
+    };
+    std::set<std::size_t> corners;
+
     double path_length = 0.0;
     for (std::size_t index = 0; index < path_count; ++index) {
       const NativeSegment& segment = path_segments[index];
@@ -436,8 +519,11 @@ std::unique_ptr<NativeOperationResult> sweep_spatial_profile_native(
       if (spatial_point(previous.end).Distance(spatial_point(segment.start)) != 0.0) {
         return error_result(STATUS_INVALID_PARAMETER, "OCCT spatial Sweep path is disconnected");
       }
-      if (end_tangents[index - 1].Dot(start_tangents[index]) < 1.0 - epsilon
-          || end_tangents[index - 1].Crossed(start_tangents[index]).Magnitude() > epsilon) {
+      if (!goes_on(index - 1, index)) {
+        if (is_mitred(index - 1, index)) {
+          corners.insert(index - 1);
+          continue;
+        }
         return error_result(
             STATUS_INVALID_PARAMETER,
             "OCCT spatial Sweep path violates its bounded C1 contract");
@@ -458,53 +544,19 @@ std::unique_ptr<NativeOperationResult> sweep_spatial_profile_native(
     }
     const bool closed = spatial_point(path_segments.front().start)
                             .Distance(spatial_point(path_segments.back().end)) == 0.0;
-    if (closed
-        && (end_tangents.back().Dot(start_tangents.front()) < 1.0 - epsilon
-            || end_tangents.back().Crossed(start_tangents.front()).Magnitude() > epsilon)) {
-      return error_result(
-          STATUS_INVALID_PARAMETER, "OCCT closed spatial Sweep seam violates its C1 contract");
+    if (closed && !goes_on(path_count - 1, 0)) {
+      if (!is_mitred(path_count - 1, 0)) {
+        return error_result(
+            STATUS_INVALID_PARAMETER, "OCCT closed spatial Sweep seam violates its C1 contract");
+      }
+      corners.insert(path_count - 1);
     }
-
-    const auto make_path_edge = [&](const NativeSegment& segment) {
-      const gp_Pnt start = spatial_point(segment.start);
-      const gp_Pnt end = spatial_point(segment.end);
-      if (segment.kind == NativeSegmentKind::Line) {
-        BRepBuilderAPI_MakeEdge builder(start, end);
-        return builder.IsDone() ? builder.Edge() : TopoDS_Edge{};
-      }
-      if (segment.kind == NativeSegmentKind::CubicBezier) {
-        TColgp_Array1OfPnt poles(1, 4);
-        poles.SetValue(1, start);
-        poles.SetValue(2, spatial_point(segment.control_1));
-        poles.SetValue(3, spatial_point(segment.control_2));
-        poles.SetValue(4, end);
-        occ::handle<Geom_BezierCurve> curve = new Geom_BezierCurve(poles);
-        BRepBuilderAPI_MakeEdge builder(curve);
-        return builder.IsDone() ? builder.Edge() : TopoDS_Edge{};
-      }
-      const gp_Pnt center = spatial_point(segment.center);
-      const gp_Vec normal(segment.normal.x, segment.normal.y, segment.normal.z);
-      const gp_Vec start_radius(center, start);
-      const gp_Vec end_radius(center, end);
-      const double signed_angle = std::atan2(
-          normal.Dot(start_radius.Crossed(end_radius)), start_radius.Dot(end_radius));
-      const bool clockwise = segment.clockwise;
-      const double angle = positive_remainder(clockwise ? -signed_angle : signed_angle);
-      const double rotation = clockwise ? -angle : angle;
-      const gp_Vec middle_radius = start_radius.Rotated(
-          gp_Ax1(center, gp_Dir(normal)), rotation / 2.0);
-      const gp_Pnt middle = center.Translated(middle_radius);
-      GC_MakeArcOfCircle arc_builder(start, middle, end);
-      if (!arc_builder.IsDone()) return TopoDS_Edge{};
-      BRepBuilderAPI_MakeEdge edge_builder(arc_builder.Value());
-      return edge_builder.IsDone() ? edge_builder.Edge() : TopoDS_Edge{};
-    };
 
     BRepBuilderAPI_MakeWire spine_builder;
     std::vector<TopoDS_Edge> path_edges;
     path_edges.reserve(path_count);
     for (std::size_t index = 0; index < path_count; ++index) {
-      const TopoDS_Edge edge = make_path_edge(path_segments[index]);
+      const TopoDS_Edge edge = spatial_segment_edge(path_segments[index]);
       if (edge.IsNull()) {
         return error_result(STATUS_INVALID_SHAPE, "OCCT spatial Sweep path edge is null");
       }
@@ -570,81 +622,16 @@ std::unique_ptr<NativeOperationResult> sweep_spatial_profile_native(
       }
       frame_u = tangent.Crossed(frame_v).Normalized();
     }
-    const auto section_point = [&](double u, double v) {
-      return path_start.Translated(frame_u.Multiplied(u).Added(frame_v.Multiplied(v)));
-    };
-
-    BRepBuilderAPI_MakeWire profile_builder;
-    for (std::size_t index = 0; index < profile_segments.size(); ++index) {
-      const NativeSegment& segment = profile_segments[index];
-      if (!same_point(segment.end, profile_segments[(index + 1) % profile_segments.size()].start)) {
-        return error_result(STATUS_INVALID_PARAMETER, "OCCT spatial Sweep profile is open");
-      }
-      const gp_Pnt start = section_point(segment.start.x, segment.start.y);
-      const gp_Pnt end = section_point(segment.end.x, segment.end.y);
-      TopoDS_Edge edge;
-      if (segment.kind == NativeSegmentKind::Line) {
-        BRepBuilderAPI_MakeEdge builder(start, end);
-        if (builder.IsDone()) edge = builder.Edge();
-      } else if (segment.kind == NativeSegmentKind::CircularArc) {
-        const double center_u = segment.center.x;
-        const double center_v = segment.center.y;
-        const double start_angle = std::atan2(
-            segment.start.y - center_v, segment.start.x - center_u);
-        const double end_angle = std::atan2(
-            segment.end.y - center_v, segment.end.x - center_u);
-        double sweep = end_angle - start_angle;
-        if (segment.clockwise) {
-          if (sweep >= 0.0) sweep -= tau;
-        } else if (sweep <= 0.0) {
-          sweep += tau;
-        }
-        const double radius = std::hypot(
-            segment.start.x - center_u, segment.start.y - center_v);
-        const gp_Pnt middle = section_point(
-            center_u + radius * std::cos(start_angle + sweep / 2.0),
-            center_v + radius * std::sin(start_angle + sweep / 2.0));
-        GC_MakeArcOfCircle arc_builder(start, middle, end);
-        if (arc_builder.IsDone()) {
-          BRepBuilderAPI_MakeEdge builder(arc_builder.Value());
-          if (builder.IsDone()) edge = builder.Edge();
-        }
-      } else if (segment.kind == NativeSegmentKind::CubicBezier) {
-        TColgp_Array1OfPnt poles(1, 4);
-        poles.SetValue(1, start);
-        poles.SetValue(2, section_point(segment.control_1.x, segment.control_1.y));
-        poles.SetValue(3, section_point(segment.control_2.x, segment.control_2.y));
-        poles.SetValue(4, end);
-        occ::handle<Geom_BezierCurve> curve = new Geom_BezierCurve(poles);
-        BRepBuilderAPI_MakeEdge builder(curve);
-        if (builder.IsDone()) edge = builder.Edge();
-      } else {
-        return error_result(STATUS_INVALID_PARAMETER, "OCCT spatial Sweep profile kind is invalid");
-      }
-      if (edge.IsNull()) {
-        return error_result(STATUS_INVALID_SHAPE, "OCCT spatial Sweep profile edge is null");
-      }
-      profile_builder.Add(edge);
+    if (!corners.empty()) {
+      return mitred_sweep(
+          profile_segments, path_segments, gp_Vec(up[0], up[1], up[2]), corners, closed);
     }
-    if (!profile_builder.IsDone() || !BRepCheck_Analyzer(profile_builder.Wire()).IsValid()) {
+    const TopoDS_Wire profile = section_wire(profile_segments, path_start, frame_u, frame_v);
+    if (profile.IsNull()) {
       return error_result(STATUS_INVALID_SHAPE, "OCCT spatial Sweep profile wire is invalid");
     }
-    const TopoDS_Wire profile = profile_builder.Wire();
-
     BRepOffsetAPI_MakePipeShell operation(spine);
-    if (up.empty()) {
-      // Corrected Frenet is OCCT's deterministic minimum-twist transport mode.
-      operation.SetMode(false);
-    } else {
-      operation.SetMode(gp_Dir(up[0], up[1], up[2]));
-    }
-    operation.SetTolerance(tolerances().linear_mm, tolerances().linear_mm, tolerances().rounding);
-    operation.Add(profile, false, false);
-    if (!operation.IsReady()) {
-      return error_result(STATUS_INVALID_SHAPE, "OCCT spatial Sweep pipe is not ready");
-    }
-    operation.Build();
-    if (!operation.IsDone() || !operation.MakeSolid()) {
+    if (!build_pipe(operation, profile, up.empty() ? nullptr : &frame_v)) {
       return error_result(STATUS_INVALID_SHAPE, "OCCT spatial Sweep pipe did not produce a solid");
     }
     const TopoDS_Shape result = operation.Shape();

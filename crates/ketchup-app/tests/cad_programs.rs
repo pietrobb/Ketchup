@@ -907,6 +907,7 @@ fn append_sweep_is_exact_persistent_and_one_step() {
             feature: AssistantCadBodyFeature::Sweep {
                 profile_feature_id: 1,
                 path_feature_id: 2,
+                up: None,
             },
         }],
     };

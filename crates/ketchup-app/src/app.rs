@@ -138,6 +138,7 @@ mod outliner;
 pub(crate) mod overlay_edges;
 pub(crate) mod patterns;
 pub(crate) mod pdm_activity;
+pub(crate) mod picked_face;
 pub(crate) mod picked_mark;
 mod polygon_tool;
 pub(crate) mod presentation_dialog;
@@ -209,6 +210,8 @@ mod stl_import_activity_tests;
 mod storey_table;
 mod structure;
 pub(crate) mod style_library;
+pub(crate) mod sweep_path;
+pub(crate) mod sweep_tool;
 #[cfg(test)]
 #[path = "app/tag_toggle_tests.rs"]
 mod tag_toggle_tests;

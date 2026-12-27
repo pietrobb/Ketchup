@@ -3,7 +3,7 @@
 use super::new_outline::ShapeRefusal;
 use crate::length_input::{TypedOffset, parse_offset};
 use crate::*;
-use ketchup_application::evaluation::ExactEvaluationResult;
+use ketchup_application::evaluation::{EvaluationReport, EvidenceStatus, ExactEvaluationResult};
 
 /// The one graphics API the app renders with: Direct3D 12 on Windows, Metal on macOS.
 #[cfg(not(target_os = "macos"))]
@@ -445,6 +445,7 @@ impl KetchupApp {
                 self.rebuild_render_plan(snapshot);
                 self.start_scene_part_snaps();
                 self.carry_box_face_selection_to_exact();
+                self.say_what_has_no_solid(snapshot, &report);
                 self.exact.source = (!report.needs_retry()).then(|| source.clone());
                 self.exact.retry_at = report
                     .needs_retry()
@@ -454,6 +455,37 @@ impl KetchupApp {
                 ketchup_rejection::log!("exact evaluation rejected: {error}");
                 self.exact.retry_at = Some(Instant::now() + Duration::from_secs(1));
             }
+        }
+    }
+
+    /// Names the parts no solid can be built of, which are not in the view, once, and takes
+    /// that back when none of them is left.
+    fn say_what_has_no_solid(&mut self, snapshot: &Snapshot, report: &EvaluationReport) {
+        let refused =
+            report.definitions_with(|solid| matches!(solid, EvidenceStatus::Refused { .. }));
+        let built = report.definitions_with(EvidenceStatus::is_evaluated);
+        let (parts, named): (Vec<_>, BTreeSet<_>) = (snapshot.scene_query().into_iter())
+            .filter(|part| part.visible && refused.contains(&part.definition_id))
+            .filter(|part| !self.exact.refused.contains(&part.definition_id))
+            .map(|part| (part.occurrence_name, part.definition_id))
+            .unzip();
+        // One the worker did not answer about is what it was before.
+        (self.exact.refused).retain(|id| !built.contains(id) && snapshot.definition(*id).is_some());
+        self.exact.refused.extend(refused);
+        if !parts.is_empty() {
+            self.digest = self.catalog.format(
+                "digest-parts-without-solid",
+                &BTreeMap::from([("parts", parts.join(", "))]),
+            );
+            self.exact.named_refused = Some((named, self.digest.clone()));
+        }
+        let shown = (snapshot.scene_query().into_iter())
+            .filter(|part| part.visible && self.exact.refused.contains(&part.definition_id))
+            .map(|part| part.definition_id)
+            .collect::<BTreeSet<_>>();
+        let gone = (self.exact.named_refused).take_if(|(named, _)| named.is_disjoint(&shown));
+        if gone.is_some_and(|(_, said)| said == self.digest) {
+            self.digest.clear();
         }
     }
 

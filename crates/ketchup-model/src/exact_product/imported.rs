@@ -45,6 +45,17 @@ pub struct ImportedExactPackage {
     pub edge_evidence: Arc<[ExactBRepGraphEdgeEvidence]>,
 }
 
+impl ExactBodyPackage {
+    /// How many separate solids the body consists of.
+    #[must_use]
+    pub const fn solid_count(&self) -> u32 {
+        match self {
+            Self::Graph(package) => package.topology_counts[4],
+            Self::Imported(package) => package.solid_count,
+        }
+    }
+}
+
 impl ImportedExactPackage {
     /// Build the render product of an imported exact body from its canonical
     /// specification, its content-addressed source bytes, and the derived

@@ -1,7 +1,7 @@
 # Review 2026-12-23 (og): stav opráv
 
 Review (`docs/archive/reviews/review-2026-12-23-og.md`) bol robený na `7cdbf6d6` (0.6.7).
-Opravené sú kroky 1 až 9 z jeho §8 a z kroku 10 všetko okrem návrhov 9 a 10. Opravy sú na vetve spolu s review a na `main` ešte nie sú.
+Opravené sú všetky kroky 1 až 10 z jeho §8. Kroky 1 až 9 a väčšina kroku 10 sú v PR #515, zvyšok kroku 10 (PP-11, návrhy 9 a 10) v PR #521.
 Každá má test; čo sa bez opravy pred ňou nevidelo zlyhať, je v riadku napísané.
 
 Stavy: **opravené**, **čiastočne** (v riadku je, čo ostáva), **otvorené** (nezačaté).
@@ -148,9 +148,10 @@ Vedome ostáva: mierka kóty zapísaná len v štýle výkresu, nie pri kóte sa
 | Návrh 7 (DR-G2) | hotové | Veľkosť napísaná hneď po nakreslení opraví kruh, mnohouholník, obdĺžnik, elipsu, oblúk aj čiaru. |
 | Návrh 8 (PP-G1) | hotové | Fillet, Chamfer a Shell sa spustia bez výberu, hrany a plochy sa klikajú v nástroji a hotové teleso sa ukazuje po každom kliku. Shell program neodpojí. |
 | Návrh 11 (DR-G3, DR-G4) | hotové | Čiary a oblúky sa uzavrú do plochy v ľubovoľnom poradí a rovine. Oblúk sa dá kresliť v reťazi čiar. |
-| R1223og-PP-11 a návrh 9 (PP-G2), návrh 10 (PP-G3) | otvorené | Sweep z nakreslených tvarov, Offset plochy telesa a ťahanie medzikružia sa programujú. |
+| R1223og-PP-11 a návrh 9 (PP-G2) | opravené | Sweep vezme nakreslený obrys a potom dráhu: čiary a oblúky, iný obrys, hrany telesa alebo okraj plochy. Ostré rohy medzi rovnými úsekmi spojí šikmo (formát 140). Profil, ktorý by narazil sám do seba, odmietne a povie prečo. Loft z ponuky zmizol, v programoch, pre AI klientov a v starých súboroch ostáva. |
+| Návrh 10 (PP-G3) | hotové | Offset vezme aj okraj rovnej plochy telesa. Push/Pull vedľa obrysu nakresleného vnútri posunie len plochu medzi nimi: drážku, lem alebo steny. Predtým posunul celú plochu. Obrys, ktorý by prešiel cez celý diel, okno odmietne; predtým nechal na tom istom mieste druhý diel. |
 
-Vedome ostáva: stratená kóta sa nedá znova pripojiť, treba ju nakresliť znova; Subtract a Intersect ju stratia. Steny vŕtanej diery a plocha spojená z dvoch telies nemajú v jazyku programu meno, takže ich hranu v dokumente s programom Fillet ani Chamfer nevezme a povie prečo. Vo veľkom dome trvá záber pri otáčaní asi 32 ms a pri ťahaní plochy asi 50 ms, cieľ je 16,7 ms.
+Vedome ostáva: stratená kóta sa nedá znova pripojiť, treba ju nakresliť znova; Subtract a Intersect ju stratia. Steny vŕtanej diery a plocha spojená z dvoch telies nemajú v jazyku programu meno, takže ich hranu v dokumente s programom Fillet ani Chamfer nevezme a povie prečo. Plochu medzi obrysmi na diele z programu posunie Push/Pull len na šiestich vonkajších stranách a hodnota napísaná až po posunutí ju neopraví. Union a Subtract nevezmú teleso so zaoblením, zrazením alebo škrupinou, ako predtým. Vo veľkom dome trvá záber pri otáčaní asi 32 ms a pri ťahaní plochy asi 50 ms, cieľ je 16,7 ms.
 
 ## Nové, nájdené pri opravách
 

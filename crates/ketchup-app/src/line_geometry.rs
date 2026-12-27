@@ -1,5 +1,6 @@
 use super::{PrincipalPlane, Transform, Vec3, WorkplaneFrame, cross, dot, length, limits};
 use crate::app::flat_face::ShapePlane;
+use crate::drawing_plane::{local_point, placement_of};
 use ketchup_model::tolerance::DEFAULT_LINEAR_TOLERANCE_MM;
 
 /// The plane coplanar world points lie in, by its directions and through the first of them:
@@ -82,16 +83,12 @@ pub(super) fn planar_points(
     drawn_in: Option<ShapePlane>,
 ) -> Option<(Transform, Vec<Vec3>)> {
     let frame = plane_through(points, drawn_in)?;
-    let [o, x, y, n] = [frame.origin_mm, frame.x_axis, frame.y_axis, frame.normal];
-    let transform = Transform::from_matrix([
-        x[0], y[0], n[0], o[0], x[1], y[1], n[1], o[1], x[2], y[2], n[2], o[2], 0.0, 0.0, 0.0, 1.0,
-    ])
-    .ok()?;
+    let transform = placement_of(frame, Vec3::from(frame.origin_mm)).ok()?;
     transform.rigid_inverse()?;
     let local = (points.iter())
         .map(|point| {
-            let delta = *point - Vec3::from(o);
-            Vec3::new(dot(delta, Vec3::from(x)), dot(delta, Vec3::from(y)), 0.0)
+            let local = local_point(frame, *point);
+            Vec3::new(local.x, local.y, 0.0)
         })
         .collect();
     Some((transform, local))

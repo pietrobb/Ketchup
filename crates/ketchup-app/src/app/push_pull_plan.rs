@@ -81,7 +81,7 @@ impl KetchupApp {
             (false, true) => "digest-push-pull-committed-profile",
         };
         let extent = format_height(f64::from_bits(plan.new_extent_mm_bits).abs());
-        self.catalog.format(
+        let said = self.catalog.format(
             key,
             &BTreeMap::from([
                 (
@@ -92,7 +92,16 @@ impl KetchupApp {
                 ("extent", extent),
                 ("count", plan.shared_count.to_string()),
             ]),
-        )
+        );
+        self.with_outline_at_the_edge(said)
+    }
+
+    /// `said`, and of an outline that does not divide what moves although it is drawn there.
+    pub(crate) fn with_outline_at_the_edge(&self, said: String) -> String {
+        match self.push_pull.note {
+            Some(note) => format!("{said} · {}", self.catalog.text(note)),
+            None => said,
+        }
     }
 
     pub(crate) fn prepare_smart_push_pull_proposal(

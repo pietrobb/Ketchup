@@ -1,6 +1,7 @@
 use super::app::directions::is_on_edge;
 use super::app::guides_view::{guide_of, names_no_part};
 use super::*;
+use ketchup_model::exact_face_outline::EdgeMatcher;
 use ketchup_model::tolerance::{
     ACCUMULATED_ROUNDING, APPROXIMATION, DEFAULT_LINEAR_TOLERANCE_MM, ROUNDING,
 };
@@ -603,19 +604,6 @@ fn boundary_paths(
     paths
 }
 
-/// Whether a point of a mesh is as far from the centre of `edge` as it is round; any point may
-/// be on an edge of another kind.
-fn may_be_on(
-    edge: &ketchup_model::exact_product::ExactBRepGraphEdgeEvidence,
-    [x, y, z]: [f64; 3],
-) -> bool {
-    let (Some(radius), Some([cx, cy, cz])) = (edge.circle_radius_mm, edge.axis_origin_mm) else {
-        return true;
-    };
-    let away = Vec3::new(x, y, z).distance(Vec3::new(cx, cy, cz));
-    (away - radius).abs() <= DEFAULT_LINEAR_TOLERANCE_MM
-}
-
 impl SceneSnapGeometry {
     fn index(&mut self, group_size: usize) {
         self.point_groups.clear();
@@ -739,18 +727,7 @@ impl SceneSnapGeometry {
     ) {
         let positions_f32: Vec<_> = positions.iter().map(|p| p.map(|v| v as f32)).collect();
         let mut boundaries = BTreeMap::<Option<u32>, Vec<[u32; 2]>>::new();
-        // Candidate evidence per face: a drilled solid has thousands of mesh
-        // edges and hundreds of B-rep edges, so testing every pair took ~0.1 s.
-        let evidence_faces: Vec<BTreeSet<u32>> = evidence
-            .iter()
-            .map(|e| e.adjacent_face_ordinals.iter().copied().collect())
-            .collect();
-        let mut evidence_by_face = BTreeMap::<u32, Vec<usize>>::new();
-        for (index, faces) in evidence_faces.iter().enumerate() {
-            for face in faces {
-                evidence_by_face.entry(*face).or_default().push(index);
-            }
-        }
+        let matcher = EdgeMatcher::new(evidence);
         for (edge, uses) in renderer::feature_edge_triangles(&positions_f32, triangles, groups) {
             // Without B-rep evidence no edge can match,
             // and a face set per edge cost ~15 ms on a 145,200-triangle part.
@@ -759,25 +736,8 @@ impl SceneSnapGeometry {
                 continue;
             }
             let faces: BTreeSet<_> = uses.iter().filter_map(|i| groups[*i as usize]).collect();
-            let candidates = faces
-                .first()
-                .and_then(|face| evidence_by_face.get(face))
-                .map_or(&[][..], Vec::as_slice);
             let ends = edge.map(|vertex| positions[vertex as usize]);
-            let mut matches = candidates.iter().filter_map(|index| {
-                let e = &evidence[*index];
-                let within = |end: &[f64; 3]| {
-                    (0..3).all(|axis| {
-                        end[axis] >= e.bounds_mm[0][axis] - APPROXIMATION
-                            && end[axis] <= e.bounds_mm[1][axis] + APPROXIMATION
-                    })
-                };
-                // A hole lies within the bounds of the round edge about it.
-                (faces.is_subset(&evidence_faces[*index])
-                    && ends.iter().all(|end| within(end) && may_be_on(e, *end)))
-                .then_some(e.edge_ordinal)
-            });
-            let ordinal = matches.next().filter(|_| matches.next().is_none());
+            let ordinal = matcher.edge_of(&faces, ends).map(|edge| edge.edge_ordinal);
             boundaries.entry(ordinal).or_default().push(edge);
         }
         let circles: BTreeSet<u32> = evidence
@@ -1520,8 +1480,9 @@ impl KetchupApp {
         tolerances_px: [f32; N],
         frame: Option<WorkplaneFrame>,
     ) -> Option<Vec<SnapCandidate>> {
-        // Fillet and Chamfer find the edge they take here, whether points snap or not.
-        if !self.face_workflow.snaps_enabled() && !self.picks_solid_edges() {
+        // Fillet, Chamfer and Sweep find the edge they take here, whether points snap or not.
+        let takes_edges = self.picks_solid_edges() || self.picks_sweep_path();
+        if !self.face_workflow.snaps_enabled() && !takes_edges {
             return None;
         }
         let tolerance_px = tolerances_px.into_iter().fold(0.0_f32, f32::max);

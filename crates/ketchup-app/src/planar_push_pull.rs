@@ -15,14 +15,25 @@ pub(super) struct PlanarFace {
     pub local_to_world_scale: f64,
 }
 
+/// The number of `reference` among the faces of its body.
 pub(super) fn face_ordinal(
+    package: &ExactBodyPackage,
+    reference: &TopologicalElementRef,
+) -> Option<u32> {
+    (reference.kind == TopologicalElementKind::Face)
+        .then(|| element_ordinal(package, reference))
+        .flatten()
+}
+
+/// The number of `reference` among the faces, edges or vertices of its body.
+pub(crate) fn element_ordinal(
     package: &ExactBodyPackage,
     reference: &TopologicalElementRef,
 ) -> Option<u32> {
     package
         .topological_references()
         .iter()
-        .filter(|reference| reference.kind == TopologicalElementKind::Face)
+        .filter(|candidate| candidate.kind == reference.kind)
         .position(|candidate| candidate == reference)
         .and_then(|ordinal| u32::try_from(ordinal).ok())
 }
@@ -521,9 +532,7 @@ impl KetchupApp {
         if item.extrusion_feature_id.is_none() {
             return;
         }
-        let (outward, plane) = box_side_plane(&item, axis, side);
-        let Some((selection, topological)) = self.exact_face_on_plane(&primary, outward, plane)
-        else {
+        let Some((selection, topological)) = self.exact_box_face(&item, axis, side) else {
             return;
         };
         if self.selection.exact_references.get(&primary.instance_path) == Some(&primary) {
@@ -535,6 +544,22 @@ impl KetchupApp {
             .topological
             .push((selection.clone(), topological));
         self.selection.primary = Some(selection);
+    }
+
+    /// The one face of the exact body of the box `item` on its side `side` along `axis`.
+    pub(super) fn exact_box_face(
+        &self,
+        item: &RenderBox,
+        axis: Axis,
+        side: Side,
+    ) -> Option<(SelectionId, SnapshotBoundTopologicalSelection)> {
+        let (outward, plane) = box_side_plane(item, axis, side);
+        let target = SelectionId {
+            definition_id: item.definition_id,
+            instance_path: item.instance_path.clone(),
+            element: ElementId::Face { axis, side },
+        };
+        self.exact_face_on_plane(&target, outward, plane)
     }
 
     /// The one planar face of `target`'s exact body whose outward normal is

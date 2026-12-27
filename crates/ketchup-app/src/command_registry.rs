@@ -3,7 +3,7 @@
 use crate::*;
 
 impl CommandRegistry {
-    pub(crate) const COMMANDS: [CommandSpec; 171] = [
+    pub(crate) const COMMANDS: [CommandSpec; 170] = [
         CommandSpec {
             id: AppCommand::New,
             label_key: "file-new",
@@ -320,12 +320,6 @@ impl CommandRegistry {
             id: AppCommand::Sweep,
             label_key: "feature-sweep",
             tool: Some(ActiveTool::Sweep),
-            implemented: true,
-        },
-        CommandSpec {
-            id: AppCommand::Loft,
-            label_key: "feature-loft",
-            tool: Some(ActiveTool::Loft),
             implemented: true,
         },
         CommandSpec {

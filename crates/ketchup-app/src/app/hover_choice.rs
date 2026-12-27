@@ -1,44 +1,142 @@
 //! Which of the faces under the pointer is the hovered one: the front one, the one the
 //! user cycled to, or the one kept while results arrive under a resting pointer.
 
+use crate::app::overlay_edges::seen_points;
+use crate::app::sweep_tool::EDGE_REACH;
 use crate::*;
 
 impl KetchupApp {
-    /// Puts a drawn outline before the solids on or over it for Push/Pull, and says
-    /// whether it did.
-    pub(crate) fn prioritize_push_pull_profile_pick(&self, pick: &mut PickResult) -> bool {
-        if self.active_tool != ActiveTool::PushPull {
+    /// Orders the drawn outlines under the pointer for the tools that take one, so that of
+    /// outlines in each other the innermost comes first, and says whether one was put before
+    /// the solids on or over it, as Push/Pull does. An outline whose corners only enclose the
+    /// pointer lets it through, unless the tool takes a line and the pointer is at that.
+    pub(crate) fn prioritize_outline_pick(
+        &self,
+        pick: &mut Option<PickResult>,
+        pointer: Option<Pos2>,
+        rect: Rect,
+    ) -> bool {
+        let before_solids = self.active_tool == ActiveTool::PushPull;
+        if !before_solids
+            && !matches!(
+                self.active_tool,
+                ActiveTool::Sweep | ActiveTool::PlanarOffset
+            )
+        {
             return false;
         }
         let snapshot = self.document.current();
-        let profiles = self
-            .active_boxes()
-            .into_iter()
-            .filter(|item| {
-                item.extrusion_feature_id.is_none()
-                    && snapshot.feature(item.profile_feature_id).is_some_and(
-                        |feature| match feature.kind() {
-                            FeatureKind::Profile { closed, .. } => *closed,
-                            FeatureKind::Sketch(_) => true,
-                            _ => false,
-                        },
-                    )
+        let closed_profile = |id| {
+            (snapshot.feature(id)).is_some_and(|feature| match feature.kind() {
+                FeatureKind::Profile { closed, .. } => *closed,
+                FeatureKind::Sketch(_) => true,
+                _ => false,
             })
-            .map(|item| item.instance_path)
-            .collect::<BTreeSet<_>>();
-        let Some(index) = pick.overlapping.iter().position(|hit| {
-            matches!(hit.reference.element, ElementId::Face { .. })
-                && profiles.contains(&hit.reference.instance_path)
-        }) else {
+        };
+        let profiles = (self.active_boxes().into_iter())
+            .filter(|item| item.extrusion_feature_id.is_none())
+            .filter(|item| closed_profile(item.profile_feature_id))
+            .map(|item| (item.instance_path, (item.definition_id, item.size_mm)))
+            .collect::<BTreeMap<_, _>>();
+        let at_line = match pointer {
+            Some(pointer) if !before_solids => {
+                self.outlines_with_line_at(&snapshot, &profiles, pointer, rect)
+            }
+            _ => Vec::new(),
+        };
+        let Some(mut under) = with_hits(pick.take(), &at_line) else {
             return false;
         };
-        pick.overlapping.rotate_left(index);
-        pick.primary = pick.overlapping[0].clone();
-        if pick.snap.kind == SnapKind::Face {
-            pick.snap.reference = pick.primary.reference.clone();
-            pick.snap.position_mm = pick.primary.position_mm;
+        let size_mm = |hit: &ExactHit| {
+            (matches!(hit.reference.element, ElementId::Face { .. }))
+                .then(|| profiles.get(&hit.reference.instance_path))
+                .flatten()
+                .map(|(_, size)| length(*size))
+        };
+        let is_at_line = |outline: &SelectionId| {
+            (at_line.iter()).any(|hit| hit.reference.instance_path == outline.instance_path)
+        };
+        (under.overlapping).retain(|hit| {
+            size_mm(hit).is_none()
+                || drawn_shape::outline_holds(&snapshot, &hit.reference, hit.position_mm)
+                || is_at_line(&hit.reference)
+        });
+        let level = |first: &ExactHit, next: &ExactHit| {
+            (next.ray_distance_mm - first.ray_distance_mm).abs() <= DEFAULT_LINEAR_TOLERANCE_MM
+        };
+        for hits in under.overlapping.chunk_by_mut(level) {
+            let size_mm = |hit: &ExactHit| size_mm(hit).unwrap_or(f64::INFINITY);
+            hits.sort_by(|a, b| size_mm(a).total_cmp(&size_mm(b)));
         }
-        true
+        let innermost = (under.overlapping.iter()).position(|hit| size_mm(hit).is_some());
+        if let Some(innermost) = innermost.filter(|_| before_solids) {
+            under.overlapping[..=innermost].rotate_right(1);
+        }
+        let Some(front) = under.overlapping.first() else {
+            return false;
+        };
+        // What was in front may be an outline the pointer is not in.
+        let keeps_primary = size_mm(front).is_none() && under.overlapping.contains(&under.primary);
+        let taken = if keeps_primary {
+            under.primary.clone()
+        } else {
+            front.clone()
+        };
+        if under.snap.kind == SnapKind::Face && under.snap.reference != taken.reference {
+            under.snap.reference = taken.reference.clone();
+            under.snap.position_mm = taken.position_mm;
+        }
+        under.primary = taken;
+        *pick = Some(under);
+        before_solids && innermost.is_some()
+    }
+
+    /// The drawn outlines of `profiles` whose line runs where the pointer is, each where the
+    /// pointer meets its plane.
+    fn outlines_with_line_at(
+        &self,
+        snapshot: &Snapshot,
+        profiles: &BTreeMap<InstancePath, (DefinitionId, Vec3)>,
+        pointer: Pos2,
+        rect: Rect,
+    ) -> Vec<ExactHit> {
+        let Some(ray) = self.view_ray(pointer, rect) else {
+            return Vec::new();
+        };
+        (profiles.iter())
+            .filter_map(|(instance_path, (definition_id, _))| {
+                let reference = SelectionId {
+                    definition_id: *definition_id,
+                    instance_path: instance_path.clone(),
+                    element: face_element_from_normal(ray.direction * -1.0),
+                };
+                let corners = drawn_shape::outline_corners(snapshot, &reference)?;
+                if !self.is_at_ring(&corners, pointer, rect) {
+                    return None;
+                }
+                let along = drawn_shape::outline_plane_mm(snapshot, &reference, ray)?;
+                let position_mm = ray.at(along);
+                self.section_keeps(position_mm).then_some(ExactHit {
+                    reference,
+                    position_mm,
+                    ray_distance_mm: along,
+                })
+            })
+            .collect()
+    }
+
+    /// Whether the closed line through `corners` of the model runs where the pointer is.
+    fn is_at_ring(&self, corners: &[Vec3], pointer: Pos2, rect: Rect) -> bool {
+        let projector = self.screen_projector(rect);
+        let near = Rect::from_center_size(pointer, Vec2::splat(2.0 * EDGE_REACH));
+        let around = corners.iter().chain(corners.first());
+        let points = around.map(|corner| (*corner, projector.project(*corner)));
+        seen_points(points, near).windows(2).any(|ends| {
+            let [(_, start), (_, end)] = [ends[0], ends[1]];
+            let along = end - start;
+            let share = (pointer - start).dot(along) / along.length_sq().max(f32::EPSILON);
+            pointer.distance(start + along * share.clamp(0.0, 1.0)) <= EDGE_REACH
+        })
     }
 
     /// Follows the overlap choice to `pick`, the faces now under the pointer.
@@ -179,4 +277,34 @@ fn overlap_signature(pick: &PickResult) -> Vec<SelectionId> {
         .iter()
         .map(|hit| hit.reference.clone())
         .collect()
+}
+
+/// `pick` with those of `hits` whose part it does not have, then the nearest first.
+fn with_hits(pick: Option<PickResult>, hits: &[ExactHit]) -> Option<PickResult> {
+    let mut pick = match (pick, hits.first()) {
+        (Some(pick), _) => pick,
+        (None, Some(first)) => PickResult {
+            primary: first.clone(),
+            overlapping: Vec::new(),
+            snap: SnapResult {
+                kind: SnapKind::Face,
+                reference: first.reference.clone(),
+                position_mm: first.position_mm,
+                distance_mm: 0.0,
+            },
+        },
+        (None, None) => return None,
+    };
+    let parts = (pick.overlapping.iter())
+        .map(|hit| hit.reference.instance_path.clone())
+        .collect::<BTreeSet<_>>();
+    let more = (hits.iter())
+        .filter(|hit| !parts.contains(&hit.reference.instance_path))
+        .cloned()
+        .collect::<Vec<_>>();
+    if !more.is_empty() {
+        pick.overlapping.extend(more);
+        (pick.overlapping).sort_by(|a, b| a.ray_distance_mm.total_cmp(&b.ray_distance_mm));
+    }
+    Some(pick)
 }

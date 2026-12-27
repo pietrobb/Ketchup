@@ -39,10 +39,10 @@ impl KetchupApp {
 
     /// The status line of a Push/Pull of `distance_mm` that is committed.
     pub(super) fn exact_value_digest(&self, distance_mm: f64) -> String {
-        self.catalog.format(
+        self.with_outline_at_the_edge(self.catalog.format(
             "digest-exact-value-applied",
             &BTreeMap::from([("value", format_signed_mm(distance_mm))]),
-        )
+        ))
     }
 
     /// The shape the open Push/Pull preview changes, for a part no program line owns.

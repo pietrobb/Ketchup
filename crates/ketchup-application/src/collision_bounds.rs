@@ -7,6 +7,7 @@ use ketchup_model::exact_brep_graph::{
     ExactBRepPlanarGeometry, ExactBRepPlanarLoop, ExactBRepPlanarSegment, ExactBRepProfileId,
     ExactBRepSpatialPath, ExactBRepSpatialPathSegment,
 };
+use ketchup_model::tolerance::limits;
 use std::collections::BTreeMap;
 
 /// A profile's position in the graph's profiles and in every per-profile list.
@@ -287,11 +288,22 @@ pub(super) fn certified_bounds(graph: &ExactBRepGraph) -> Option<Bounds> {
                 (magnitude, swept_error(magnitude, slack)?)
             }
             // Every point of the solid lies within the profile's reach of its
-            // path, which lies inside the points the path reaches.
-            ExactBRepOperation::SpatialSweep { profile, path, .. } => {
+            // path, which lies inside the points the path reaches. The tip of
+            // a mitre, which only a fixed up direction makes, lies farther out.
+            ExactBRepOperation::SpatialSweep {
+                profile,
+                path,
+                up_bits,
+            } => {
                 let (scale, slack) = scales[profile_index(*profile)];
+                let tip = up_bits.map_or(1.0, |_| {
+                    (limits::MITRE_TURN_DEGREES / 2.0)
+                        .to_radians()
+                        .cos()
+                        .recip()
+                });
                 let magnitude =
-                    (spatial_path_reach(path)? + 2.0 * scale).max(1.0) * (1.0 + ROUNDING);
+                    (spatial_path_reach(path)? + 2.0 * scale * tip).max(1.0) * (1.0 + ROUNDING);
                 (magnitude, swept_error(magnitude, slack)?)
             }
             ExactBRepOperation::ProfileCut { target, .. } => errors[node_index(*target)],

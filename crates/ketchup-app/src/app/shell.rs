@@ -117,6 +117,7 @@ impl KetchupApp {
                 smart_planning: None,
                 last: None,
                 repeats_mm: None,
+                note: None,
                 pressed: None,
                 preview_check: std::cell::RefCell::new(None),
             },
@@ -125,7 +126,6 @@ impl KetchupApp {
             solid_tools: app_state::SolidToolInputs {
                 target: None,
                 revolve: None,
-                loft_input_sections: None,
                 finish_offer: String::new(),
                 pocket_editor_feature: None,
                 pocket_depth_input: String::new(),
@@ -215,6 +215,8 @@ impl KetchupApp {
                 kept_tie: false,
                 pointer: None,
                 flat_face: RefCell::default(),
+                sweep: RefCell::default(),
+                rings: Vec::new(),
                 projection_cache: RefCell::new(None),
                 reach: RefCell::default(),
                 selected_parts: RefCell::default(),
@@ -301,6 +303,8 @@ impl KetchupApp {
                 source: None,
                 retry_at: None,
                 status_counts: std::cell::Cell::new(None),
+                named_refused: None,
+                refused: BTreeSet::new(),
                 topology_by_definition: std::cell::RefCell::new(None),
                 followed: std::cell::RefCell::new(None),
                 clicked_box_face: None,
@@ -728,6 +732,8 @@ impl KetchupApp {
         self.gesture.underlay_text = None;
         self.gesture.mirror = None;
         self.gesture.planar_offset_mm = None;
+        self.gesture.offset = None;
+        self.gesture.sweep = None;
     }
 
     pub(crate) fn value_label_key(&self) -> &'static str {
@@ -1332,7 +1338,6 @@ impl KetchupApp {
                 self.menu_command(ui, AppCommand::PlanarOffset);
                 self.menu_command(ui, AppCommand::Helix);
                 self.menu_command(ui, AppCommand::Sweep);
-                self.menu_command(ui, AppCommand::Loft);
                 self.menu_command(ui, AppCommand::Revolve);
                 self.menu_command(ui, AppCommand::Shell);
                 self.menu_command(ui, AppCommand::Fillet);

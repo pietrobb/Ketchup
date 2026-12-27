@@ -1,6 +1,6 @@
 //! One model for a tool gesture in progress: a Move, Rotate or Scale, a shape
 //! being drawn, a Push/Pull, the face Mirror reflects across, a Revolve,
-//! Offset, Shell/Fillet/Chamfer, Sweep or Loft preview, or the Helix. Each tool
+//! Offset, Shell/Fillet/Chamfer, Sweep, or the Helix. Each tool
 //! answers the same questions through [`ToolGesture`], and [`GESTURES`] is
 //! the one registry Esc, Ctrl+Z and a
 //! typed value go through. Whether a gesture still stands, what ends it and
@@ -36,7 +36,7 @@ pub(crate) trait ToolGesture: Sync {
 }
 
 /// Every tool with a gesture, in the order a typed value is offered to them.
-pub(crate) static GESTURES: [&dyn ToolGesture; 14] = [
+pub(crate) static GESTURES: [&dyn ToolGesture; 13] = [
     &UnderlayGripTool,
     &DrawTool,
     &ScaleTool,
@@ -48,7 +48,6 @@ pub(crate) static GESTURES: [&dyn ToolGesture; 14] = [
     &PlanarOffsetTool,
     &FinishTool,
     &SweepTool,
-    &LoftTool,
     &HelixTool,
     &PointsTool,
 ];
@@ -64,7 +63,6 @@ struct PlanarOffsetTool;
 /// Shell, Fillet and Chamfer.
 struct FinishTool;
 struct SweepTool;
-struct LoftTool;
 struct HelixTool;
 /// The points clicked for something not in the document yet: a measurement, a dimension,
 /// a leader, a line to offset, mirror or fit by, a window to print.
@@ -288,19 +286,23 @@ impl ToolGesture for RevolveTool {
     }
 }
 
-/// The outline at the typed distance from the selected one.
+/// The outline at the typed distance from the selected one, or from the face or outline
+/// clicked.
 impl ToolGesture for PlanarOffsetTool {
     fn is_open(&self, app: &KetchupApp) -> bool {
-        app.tool_preview.get::<PlanarOffsetPreview>().is_some()
+        app.gesture.offset.is_some() || app.tool_preview.get::<PlanarOffsetPreview>().is_some()
     }
 
     fn is_current(&self, app: &KetchupApp) -> bool {
-        app.tool_preview
-            .get::<PlanarOffsetPreview>()
-            .is_some_and(|preview| app.planar_offset_source().as_ref() == Some(&preview.source))
+        let source = app.planar_offset_source();
+        match app.tool_preview.get::<PlanarOffsetPreview>() {
+            Some(preview) => source.as_ref() == Some(&preview.source),
+            None => source.is_some(),
+        }
     }
 
     fn cancel(&self, app: &mut KetchupApp) {
+        app.drop_offset_pick();
         app.tool_preview.close::<PlanarOffsetPreview>();
     }
 
@@ -343,47 +345,18 @@ impl ToolGesture for FinishTool {
     }
 }
 
-/// The exact preview of the profile swept along the picked path; it takes
-/// no typed value.
+/// The section and the path picked, from the first click on; it takes no typed value.
 impl ToolGesture for SweepTool {
     fn is_open(&self, app: &KetchupApp) -> bool {
-        app.tool_preview.get::<SweepPreview>().is_some()
+        app.gesture.sweep.is_some()
     }
 
     fn is_current(&self, app: &KetchupApp) -> bool {
-        app.tool_preview
-            .get::<SweepPreview>()
-            .is_some_and(|preview| app.sweep_source_plan().as_ref() == Some(&preview.plan.source))
+        app.sweep_pick_stands()
     }
 
     fn cancel(&self, app: &mut KetchupApp) {
-        app.tool_preview.close::<SweepPreview>();
-    }
-
-    fn takes_typed(&self, _app: &KetchupApp) -> bool {
-        false
-    }
-
-    fn apply_typed(&self, _app: &mut KetchupApp) -> bool {
-        false
-    }
-}
-
-/// The exact preview of the loft through the picked sections; it takes no
-/// typed value.
-impl ToolGesture for LoftTool {
-    fn is_open(&self, app: &KetchupApp) -> bool {
-        app.tool_preview.get::<LoftPreview>().is_some()
-    }
-
-    fn is_current(&self, app: &KetchupApp) -> bool {
-        app.tool_preview
-            .get::<LoftPreview>()
-            .is_some_and(|preview| app.loft_source_plan().as_ref() == Some(&preview.plan.source))
-    }
-
-    fn cancel(&self, app: &mut KetchupApp) {
-        app.tool_preview.close::<LoftPreview>();
+        app.drop_sweep_pick();
     }
 
     fn takes_typed(&self, _app: &KetchupApp) -> bool {
@@ -514,10 +487,8 @@ impl KetchupApp {
             self.confirm_preview()
         } else if self.has_occurrence_operation_preview() {
             self.confirm_push_pull_preview()
-        } else if self.tool_preview.get::<SweepPreview>().is_some() {
-            self.confirm_sweep_preview()
-        } else if self.tool_preview.get::<LoftPreview>().is_some() {
-            self.confirm_loft_preview()
+        } else if self.active_tool == ActiveTool::Sweep {
+            self.confirm_sweep()
         } else {
             // The value these offer is what a typed one replaces (R1223og-PP-8).
             let offered = self.finish_kind().is_some()

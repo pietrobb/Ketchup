@@ -128,6 +128,19 @@ impl std::fmt::Display for ExactProducerError {
     }
 }
 
+impl ExactProducerError {
+    /// What the producer's evidence says of its solid.
+    fn evidence(&self) -> EvidenceStatus {
+        let reason = self.to_string();
+        match self {
+            Self::Compilation(_) | Self::Worker(WorkerError::Geometry(_)) => {
+                EvidenceStatus::Refused { reason }
+            }
+            _ => EvidenceStatus::Failed { reason },
+        }
+    }
+}
+
 impl std::error::Error for ExactProducerError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
@@ -698,7 +711,7 @@ fn prepare_requests(
                 coverage.push(ProducerCoverage {
                     key,
                     topology: EvidenceStatus::not_evaluated(&reason),
-                    render: EvidenceStatus::Failed { reason },
+                    render: error.evidence(),
                 });
             }
         }
@@ -1147,11 +1160,11 @@ pub fn start_exact_evaluation_scoped_with_cancellation(
                                             definition_id.0
                                         );
                                         worker_healthy = false;
-                                        let reason = error.to_string();
                                         if topology_only {
+                                            let reason = error.to_string();
                                             entry.topology = EvidenceStatus::Failed { reason };
                                         } else {
-                                            entry.render = EvidenceStatus::Failed { reason };
+                                            entry.render = error.evidence();
                                             entry.topology = EvidenceStatus::not_evaluated(
                                                 "render evaluation failed",
                                             );

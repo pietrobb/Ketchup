@@ -28,6 +28,18 @@ pub(super) fn world_point(frame: WorkplaneFrame, point: Vec3) -> Vec3 {
         + vector(frame.normal) * point.z
 }
 
+/// Where a shape drawn in the axes of `frame` about `origin` stands in the model.
+pub(super) fn placement_of(
+    frame: WorkplaneFrame,
+    origin: Vec3,
+) -> Result<Transform, CanonicalError> {
+    let (x, y, n) = (frame.x_axis, frame.y_axis, frame.normal);
+    Transform::from_matrix([
+        x[0], y[0], n[0], origin.x, x[1], y[1], n[1], origin.y, x[2], y[2], n[2], origin.z, 0.0,
+        0.0, 0.0, 1.0,
+    ])
+}
+
 impl KetchupApp {
     pub(super) fn uses_drawing_plane(&self) -> bool {
         matches!(
@@ -134,13 +146,7 @@ impl KetchupApp {
     }
 
     pub(super) fn drawing_transform(&self, origin: Vec3) -> Transform {
-        let f = self.drawing_frame(Some(origin));
-        let (x, y, n) = (f.x_axis, f.y_axis, f.normal);
-        Transform::from_matrix([
-            x[0], y[0], n[0], origin.x, x[1], y[1], n[1], origin.y, x[2], y[2], n[2], origin.z,
-            0.0, 0.0, 0.0, 1.0,
-        ])
-        .expect("a drawing frame is rigid")
+        placement_of(self.drawing_frame(Some(origin)), origin).expect("a drawing frame is rigid")
     }
 
     /// Where something drawn at `world` belongs: the opened group, or none, and

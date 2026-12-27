@@ -3099,10 +3099,16 @@ fn copy_paste_is_localized_atomic_stale_safe_and_context_bound() {
 fn an_unavailable_command_says_what_it_needs_on_hover() {
     let mut shell = Shell::new();
     for (command, key) in [
-        (AppCommand::PlanarOffset, "command-unavailable-pick-outline"),
         (AppCommand::Delete, "command-unavailable-pick-object"),
         (AppCommand::Hide, "command-unavailable-pick-object"),
+        (AppCommand::PlanarOffset, "command-unavailable-no-outline"),
     ] {
+        if command == AppCommand::PlanarOffset {
+            // Without a part no face is left to offset.
+            shell = Shell::new();
+            crate::harness::replace_scene_with_boxes(shell.app_mut(), &[]);
+            shell.settle();
+        }
         if command == AppCommand::Hide {
             shell.show_dock_tab(DockTab::Layers);
         }

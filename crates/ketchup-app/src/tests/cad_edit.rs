@@ -3,7 +3,7 @@
 use super::*;
 use ketchup_assistant::sidecar::AssistantCadEditOperation;
 use ketchup_assistant::sidecar::AssistantCadEntitySelector;
-use ketchup_model::document::CollectionId;
+use ketchup_model::document::{CollectionId, LoftSection};
 
 /// Commits a CAD edit program the way an MCP client's planned edit is committed.
 fn commit_cad_program(app: &mut KetchupApp, program: &AssistantCadEditProgram) {
@@ -339,6 +339,7 @@ fn cad_edit_append_sweep_is_host_id_assigned_exact_and_one_step() {
             feature: AssistantCadBodyFeature::Sweep {
                 profile_feature_id: 3,
                 path_feature_id: 4,
+                up: None,
             },
         }],
     };
@@ -425,6 +426,7 @@ fn cad_edit_append_spatial_sweep_preflights_v12_without_mutation_and_is_one_step
             feature: AssistantCadBodyFeature::Sweep {
                 profile_feature_id: 3,
                 path_feature_id: 4,
+                up: None,
             },
         }],
     };
@@ -508,6 +510,7 @@ fn cad_edit_append_spatial_sweep_rejects_combined_envelope_without_mutation() {
             feature: AssistantCadBodyFeature::Sweep {
                 profile_feature_id: 3,
                 path_feature_id: 4,
+                up: None,
             },
         }],
     };
@@ -592,6 +595,7 @@ fn cad_edit_append_spatial_sweep_rejects_suppressed_and_cross_definition_paths_a
             feature: AssistantCadBodyFeature::Sweep {
                 profile_feature_id: 3,
                 path_feature_id,
+                up: None,
             },
         }],
     };
@@ -1247,6 +1251,7 @@ fn cad_edit_append_sweep_rejects_unsupported_inputs_without_mutation() {
             feature: AssistantCadBodyFeature::Sweep {
                 profile_feature_id,
                 path_feature_id,
+                up: None,
             },
         }],
     };

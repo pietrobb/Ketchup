@@ -159,6 +159,9 @@ impl KetchupApp {
         let Some(pointer) = self.hover.pointer else {
             return snap;
         };
+        if self.active_tool == ActiveTool::Sweep {
+            return self.sweep_edge_snap(snap, pointer, rect);
+        }
         if !dimension {
             return snap.map(|snap| self.finish_edge_snap(snap, pointer, rect));
         }
@@ -213,10 +216,16 @@ impl KetchupApp {
                 guide_of(reference).is_none()
                     || (self.gesture.drag.get::<UnderlayGripDrag>()).is_some()
             }
-            // The faces of Shell are pointed at, not snapped to.
-            ActiveTool::Shell => false,
+            // The faces of Shell and Offset are pointed at, not snapped to.
+            ActiveTool::Shell | ActiveTool::PlanarOffset => false,
             ActiveTool::Fillet | ActiveTool::Chamfer => {
                 kind == SnapKind::Edge
+                    && matches!(reference.element, ElementId::TopologicalEdge { .. })
+            }
+            // The path of Sweep takes edges of solids; its section takes no point.
+            ActiveTool::Sweep => {
+                self.picks_sweep_path()
+                    && kind == SnapKind::Edge
                     && matches!(reference.element, ElementId::TopologicalEdge { .. })
             }
             _ => true,

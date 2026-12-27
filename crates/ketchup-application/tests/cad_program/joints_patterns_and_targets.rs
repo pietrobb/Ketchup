@@ -2488,6 +2488,7 @@ fn public_program_sweeps_a_general_sketch_profile_along_a_spatial_path_atomicall
         feature: AssistantCadBodyFeature::Sweep {
             profile_feature_id: profile.0,
             path_feature_id: path.0,
+            up: None,
         },
     }]);
     let input: AssistantCadEditProgram =
@@ -2598,6 +2599,7 @@ fn public_program_sweeps_a_general_sketch_profile_along_a_spatial_path_atomicall
         feature: AssistantCadBodyFeature::Sweep {
             profile_feature_id: profile.0,
             path_feature_id: 4,
+            up: None,
         },
     }]);
     let sketch_path_batch = plan(
