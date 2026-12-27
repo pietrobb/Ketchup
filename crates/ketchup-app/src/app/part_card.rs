@@ -47,10 +47,8 @@ impl KetchupApp {
     /// about many.
     pub(super) fn program_cards(&self) -> BTreeMap<InstancePath, ProgramCard> {
         let Some(program) = self.document.current_rule_program() else {
-            return match self.detached_cards() {
-                Ok(cards) => cards,
-                Err(CardsUnread::Pending | CardsUnread::Failed) => BTreeMap::new(),
-            };
+            // None while they cannot be told; the search says why.
+            return self.detached_cards().into_iter().flatten().collect();
         };
         match self.program_evaluations.try_get(program) {
             Lookup::Ready(Ok(evaluated)) => {
