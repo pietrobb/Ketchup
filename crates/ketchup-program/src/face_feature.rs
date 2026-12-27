@@ -20,7 +20,7 @@ fn alike<'a>(mut found: impl Iterator<Item = Option<&'a Part>>) -> Option<&'a Pa
 /// The face of the hole or pocket tool `tool` in the kernel's `name` when it was machined
 /// together with the body: the planner calls it `<part> hole <id> pocket` or
 /// `<part> pocket <id> cut` there, after the part the solid was first made for.
-fn panel_face<'a>(name: &'a str, tool: &str) -> Option<&'a str> {
+fn machined_face<'a>(name: &'a str, tool: &str) -> Option<&'a str> {
     let made = match tool.split_once(' ')?.0 {
         "hole" => "pocket",
         "pocket" => "cut",
@@ -215,7 +215,7 @@ impl Part {
         let mut made = self.operations.iter().filter_map(|operation| {
             let face = (name.strip_prefix(operation.name()))
                 .and_then(|face| face.strip_prefix('.'))
-                .or_else(|| panel_face(name, operation.name()))?;
+                .or_else(|| machined_face(name, operation.name()))?;
             Some((operation, face))
         });
         let (operation, face) = made.next()?;
