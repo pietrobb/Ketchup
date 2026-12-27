@@ -1432,13 +1432,7 @@ impl KetchupApp {
             if queued.cancelled.load(Ordering::Acquire) {
                 continue;
             }
-            // Another client's request would find the window busy with the check.
-            let same_client = bridge.session == queued.session;
-            if !(program_check::edits_nothing(&queued.request)
-                || same_client && program_check::changes_only_the_view(&queued.request))
-            {
-                bridge.supersede_answered_check();
-            }
+            bridge.supersede_check_for(&queued);
             if bridge.session != queued.session
                 && (bridge.image.is_pending()
                     || bridge.apply_and_verify_job.is_some()

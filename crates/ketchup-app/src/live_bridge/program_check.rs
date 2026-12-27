@@ -437,6 +437,18 @@ impl LiveBridge {
         }
     }
 
+    /// Ends a check whose apply already answered when `queued` needs the window or changes
+    /// the model.
+    pub(super) fn supersede_check_for(&mut self, queued: &Queued) {
+        // Another client's request would find the window busy with the check.
+        let same_client = self.session == queued.session;
+        if !(edits_nothing(&queued.request)
+            || same_client && changes_only_the_view(&queued.request))
+        {
+            self.supersede_answered_check();
+        }
+    }
+
     /// Ends a check whose apply already answered, so the request that needs the
     /// window gets it instead of busy. The report's own checks stop with it,
     /// and a report still waiting for them says they did not finish.
