@@ -1,6 +1,5 @@
 //! Finishes and Push/Pull of a part a program made that is worked already: what is picked is
 //! written by the name it has in the program, and what has none is never taken for another.
-#![cfg(unix)]
 
 use crate::finish_live_ui::{tool, volumes};
 use crate::harness::Shell;

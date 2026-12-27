@@ -1,6 +1,5 @@
 //! Fillet, Chamfer and Shell take their edges and faces while they are the tool, and show
 //! the finished solid from the first click on.
-#![cfg(unix)]
 
 use crate::harness;
 use crate::object_selection_ui::{Scene, door, root};

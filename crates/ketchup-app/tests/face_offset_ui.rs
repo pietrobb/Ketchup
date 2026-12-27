@@ -1,7 +1,6 @@
 //! Offset of the border of a flat face of a solid: a new outline on the face, which Push/Pull
 //! takes at once. Volumes and bounds are read from the document evaluated again
 //! (R1223og-PP-G5).
-#![cfg(unix)]
 
 use crate::group_shapes_ui::{
     INNER, drawn_outlines, grouped, moved, open_groups, placed as in_group,
