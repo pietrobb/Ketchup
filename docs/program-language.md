@@ -57,7 +57,8 @@ program evaluation, not a native geometry check. Unverified is neither wrong nor
 `issues`, `relations` (contact, gap, overlap or joint of a pair) and `statics` (`carries`:
 the first part rests on the second; the checks of `joint` and `member`). Each row says
 `added`, `removed` or `changed` and holds what differs in `before` and `after`; `null` means
-no such entry (parts over 20 mm apart have no relation). A gap is that of the exact solids
+no such entry (parts over 20 mm apart have no relation). `gap_mm` and `depth_mm` are given
+and compared to 0.001 mm, `area_mm2` of a contact to 1 mm². A gap is that of the exact solids
 once their check ended; `approx: true` marks a number read off the boxes of parts that are
 not their boxes (a trim, a profile), and such a gap is the least one. `not_comparable` marks
 a pair only one of the two reports measured on the exact solids, or neither did while the
