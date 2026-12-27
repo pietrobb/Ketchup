@@ -218,11 +218,12 @@ impl KetchupApp {
                     .into_iter()
                     .flatten()
                     .map(|item| OutlinerOccurrence::of(item))
-                    .collect();
+                    .collect::<Vec<_>>();
                 OutlinerDefinition {
                     id: definition.id(),
                     name: definition.name().to_owned(),
                     specification,
+                    count: occurrences.len(),
                     occurrences,
                 }
             })

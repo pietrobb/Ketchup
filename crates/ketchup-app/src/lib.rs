@@ -1090,6 +1090,8 @@ struct OutlinerDefinition {
     id: DefinitionId,
     name: String,
     specification: String,
+    /// How many parts it has, also when a search lists only some of them.
+    count: usize,
     occurrences: Vec<OutlinerOccurrence>,
 }
 

@@ -49,17 +49,33 @@ impl OutlinerOccurrence {
 impl KetchupApp {
     pub(crate) fn show_outliner(&mut self, ui: &mut egui::Ui) {
         if self.window.panes.outliner_visible {
-            let groups = self.outliner_groups();
-            let entries = self.outliner_query();
+            let mut groups = self.outliner_groups();
+            let mut entries = self.outliner_query();
             section_header(ui, self.palette(), &self.catalog.text("dock-outliner"));
             ui.separator();
+            if !entries.is_empty() || !groups.is_empty() {
+                self.show_part_search(ui);
+            }
+            let search = self.part_search();
+            if let Some(search) = &search {
+                groups.retain(|group| search.finds_text(&group.name));
+                groups.iter_mut().for_each(|group| group.depth = 0);
+                search.keep_found(&mut entries);
+            }
+            // What was found is unfolded and listed from the top; the whole list comes back
+            // folded and scrolled as it was left.
+            let list = self.dock.part_search.trim().to_owned();
             // Bounded so the sections below it stay reachable in the dock.
-            egui::ScrollArea::vertical()
+            let scroll = egui::ScrollArea::vertical()
                 .id_salt("outliner-scroll")
-                .max_height(280.0)
-                .show(ui, |ui| {
-                    if self.show_local_component_outliner(ui) {
+                .max_height(280.0);
+            ui.push_id(list, |ui| {
+                scroll.show(ui, |ui| {
+                    if self.show_local_component_outliner(ui, search.as_ref()) {
                         return;
+                    }
+                    if search.is_some() {
+                        self.show_part_search_notice(ui, groups.is_empty() && entries.is_empty());
                     }
                     for group in groups {
                         list_row(ui, ("group", group.id), |ui| self.show_group_row(ui, group));
@@ -69,11 +85,12 @@ impl KetchupApp {
                     }
                     for definition in entries {
                         list_row(ui, ("component", definition.id), |ui| {
-                            self.show_definition_rows(ui, definition);
+                            self.show_definition_rows(ui, definition, search.is_some());
                         });
                         ui.add_space(2.0);
                     }
                 });
+            });
             self.show_spaces_section(ui);
             self.show_dimensions_section(ui);
             self.show_joints_section(ui);
@@ -104,9 +121,15 @@ impl KetchupApp {
         }
     }
 
-    /// The row of a part that is the only one of its kind, else a heading over the copies.
-    fn show_definition_rows(&mut self, ui: &mut egui::Ui, mut definition: OutlinerDefinition) {
-        if definition.occurrences.len() == 1 {
+    /// The row of a part that is the only one of its kind, else a heading over the copies,
+    /// which are `found` by a search or folded until opened.
+    fn show_definition_rows(
+        &mut self,
+        ui: &mut egui::Ui,
+        mut definition: OutlinerDefinition,
+        found: bool,
+    ) {
+        if definition.count == 1 {
             let occurrence = definition.occurrences.remove(0);
             let default_name = format!("{} #1", definition.name);
             let name = if occurrence.name == default_name {
@@ -117,18 +140,18 @@ impl KetchupApp {
             self.show_part_row(ui, &occurrence, name, Some(definition.specification));
             return;
         }
-        let count = definition.occurrences.len();
         let heading = self.catalog.format(
             "outliner-component",
             &BTreeMap::from([
                 ("name", definition.name),
-                ("count", count.to_string()),
+                ("count", definition.count.to_string()),
                 ("dimensions", definition.specification),
             ]),
         );
         let definition_id = definition.id;
         let response = egui::CollapsingHeader::new(heading)
             .id_salt(definition_id.0)
+            .default_open(found)
             .show(ui, |ui| {
                 for occurrence in definition.occurrences {
                     list_row(ui, &occurrence.instance_path, |ui| {

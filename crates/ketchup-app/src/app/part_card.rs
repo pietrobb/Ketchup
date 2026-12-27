@@ -43,6 +43,20 @@ impl KetchupApp {
             })
     }
 
+    /// What [`Self::program_card`] says about every described part, for a caller that asks
+    /// about many.
+    pub(super) fn program_cards(&self) -> BTreeMap<InstancePath, ProgramCard> {
+        let Some(program) = self.document.current_rule_program() else {
+            return self.detached_cards().unwrap_or_default();
+        };
+        match self.program_evaluations.try_get(program) {
+            Lookup::Ready(Ok(evaluated)) => {
+                super::kept_cards::described(&self.document.current(), &evaluated)
+            }
+            Lookup::Ready(Err(_)) | Lookup::Pending => BTreeMap::new(),
+        }
+    }
+
     /// The card of the part at `path`. A note typed for this one occurrence replaces the
     /// program's; the note of its component follows. Typed notes that cannot be read are
     /// said to be so.

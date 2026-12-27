@@ -139,6 +139,7 @@ pub(crate) mod outline_offset;
 mod outliner;
 pub(crate) mod overlay_edges;
 mod part_card;
+mod part_search;
 pub(crate) mod patterns;
 pub(crate) mod pdm_activity;
 pub(crate) mod picked_face;
