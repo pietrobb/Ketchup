@@ -129,3 +129,49 @@ fn shared_group_creation_reparenting_and_removal_preserve_parts_in_every_copy() 
     assert_eq!(reopened.redo().unwrap().scene_query(), flat.scene_query());
     assert_eq!(reopened.rule_program(), Some(&flattened));
 }
+
+/// A component holds no logical groups: what one gathers is in the group around it, both
+/// when the program is first applied and when an edit changes the group.
+#[test]
+fn a_logical_group_inside_a_component_leaves_its_members_in_the_group_around_it() {
+    let _turn = crate::integration_support::file_turn();
+    let mut session = DocumentSession::new(SessionSettings::default());
+    let mut edited = program();
+    let source = edited.source.clone();
+    let wrapped = |members: &str, component: &str| {
+        let logical = format!("h=group(\"found\", {members}, kind=\"logical\")");
+        source.replace(
+            "c=component(\"assembly\", [g,b])",
+            &format!("{logical}\nc=component(\"assembly\", {component})"),
+        )
+    };
+    let shape = |snapshot: &Snapshot| {
+        let groups = snapshot
+            .local_groups()
+            .map(|group| (group.name().to_owned(), group.parent()))
+            .collect::<Vec<_>>();
+        (placements(snapshot), groups)
+    };
+    let plain = session
+        .apply_rule_program(edited.clone(), false)
+        .unwrap()
+        .snapshot;
+    // Added, changed and removed again: the parts and the real group never notice.
+    for source in [
+        wrapped("[g,b]", "[h]"),
+        wrapped("[g]", "[h,b]"),
+        source.clone(),
+    ] {
+        edited.source = source;
+        let applied = session
+            .apply_rule_program(edited.clone(), false)
+            .unwrap()
+            .snapshot;
+        assert_eq!(shape(&applied), shape(&plain));
+        let fresh = DocumentSession::new(SessionSettings::default())
+            .apply_rule_program(edited.clone(), false)
+            .unwrap()
+            .snapshot;
+        assert_eq!(shape(&fresh), shape(&plain));
+    }
+}

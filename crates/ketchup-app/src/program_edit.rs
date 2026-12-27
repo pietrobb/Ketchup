@@ -1,6 +1,7 @@
 //! Publishes a whole Starlark program into the open window as one Undo step,
 //! through the same reconciliation path as the headless session.
 use super::*;
+use crate::live_bridge::program_pick;
 use crate::program_evaluation::Lookup;
 use ketchup_application::{PartChange, RuleProgramApplyError, RuleProgramChange, SessionError};
 use ketchup_model::document::RuleProgramSource;
@@ -227,7 +228,7 @@ impl KetchupApp {
     }
 
     /// Publishes the model of `evaluated`, built in a document of its own that keeps the
-    /// window's underlays, in place of the window's model as one Undo step on the same
+    /// window's underlays and guides, in place of the window's model as one Undo step on the same
     /// document, so Undo brings back the model it replaced and the window keeps its file
     /// (review 2026-10-24 UI-22).
     fn publish_program_replacement(
@@ -235,13 +236,8 @@ impl KetchupApp {
         source: RuleProgramSource,
         evaluated: ketchup_program::Evaluated,
     ) -> Result<(ProgramEdit, ketchup_program::Evaluated), RuleProgramApplyError> {
-        let mut replacement = DocumentStore::new();
-        let underlays = underlay_commands(&self.document.current());
-        if !underlays.is_empty() {
-            replacement
-                .apply_batch(&CommandBatch::new(underlays))
-                .map_err(|error| RuleProgramApplyError::Session(SessionError::Canonical(error)))?;
-        }
+        let mut replacement = (self.document.new_replacement())
+            .map_err(|error| RuleProgramApplyError::Session(SessionError::Canonical(error)))?;
         let batch = ketchup_application::plan_rule_model_batch(
             &replacement,
             evaluated.reference_model(),
@@ -286,20 +282,16 @@ impl KetchupApp {
         Ok(())
     }
 
-    /// A fillet or chamfer on edges picked on a program-owned part is written
-    /// into the program as `fillet(part, edges=[[a, b], ...], radius=r)` (or
-    /// `chamfer(..., distance=d)`) and published like any program edit, so the
-    /// program keeps owning the part. `None` when no program owns the part.
+    /// A fillet or chamfer of edges, or a shell open at faces, picked on a program-owned
+    /// part is written into the program as `fillet(part, edges=[[a, b], ...], radius=r)`,
+    /// `chamfer(..., distance=d)` or `shell(part, thickness=t, open=[a, ...])` and
+    /// published like any program edit, so the program keeps owning the part. `None` when
+    /// no program owns the part.
     pub(crate) fn program_general_finish(
         &mut self,
         source: &GeneralFinishSourcePlan,
         amount_mm: f64,
     ) -> Option<Result<(), Rejection>> {
-        let (kind, call) = match source.kind {
-            GeneralFinishKind::Fillet => (ProgramEdgeFinishKind::Fillet, "fillet"),
-            GeneralFinishKind::Chamfer => (ProgramEdgeFinishKind::Chamfer, "chamfer"),
-            GeneralFinishKind::Shell => return None,
-        };
         let program = self.document.current_rule_program()?.clone();
         let primary = source.source_primary.as_ref()?;
         let snapshot = self.document.current();
@@ -320,51 +312,59 @@ impl KetchupApp {
             }
             Lookup::Ready(Ok(evaluated)) => evaluated,
             Lookup::Ready(Err(error)) => {
-                return Some(Err(Rejection::new(
-                    "program.evaluation",
-                    RejectionPhase::Validation,
-                )
-                .target(occurrence.name().to_owned())
-                .reason(format!(
-                    "the program does not evaluate, so its edges cannot be named: {error}"
-                ))));
+                let refusal = Rejection::new("program.evaluation", RejectionPhase::Validation)
+                    .target(occurrence.name().to_owned())
+                    .reason(format!(
+                        "the program does not evaluate, so what is picked cannot be named: {error}"
+                    ));
+                return Some(Err(self.program_refusal(refusal)));
             }
         };
         if !evaluated.part_sources.contains_key(occurrence.name()) {
             return None;
         }
-        let mut edges = Vec::new();
-        for selection in &source.topological_selections {
-            let names = selection
+        let path = &primary.instance_path;
+        let picked = (source.topological_selections.iter()).map(|pick| {
+            (pick
                 .resolve_current(&snapshot, &self.exact.topology_results)
-                .ok()
-                .and_then(|resolved| {
-                    live_bridge::program_pick::edge_names(
-                        self,
-                        &snapshot,
-                        &primary.instance_path,
-                        &resolved.reference,
-                    )
-                });
-            let Some((_, [first, second])) = names else {
-                return Some(Err(Rejection::new(
-                    "program.edge_unnamed",
-                    RejectionPhase::Validation,
-                )
-                .target(occurrence.name().to_owned())
-                .reason(format!(
-                    "the picked edge of {:?} has no program name; round it with {call}() in the program",
-                    occurrence.name()
-                ))));
+                .ok())
+            .map(|resolved| resolved.reference)
+        });
+        let edges = |kind| {
+            (picked.clone())
+                .map(|edge| program_pick::edge_names(self, &snapshot, path, &edge?))
+                .collect::<Option<Vec<_>>>()
+                .map(|edges| PartChange::Finish {
+                    kind,
+                    edges,
+                    amount: amount_mm,
+                })
+        };
+        let change = match source.kind {
+            GeneralFinishKind::Fillet => edges(ProgramEdgeFinishKind::Fillet),
+            GeneralFinishKind::Chamfer => edges(ProgramEdgeFinishKind::Chamfer),
+            GeneralFinishKind::Shell => (picked.clone())
+                .map(|face| program_pick::face_name(self, &snapshot, path, &face?))
+                .collect::<Option<Vec<_>>>()
+                .map(|open| PartChange::Shell {
+                    open,
+                    thickness: amount_mm,
+                }),
+        };
+        let Some(change) = change else {
+            let key = match source.kind {
+                GeneralFinishKind::Fillet | GeneralFinishKind::Chamfer => "program-edge-unnamed",
+                GeneralFinishKind::Shell => "program-face-unnamed",
             };
-            edges.push([first, second]);
-        }
-        let change = PartChange::Finish {
-            kind,
-            edges,
-            amount: amount_mm,
+            return Some(Err(self.unnamed_in_program(key, occurrence.name())));
         };
         self.publish_part_changes(&program, &[(occurrence.name().to_owned(), change)])
+    }
+
+    /// The refusal of an edit of what is picked on `part`: the program cannot tell it.
+    pub(crate) fn unnamed_in_program(&self, key: &'static str, part: &str) -> Rejection {
+        let words = BTreeMap::from([("part", part.to_owned())]);
+        self.program_refusal(self.catalog.refusal_with(key, &words))
     }
 
     /// True while the document's program is being evaluated in the background,
@@ -465,27 +465,4 @@ impl KetchupApp {
             "evaluation_error": error,
         }))
     }
-}
-
-/// The commands that copy `snapshot`'s underlays, with the tags that show them, into a
-/// model a program builds in its place: an underlay is the drawing the model is built
-/// on, not part of the model, so the replacement keeps it.
-fn underlay_commands(snapshot: &Snapshot) -> Vec<CanonicalCommand> {
-    let tags = snapshot
-        .underlays()
-        .flat_map(ketchup_model::underlay::Underlay::tags)
-        .collect::<std::collections::BTreeSet<_>>();
-    tags.into_iter()
-        .filter_map(|id| snapshot.tag(id))
-        .map(|tag| CanonicalCommand::CreateTag {
-            id: tag.id(),
-            name: tag.name().to_owned(),
-            visible: tag.visible(),
-        })
-        .chain(
-            snapshot
-                .underlays()
-                .map(|underlay| CanonicalCommand::upsert_underlay(underlay.clone())),
-        )
-        .collect()
 }

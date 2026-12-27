@@ -21,7 +21,7 @@ fn from_underlay(app: &mut KetchupApp, bridge: &mut LiveBridge, arguments: Value
 }
 
 fn assert_profile_lines(app: &KetchupApp, expected: &[[[f64; 3]; 2]]) {
-    let lines = app.open_profile_line_segments();
+    let lines = app.open_profile_edges();
     assert_eq!(lines.len(), expected.len(), "native viewport segments");
     for expected in expected {
         assert!(
@@ -607,7 +607,7 @@ fn underlay_binding_errors_keep_the_cause_and_leave_geometry_unchanged() {
     malformed.source.push_str("\n# underlay binding {\n");
     app.apply_program_source(malformed, false).unwrap();
     let before = app.document.current().underlays().next().unwrap().clone();
-    let geometry = app.open_profile_line_segments();
+    let geometry = app.open_profile_edges();
     let steps = app.undo_step_count();
     let batch = CommandBatch::new(vec![CanonicalCommand::upsert_underlay(before.clone())]);
     let error = app.apply_batch_with_work_recovery(&batch).unwrap_err();
@@ -625,7 +625,7 @@ fn underlay_binding_errors_keep_the_cause_and_leave_geometry_unchanged() {
     assert!(json_error.is_eof());
     assert_eq!(rejection.target_name(), "program.underlay_binding");
     assert!(rejection.fix_hint_text().contains("from_underlay"));
-    assert_eq!(app.open_profile_line_segments(), geometry);
+    assert_eq!(app.open_profile_edges(), geometry);
     assert_eq!(app.document.current().underlays().next().unwrap(), &before);
     assert_eq!(app.undo_step_count(), steps);
 
@@ -650,7 +650,7 @@ fn underlay_binding_errors_keep_the_cause_and_leave_geometry_unchanged() {
     );
     assert!(rejection.fix_hint_text().contains("underlay_regions"));
     assert!(rejection.fix_hint_text().contains("To keep ROOM as it is"));
-    assert_eq!(app.open_profile_line_segments(), geometry);
+    assert_eq!(app.open_profile_edges(), geometry);
     assert_eq!(app.document.current().underlays().next().unwrap(), &before);
     assert_eq!(app.undo_step_count(), steps);
 }
@@ -664,7 +664,7 @@ fn underlay_binding_updates_shared_block_geometry_from_changed_source() {
         json!({"name":"DOORS", "block":"DOOR_80"}),
     );
     let lengths = |app: &KetchupApp| {
-        app.open_profile_line_segments()
+        app.open_profile_edges()
             .into_iter()
             .map(|(_, points)| {
                 let a = points[0];
@@ -1630,13 +1630,19 @@ pad = extrude(\"pad\", profile = [(min(xs), min(ys)), (max(xs), min(ys)), (max(x
 }
 
 /// A program that replaces a saved document with a model drawn by hand keeps the
-/// document's underlay: it is the drawing the model is built on, not part of the model.
+/// document's underlay, the drawing the model is built on, and its guides: they are not part
+/// of the model.
 /// Undo brings the hand-drawn model back under the same underlay, and the saved file
 /// holds the program's model on it.
 #[test]
-fn a_program_that_replaces_a_saved_model_keeps_its_underlay() {
+fn a_program_that_replaces_a_saved_model_keeps_its_underlay_and_guides() {
     let (mut app, mut bridge, _) = imported(DRAWING);
     assert!(app.create_box());
+    let guides = vec![ketchup_model::guide::Guide::Point { at_mm: [5.0; 3] }];
+    let set_guides = CanonicalCommand::SetGuides {
+        guides: guides.clone(),
+    };
+    assert!(app.commit_batch(&CommandBatch::new(vec![set_guides])));
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("plan.ketchup");
     assert!(app.save_document_to(&path), "{}", app.digest);
@@ -1682,6 +1688,7 @@ fn a_program_that_replaces_a_saved_model_keeps_its_underlay() {
         drawing,
         "the program replaced the underlay"
     );
+    assert_eq!(app.document.current().guides(), guides);
     assert_eq!(read(&mut app, &mut bridge), objects);
 
     assert!(app.undo(), "{}", app.digest);

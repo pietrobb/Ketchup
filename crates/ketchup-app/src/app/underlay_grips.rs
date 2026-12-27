@@ -1,7 +1,8 @@
 //! Grips of a picked object of a drawing (Peťo 2026-12-08, bod 5): a straight line picked
 //! alone shows green points at its ends and middle. Dragging an end grip takes that end
 //! where it is let go, the other end staying; dragging the middle grip moves the whole
-//! line. A circle shows its centre, which moves it, and its four quadrant points, which
+//! line. An arc shows its ends, each turning about its centre, its middle, which gives it
+//! the radius to where it is let go, and its centre, which moves it. A circle shows its centre, which moves it, and its four quadrant points, which
 //! give it the radius to where they are let go. A polyline drawn in Kečup, or one of the
 //! drawing of straight sides (an LWPOLYLINE, a rectangle), shows its corners, each moving
 //! that corner, and the middles of its sides, each moving that side. A dimension shows its
@@ -12,7 +13,10 @@
 //! boundary (bod 11), each moving that corner, the hatch drawn anew in its pattern. Each is
 //! one Undo step; the point let go on snaps as a click does.
 
+use super::underlay_arc_grips::{along_circle, arc_grips, on_circle};
+use crate::app::new_outline::ShapeRefusal;
 use crate::app::underlay_edit::{FindRegions, UnderlayEditError};
+use crate::length_input::{TypedOffset, parse_offset};
 use crate::*;
 use ketchup_geometry::linalg::circumcenter;
 use ketchup_model::underlay::angular_dimension::{
@@ -43,6 +47,11 @@ pub(crate) enum UnderlayGrip {
     Middle([f64; 2]),
     /// A point on a circle, whose centre is `center`.
     Radius {
+        at: [f64; 2],
+        center: [f64; 2],
+    },
+    /// An end of an arc whose centre is `center`: it turns about it (R1223og-UL-12).
+    ArcEnd {
         at: [f64; 2],
         center: [f64; 2],
     },
@@ -104,11 +113,17 @@ pub(crate) enum UnderlayGrip {
 }
 
 impl UnderlayGrip {
+    /// It is a point of a circle, which only a distance can place.
+    const fn follows_circle(self) -> bool {
+        matches!(self, Self::Radius { .. } | Self::ArcEnd { .. })
+    }
+
     pub(crate) const fn at(self) -> [f64; 2] {
         match self {
             Self::End(at)
             | Self::Middle(at)
             | Self::Radius { at, .. }
+            | Self::ArcEnd { at, .. }
             | Self::Corner { at, .. }
             | Self::Side { at, .. }
             | Self::Dimension { at, .. }
@@ -249,7 +264,7 @@ impl KetchupApp {
                 });
                 return Some((id, object, grips.to_vec()));
             }
-            if let Some(mark) = lines.elevation_mark(&underlay.edits, object) {
+            if let Some(mark) = lines.elevation_mark(&underlay.edits, object, underlay.scale()) {
                 let grips = ElevationGrip::ALL.map(|grip| UnderlayGrip::Elevation {
                     at: mark.grip(grip),
                     grip,
@@ -272,7 +287,7 @@ impl KetchupApp {
         }
         if is_hatch(found) {
             // A pattern of the drawing Kečup cannot draw anew would be lost by a moved
-            // corner: no grips until its .PAT file is loaded.
+            // corner: no grips until the Hatch card gives it one.
             let (_, _, hatch, read_name) = self.picked_underlay_hatch()?;
             return (read_name.is_none() || hatch.pattern.is_some())
                 .then(|| (id, object, hatch_grips(&hatch)));
@@ -293,6 +308,9 @@ impl KetchupApp {
             let corners = &run[..run.len() - usize::from(closed)];
             return Some((id, object, polyline_grips(corners, closed)));
         }
+        if let Some(arc) = lines.arc(&underlay.edits, object) {
+            return Some((id, object, arc_grips(&arc)));
+        }
         let kind = found.kind.name();
         let grips = match run[..] {
             [a, b] => vec![
@@ -307,7 +325,7 @@ impl KetchupApp {
     }
 
     /// Where the point `at` of the lines of `underlay` is on the screen.
-    fn underlay_point_on_screen(
+    pub(super) fn underlay_point_on_screen(
         &self,
         underlay: UnderlayId,
         at: [f64; 2],
@@ -396,15 +414,21 @@ impl KetchupApp {
 
     /// Takes the selection window or the grip Select drags along to `pointer`.
     pub(crate) fn follow_select_drag(&mut self, pointer: Pos2) {
+        let revision = self.document_revision();
         if let Some(drag) = self.gesture.drag.get_mut::<SelectionWindowDrag>() {
             drag.cursor = pointer;
+            let drawn = drag.is_drawn();
+            if let Some(pressed) = &mut drag.pressed
+                && pressed.window_drawn != drawn
+                && pressed.revision == revision
+            {
+                pressed.window_drawn = drawn;
+                std::mem::swap(&mut self.selection, &mut pressed.other);
+                // Nor is a guide it began on picked.
+                self.picked_mark = None;
+            }
         } else if let Some(drag) = self.gesture.drag.get_mut::<UnderlayGripDrag>() {
-            // With Ortho on the grip is shown going straight from where it was taken.
-            drag.cursor = if self.window.ortho {
-                drag.start + super::ortho::square_on_screen(pointer - drag.start)
-            } else {
-                pointer
-            };
+            drag.cursor = pointer;
         }
     }
 
@@ -412,14 +436,20 @@ impl KetchupApp {
     pub(crate) fn finish_select_drag(&mut self, rect: Rect) {
         if let Some(drag) = self.gesture.drag.remove::<SelectionWindowDrag>() {
             self.complete_selection_window(drag, rect);
-        } else if let Some(drag) = self.gesture.drag.remove::<UnderlayGripDrag>() {
-            self.finish_underlay_grip_drag(drag, rect);
+        } else if let Some(drag) = self.gesture.drag.get::<UnderlayGripDrag>().copied() {
+            // Where the preview shows it: only a dragged grip snaps to guides.
+            let target = self.underlay_grip_target(&drag, rect);
+            self.gesture.drag.remove::<UnderlayGripDrag>();
+            self.finish_underlay_grip_drag(drag, target);
         }
     }
 
-    /// Lets go of a dragged grip: the end goes, or the line moves, to the point under the
-    /// pointer.
-    fn finish_underlay_grip_drag(&mut self, mut drag: UnderlayGripDrag, rect: Rect) {
+    /// Lets go of a dragged grip: the end goes, or the line moves, to `target`.
+    fn finish_underlay_grip_drag(
+        &mut self,
+        mut drag: UnderlayGripDrag,
+        target: Option<(Underlay, [f64; 2])>,
+    ) {
         // A click on a grip, not a drag, takes it up; a click where it was taken puts it
         // back unchanged (Peťo #16414 bod 5).
         if drag.start.distance(drag.cursor) < GRIP_HALF_SIDE {
@@ -430,14 +460,14 @@ impl KetchupApp {
             }
             return;
         }
-        if let Some((found, point)) = self.underlay_grip_target(&drag, rect) {
+        if let Some((found, point)) = target {
             self.apply_underlay_grip(drag, &found, point);
         }
     }
 
     /// The drawing of a dragged grip and the point of the document under the pointer, as a
     /// click snaps it.
-    fn underlay_grip_target(
+    pub(super) fn underlay_grip_target(
         &self,
         drag: &UnderlayGripDrag,
         rect: Rect,
@@ -445,21 +475,51 @@ impl KetchupApp {
         let found = self.document.current().underlay(drag.underlay).cloned()?;
         let height_mm = found.plan_height().unwrap_or(0.0);
         let point = self.measurement_point_at_screen(drag.cursor, rect, height_mm)?;
-        let point = self.ortho_grip_point(found.to_document(drag.grip.at()), [point.x, point.y]);
+        let pointer = [point.x, point.y];
+        let point = match drag.grip {
+            // It goes round its circle, so Ortho, straight along an axis, is not for it.
+            UnderlayGrip::ArcEnd { at, center } => {
+                found.to_document(on_circle(at, center, found.to_local(pointer)))
+            }
+            grip => self.ortho_grip_point(found.to_document(grip.at()), pointer),
+        };
         Some((found, point))
     }
 
-    /// A distance typed while a grip is dragged: the grip goes that far from where it was,
-    /// the way the pointer has taken it; a point on a circle gives the circle that radius.
-    /// One Undo step, as a drag let go.
+    /// Where on the screen the grip of `drag` would be let go: at the point it snaps to, with
+    /// Ortho on straight from where it was (R1223og-UL-6), or round its circle.
+    pub(crate) fn underlay_grip_goes_to(&self, drag: &UnderlayGripDrag, rect: Rect) -> Pos2 {
+        self.underlay_grip_target(drag, rect)
+            .and_then(|(found, point)| {
+                self.underlay_point_on_screen(drag.underlay, found.to_local(point), rect)
+            })
+            .unwrap_or(drag.cursor)
+    }
+
+    /// A value typed while a grip is dragged: a distance takes the grip that far from where
+    /// it was, the way the pointer has taken it, an offset by that much along the document's
+    /// axes; a point on a circle takes only a distance, the circle's new radius or how far
+    /// round it. One Undo step, as a drag let go.
     pub(crate) fn apply_typed_underlay_grip(&mut self) -> bool {
         let Some(drag) = self.gesture.drag.get::<UnderlayGripDrag>().copied() else {
             return false;
         };
-        let Some(distance_mm) = parse_distance_mm(&self.value_box.input, self.window.decimal)
-        else {
-            self.digest = self.catalog.text("digest-nothing-to-apply");
-            return false;
+        let round = drag.grip.follows_circle();
+        let typed = parse_offset(&self.value_box.input, self.window.decimal)
+            .filter(|typed| !round || matches!(typed, TypedOffset::Distance(_)));
+        let distance_mm = match typed {
+            Some(TypedOffset::Distance(distance_mm)) => distance_mm,
+            Some(TypedOffset::InPlane([x, y]) | TypedOffset::InSpace([x, y, 0.0])) => {
+                return self.offset_underlay_grip(drag, [x, y]);
+            }
+            Some(TypedOffset::InSpace(_)) | None => {
+                self.digest = self.catalog.text(if round {
+                    "digest-sketch-invalid-length"
+                } else {
+                    "digest-offset-invalid"
+                });
+                return false;
+            }
         };
         let target = self
             .camera
@@ -472,14 +532,37 @@ impl KetchupApp {
             (shown >= 0.01 && distance_mm.abs() >= 0.01).then(|| {
                 let reach = distance_mm / shown;
                 let point = [from[0] + way[0] * reach, from[1] + way[1] * reach];
-                (found, point)
+                (found, pointer, point)
             })
         });
-        let Some((found, point)) = placed else {
+        let Some((found, pointer, mut point)) = placed else {
             self.digest = self.catalog.text("digest-move-direction-missing");
             return false;
         };
+        if let UnderlayGrip::ArcEnd { at, center } = drag.grip {
+            let way = found.to_local(pointer);
+            let Some(end) = along_circle(at, center, way, distance_mm / found.scale()) else {
+                self.digest = self.catalog.text("digest-underlay-arc-end-too-far");
+                return false;
+            };
+            point = found.to_document(end);
+        }
         self.gesture.drag.remove::<UnderlayGripDrag>();
+        self.apply_underlay_grip(drag, &found, point);
+        true
+    }
+
+    /// Takes the grip of `drag` by `offset` along the document's axes from where it was.
+    fn offset_underlay_grip(&mut self, drag: UnderlayGripDrag, offset: [f64; 2]) -> bool {
+        let Some(found) = self.document.current().underlay(drag.underlay).cloned() else {
+            return false;
+        };
+        if offset[0].hypot(offset[1]) <= limits::MIN_LENGTH_MM {
+            return self.refuse_shape(ShapeRefusal::TooSmall);
+        }
+        let from = found.to_document(grip_origin(drag.grip));
+        self.gesture.drag.remove::<UnderlayGripDrag>();
+        let point = [from[0] + offset[0], from[1] + offset[1]];
         self.apply_underlay_grip(drag, &found, point);
         true
     }
@@ -489,15 +572,16 @@ impl KetchupApp {
         match drag.grip {
             UnderlayGrip::End(end_mm) => {
                 let to_mm = found.to_local(point);
-                if self.apply_underlay_line_edit(
+                self.apply_underlay_line_edit(
                     drag.underlay,
                     drag.object,
                     LineEdit::MoveEnd { end_mm, to_mm },
                     "digest-underlay-line-end-moved",
-                ) {
-                    self.select_underlay(drag.underlay);
-                    self.selection.pick_underlay_object(drag.object, true);
-                }
+                );
+                self.keep_object_picked(drag.underlay, drag.object);
+            }
+            UnderlayGrip::ArcEnd { at, .. } => {
+                self.move_underlay_arc_end(drag.underlay, drag.object, at, found.to_local(point));
             }
             UnderlayGrip::Middle(at) => {
                 let from = found.to_document(at);
@@ -511,7 +595,7 @@ impl KetchupApp {
                 let scale = distance(to) / distance(at);
                 let map = (scale.is_finite() && scale > 0.0)
                     .then(|| similarity([0.0, 0.0], 0.0, scale, center, None));
-                self.commit_underlay_objects_map(drag.underlay, &[drag.object], map, false);
+                self.commit_underlay_objects_map(drag.underlay, &[drag.object], map, None);
             }
             UnderlayGrip::Corner { at, .. } | UnderlayGrip::Side { at, .. } => {
                 let to = found.to_local(point);
@@ -531,10 +615,8 @@ impl KetchupApp {
                         "digest-underlay-side-moved",
                     ),
                 };
-                // Refused, it stays picked as well, with the reason in the status line.
                 self.apply_underlay_line_edit(drag.underlay, drag.object, edit, done);
-                self.select_underlay(drag.underlay);
-                self.selection.pick_underlay_object(drag.object, true);
+                self.keep_object_picked(drag.underlay, drag.object);
             }
             UnderlayGrip::Dimension { .. }
             | UnderlayGrip::Angular { .. }
@@ -543,11 +625,6 @@ impl KetchupApp {
             | UnderlayGrip::Leader { .. } => {
                 let to_mm = found.to_local(point);
                 self.apply_dimension_grip(drag.underlay, drag.object, drag.grip, to_mm);
-                // It stays picked; the status line keeps the new value or the reason.
-                let digest = std::mem::take(&mut self.digest);
-                self.select_underlay(drag.underlay);
-                self.selection.pick_underlay_object(drag.object, true);
-                self.digest = digest;
             }
             UnderlayGrip::HatchCorner { ring, index, at } => {
                 let to = found.to_local(point);
@@ -588,15 +665,22 @@ impl KetchupApp {
             }
             self.rehatch_underlay_object(drag.underlay, drag.object, hatch);
         }
+        self.keep_object_picked(drag.underlay, drag.object);
+    }
+
+    /// The object `object` of the drawing of `underlay` stays picked after one of its grips
+    /// was taken somewhere; the status line keeps what was done or why it was refused
+    /// (R1223og-AN-10).
+    pub(super) fn keep_object_picked(&mut self, underlay: UnderlayId, object: u32) {
         let digest = std::mem::take(&mut self.digest);
-        self.select_underlay(drag.underlay);
-        self.selection.pick_underlay_object(drag.object, true);
+        self.select_underlay(underlay);
+        self.selection.pick_underlay_object(object, true);
         self.digest = digest;
     }
 
     /// The dimension `object` of the drawing of `underlay` drawn anew with `grip` taken to
     /// `to_mm`, of its lines, as far as that grip may go: one Undo step, its new value in
-    /// the status line.
+    /// the status line. It stays picked.
     fn apply_dimension_grip(
         &mut self,
         underlay: UnderlayId,
@@ -605,12 +689,12 @@ impl KetchupApp {
         to_mm: [f64; 2],
     ) {
         let mut value = String::new();
+        let mut now = object;
         let edited =
             self.edit_underlay_drawing(underlay, FindRegions::OffUiThread, |snapshot, lines| {
-                let edits = &snapshot
-                    .underlay(underlay)
-                    .ok_or(UnderlayObjectError::NotADimension(object))?
-                    .edits;
+                let found = (snapshot.underlay(underlay))
+                    .ok_or(UnderlayObjectError::NotADimension(object))?;
+                let edits = &found.edits;
                 let not_one = || UnderlayObjectError::NotADimension(object);
                 match grip {
                     UnderlayGrip::Angular { grip, .. } => {
@@ -632,7 +716,7 @@ impl KetchupApp {
                         )
                     }
                     UnderlayGrip::Elevation { grip, .. } => {
-                        let mark = (lines.elevation_mark(edits, object))
+                        let mark = (lines.elevation_mark(edits, object, found.scale()))
                             .ok_or_else(not_one)?
                             .with_grip_at(grip, to_mm);
                         value = mark.text();
@@ -662,6 +746,7 @@ impl KetchupApp {
                 });
             }
             Ok(changes) => {
+                now = changes.now(object);
                 let done = if matches!(grip, UnderlayGrip::Leader { .. }) {
                     "digest-underlay-leader-edited"
                 } else {
@@ -679,6 +764,7 @@ impl KetchupApp {
                 );
             }
         }
+        self.keep_object_picked(underlay, now);
     }
 
     /// While the whole object is moved by its middle grip (Peťo #16414 bod 5): where it was,
@@ -688,7 +774,7 @@ impl KetchupApp {
         painter: &egui::Painter,
         rect: Rect,
         (underlay, object): (UnderlayId, u32),
-        drag: &UnderlayGripDrag,
+        shift: Vec2,
         stroke: Stroke,
     ) {
         let snapshot = self.document.current();
@@ -703,7 +789,6 @@ impl KetchupApp {
             4.0_f32,
             Color32::from_rgba_unmultiplied(backdrop.r(), backdrop.g(), backdrop.b(), 170),
         );
-        let shift = drag.cursor - drag.start;
         for polyline in ObjectIndex::new(&lines).own_polylines(object) {
             let on_screen = (polyline.iter())
                 .filter_map(|at| self.underlay_point_on_screen(underlay, *at, rect))
@@ -724,33 +809,40 @@ impl KetchupApp {
         let green = Color32::from_rgb(40, 190, 70);
         if let Some(drag) = self.gesture.drag.get::<UnderlayGripDrag>() {
             let stroke = Stroke::new(1.5_f32, green);
+            let goes_to = self.underlay_grip_goes_to(drag, rect);
+            let shift = self
+                .underlay_point_on_screen(underlay, drag.grip.at(), rect)
+                .map_or(goes_to - drag.start, |from| goes_to - from);
             if matches!(drag.grip, UnderlayGrip::Middle(_)) {
-                self.paint_moved_object_ghost(&painter, rect, (underlay, object), drag, stroke);
+                self.paint_moved_object_ghost(&painter, rect, (underlay, object), shift, stroke);
             }
             match drag.grip {
+                UnderlayGrip::ArcEnd { .. } | UnderlayGrip::Radius { .. }
+                    if self.paint_dragged_arc(&painter, rect, drag, stroke) => {}
                 UnderlayGrip::End(end) => {
                     for other in grips.iter().filter_map(|grip| match grip {
                         UnderlayGrip::End(at) if *at != end => Some(*at),
                         _ => None,
                     }) {
                         if let Some(from) = self.underlay_point_on_screen(underlay, other, rect) {
-                            painter.line_segment([from, drag.cursor], stroke);
+                            painter.line_segment([from, goes_to], stroke);
                         }
                     }
                 }
                 UnderlayGrip::Middle(at)
+                | UnderlayGrip::ArcEnd { at, .. }
                 | UnderlayGrip::Dimension { at, .. }
                 | UnderlayGrip::Angular { at, .. }
                 | UnderlayGrip::Radial { at, .. }
                 | UnderlayGrip::Elevation { at, .. }
                 | UnderlayGrip::Leader { at, .. } => {
                     if let Some(from) = self.underlay_point_on_screen(underlay, at, rect) {
-                        painter.line_segment([from, drag.cursor], stroke);
+                        painter.line_segment([from, goes_to], stroke);
                     }
                 }
                 UnderlayGrip::Radius { center, .. } => {
                     if let Some(center) = self.underlay_point_on_screen(underlay, center, rect) {
-                        painter.circle_stroke(center, center.distance(drag.cursor), stroke);
+                        painter.circle_stroke(center, center.distance(goes_to), stroke);
                     }
                 }
                 UnderlayGrip::Corner { index, .. } | UnderlayGrip::Side { index, .. } => {
@@ -771,12 +863,10 @@ impl KetchupApp {
                         .filter(|grip| matches!(grip, UnderlayGrip::Side { .. }))
                         .count();
                     let moved = match drag.grip {
-                        UnderlayGrip::Corner { .. } => vec![(index, drag.cursor - drag.start)],
-                        _ => [index, (index + 1) % count.max(1)]
-                            .map(|corner| (corner, drag.cursor - drag.start))
-                            .to_vec(),
+                        UnderlayGrip::Corner { .. } => vec![index],
+                        _ => vec![index, (index + 1) % count.max(1)],
                     };
-                    for (corner, shift) in moved {
+                    for corner in moved {
                         if let Some(point) = corners.get_mut(corner) {
                             *point += shift;
                         }
@@ -808,7 +898,7 @@ impl KetchupApp {
                     };
                     for corner in moved {
                         if let Some(point) = corners.get_mut(corner) {
-                            *point += drag.cursor - drag.start;
+                            *point += shift;
                         }
                     }
                     if let Some(&first) = corners.first() {

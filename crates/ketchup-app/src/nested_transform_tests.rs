@@ -24,8 +24,7 @@ fn nested_gesture_preview_transforms_equal_committed_transforms() {
                     source_document_id: before.document_id(),
                     source_revision: before.revision_id(),
                     selection: selection.clone(),
-                    occurrence_paths: BTreeSet::from([selection.instance_path.clone()]),
-                    group_id,
+                    objects: app.selected_objects(),
                     centre_mm: Vec3::new(26.0, 44.0, -17.0),
                     axis: Axis::Y,
                     reference_mm: Some(Vec3::new(1.0, 0.0, 0.0)),
@@ -42,9 +41,8 @@ fn nested_gesture_preview_transforms_equal_committed_transforms() {
                 let drag = MoveDrag {
                     source_document_id: before.document_id(),
                     source_revision: before.revision_id(),
-                    occurrence_paths: BTreeSet::from([selection.instance_path.clone()]),
+                    objects: app.selected_objects(),
                     selection,
-                    group_id,
                     profile_target: None,
                     pointer_start_world: Vec3::ZERO,
                     plane_z: 0.0,
@@ -218,9 +216,6 @@ fn nested_group_world_move_and_rotate_preserve_siblings_and_history() {
 fn nested_world_rotate_copy_and_angle_correction_use_the_same_pivot() {
     for group in [false, true] {
         for copy in [false, true] {
-            if group && copy {
-                continue;
-            }
             let mut app = nested_app();
             let before = app.document.current();
             let steps = app.undo_step_count();
@@ -230,40 +225,43 @@ fn nested_world_rotate_copy_and_angle_correction_use_the_same_pivot() {
             app.gesture.transform.rotate_axis_lock = Some(Axis::Y);
             if group {
                 assert!(app.select_group(GroupId(30)));
-                assert!(app.rotate_selected_around(centre, Axis::Y, 35.0));
             } else {
                 assert!(app.enter_group_context(GroupId(30)));
                 app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
-                let selection = app.selected_move_reference().unwrap();
-                let occurrence_paths = app.selected_instance_paths();
-                assert!(if copy {
-                    app.rotate_copy_occurrences(
-                        &selection,
-                        &occurrence_paths,
-                        centre,
-                        Axis::Y,
-                        35.0,
-                    )
-                } else {
-                    app.rotate_selected_around(centre, Axis::Y, 35.0)
-                });
             }
+            let objects = app.selected_objects();
+            assert!(if copy {
+                let grabbed = SelectionId {
+                    definition_id: before.occurrence(OccurrenceId(1)).unwrap().definition_id(),
+                    instance_path: InstancePath::root(OccurrenceId(1)),
+                    element: ElementId::Face {
+                        axis: Axis::Z,
+                        side: Side::Maximum,
+                    },
+                };
+                app.copy_turned(&objects, &grabbed, centre, Axis::Y, 35.0)
+            } else {
+                app.rotate_selected_around(centre, Axis::Y, 35.0)
+            });
+            let turned = if copy { 4 } else { 1 };
             assert_transform(
-                world(&app, if copy { 4 } else { 1 }),
+                world(&app, turned),
                 world_rotation_transform(centre, Axis::Y, 35.0)
+                    .unwrap()
+                    .compose(original),
+            );
+            assert!(app.correct_last_rotation(20.0));
+            assert_transform(
+                world(&app, turned),
+                world_rotation_transform(centre, Axis::Y, 20.0)
                     .unwrap()
                     .compose(original),
             );
             if copy {
                 assert_eq!(world(&app, 1), original);
-            } else {
-                assert!(app.correct_last_rotation(20.0));
-                assert_transform(
-                    world(&app, 1),
-                    world_rotation_transform(centre, Axis::Y, 20.0)
-                        .unwrap()
-                        .compose(original),
-                );
+                let made = app.document.current().occurrences().count();
+                assert_eq!(made, if group { 5 } else { 4 });
+                assert_eq!(app.selection.groups.len(), usize::from(group));
             }
             assert_eq!(world(&app, 2), sibling);
             assert_history(&mut app, &before, steps);
@@ -282,11 +280,10 @@ fn nested_world_alignment_preview_matches_committed_geometry() {
         let reference = world(&app, 3);
         let original = world(&app, 1);
         let origin = app.occurrence_box_geometry(1).unwrap().0;
-        assert!(app.preview_align_occurrences(
-            OccurrenceId(1),
-            OccurrenceId(3),
+        assert!(app.preview_arrange_occurrences(
+            &[OccurrenceId(1), OccurrenceId(3)],
             axis,
-            AlignMode::Center
+            Arrangement::Align(AlignMode::Center)
         ));
         let preview = app
             .occurrence_operation_preview_geometry(OccurrenceId(1))

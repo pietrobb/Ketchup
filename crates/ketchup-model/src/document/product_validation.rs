@@ -1,4 +1,6 @@
 use super::*;
+use crate::exact_product::accepts_planar_offset_solved_profile;
+use ketchup_geometry::sketch::SolvedSketchRegionEdge;
 use ketchup_tolerance::limits;
 
 mod entry_keys;
@@ -569,6 +571,9 @@ fn validate_document_entries(
     if recheck(|before, after| Arc::ptr_eq(&before.annotations, &after.annotations)) {
         super::saved_view_commands::validate_annotations(product, &product.annotations)?;
     }
+    if recheck(|before, after| Arc::ptr_eq(&before.guides, &after.guides)) {
+        super::saved_view_commands::validate_guides(&product.guides)?;
+    }
     if recheck(|before, after| same_entries(&before.collections, &after.collections)) {
         for (id, collection) in &product.collections {
             if *id != collection.id {
@@ -964,7 +969,7 @@ fn validate_features(
                 };
                 if source.definition_id != feature.definition_id
                     || !source_precedes_offset
-                    || !valid_bounds
+                    || !curved_offset_fits(&source.kind, distance).unwrap_or(valid_bounds)
                 {
                     return Err(CanonicalError::InvalidPlanarOffset);
                 }
@@ -1682,6 +1687,77 @@ pub(super) fn validate_definition_ownership_graph(
         visit(definition_id, product, &mut BTreeSet::new(), &mut visited)?;
     }
     Ok(())
+}
+
+/// Whether a loop without a straight line leaves an outline when offset by
+/// `distance`, as the same loop in a sketch does; `None` for other profiles.
+fn curved_offset_fits(kind: &FeatureKind, distance: f64) -> Option<bool> {
+    curved_loop(kind).map(|curve| accepts_planar_offset_solved_profile(&curve, distance))
+}
+
+/// A closed profile without a straight line, as the solved sketch region of
+/// the same shape: a circle, or the arcs and cubics of an ellipse or a drawn
+/// curve. `None` for every other profile.
+fn curved_loop(kind: &FeatureKind) -> Option<SolvedSketchRegionProfile> {
+    let FeatureKind::Profile {
+        segments,
+        closed: true,
+    } = kind
+    else {
+        return None;
+    };
+    // Two arcs around one centre that go on in the same direction and close
+    // are the whole circle.
+    if let [
+        ProfileSegment::CircularArc {
+            start_mm,
+            center_mm,
+            clockwise,
+            ..
+        },
+        ProfileSegment::CircularArc {
+            center_mm: other_center,
+            clockwise: other_clockwise,
+            ..
+        },
+    ] = segments.as_slice()
+        && center_mm == other_center
+        && clockwise == other_clockwise
+    {
+        return Some(SolvedSketchRegionProfile::Circle {
+            center_mm: *center_mm,
+            radius_mm: (start_mm[0] - center_mm[0]).hypot(start_mm[1] - center_mm[1]),
+        });
+    }
+    segments
+        .iter()
+        .map(|segment| match segment {
+            ProfileSegment::CircularArc {
+                start_mm,
+                end_mm,
+                center_mm,
+                clockwise,
+            } => Some(SolvedSketchRegionEdge::Arc {
+                start_mm: *start_mm,
+                end_mm: *end_mm,
+                center_mm: *center_mm,
+                clockwise: *clockwise,
+            }),
+            ProfileSegment::CubicBezier {
+                start_mm,
+                control_1_mm,
+                control_2_mm,
+                end_mm,
+            } => Some(SolvedSketchRegionEdge::CubicBezier {
+                start_mm: *start_mm,
+                control_1_mm: *control_1_mm,
+                control_2_mm: *control_2_mm,
+                end_mm: *end_mm,
+            }),
+            ProfileSegment::Line { .. } | ProfileSegment::Spline { .. } => None,
+        })
+        .collect::<Option<Vec<_>>>()
+        .map(SolvedSketchRegionProfile::Boundary)
 }
 
 #[cfg(test)]

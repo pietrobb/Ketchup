@@ -1,6 +1,8 @@
 #include "native_common.hxx"
 
 #include <BOPTools_AlgoTools3D.hxx>
+#include <BRepGProp_Face.hxx>
+#include <GeomAPI_ProjectPointOnSurf.hxx>
 #include <IntTools_Context.hxx>
 
 namespace ketchup::exact {
@@ -497,6 +499,21 @@ bool interior_point(const TopoDS_Face& face, gp_Pnt& point,
   return BOPTools_AlgoTools3D::PointInFace(face, point, parameters, context) == 0;
 }
 
+// How deep `point` lies under the surface of `face` along its outward normal; none where the
+// surface has no foot of a perpendicular from there. The surface goes on past the edges of the
+// face, as an inner wall does past those of its outer one in a hollow corner.
+std::optional<double> depth_under(const gp_Pnt& point, const TopoDS_Face& face) {
+  GeomAPI_ProjectPointOnSurf projection(point, BRep_Tool::Surface(face));
+  if (!projection.IsDone() || projection.NbPoints() == 0) return std::nullopt;
+  Standard_Real u = 0.0, v = 0.0;
+  projection.LowerDistanceParameters(u, v);
+  gp_Pnt foot;
+  gp_Vec outward;
+  BRepGProp_Face(face).Normal(u, v, foot, outward);
+  if (outward.Magnitude() <= tolerances().rounding) return std::nullopt;
+  return gp_Vec(point, foot).Dot(outward.Normalized());
+}
+
 } // namespace
 
 std::unique_ptr<NativeOperationResult> named_shell_native(
@@ -513,33 +530,30 @@ std::unique_ptr<NativeOperationResult> named_shell_native(
     }
     const TopoDS_Shape& source = body.impl().shape;
     const ShapeIndex source_index(source);
-    NCollection_List<TopoDS_Shape> closing;
+    TopTools_IndexedMapOfShape opened;
     for (const std::uint32_t ordinal : open_ordinals) {
       const TopoDS_Face face = source_index.face(ordinal);
       if (face.IsNull()) {
         return error_result(STATUS_INVALID_PARAMETER, "Named shell open face is absent");
       }
-      closing.Append(face);
+      opened.Add(face);
     }
-    std::ostringstream too_thick;
-    too_thick << "walls " << thickness
-              << " mm thick do not fit inside the part (shell did not complete); "
-                 "use thinner walls or open other faces";
-    BRepOffsetAPI_MakeThickSolid operation;
-    operation.MakeThickSolidByJoin(
-        source, closing, -thickness, tolerances().approximation, BRepOffset_Skin, false, false,
-        GeomAbs_Intersection, true);
-    if (!operation.IsDone() || operation.Shape().IsNull()) {
-      return error_result(STATUS_INVALID_SHAPE, too_thick.str());
+    const std::unique_ptr<NativeOperationResult> shell =
+        shell_body_native(body, open_ordinals, thickness, 0);
+    if (!shell->valid()) {
+      std::ostringstream too_thick;
+      too_thick << "walls " << thickness << " mm thick do not fit inside the part ("
+                << std::string(shell->diagnostic()) << "); use thinner walls or open other faces";
+      return error_result(shell->status_code(), too_thick.str());
     }
-    const TopoDS_Shape result = operation.Shape();
+    const TopoDS_Shape& result = shell->impl().shape;
     const ShapeIndex result_index(result);
-    if (!BRepCheck_Analyzer(result).IsValid() || count_subshapes(result, TopAbs_SOLID) != 1) {
-      return error_result(STATUS_INVALID_SHAPE, too_thick.str());
-    }
     // A face lying on a source face keeps its name (outer walls, and the rim
     // left where an open face was); one running the wall thickness inside a
-    // source face is that face's inner wall, "<prefix>.<name>".
+    // source face that stays closed is that face's inner wall, "<prefix>.<name>".
+    // Another face may well be nearer to it: the open one, where the hollow is
+    // no deeper than the walls are thick. What is neither is the side of an opening that rounds
+    // blend into, which the hollow leaves narrower than the face: "<prefix>.<open face>".
     TopTools_IndexedMapOfShape source_faces;
     TopExp::MapShapes(source, TopAbs_FACE, source_faces);
     TopTools_IndexedMapOfShape result_faces;
@@ -554,20 +568,41 @@ std::unique_ptr<NativeOperationResult> named_shell_native(
       if (!interior_point(face, point, context)) continue;
       const TopoDS_Vertex vertex = BRepBuilderAPI_MakeVertex(point).Vertex();
       double nearest = std::numeric_limits<double>::infinity();
+      double nearest_wall = nearest;
+      double nearest_opening = nearest;
       Standard_Integer owner = 0;
+      Standard_Integer wall = 0;
+      Standard_Integer opening = 0;
       for (Standard_Integer candidate = 1; candidate <= source_faces.Extent(); ++candidate) {
-        BRepExtrema_DistShapeShape distance(vertex, source_faces(candidate));
-        if (distance.IsDone() && distance.Value() < nearest) {
+        const TopoDS_Face outer = TopoDS::Face(source_faces(candidate));
+        BRepExtrema_DistShapeShape distance(vertex, outer);
+        if (!distance.IsDone()) continue;
+        if (distance.Value() < nearest) {
           nearest = distance.Value();
           owner = candidate;
         }
+        const bool open = opened.Contains(outer);
+        if (distance.Value() >= (open ? nearest_opening : nearest_wall)) continue;
+        const std::optional<double> depth = depth_under(point, outer);
+        if (open) {
+          if (depth && *depth > 0.0 && *depth < thickness) {
+            nearest_opening = distance.Value();
+            opening = candidate;
+          }
+        } else if (depth && std::abs(*depth - thickness) <= tolerance) {
+          nearest_wall = distance.Value();
+          wall = candidate;
+        }
       }
-      if (owner == 0) continue;
-      const std::string label(labels[static_cast<std::size_t>(owner - 1)]);
-      if (nearest <= tolerance) {
-        record_name(history, label, result_index, face);
-      } else if (std::abs(nearest - thickness) <= tolerance) {
-        record_name(history, inner_prefix + label, result_index, face);
+      const auto label = [&](Standard_Integer face_index) {
+        return std::string(labels[static_cast<std::size_t>(face_index - 1)]);
+      };
+      if (owner != 0 && nearest <= tolerance) {
+        record_name(history, label(owner), result_index, face);
+      } else if (wall != 0) {
+        record_name(history, inner_prefix + label(wall), result_index, face);
+      } else if (opening != 0) {
+        record_name(history, inner_prefix + label(opening), result_index, face);
       }
     }
     return success_result(result, std::move(history));

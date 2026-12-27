@@ -55,6 +55,8 @@ pub const UNDERLAY_LINES_BYTES: usize = 256 * 1024 * 1024;
 pub const CLIPBOARD_EDGES: usize = 250_000;
 pub const CLIPBOARD_PARTS: usize = 4096;
 pub const CLIPBOARD_NAME_BYTES: usize = 1024;
+/// Most groups one part on the clipboard lies in, one in another.
+pub const CLIPBOARD_GROUP_DEPTH: usize = 64;
 pub const CLIPBOARD_OUTLINE_POINTS: usize = 4096;
 
 /// Most steps in one instance path (nesting depth of definitions).

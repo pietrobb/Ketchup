@@ -35,15 +35,14 @@ fn push_pull_clears_exact_preview_on_zero_or_failed_replan() {
         let steps = app.undo_step_count();
         assert!(app.update_push_pull_gesture(&drag, Pos2::new(0.0, -2.0)));
         planar_push_pull::tests::wait_preview(&mut app);
-        assert!(app.push_pull.face_offset_evaluation.is_some());
+        assert!(!app.live_preview_is_idle());
         if zero_gesture {
             assert!(!app.update_push_pull_gesture(&drag, Pos2::ZERO));
         } else {
             app.set_push_pull_distance_input("invalid");
             assert!(!app.start_preview());
         }
-        assert!(app.push_pull.face_offset_evaluation.is_none());
-        assert!(app.push_pull.face_offset_preview_due.is_none());
+        assert!(app.live_preview_is_idle());
         assert!(app.push_pull.smart_proposal.is_none());
         assert!(app.tool_preview.get::<EphemeralBoxPreview>().is_none());
         assert!(app.push_pull_click_anchor_active());
@@ -311,7 +310,7 @@ fn push_pull_snaps_profile_corner_midpoint_and_edge_with_exact_preview_commit() 
         let expected = harness.state().hovered_snap_position().unwrap().z;
         assert!((expected - target.z).abs() < 1e-8);
         let preview = step_until(&mut harness, "no exact offset preview", |app| {
-            app.face_offset_preview_package(INITIAL_BOX_DEFINITION)
+            app.live_preview_package(INITIAL_BOX_DEFINITION)
         });
         let top = preview.bounds_mm()[1][2];
         assert!(

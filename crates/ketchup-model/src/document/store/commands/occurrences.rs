@@ -218,6 +218,15 @@ pub(super) fn apply(
                 }),
             );
         }
+        CanonicalCommand::RenameGroup { id, name } => {
+            ensure_name(name)?;
+            let existing = edit
+                .product
+                .groups
+                .get_mut(id)
+                .ok_or(CanonicalError::GroupNotFound(*id))?;
+            Arc::make_mut(existing).name = name.clone();
+        }
         CanonicalCommand::SetGroupLogical { id, logical } => {
             let existing = edit
                 .product
@@ -233,6 +242,16 @@ pub(super) fn apply(
             convert_group_to_component_model(&mut edit.product, plan)?;
         }
         CanonicalCommand::ApplySolidTool(plan) => {
+            if !plan.keep_tool {
+                let tool = plan.tool_occurrence_id;
+                if plan.operation == BooleanOperation::Union {
+                    let target = plan.target_occurrence_id;
+                    part_references::join_dimensions(&mut edit.product, tool, target);
+                }
+                part_references::release_dimensions(&mut edit.product, |_, path| {
+                    path.root_occurrence() == tool
+                });
+            }
             apply_solid_tool(&mut edit.product, plan)?;
         }
         _ => return Err(CanonicalError::CommandOutsideFamily("occurrence")),

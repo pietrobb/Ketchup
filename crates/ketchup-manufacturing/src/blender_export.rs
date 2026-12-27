@@ -223,7 +223,7 @@ fn export_model(
             "version": "2.0",
             "generator": "Ketchup",
             "extras": {
-                "ketchupSourceDigest": snapshot.canonical_digest(),
+                "ketchupSourceDigest": snapshot.digest_without_guides(),
                 "ketchupSourceUnit": "millimetre",
                 "unit": "metre",
                 "upAxis": "Y"
@@ -250,7 +250,7 @@ fn export_model(
         .count();
     let loss_report = format!(
         "authority=validated exact tessellations and canonical mesh bodies\nformat=glTF 2.0 binary (GLB)\nconversion=current-visible-model-to-instanced-mesh-scene\nunit_conversion=millimetres to metres\naxis_conversion=Ketchup Z-up to glTF Y-up\nhierarchy=canonical global groups, component occurrences, local groups, and nested occurrences\nmaterials=resolved occurrence sRGB colors\nblender_background_import_verified=false\neditability_loss=canonical features, rules, dimensions, constraints, and Undo history are not preserved\ntopology_loss=exact topology, analytic surfaces, and durable face identity are not preserved\ntolerance_loss=exact geometry uses its accepted tessellation; canonical mesh vertices are preserved\nsource_digest={}\noccurrence_body_count={}\ncanonical_mesh_occurrence_count={canonical_mesh_count}\nunique_geometry_count={}\nmesh_count={}\nresource_vertex_limit={}\nresource_triangle_limit={}\n",
-        snapshot.canonical_digest(),
+        snapshot.digest_without_guides(),
         instances.len(),
         geometries.len(),
         mesh_indices.len(),

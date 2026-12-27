@@ -17,7 +17,6 @@ use crate::topology::{
     TopologicalElementKind, TopologicalElementRef, TopologicalReferenceError,
     TopologicalReferenceResolution, TopologicalReferenceStability,
     canonical_topological_lineage_digest, publish_generated_topological_references,
-    publish_imported_topological_references,
     resolve_topological_reference as resolve_role_neutral_topological_reference,
     topological_edge_provenance_tokens,
 };
@@ -148,24 +147,6 @@ pub struct ExactAxialAttachmentInput {
     pub kind: AxialAttachmentKind,
     pub local_origin_mm: [f64; 3],
     pub local_unit_direction: [f64; 3],
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct ImportedExactPackage {
-    pub identity: BodyResultIdentity,
-    pub source_sha256: [u8; 32],
-    /// The document's blob, shared by every part imported from it.
-    pub source_bytes: Arc<Vec<u8>>,
-    pub source_part_index: Option<u32>,
-    pub solid_count: u32,
-    pub topology_counts: Option<[u32; 5]>,
-    pub volume_mm3: f64,
-    pub bounds_mm: [[f64; 3]; 2],
-    // Shared: each edit rebinds every imported part; copying their meshes stalled the frame.
-    pub vertices: Arc<[ExactVertex]>,
-    pub triangles: Arc<[ExactTriangle]>,
-    pub triangle_face_ordinals: Arc<[u32]>,
-    pub topological_references: Arc<[TopologicalElementRef]>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -465,42 +446,7 @@ impl ExactBRepGraphPackage {
         };
         let mut edge_ordinals = BTreeSet::new();
         for edge in &evidence.edges {
-            let finite_bounds = edge
-                .bounds_mm
-                .iter()
-                .flatten()
-                .all(|value| value.is_finite())
-                && (0..3).all(|axis| edge.bounds_mm[0][axis] <= edge.bounds_mm[1][axis]);
-            let circle_fields_match =
-                edge.circle_radius_mm.is_some() == (edge.curve_kind == "circle");
-            let axis_fields_match = edge.axis_origin_mm.is_some()
-                == edge.unit_axis_direction.is_some()
-                && edge.axis_origin_mm.is_some()
-                    == matches!(edge.curve_kind.as_str(), "line" | "circle");
-            if edge.edge_ordinal >= evidence.topology_counts[1]
-                || !edge_ordinals.insert(edge.edge_ordinal)
-                || edge.curve_kind.is_empty()
-                || !edge.length_mm.is_finite()
-                || edge.length_mm < 0.0
-                // Only a degenerated edge (a cone apex, a sphere pole) has no length.
-                || (edge.length_mm == 0.0) != (edge.curve_kind == "degenerate")
-                || !edge.centroid_mm.into_iter().all(f64::is_finite)
-                || !finite_bounds
-                || !circle_fields_match
-                || !axis_fields_match
-                || edge
-                    .circle_radius_mm
-                    .is_some_and(|radius| !radius.is_finite() || radius <= 0.0)
-                || edge
-                    .axis_origin_mm
-                    .is_some_and(|origin| !origin.into_iter().all(f64::is_finite))
-                || edge
-                    .unit_axis_direction
-                    .is_some_and(|direction| !is_finite_unit_vector(direction))
-                || edge
-                    .adjacent_face_ordinals
-                    .iter()
-                    .any(|ordinal| *ordinal >= evidence.topology_counts[2])
+            if !edge.is_within(evidence.topology_counts) || !edge_ordinals.insert(edge.edge_ordinal)
             {
                 return Err(ExactProductError::InvalidWorkerEvidence);
             }
@@ -509,20 +455,7 @@ impl ExactBRepGraphPackage {
         let mut planar_face_attachments = Vec::new();
         let mut axial_attachments = Vec::new();
         for face in &evidence.faces {
-            if face.face_ordinal >= evidence.topology_counts[2]
-                || face.corroborating_geometry_fingerprint.is_empty()
-                || !face.centroid_mm.into_iter().all(f64::is_finite)
-                || (face.surface_kind == "plane" && !is_finite_unit_vector(face.unit_normal))
-                || (face.surface_kind == "cylinder"
-                    && !face.unit_normal.into_iter().all(f64::is_finite))
-                || face.axis_origin_mm.is_some() != face.unit_axis_direction.is_some()
-                || face
-                    .axis_origin_mm
-                    .is_some_and(|origin| !origin.into_iter().all(f64::is_finite))
-                || face
-                    .unit_axis_direction
-                    .is_some_and(|direction| !is_finite_unit_vector(direction))
-            {
+            if !face.is_within(evidence.topology_counts) {
                 return Err(ExactProductError::InvalidWorkerEvidence);
             }
             // Unnamed native faces are measurable in this snapshot, not durable attachments.
@@ -866,168 +799,6 @@ pub trait ExactBodyView {
 /// bounds; this slack only absorbs floating-point noise at the extremes.
 const IMPORTED_MESH_BOUNDS_TOLERANCE_MM: f64 = APPROXIMATION;
 
-impl ImportedExactPackage {
-    /// Build the render product of an imported exact body from its canonical
-    /// specification, its content-addressed source bytes, and the derived
-    /// display mesh the isolated worker tessellated for it.
-    ///
-    /// The mesh is display-only: it never becomes canonical state, and it is
-    /// refused unless every vertex lies inside the bounds the import receipt
-    /// already committed to, so a swapped or stale mesh cannot be shown.
-    pub fn from_snapshot(
-        snapshot: &Snapshot,
-        definition_id: DefinitionId,
-        source_bytes: impl Into<Arc<Vec<u8>>>,
-        mesh: &crate::import::StepImportMesh,
-    ) -> Result<Self, ExactProductError> {
-        let source_bytes = source_bytes.into();
-        let definition = snapshot
-            .definition(definition_id)
-            .ok_or(ExactProductError::DefinitionNotFound(definition_id))?;
-        let [feature_id] = definition.feature_ids() else {
-            return Err(ExactProductError::UnsupportedDefinition);
-        };
-        let feature = snapshot
-            .feature(*feature_id)
-            .ok_or(ExactProductError::UnsupportedDefinition)?;
-        let FeatureKind::ImportedExactBody(spec) = feature.kind() else {
-            return Err(ExactProductError::UnsupportedDefinition);
-        };
-        let source_sha256: [u8; 32] = Sha256::digest(source_bytes.as_slice()).into();
-        if source_bytes.len() as u64 != spec.source_byte_len || source_sha256 != spec.source_sha256
-        {
-            return Err(ExactProductError::InvalidWorkerEvidence);
-        }
-        if !mesh.is_within_bounds(spec.bounds_mm, IMPORTED_MESH_BOUNDS_TOLERANCE_MM)
-            || spec.topology_counts.is_some_and(|counts| {
-                mesh.triangles
-                    .iter()
-                    .any(|triangle| triangle.face_ordinal >= counts[2])
-            })
-        {
-            return Err(ExactProductError::InvalidWorkerEvidence);
-        }
-        let vertices = mesh
-            .vertices_mm
-            .iter()
-            .map(|position| ExactVertex {
-                position_mm: *position,
-            })
-            .collect::<Vec<_>>();
-        let triangles = mesh
-            .triangles
-            .iter()
-            .map(|triangle| ExactTriangle {
-                vertex_indices: triangle.vertex_indices,
-                face_role: None,
-            })
-            .collect::<Vec<_>>();
-        if triangles.is_empty() {
-            return Err(ExactProductError::InvalidWorkerEvidence);
-        }
-        let source_digest = snapshot.canonical_digest();
-        let source_identity = spec
-            .source_sha256
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>();
-        let identity = BodyResultIdentity {
-            schema: EXACT_PRODUCT_SCHEMA_V1.to_owned(),
-            document_id: snapshot.document_id(),
-            source_revision: snapshot.revision_id(),
-            source_digest,
-            definition_id,
-            profile_feature_id: *feature_id,
-            extrusion_feature_id: *feature_id,
-            producer_feature_id: *feature_id,
-            canonical_input_digest: source_identity.clone(),
-            exact_input_digest: source_identity,
-            result_fingerprint: spec.result_fingerprint.clone(),
-            evaluator: "ketchup.imported-step-evaluator.v1".to_owned(),
-            backend: spec.backend.clone(),
-            tolerance: spec.tolerance.clone(),
-        };
-        let topological_references = spec
-            .topology_counts
-            .map(|counts| {
-                publish_imported_topological_references(&identity, &source_sha256, counts)
-            })
-            .transpose()
-            .map_err(|error| ExactProductError::InvalidWorkerEvidence.because(error))?
-            .unwrap_or_default();
-        Ok(Self {
-            identity,
-            source_sha256,
-            source_bytes,
-            source_part_index: spec.source_part_index,
-            solid_count: spec.solid_count,
-            topology_counts: spec.topology_counts,
-            volume_mm3: spec.volume_mm3,
-            bounds_mm: spec.bounds_mm,
-            vertices: vertices.into(),
-            triangles: triangles.into(),
-            triangle_face_ordinals: mesh
-                .triangles
-                .iter()
-                .map(|triangle| triangle.face_ordinal)
-                .collect(),
-            topological_references: topological_references.into(),
-        })
-    }
-
-    /// Whether `snapshot` still carries exactly the canonical evidence this
-    /// product was built from, ignoring which revision published it.
-    ///
-    /// An imported exact body is content-addressed by its source bytes and by
-    /// the worker fingerprint that produced it, so nothing it depends on lives
-    /// outside its own feature.
-    fn matches_snapshot_evidence(&self, snapshot: &Snapshot) -> bool {
-        self.identity.document_id == snapshot.document_id()
-            && snapshot
-                .feature(self.identity.producer_feature_id)
-                .is_some_and(|feature| match feature.kind() {
-                    FeatureKind::ImportedExactBody(spec) => {
-                        feature.definition_id() == self.identity.definition_id
-                            && spec.source_sha256 == self.source_sha256
-                            && spec.source_byte_len == self.source_bytes.len() as u64
-                            && spec.source_part_index == self.source_part_index
-                            && spec.result_fingerprint == self.identity.result_fingerprint
-                            && spec.solid_count == self.solid_count
-                            && spec.topology_counts == self.topology_counts
-                            && spec.volume_mm3 == self.volume_mm3
-                            && spec.bounds_mm == self.bounds_mm
-                            && spec.backend == self.identity.backend
-                            && spec.tolerance == self.identity.tolerance
-                    }
-                    _ => false,
-                })
-    }
-
-    #[must_use]
-    pub fn is_current(&self, snapshot: &Snapshot) -> bool {
-        self.identity.source_revision == snapshot.revision_id()
-            && self.identity.source_digest == snapshot.canonical_digest()
-            && self.matches_snapshot_evidence(snapshot)
-    }
-
-    /// The same product rebound to `snapshot`, or `None` when `snapshot` no
-    /// longer carries the evidence it was built from.
-    ///
-    /// Editing anything else in the document — moving the occurrence, for
-    /// instance — publishes a new revision without touching this import, and
-    /// re-deriving it costs an isolated worker round trip.
-    #[must_use]
-    pub fn rebound_to(&self, snapshot: &Snapshot) -> Option<Self> {
-        if !self.matches_snapshot_evidence(snapshot) {
-            return None;
-        }
-        let mut rebound = self.clone();
-        rebound.identity.source_revision = snapshot.revision_id();
-        rebound.identity.source_digest = snapshot.canonical_digest();
-        Some(rebound)
-    }
-}
-
 impl ExactBodyPackage {
     #[must_use]
     pub fn definition_id(&self) -> DefinitionId {
@@ -1138,7 +909,15 @@ impl ExactBodyPackage {
     pub fn edge_evidence(&self) -> &[ExactBRepGraphEdgeEvidence] {
         match self {
             Self::Graph(package) => &package.edge_evidence,
-            Self::Imported(_) => &[],
+            Self::Imported(package) => &package.edge_evidence,
+        }
+    }
+
+    #[must_use]
+    pub fn face_evidence(&self) -> &[ExactBRepGraphFaceEvidence] {
+        match self {
+            Self::Graph(package) => &package.face_evidence,
+            Self::Imported(package) => &package.face_evidence,
         }
     }
 
@@ -4206,5 +3985,7 @@ fn exact_circle_profile(segments: &[ProfileSegment], closed: bool) -> Option<Exa
 }
 
 mod cosmetic_threads;
+mod imported;
+pub use imported::{ImportedBodyMesh, ImportedExactPackage};
 #[cfg(test)]
 mod tests;

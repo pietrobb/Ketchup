@@ -1,7 +1,8 @@
 use super::*;
+use crate::live_bridge::program_pick;
 use ketchup_geometry::linalg::normalize_within;
 use ketchup_interaction::exact_projection::ExactSurfaceHit;
-use ketchup_model::tolerance::{ACCUMULATED_ROUNDING, ROUNDING, SCREEN_ROUNDING_PX};
+use ketchup_model::tolerance::{ACCUMULATED_ROUNDING, ROUNDING};
 use ketchup_rejection::{Reason, dropped};
 #[cfg(test)]
 #[path = "planar_push_pull_tests.rs"]
@@ -61,12 +62,12 @@ pub(super) fn triangle_element(
         })
 }
 
-pub(super) fn planar_face(
+/// The triangles of the face `reference`, where the body has them.
+pub(super) fn face_triangles(
     package: &ExactBodyPackage,
     reference: &TopologicalElementRef,
-    transform: Transform,
-) -> Option<PlanarFace> {
-    let triangles = package
+) -> Vec<[Vec3; 3]> {
+    package
         .triangles()
         .iter()
         .enumerate()
@@ -77,7 +78,15 @@ pub(super) fn planar_face(
                 Vec3::new(p[0], p[1], p[2])
             })
         })
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+pub(super) fn planar_face(
+    package: &ExactBodyPackage,
+    reference: &TopologicalElementRef,
+    transform: Transform,
+) -> Option<PlanarFace> {
+    let triangles = face_triangles(package, reference);
     let first = *triangles.first()?;
     let local_normal = normalize_within(triangle_normal(first), ROUNDING)?;
     let tolerance = package
@@ -201,12 +210,6 @@ impl KetchupApp {
         };
         let refusal =
             |code, reason| Rejection::new(code, RejectionPhase::Validation).reason(reason);
-        let reference = source.topological_reference.as_ref().ok_or_else(|| {
-            refusal(
-                "push_pull.program_face_unnamed",
-                "Push/Pull on a program-owned part requires a named face",
-            )
-        })?;
         let snapshot = self.document.current();
         let occurrence = snapshot
             .occurrence(source.target.instance_path.root_occurrence())
@@ -222,22 +225,21 @@ impl KetchupApp {
                 "Push/Pull program face is no longer planar",
             )
         })?;
-        // The evaluator exposes a program extrusion's caps under the standard
-        // extrusion roles; in the program they are `end` and `start`.
-        let face_name = match reference.producer_element_id.as_str() {
-            role if role == ExactFaceRole::Top.semantic_role() => "end",
-            role if role == ExactFaceRole::Bottom.semantic_role() => "start",
-            name => name,
+        let path = &source.target.instance_path;
+        let named = (source.topological_reference.as_ref())
+            .and_then(|face| program_pick::face_name(self, &snapshot, path, face));
+        let Some(face_name) = named else {
+            return Err(self.unnamed_in_program("program-face-unnamed", occurrence.name()));
         };
         let change = ketchup_application::PartChange::PushPull {
-            face: face_name.to_owned(),
+            face: face_name,
             distance: distance_mm / face.local_to_world_scale,
         };
         ketchup_application::rewrite_rule_program_parts(
             program,
             &[(occurrence.name().to_owned(), change)],
         )
-        .map_err(|error| failed("push_pull.program_rewrite", error))
+        .map_err(|error| self.program_refusal(failed("push_pull.program_rewrite", error)))
     }
 
     pub(super) fn derive_planar_preview(
@@ -246,11 +248,13 @@ impl KetchupApp {
         principal: ProposalPrincipal,
         expression: &str,
         distance: f64,
-    ) -> Option<(PushPullPreviewPlan, CommandBatch, SmartPushPullProposal)> {
+    ) -> Result<(PushPullPreviewPlan, CommandBatch, SmartPushPullProposal), PushPullRefusal> {
         if distance.abs() < 0.01 {
-            return None;
+            return Err(PushPullRefusal::ZeroDistance);
         }
-        let face = self.selected_planar_face(&source.target)?;
+        let face = self
+            .selected_planar_face(&source.target)
+            .ok_or(PushPullRefusal::NotSupported)?;
         let snapshot = self.push_pull_planning_snapshot();
         let batch = push_pull_batch(
             &snapshot,
@@ -264,18 +268,13 @@ impl KetchupApp {
             },
             &self.catalog,
         )?;
-        let proposal = if principal == ProposalPrincipal::ManualClient {
-            self.prepare_manual_push_pull_proposal(batch.clone())
-        } else {
-            self.prepare_smart_push_pull_proposal(batch.clone(), principal)
-                .map(SmartPushPullProposal::Append)
-        }?;
+        let proposal = self.push_pull_proposal(&batch, principal)?;
         let shared_count = snapshot
             .scene_query()
             .into_iter()
             .filter(|item| item.definition_id == source.target.definition_id)
             .count();
-        Some((
+        Ok((
             PushPullPreviewPlan {
                 source: source.clone(),
                 principal,
@@ -317,17 +316,7 @@ impl KetchupApp {
                 self.selected_planar_face(target)
                     .map(|face| (face.origin, face.normal))
             })?;
-        let projected = self.project(position + normal, rect) - self.project(position, rect);
-        let scale = projected.length();
-        if scale > SCREEN_ROUNDING_PX {
-            Some((projected / scale, scale))
-        } else {
-            Some((
-                Vec2::new(0.0, -1.0),
-                (self.camera.zoom * rect.width().min(rect.height()) / 420.0)
-                    .max(SCREEN_ROUNDING_PX),
-            ))
-        }
+        Some(self.direction_on_screen(position, normal, rect))
     }
 
     pub(super) fn interaction_exact_registry(&self, snapshot: &Snapshot) -> ExactResultRegistry {
@@ -452,8 +441,12 @@ impl KetchupApp {
         if let Some(topological) = self.topological_selection_at_screen(pointer, rect, &target) {
             self.selection
                 .select_topological(target, topological, false);
-        } else {
+        } else if matches!(target.element, ElementId::Underlay { .. }) {
             self.select_from_viewport(Some(target), false);
+        } else {
+            // An outline has no exact face; in a closed group it is still the
+            // outline that is pushed, as a part's face is, not the group.
+            self.select_part_from_viewport(target, false);
         }
     }
 

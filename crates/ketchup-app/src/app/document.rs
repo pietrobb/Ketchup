@@ -71,6 +71,10 @@ impl KetchupApp {
         // Nor are the drawing and layer drawn into its drawing and layer (Peťo #16428
         // k44487: drawn on layer 0 of a drawing that had none).
         self.gesture.underlay_draw = None;
+        // Nor does a dimension go on from one of its drawing.
+        self.gesture.underlay_dimension_chain.clear();
+        self.gesture.underlay_dimension.clear();
+        self.gesture.underlay_quick_points = None;
         // Another document's program is detached with its own warning
         // (review 2026-10-19 WB-7).
         self.program_detach_warned = false;
@@ -126,16 +130,15 @@ impl KetchupApp {
         self.gesture.drag.close::<PushPullDrag>();
         self.gesture.drag.close::<PushPullAnchor>();
         self.push_pull.last = None;
+        self.push_pull.repeats_mm = None;
         self.reset_transform_interaction();
         self.end_transform_correction();
         self.clipboard = Default::default();
-        self.gesture.sketch.armed = false;
         self.gesture.sketch.start = None;
         self.gesture.sketch.end = None;
         self.gesture.sketch.cursor = None;
         self.gesture.sketch.chain_origin = None;
         self.gesture.sketch.chain_points.clear();
-        self.gesture.sketch.chain_items.clear();
         self.gesture.sketch.axis_lock = None;
         self.clear_measurement();
         self.value_box.input.clear();
@@ -147,7 +150,7 @@ impl KetchupApp {
         self.exact.topology_results.clear();
         self.exact.result_history.clear();
         self.exact.topology_result_history.clear();
-        self.render.plan = None;
+        self.render.forget_plans();
         self.exact.source = None;
         self.exact.retry_at = None;
         self.status_key = "status-ready";
@@ -168,6 +171,8 @@ impl KetchupApp {
         let catalog = self.catalog.clone();
         let exact_worker_path = self.exact.worker_path.clone();
         let exact_worker_attempted = self.exact.worker_attempted;
+        // What was asked for after this command is still to be done, or said to be left out.
+        let waiting = std::mem::take(&mut self.exact.waiting);
         // The graphics device outlives the document: losing its target format
         // here would silently drop the whole instanced scene until restart.
         let wgpu_target_format = self.render.wgpu_target_format;
@@ -191,6 +196,7 @@ impl KetchupApp {
         self.render.wgpu_queue = wgpu_queue;
         self.exact.worker_path = exact_worker_path;
         self.exact.worker_attempted = exact_worker_attempted;
+        self.exact.waiting = waiting;
         self.file.generation = generation;
         self.digest = self.catalog.text("digest-new-document");
     }
@@ -428,6 +434,10 @@ impl KetchupApp {
                             LoadNotice::UnderlayReset { name, reason } => (
                                 "digest-opened-underlay-reset",
                                 vec![("underlay", name), ("reason", reason)],
+                            ),
+                            LoadNotice::UnderlayNumbersOfModel { name, count } => (
+                                "digest-opened-underlay-numbers",
+                                vec![("underlay", name), ("count", count.to_string())],
                             ),
                             LoadNotice::WorkRecoveryUnusable { reason } => match &set_aside {
                                 Some(Ok(moved)) => (
@@ -1476,6 +1486,8 @@ impl KetchupApp {
         let mut next_work_recovery_identity = work_recovery_identity;
         let mut publication_error = None;
         let mut on_thread = false;
+        let whole = self.selected_whole();
+        let left = self.document_revision();
         let result = self.document.try_canonical_transaction(
             |document| mutate(document).map_err(WorkRecoveryMutationError::Mutation),
             |document| {
@@ -1542,6 +1554,10 @@ impl KetchupApp {
         {
             self.file.work_recovery_lock = None;
         }
+        if result.is_ok() {
+            self.selection.history.leave(left, whole.clone());
+            self.selection.whole = Some((self.document_revision(), whole));
+        }
         match result {
             Ok(value) if checkpoint_pending => Ok((value, None)),
             Ok(value) => {
@@ -1593,6 +1609,23 @@ impl KetchupApp {
     ) -> Result<(), WorkRecoveryMutationError<CanonicalError>> {
         self.apply_drawing_batch_with_work_recovery(batch)
             .map(|_| ())
+    }
+
+    /// Applies `batch` as one undo step and takes the selection as the document has it then.
+    /// The document's refusal is in the status line.
+    pub(crate) fn commit_batch(&mut self, batch: &CommandBatch) -> bool {
+        match self.apply_batch_with_work_recovery(batch) {
+            Ok(()) => {
+                self.reconcile_selection();
+                true
+            }
+            // The window already says that the recovery copy could not be written.
+            Err(WorkRecoveryMutationError::Recovery(_)) => false,
+            Err(refused) => {
+                self.digest = failed("edit.commit", refused).reason_text().to_owned();
+                false
+            }
+        }
     }
 
     /// [`Self::apply_batch_with_work_recovery`], with what the batch changed of the program
@@ -1721,20 +1754,11 @@ impl KetchupApp {
     }
 
     pub fn undo(&mut self) -> bool {
-        if self.cancel_ephemeral_edit_for_history() {
+        if self.cancel_ephemeral_edit_for_history()
+            || !self.step_through_history(DocumentStore::undo)
+        {
             return false;
         }
-        if !self.mutate_history_with_work_recovery(DocumentStore::undo) {
-            return false;
-        }
-        self.invalidate_pending_import_reviews();
-        self.clear_ephemeral_edit_state();
-        self.end_transform_correction();
-        self.cancel_rectangle_sketch();
-        self.parameter.editor_node = None;
-        self.parameter.provenance = None;
-        self.parameter.last_recomputed_nodes.clear();
-        self.reconcile_selection();
         self.status_key = "status-undo";
         // An Undo that gives the program back (the notice's "Undo the edit"
         // among them) warns again when an edit detaches it next.
@@ -1745,12 +1769,30 @@ impl KetchupApp {
     }
 
     pub fn redo(&mut self) -> bool {
+        // The ±0,000 level clicked is no edit Redo would have to give up.
+        let datum = self.gesture.underlay_elevation_datum.take();
         if self.cancel_ephemeral_edit_for_history() {
             return false;
         }
-        if !self.mutate_history_with_work_recovery(DocumentStore::redo) {
+        self.gesture.underlay_elevation_datum = datum;
+        if !self.step_through_history(DocumentStore::redo) {
             return false;
         }
+        self.status_key = "status-redo";
+        true
+    }
+
+    /// One Undo or Redo step, after which nothing begun before it goes on; only the
+    /// ±0,000 level clicked in the same drawing stays for the marks to come.
+    fn step_through_history(
+        &mut self,
+        step: impl FnOnce(&mut DocumentStore) -> Option<Snapshot>,
+    ) -> bool {
+        let before = self.document.current();
+        if !self.mutate_history_with_work_recovery(step) {
+            return false;
+        }
+        let datum = self.gesture.underlay_elevation_datum;
         self.invalidate_pending_import_reviews();
         self.clear_ephemeral_edit_state();
         self.end_transform_correction();
@@ -1759,7 +1801,11 @@ impl KetchupApp {
         self.parameter.provenance = None;
         self.parameter.last_recomputed_nodes.clear();
         self.reconcile_selection();
-        self.status_key = "status-redo";
+        self.select_as_before(&before);
+        let target = self.underlay_draw_target().map(|target| target.underlay);
+        self.gesture.underlay_elevation_datum = datum.filter(|datum| {
+            self.active_tool == ActiveTool::UnderlayElevationMark && target == Some(datum.underlay)
+        });
         true
     }
 }

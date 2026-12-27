@@ -1,36 +1,31 @@
-//! Mirror tool: the selected parts get mirrored copies across the plane of the
+//! Mirror tool: the selected parts and groups get mirrored copies across the plane of the
 //! face the user clicks, the same copies the Assistant's Mirror makes.
 
 use crate::*;
 
 impl KetchupApp {
-    /// The root occurrences the Mirror tool copies, or `None` when nothing
-    /// mirrorable is selected.
-    pub(crate) fn mirror_sources(&self) -> Option<BTreeSet<OccurrenceId>> {
-        if self.selection.selected_group.is_some() {
-            return None;
-        }
-        self.selected_root_occurrence_ids()
-            .ok()
-            .filter(|ids| !ids.is_empty())
+    /// What the Mirror tool copies across the plane at `point_mm`.
+    fn mirror_selector(
+        &self,
+        point_mm: Vec3,
+        normal: Vec3,
+    ) -> Result<AssistantCadEntitySelector, Rejection> {
+        let source = self.selected_copy_source()?;
+        self.check_copy_limit(source.part_count(), 1)?;
+        let map = world_plane_mirror_transform(point_mm, normal)
+            .map_err(|error| failed("mirror.plane", error))?;
+        self.planned_copies(&source, &[map])?;
+        self.copy_selector(source.roots())
     }
 
     /// The plane of the face under the pointer.
     pub(crate) fn mirror_plane_at_screen(&self, pointer: Pos2, rect: Rect) -> Option<MirrorPlane> {
         let snapshot = self.document.current();
         let source = (snapshot.document_id(), snapshot.revision_id());
-        self.surface_hit_at_screen(pointer, rect)
-            .or_else(|| {
-                let pick = self.pick_result_at_screen(pointer, rect, 0.0)?;
-                let ElementId::Face { axis, side } = pick.primary.reference.element else {
-                    return None;
-                };
-                let sign = if side == Side::Maximum { 1.0 } else { -1.0 };
-                Some((pick.primary.position_mm, axis_vector(axis, sign)))
-            })
-            .map(|(point_mm, normal)| MirrorPlane {
-                point_mm,
-                normal,
+        self.face_hit_at_screen(pointer, rect)
+            .map(|hit| MirrorPlane {
+                point_mm: hit.point,
+                normal: hit.normal,
                 source,
             })
     }
@@ -64,29 +59,21 @@ impl KetchupApp {
         })
     }
 
-    /// Corners of the selected parts' boxes as they land after mirroring; empty
+    /// Corners of the selected parts' own boxes, turned as the parts are, as they land after mirroring; empty
     /// while there is no face under the pointer or nothing to mirror.
     #[must_use]
     pub fn mirror_preview_corners(&self) -> Vec<[Vec3; 8]> {
         let Some(mirror) = self
             .mirror_plane()
             .and_then(|plane| world_plane_mirror_transform(plane.point_mm, plane.normal).ok())
-            .filter(|_| self.active_tool == ActiveTool::Mirror && self.mirror_sources().is_some())
+            .filter(|_| {
+                self.active_tool == ActiveTool::Mirror && self.selected_copy_source().is_ok()
+            })
         else {
             return Vec::new();
         };
-        self.selected_active_boxes()
-            .into_iter()
-            .map(|item| {
-                box_corners(item.size_mm.x, item.size_mm.y, item.size_mm.z).map(|corner| {
-                    let [x, y, z] = mirror.transform_point([
-                        item.origin_mm.x + corner.x,
-                        item.origin_mm.y + corner.y,
-                        item.origin_mm.z + corner.z,
-                    ]);
-                    Vec3::new(x, y, z)
-                })
-            })
+        (self.selected_box_corners().into_iter())
+            .map(|corners| corners.map(|corner| mirror.transform_point(corner.to_array()).into()))
             .collect()
     }
 
@@ -111,13 +98,13 @@ impl KetchupApp {
         }
     }
 
-    /// Hands a mirrored copy of every selected part across the picked plane to
+    /// Hands a mirrored copy of everything selected across the picked plane to
     /// the bridge as the MCP `mirror` edit: one Undo step or a named refusal.
     pub(crate) fn commit_mirror(&mut self) -> bool {
-        let Some(sources) = self.mirror_sources() else {
+        if self.selected_objects().is_empty() {
             self.digest = self.catalog.text("digest-mirror-selection-required");
             return false;
-        };
+        }
         if self.gesture.mirror.is_none() {
             self.digest = self.catalog.text("digest-mirror-face-required");
             return false;
@@ -129,10 +116,12 @@ impl KetchupApp {
             self.digest = self.catalog.text("digest-mirror-invalid-offset");
             return false;
         };
+        let selector = self.mirror_selector(point_mm, normal);
+        let Some(selector) = self.refused(selector) else {
+            return false;
+        };
         let operation = AssistantCadEditOperation::Mirror {
-            selector: AssistantCadEntitySelector::Occurrences {
-                occurrence_ids: sources.iter().map(|id| id.0).collect(),
-            },
+            selector,
             plane_origin_mm: [point_mm.x, point_mm.y, point_mm.z],
             plane_normal: [normal.x, normal.y, normal.z],
         };

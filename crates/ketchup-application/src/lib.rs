@@ -8,11 +8,14 @@ mod cancel_ratchet_tests;
 mod collision;
 mod contact_joints;
 pub mod contents;
+mod copied_shapes;
+pub mod copies;
 mod creation;
 pub mod diagnostics;
 pub mod draft_analysis;
 mod drill_holes;
 pub mod evaluation;
+pub mod explode;
 pub mod fea_workflow;
 pub mod frame_member;
 pub mod gravity_loads;
@@ -30,6 +33,9 @@ pub mod pdm_workflow;
 mod planner;
 mod plugin;
 mod product_change;
+pub mod program_delete;
+pub mod program_group_copy;
+pub mod program_group_name;
 pub mod program_imports;
 pub mod program_isolation;
 mod program_part_change;
@@ -60,6 +66,7 @@ pub mod thermal_workflow;
 pub mod threads;
 pub mod topology;
 pub mod transforms;
+pub mod unused_definitions;
 pub mod validation;
 pub mod validation_rules;
 mod worker_pool;
@@ -70,6 +77,7 @@ pub use collision::{
     verify_rule_program_assembly, verify_rule_program_motion, verify_rule_program_tool_access,
 };
 pub use ketchup_program::SourceLines;
+pub use planner::deletion::plan_delete_selected;
 pub use planner::{
     AssistantCadProgramPlan, AssistantCadResolvedProgramOutput, plan_assistant_cad_edit_program,
     plan_assistant_cad_edit_program_with_outputs, plan_part_batch, plan_rule_part_batch,

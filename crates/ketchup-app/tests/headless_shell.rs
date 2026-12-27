@@ -14,8 +14,8 @@ use eframe::egui::{Key, Modifiers, Pos2, Rect, Vec2, accesskit::Role};
 use harness::{Shell, ctrl, shift};
 use ketchup_app::dialogs::ScriptedFileDialogs;
 use ketchup_app::{
-    AlignMode, AppCommand, DistributionMode, GeneralFinishKind, KetchupApp, RectangularPatternSpec,
-    ViewFlag,
+    AlignMode, AppCommand, Arrangement, DistributionMode, DockTab, GeneralFinishKind, KetchupApp,
+    RectangularPatternSpec, ViewFlag,
 };
 use ketchup_assistant::sidecar::{
     AssistantCadEditOperation, AssistantCadEditProgram, AssistantCadEntitySelector,
@@ -287,6 +287,9 @@ fn copy_limit_exceeded(shell: &Shell, copies: usize) -> String {
 }
 
 fn install_general_finish_graph_result(shell: &mut Shell, producer_feature_id: FeatureId) {
+    // The installed result names faces and edges an exact worker does not, so
+    // none could build what follows.
+    shell.app_mut().headless_forget_exact_worker();
     let snapshot = shell.app().document_snapshot();
     let graph =
         ExactBRepGraph::from_snapshot(&snapshot, DefinitionId(1), producer_feature_id).unwrap();

@@ -69,6 +69,11 @@ pub const THREAD_APPROXIMATION_MM: f64 = 1.0e-4;
 /// such as a U (R1120ac-EXA-903).
 pub const RAIL_LOFT_APPROXIMATION_MM: f64 = 1.0e-4;
 
+/// Deviation allowed between the cubics drawn for the offset of a drawn curve and the exact
+/// offset, in mm: the offset of a cubic is no cubic. One micrometre is below the form tolerance of
+/// precision machining and less than a drawn ellipse, four cubics, is off a true one.
+pub const CURVE_OFFSET_APPROXIMATION_MM: f64 = 1.0e-3;
+
 /// Deviation allowed between a surface filled through a network of curves and each curve
 /// of the network, in mm. The kernel fits a smooth plate to points on every curve and
 /// measures every curve against the result; one micrometre is below the form tolerance of

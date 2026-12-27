@@ -303,7 +303,7 @@ fn valid_binary_tetrahedron() -> Vec<u8> {
     bytes
 }
 
-fn valid_ascii_tetrahedron() -> &'static [u8] {
+pub(crate) fn valid_ascii_tetrahedron() -> &'static [u8] {
     b"solid tetrahedron\n\
  facet normal 0 0 -1\n  outer loop\n   vertex 0 0 0\n   vertex 0 1 0\n   vertex 1 0 0\n  endloop\n endfacet\n\
  facet normal 0 -1 0\n  outer loop\n   vertex 0 0 0\n   vertex 1 0 0\n   vertex 0 0 1\n  endloop\n endfacet\n\

@@ -3,23 +3,29 @@
 //! drag. Pointer drags share one [`crate::slot::Slot`], so starting a zoom
 //! window, a selection window or a push/pull ends whichever drag was running.
 //! Also the Move, Rotate and Scale sessions and the corrections a finished
-//! transform or push/pull leaves open to a typed value.
+//! transform, push/pull or drawn shape leaves open to a typed value.
 
-use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use super::{
-    Axis, BodyId, DefinitionId, DocumentId, ElementId, FeatureId, GroupId, InstancePath,
-    OccurrenceId, Pos2, PushPullSourcePlan, SelectionId, SnapshotBoundTopologicalSelection, Vec2,
-    Vec3, planar_push_pull,
+    Axis, BodyId, DefinitionId, DocumentId, FeatureId, InstancePath, ObjectSet, OccurrenceId, Pos2,
+    PushPullSourcePlan, SelectionId, SnapshotBoundTopologicalSelection, Vec2, Vec3,
+    planar_push_pull,
 };
+use crate::app::copy_selection::Copied;
+use crate::app::flat_face::ShapePlane;
+use crate::app::underlay_dimension_tool::DimensionChain;
 use crate::app::underlay_grips::UnderlayGripDrag;
+use crate::selection_state::SelectionState;
 use crate::slot::slot_variants;
+use ketchup_model::underlay::UnderlayId;
 
 #[derive(Default)]
 pub(crate) struct Gesture {
     pub(crate) sketch: SketchGesture,
     pub(crate) measure: MeasureGesture,
     pub(crate) transform: TransformModifiers,
+    pub(crate) directions: crate::app::directions::Directions,
     /// The face plane under the pointer while the Mirror tool is active.
     pub(crate) mirror: Option<MirrorPlane>,
     /// While the Offset tool is active: the pointer's distance from the selected
@@ -50,15 +56,20 @@ pub(crate) struct Gesture {
     /// The points the Dimension tool measures, as clicked in the document, until the
     /// third click places its line.
     pub(crate) underlay_dimension: Vec<Vec3>,
+    /// The part each of those points was clicked on.
+    pub(crate) dimension_parts: Vec<Option<InstancePath>>,
+    /// The first of those points was clicked on a part, so the dimension is the model's.
+    pub(crate) dimensions_model: bool,
+    /// The Dimension tool, not the user, began drawing into a drawing.
+    pub(crate) dimension_began_drawing: bool,
     /// The straight pieces of a drawing the Angular dimension tool measures the angle of,
     /// in the millimetres of its lines, until the click that places its arc.
     pub(crate) underlay_angle_lines: Vec<[[f64; 2]; 2]>,
     /// The centre and radius of the circle or arc of a drawing the Radius or Diameter
     /// dimension tool measures, in the millimetres of its lines, until its text is placed.
     pub(crate) underlay_circle: Option<([f64; 2], f64)>,
-    /// The point of the ±0,000 level the Elevation mark tool measures from, in the
-    /// millimetres of the lines of the drawing drawn into, once it is clicked.
-    pub(crate) underlay_elevation_datum: Option<[f64; 2]>,
+    /// The ±0,000 level the Elevation mark tool measures from, once it is clicked.
+    pub(crate) underlay_elevation_datum: Option<ElevationDatum>,
     /// The point a leader points at and its bends, in the millimetres of the lines of the
     /// drawing drawn into, as the Leader tool clicked them, until Enter draws it.
     pub(crate) underlay_leader: Vec<[f64; 2]>,
@@ -67,12 +78,27 @@ pub(crate) struct Gesture {
     pub(crate) underlay_quick_points: Option<(ketchup_model::underlay::UnderlayId, Vec<[f64; 2]>)>,
     /// The first corner the Print window tool marked, in the document, until the second.
     pub(crate) print_window_from: Option<Vec3>,
-    /// The dimension last drawn into a drawing, which the Continued dimension tool goes on
-    /// from; kept when a tool is left.
-    pub(crate) underlay_dimension_chain: Option<(
-        ketchup_model::underlay::UnderlayId,
-        ketchup_model::underlay::dimension::LinearDimension,
-    )>,
+    /// The dimensions drawn into a drawing, the last of which the Continued dimension tool
+    /// goes on from; kept when a tool is left.
+    pub(crate) underlay_dimension_chain: Vec<DimensionLink>,
+}
+
+/// The ±0,000 level clicked with the Elevation mark tool.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ElevationDatum {
+    pub(crate) underlay: ketchup_model::underlay::UnderlayId,
+    /// A point of it, in the millimetres of the lines of that drawing.
+    pub(crate) at: [f64; 2],
+    /// The Undo steps there were when it was clicked: with no more of them no mark is
+    /// drawn from it.
+    pub(crate) undo_steps: usize,
+}
+
+/// A dimension the next one can go on from, and the revision that drew it: once Undo
+/// takes it back, the one before it is gone on from.
+pub(crate) struct DimensionLink {
+    pub(crate) revision: u64,
+    pub(crate) chain: DimensionChain,
 }
 
 /// A point on a picked face and the face's outward normal; the Mirror tool
@@ -86,11 +112,14 @@ pub(crate) struct MirrorPlane {
 }
 
 /// A line, rectangle, circle, arc, polygon or ellipse being drawn.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct SketchGesture {
-    /// The drawing tool waits for points.
-    pub(crate) armed: bool,
     pub(crate) start: Option<Vec3>,
+    /// The plane the shape begun at `start` is drawn in; the pinned one or the ground
+    /// without it. Left over from the last shape while there is no `start`.
+    pub(crate) plane: Option<ShapePlane>,
+    /// `start` was taken from an edge, a corner or the like, not freely on a face.
+    pub(crate) start_on_edge: bool,
     /// The document and revision `start` was placed on; a commit against any
     /// other is refused, like a stale transform preview.
     pub(crate) source: Option<(DocumentId, u64)>,
@@ -98,7 +127,6 @@ pub(crate) struct SketchGesture {
     pub(crate) cursor: Option<Vec3>,
     pub(crate) chain_origin: Option<Vec3>,
     pub(crate) chain_points: Vec<Vec3>,
-    pub(crate) chain_items: Vec<(DefinitionId, OccurrenceId)>,
     pub(crate) axis_lock: Option<Axis>,
     /// Corners of the next polygon, typed before its centre is placed; kept
     /// between polygons like the rest of the tool's settings.
@@ -110,6 +138,8 @@ pub(crate) struct SketchGesture {
     /// an unchanged reading of the same shape leaves the box alone, so a
     /// refused typed value stays readable.
     pub(crate) shown_reading: Option<(Vec3, String)>,
+    /// The shape in progress takes the place of the last step instead of adding one.
+    pub(crate) replaces_last: bool,
 }
 
 /// Corners of a polygon until the user types another count.
@@ -121,7 +151,8 @@ impl SketchGesture {
     }
 }
 
-/// Two picked points; measuring never changes the document.
+/// Two picked points; clicking them never changes the document, a drag from an edge or a
+/// corner leaves a guide.
 #[derive(Default)]
 pub(crate) struct MeasureGesture {
     pub(crate) start: Option<Vec3>,
@@ -131,6 +162,16 @@ pub(crate) struct MeasureGesture {
     pub(crate) edge: Option<(Vec<Vec3>, f64)>,
     /// The axis the arrow keys pinned the second point to, through the first.
     pub(crate) axis_lock: Option<Axis>,
+    /// What the first point is on, for a guide to be set out from it.
+    pub(crate) from: Option<crate::app::guide_tool::GuideFrom>,
+    /// The button that placed the first point is still held.
+    pub(crate) dragging: bool,
+    /// A distance is being typed over the reading.
+    pub(crate) typing: bool,
+    /// The reading as the value box was given it.
+    pub(crate) reading: String,
+    /// The guide just placed, whose distance a typed value corrects.
+    pub(crate) placed: Option<crate::app::guide_tool::PlacedGuide>,
 }
 
 /// Copy and axis-lock modifiers of the transform tools. Axis locks are kept
@@ -196,6 +237,9 @@ pub(crate) struct LastPushPull {
     /// a correction of this operation only while the document still sits on it.
     pub(crate) revision: u64,
     pub(crate) canonical_digest: String,
+    /// The solid of the part a drawn outline was cut into, as it was before the cut: a
+    /// typed depth cuts it again, and the current exact results hold only the cut one.
+    pub(crate) uncut: Option<Arc<ketchup_model::exact_product::ExactBodyPackage>>,
 }
 
 #[derive(Clone)]
@@ -208,11 +252,32 @@ pub(crate) struct MoveProfileTarget {
     pub(crate) world_y_axis: Vec3,
 }
 
-#[derive(Clone, Copy)]
+/// A selection window, from an empty place or from the solid pressed at its start.
+#[derive(Clone)]
 pub(crate) struct SelectionWindowDrag {
     pub(crate) start: Pos2,
     pub(crate) cursor: Pos2,
     pub(crate) additive: bool,
+    /// What the press picked under the pointer; none on an empty place.
+    pub(crate) pressed: Option<PressedSelection>,
+}
+
+/// A press picks at once, as a click does; a window drawn on from it chooses anew.
+#[derive(Clone)]
+pub(crate) struct PressedSelection {
+    /// The document both selections are of.
+    pub(crate) revision: u64,
+    /// The selection before the press; while the window is drawn, the one the press made.
+    pub(crate) other: SelectionState,
+    pub(crate) window_drawn: bool,
+}
+
+impl SelectionWindowDrag {
+    /// Whether it is longer than the way a hand shakes during a click, as egui counts it: a
+    /// movement is a click or a window, never both.
+    pub(crate) fn is_drawn(&self) -> bool {
+        self.start.distance(self.cursor) > eframe::egui::InputOptions::default().max_click_dist
+    }
 }
 
 #[derive(Clone)]
@@ -220,8 +285,7 @@ pub(crate) struct MoveDrag {
     pub(crate) source_document_id: DocumentId,
     pub(crate) source_revision: u64,
     pub(crate) selection: SelectionId,
-    pub(crate) occurrence_paths: BTreeSet<InstancePath>,
-    pub(crate) group_id: Option<GroupId>,
+    pub(crate) objects: ObjectSet,
     pub(crate) profile_target: Option<MoveProfileTarget>,
     pub(crate) pointer_start_world: Vec3,
     pub(crate) plane_z: f64,
@@ -250,15 +314,21 @@ pub(crate) struct ScaleDrag {
     pub(crate) source_document_id: DocumentId,
     pub(crate) source_revision: u64,
     pub(crate) selection: SelectionId,
-    pub(crate) occurrence_paths: BTreeSet<InstancePath>,
-    pub(crate) group_id: Option<GroupId>,
+    pub(crate) objects: ObjectSet,
     pub(crate) centre_mm: Vec3,
-    pub(crate) centre_screen: Pos2,
-    pub(crate) reference_screen: Vec2,
-    pub(crate) along_reference: bool,
+    pub(crate) reference: ScaleReference,
     pub(crate) drives: [bool; 3],
     pub(crate) factors: [f64; 3],
     pub(crate) extent_mm: [f64; 3],
+}
+
+/// What the pointer of a Scale gesture is held against.
+#[derive(Clone, Copy)]
+pub(crate) enum ScaleReference {
+    /// The way from the centre to the grip, which stays under the pointer.
+    Grip(Vec3),
+    /// How far from the centre the pointer began, in points on the screen.
+    Free(f32),
 }
 
 /// One in-progress Rotate gesture.
@@ -271,8 +341,7 @@ pub(crate) struct RotateDrag {
     pub(crate) source_document_id: DocumentId,
     pub(crate) source_revision: u64,
     pub(crate) selection: SelectionId,
-    pub(crate) occurrence_paths: BTreeSet<InstancePath>,
-    pub(crate) group_id: Option<GroupId>,
+    pub(crate) objects: ObjectSet,
     pub(crate) centre_mm: Vec3,
     pub(crate) axis: Axis,
     /// The starting arm, measured from `centre_mm` inside the rotation plane.
@@ -368,13 +437,11 @@ pub(crate) struct RotationGuide {
     pub(crate) angle_degrees: f64,
 }
 
+/// What was selected after the edit a typed value corrects.
 #[derive(Clone, Eq, PartialEq)]
-pub(crate) enum CorrectionSelection {
-    Occurrences {
-        occurrence_ids: BTreeSet<OccurrenceId>,
-        primary_occurrence_id: Option<OccurrenceId>,
-    },
-    Group(GroupId),
+pub(crate) struct CorrectionSelection {
+    pub(crate) objects: ObjectSet,
+    pub(crate) primary_occurrence_id: Option<OccurrenceId>,
 }
 
 #[derive(Clone)]
@@ -386,13 +453,21 @@ pub(crate) struct MoveCorrection {
 
 #[derive(Clone)]
 pub(crate) struct MoveCopyCorrection {
-    pub(crate) source_occurrence_ids: Vec<OccurrenceId>,
-    pub(crate) first_copy_occurrence_id: OccurrenceId,
-    pub(crate) primary_source_index: usize,
-    pub(crate) element: ElementId,
+    pub(crate) copied: Copied,
     pub(crate) delta_mm: Vec3,
-    pub(crate) array_mode: MoveCopyArrayMode,
-    pub(crate) array_count: usize,
+}
+
+/// Objects of a drawing a Move copied, for a typed value that makes the copies again.
+#[derive(Clone)]
+pub(crate) struct DrawingCopyCorrection {
+    /// The document with the copies, which a typed value is for.
+    pub(crate) revision: u64,
+    pub(crate) canonical_digest: String,
+    pub(crate) underlay: UnderlayId,
+    /// The objects copied, which stay picked.
+    pub(crate) ids: Vec<u32>,
+    pub(crate) delta_mm: Vec3,
+    pub(crate) array: crate::app::copy_selection::CopyArray,
 }
 
 #[derive(Clone)]
@@ -401,6 +476,17 @@ pub(crate) enum CorrectionOperation {
     MoveCopy(MoveCopyCorrection),
     Rotate(RotateCorrection),
     Scale(ScaleCorrection),
+    Shape(Box<ShapeCorrection>),
+}
+
+/// The shape just drawn, for a typed value that draws it again in another size.
+#[derive(Clone)]
+pub(crate) struct ShapeCorrection {
+    /// The shape as it was just before the click or the value that finished it, with the
+    /// pointer at the point clicked.
+    pub(crate) drawn: SketchGesture,
+    /// Of a line of a chain: where the pointer rested after the click, once it was seen.
+    pub(crate) resting: Option<Pos2>,
 }
 
 #[derive(Clone)]
@@ -411,15 +497,10 @@ pub(crate) struct CorrectionSession {
     pub(crate) operation: CorrectionOperation,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum MoveCopyArrayMode {
-    Multiply,
-    Divide,
-}
-
 #[derive(Clone)]
 pub(crate) struct RotateCorrection {
-    pub(crate) copy_source_occurrence_ids: Option<Vec<OccurrenceId>>,
+    /// What was copied, when the turn left a copy.
+    pub(crate) copied: Option<Copied>,
     pub(crate) centre_mm: Vec3,
     pub(crate) axis: Axis,
     /// Signed angle of the turn, so a typed correction keeps its direction.

@@ -192,10 +192,15 @@ impl FaceFrame {
                 tolerance,
             ],
         };
-        (0..2).all(|index| {
-            at[index] >= self.min[index] - slack[index]
-                && at[index] <= self.max[index] + slack[index]
-        })
+        let within = |at: [f64; 2]| {
+            (0..2).all(|index| {
+                at[index] >= self.min[index] - slack[index]
+                    && at[index] <= self.max[index] + slack[index]
+            })
+        };
+        // An angle a rounding before the first one is read as a whole turn later.
+        within(at)
+            || matches!(self.kind, FaceKind::Cylindrical { .. }) && within([at[0] - 360.0, at[1]])
     }
 
     /// The middle of the face coordinates it spans, on its surface.

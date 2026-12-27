@@ -303,9 +303,9 @@ fn elevation_marks_written_to_a_dxf_are_live_again_when_it_is_opened() {
     let marks = ordinates(&again);
     assert_eq!(marks.len(), 2);
     let none = UnderlayEdits::default();
-    let floor = again.elevation_mark(&none, marks[0]).expect("a mark");
+    let floor = again.elevation_mark(&none, marks[0], 1.0).expect("a mark");
     assert_eq!(floor.text(), "±0,000");
-    let ceiling = again.elevation_mark(&none, marks[1]).expect("a mark");
+    let ceiling = again.elevation_mark(&none, marks[1], 1.0).expect("a mark");
     assert_eq!(ceiling.text(), "+3,150");
     assert_eq!(ceiling.grip(ElevationGrip::Point), [0.0, 3150.0]);
     assert!(again.radial_dimension(&none, marks[1]).is_none());
@@ -313,14 +313,14 @@ fn elevation_marks_written_to_a_dxf_are_live_again_when_it_is_opened() {
     // Its tip dragged 200 lower reads +2,950, one Undo step, kept through Save and Open.
     let (mut document, id) = document_of(&again, &layers);
     let (lines, edits) = drawn(&again, &document, id);
-    let lower = (lines.elevation_mark(&edits, marks[1]).unwrap())
+    let lower = (lines.elevation_mark(&edits, marks[1], 1.0).unwrap())
         .with_grip_at(ElevationGrip::Point, [0.0, 2950.0]);
     let batch =
         plan_underlay_elevation_mark_edit(&document.current(), id, &lines, marks[1], lower.clone())
             .unwrap();
     document.apply_batch(&batch).unwrap();
     let (lines, edits) = drawn(&again, &document, id);
-    let now = lines.elevation_mark(&edits, marks[1]).unwrap();
+    let now = lines.elevation_mark(&edits, marks[1], 1.0).unwrap();
     assert_eq!(now.text(), "+2,950");
     assert_eq!(
         edits.redimensioned_objects.get(&marks[1]),
@@ -339,14 +339,16 @@ fn elevation_marks_written_to_a_dxf_are_live_again_when_it_is_opened() {
     let third = read_dxf_underlay(&rewritten, DxfImportOptions::new(None))
         .unwrap()
         .lines;
-    let mark = third.elevation_mark(&none, ordinates(&third)[1]).unwrap();
+    let mark = third
+        .elevation_mark(&none, ordinates(&third)[1], 1.0)
+        .unwrap();
     assert_eq!(mark.text(), "+2,950");
 
     document.undo().unwrap();
     let (lines, edits) = drawn(&again, &document, id);
     assert!(edits.redimensioned_objects.is_empty());
     assert_eq!(
-        lines.elevation_mark(&edits, marks[1]).unwrap().text(),
+        lines.elevation_mark(&edits, marks[1], 1.0).unwrap().text(),
         "+3,150"
     );
 }

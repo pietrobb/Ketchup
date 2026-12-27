@@ -44,8 +44,8 @@ Menu contents (✓ = checkable toggle, ● = wired in the prototype):
 | Menu | Items |
 |---|---|
 | File | ● New model (Ctrl+N) · Open… (Ctrl+O) · Save (Ctrl+S) · Save As… (Ctrl+Shift+S) — Import… · Export exact (STEP)… · Export mesh (OBJ)… — ● Document info… · Exit (Alt+F4) |
-| Edit | ● Undo (Ctrl+Z) · ● Redo (Ctrl+Y) — ● Delete (Del) · ● Make unique — ● Select all (Ctrl+A) · ● Deselect (Esc) — Preferences… |
-| View | ● Isometric · ● Top · ● Front · ● Zoom fit (Shift+Z) — ✓● Ground grid · ✓● Axes · ✓● Dimensions · ✓● Snapping — ✓● Dark interface |
+| Edit | ● Undo (Ctrl+Z) · ● Redo (Ctrl+Y) — ● Delete (Del) · ● Delete guides · ● Make unique — ● Select all (Ctrl+A) · ● Deselect (Esc) — Preferences… |
+| View | ● Isometric · ● Top · ● Front · ● Zoom fit (Shift+Z) — ✓● Ground grid · ✓● Axes · ✓● Guides · ✓● Dimensions · ✓● Snapping — ✓● Dark interface |
 | Draw | ● Line (L) · ● Rectangle (R) · ● Circle (C) · ● Arc (A) · ● Polygon (N) · ● Ellipse (E) · ● Spline (S) |
 | Tools | ● Select (Space) · ● Push / Pull (P) · ● Move (M) · ● Rotate (Q) · ● Mirror (I) · ● Scale · ● Measure (T) — ● Orbit (O) · ● Pan (H) |
 | Model | ● Planar Offset (F) · ● Make unique · ● Purge unused definitions — ● Statistics… · Reference audit… |
@@ -88,7 +88,7 @@ Tool matrix for the shapes and edits that the model, the program and the MCP too
 | Ellipse (E) | centre, first half-axis end, second half-axis | centre → first half-axis end, then the second follows the pointer | first half-axis + Enter, then the second + Enter | drops the ellipse in progress |
 | Spline (S) | a click per point; a click on the first point closes it | first point → second point | distance to the next point toward the pointer + Enter; Enter alone closes | closes the spline with ≥ 4 points, else drops it |
 | Mirror (I) | with parts selected, a click on a face mirrors them across its plane | — (one click) | plane offset from the face + Enter | leaves the tool |
-| Offset (F) | with a closed profile selected, the pointer's distance from its outline is the offset (inside shrinks), a click commits it | — (one click) | exact signed distance + Enter; a typed value wins over the pointer | leaves the tool |
+| Offset (F) | with a closed profile selected, the pointer's distance from its outline is the offset (inside shrinks), a click draws the new outline, or each of them where it falls apart or closes round a hole; the selected one stays | — (one click) | exact signed distance + Enter; a typed value wins over the pointer | leaves the tool |
 
 ### 4. Viewport (center cell, bg `--bg`, `position: relative`, overflow hidden)
 Full-bleed render surface plus four non-interactive overlays (all `pointer-events: none` except the value box):
@@ -103,6 +103,7 @@ Viewport render content (all in mm, Z-up, right-handed):
 - Axis lines through origin: X `#c0453a`, Y `#3f8f57`, Z `#3f6fbf`, 1.4px.
 - Solids: flat-shaded faces, light direction `normalize(0.38, −0.55, 0.74)`, `k = 0.62 + 0.38·max(0, n·L)`, base face color `rgb(206,211,218)` dark theme / `rgb(252,252,253)` light. Edges 1px `#14171a` (dark) / `#4a525c` (light).
 - Hovered face: `rgba(76,141,255,.20)` overlay. Selected occurrence: faces tinted toward accent, edges `#F04E23` at 1.8px.
+- Construction guides: endless lines, 1px, dash 5/4, colour `--text`, which shows on the ground and on a face, painted over the model from one side of the viewport to the other; guide points as a cross 5px each way. Tools snap to them, to where they cross each other or an edge of a part, and to where they go through the face pointed at, the ground or the plane worked in, so also to one seen end-on; Select does not. Along an edge of a part the snap is the edge's, and a shape begun or a part grabbed on a face takes no point of a guide behind it. They are no part: nothing made of the model holds them, and **View → Display → Guides** hides them. A saved view remembers that they were hidden.
 - Snap marker: 4.5px filled dot + 1.2px white ring, color by snap class — Endpoint `#39d98a`, Midpoint `#4C8DFF`, Origin `#F04E23`, Grid/plane `#8A93A0`; label chip 14px up-right, `rgba(0,0,0,.6)`, mono 11px white.
 - Dimensions: 1.6px `#4C8DFF` line with a centered mono label chip.
 - Rubber-band preview: rect fill `rgba(240,78,35,.16)`, dashed 5/4 `#F04E23` outline 1.6px; line segments solid 1.8px accent with a dashed leader to the cursor.
@@ -134,26 +135,27 @@ Left → right: `Tool: push` (in `--text`), `1 selected`, spacer, `snap on|off` 
 - Perspective FOV 0.82 rad. Near plane 30 mm; polygons are clipped in view space before projection.
 
 ### Select
-Click a face → select its occurrence; Shift+click adds. Empty click clears. Digest names the definition **and how many occurrences share it** — this shared-definition awareness is the core teaching moment of the UI.
+Click → select the object under the pointer: the outermost group of the open level, else the component, else the part with its face. Shift+click adds or removes the whole object. Double-click opens one level, Esc leaves it. Empty click clears. Digest names the definition **and how many occurrences share it** — this shared-definition awareness is the core teaching moment of the UI.
 
 ### Rectangle
-Click corner 1 → live preview with live `W,D` mirrored into the value box → click corner 2 commits. Drawing plane = the hovered top face's plane if the first click is on one, otherwise Z=0. Typing `3000,2000` + Enter at any time creates the exact rectangle from corner 1, keeping the direction signs of the current drag. A rectangle creates a **new definition with h = 0** plus one occurrence positioned at the profile's min corner.
+Click corner 1 → live preview with live `W,D` mirrored into the value box → click corner 2 commits. Drawing plane = the hovered top face's plane if the first click is on one, otherwise Z=0. Typing `3000;2000` + Enter at any time creates the exact rectangle from corner 1, keeping the direction signs of the current drag. Typed right after corner 2, a size draws the same rectangle again in place of the last step; circles, polygons, ellipses and arcs do the same. A rectangle creates a **new definition with h = 0** plus one occurrence positioned at the profile's min corner.
 
-### Line
-Click points; clicking within `1.2 × gridStep` of the first point after ≥3 points closes the profile and creates a definition (polygon is normalised to CCW; occurrence position = bbox min). Typing a length + Enter extends along the current cursor direction exactly. Esc cancels.
+### Line and Arc
+Click points; the chain goes on from the last one until Esc. L and A change between a line and an arc within the chain; an arc then lies in the plane of the chain. An arc takes its two ends and a bulge point. Each edge is a part of its own and one Undo step, until one of them leads back to where it began over other lines and arcs, drawn now or before, in any order and direction: then all of them become **one outline with a face**. Only the loose edges of the opened group count, never those a program makes or something else holds. Edges that cross or do not lie in one plane stay edges, and the digest says why; back at the first point of its own chain such an edge is refused. A chain clicked shut makes its own face before one with older edges. A loose edge is pointed at along its line also with the snap points off. Typing a length + Enter extends along the current cursor direction exactly. Esc ends the chain.
 
 ### Push / Pull (the flagship gesture)
 Hover a face, press and drag. Screen-space delta is projected onto the screen direction of the face normal, then rounded to `gridStep` when snapping is on.
 - **Top / bottom face** → edits `definition.h`. Digest: `Push/Pull — definition height 760 mm · 3 occurrences follow`.
 - **Side face** → edits the two profile vertices of that edge along the outward normal. Digest: `Smart Push/Pull — unambiguous profile edge, editing the source parameter`.
+- **Face of an exact solid** → the face is drawn swept while it moves. Once the value rests, the exact solid is calculated beside the window and drawn in place of the part; Enter commits that solid. The document does not change before. Fillet, Chamfer and Shell pick their edges or faces while they are the tool and show their solid the same way, after each click and typed value; after Enter the tool stays on.
 - Live value streams into the value box; on release the digest becomes `Committed — height 760 mm · 1 undo step`, and typing a new number + Enter **re-applies exactly** on the last operation (SketchUp VCB semantics).
 - Production rule from the contract: the safe default for an *ambiguous* provenance is **a new feature, never a silent distant parameter change** — the prototype only implements the unambiguous branch; the ambiguous branch must present a choice.
 
 ### Move / Copy
-Drag a solid on its own base plane (ray ∩ plane at `pos.z`), snapped to `gridStep`. Shift constrains to the dominant axis. **Ctrl/Cmd at press = copy**, which pushes a new *occurrence of the same definition* (not a duplicated definition) and selects it. Value box accepts an exact distance along the last direction after release.
+Drag a solid on its own base plane (ray ∩ plane at `pos.z`), snapped to `gridStep`. Near an axis, or parallel or square to the edge pointed at last, it runs exactly along that way, painted from the point grabbed; Shift holds the way shown, or with none the dominant axis. **Ctrl/Cmd at press = copy**, which pushes a new *occurrence of the same definition* (not a duplicated definition) and selects it. A selected group is copied whole, as a new group with everything in it; Duplicate, the clipboard, Mirror and the patterns copy the same way, and inside an opened group the copy stays in that group. Value box accepts an exact distance along the last direction after release.
 
 ### Measure
-Two snapped clicks place a persistent dimension with a mm label.
+Two snapped clicks read a distance and change nothing. The second one runs along the same ways as a move, but only as far as the face pointed at. A drag from a straight edge, a line of a drawing or a guide leaves a construction guide parallel to it, one from a corner, crossing or centre a guide point, each as one Undo step; a distance typed while dragging sets it, one typed after letting go corrects it in the same step. Guides are dashed, endless, snapped to by every tool, belong to no part and go into no export. Select picks one before the part under it and Delete removes it; **Edit > Delete guides** removes all of them, **View > Display > Guides** shows and hides them.
 
 ### Make unique
 Clones the selected occurrence's definition and repoints only that occurrence. Digest: `Made unique — new definition, other occurrences untouched`.
@@ -162,7 +164,7 @@ Clones the selected occurrence's definition and repoints only that occurrence. D
 Whole-document JSON snapshot before every committed batch; stack capped at 60; redo cleared on new edits. **One committed user batch = one visible undo step** (contract §2). Ctrl+Z / Ctrl+Y.
 
 ### Value box (VCB)
-Typing any of `0-9 . , -` anywhere (outside another input) appends to the value box and focuses it — the user never has to click it. Enter parses `,`, `;`, `x`, `*` as separators and applies to, in priority order: an active rectangle, an active line segment, the last push/pull, the last move. Esc clears the pending gesture.
+Typing any of `0-9 . , -` anywhere (outside another input) appends to the value box and focuses it — the user never has to click it. Enter parses `,`, `;`, `x`, `*` as separators and applies to, in priority order: the shape or line just drawn, an active shape, an active line segment, the last push/pull, the last move, the last guide. A line of a chain counts as just drawn only while the pointer is still at its clicked end; after that the value is the next line. The next point, Esc, another tool, a selection or any other edit ends the correction of a shape. Esc clears the pending gesture. While the exact shape of a confirmed edit is calculated the window goes on: Esc stops it, another value replaces it, another command runs after it and the status line says that it waits; Undo takes back the last thing that waits, and stops it once nothing does.
 
 ### Keyboard
 `Space` select · `L` line · `R` rect · `P` push/pull · `M` move · `T` measure · `O` orbit · `H` pan · `Ctrl+A` select all · `Esc` cancel/deselect · `Delete`/`Backspace` delete selection · `Ctrl+Z` / `Ctrl+Y`.
@@ -201,11 +203,12 @@ All of these are placeholders for localization resource keys (ADR 0001: no hard-
 
 ### Hint bar (bottom-left, one per active tool)
 - **Select** — "Click a face to select its occurrence. Middle-drag or right-drag to orbit, wheel to zoom."
-- **Line** — "Click points on the ground or on a face. Click the first point to close the profile. Type a length + Enter for exact segments."
-- **Rectangle** — "Click the first corner, then the opposite one. Or type “3000,2000” + Enter for an exact rectangle."
+- **Line** — "Click points on the ground or on a face. A line that closes a loop with lines and arcs already drawn, in one plane, makes a face. Type a length + Enter for exact segments."
+- **Arc** — "Click start, end, then a bulge point. An arc is an edge: close it with lines and other arcs in its plane to get a face. Type the distance of the ends or the bulge + Enter."
+- **Rectangle** — "Click the first corner, then the opposite one. Or type “3000;2000” + Enter for an exact rectangle."
 - **Push / Pull** — "Hover a face and drag. Top face edits the definition height — every occurrence follows. Side face edits the profile edge. Type an exact distance + Enter."
-- **Move** — "Drag a solid on its base plane. Hold Ctrl to make a copy — copies stay occurrences of the same definition."
-- **Measure** — "Click two points to place a dimension. Snaps to endpoints and midpoints."
+- **Move** — "Drag a solid on its base plane. Hold Ctrl to make a copy — copies stay occurrences of the same definition, and a copied group is a new group."
+- **Measure** — "Click two points to read their distance. Drag from an edge or a corner to leave a construction guide."
 - **Orbit** — "Drag to orbit. Wheel to zoom, Shift+drag to pan."
 - **Pan** — "Drag to pan the view."
 

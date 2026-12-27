@@ -1,5 +1,9 @@
 //! Drawing tools and profiles, previews of feature tools (revolve, sweep, loft, offset, finish, cut).
 
+use super::edge_drawing::EdgeWords;
+use super::flat_face::ShapePlane;
+use super::loose_edges::EdgeCurve;
+use super::new_outline::ShapeRefusal;
 use crate::*;
 
 impl KetchupApp {
@@ -89,10 +93,9 @@ impl KetchupApp {
             self.status_key = "error-preview-stale";
             return false;
         }
-        let local = [
-            point_mm.x - tool.source.translation_mm.x,
-            point_mm.y - tool.source.translation_mm.y,
-        ];
+        let Some(local) = tool.source.local_point(point_mm) else {
+            return false;
+        };
         if let Some(start) = tool.axis_start_mm {
             if (local[0] - start[0]).hypot(local[1] - start[1]) <= 0.01 {
                 return false;
@@ -174,7 +177,7 @@ impl KetchupApp {
             return false;
         };
         let Some(angle_degrees) =
-            super::commands::parse_angle_degrees(&self.value_box.input, self.window.decimal)
+            crate::length_input::parse_angle_degrees(&self.value_box.input, self.window.decimal)
                 .filter(|angle| *angle > 0.0 && *angle <= 360.0)
         else {
             self.digest = self.catalog.text("digest-revolve-invalid-angle");
@@ -210,7 +213,7 @@ impl KetchupApp {
         tool.source == preview.plan.source
             && tool.axis_start_mm == Some(preview.plan.axis_start_mm)
             && tool.axis_end_mm == Some(preview.plan.axis_end_mm)
-            && super::commands::parse_angle_degrees(&self.value_box.input, self.window.decimal)
+            && crate::length_input::parse_angle_degrees(&self.value_box.input, self.window.decimal)
                 .map(f64::to_bits)
                 == Some(preview.plan.angle_degrees_bits)
             && self
@@ -264,11 +267,10 @@ impl KetchupApp {
             self.status_key = "error-preview-stale";
             return false;
         }
-        let Some(preview) = self.tool_preview.remove::<RevolvePreview>() else {
+        let Some(preview) = self.tool_preview.get::<RevolvePreview>().cloned() else {
             return false;
         };
-        if self.apply_batch_with_work_recovery(&preview.batch).is_err() {
-            self.status_key = "error-preview-stale";
+        if !self.commit_solid_batch(&preview.batch, preview.plan.source.definition_id) {
             return false;
         }
         self.clear_ephemeral_edit_state();
@@ -279,251 +281,6 @@ impl KetchupApp {
             &BTreeMap::from([(
                 "angle",
                 format_height(f64::from_bits(preview.plan.angle_degrees_bits)),
-            )]),
-        );
-        true
-    }
-
-    pub(crate) fn planar_offset_source_plan(&self) -> Option<PlanarOffsetSourcePlan> {
-        let selection = self.selection.primary.as_ref()?;
-        if selection.element
-            != (ElementId::Face {
-                axis: Axis::Z,
-                side: Side::Maximum,
-            })
-            || !selection.instance_path.is_root()
-        {
-            return None;
-        }
-        let item = self
-            .active_boxes()
-            .into_iter()
-            .find(|item| item.instance_path == selection.instance_path)?;
-        if item.extrusion_feature_id.is_some() {
-            return None;
-        }
-        let snapshot = self.document.current();
-        let definition = snapshot.definition(selection.definition_id)?;
-        if definition.feature_ids() != [item.profile_feature_id] {
-            return None;
-        }
-        let profile = snapshot.feature(item.profile_feature_id)?;
-        let FeatureKind::Profile { segments, closed } = profile.kind() else {
-            return None;
-        };
-        ketchup_model::exact_product::exact_planar_offset_profile(
-            segments,
-            *closed,
-            snapshot.tolerance(),
-        )?;
-        let world_transform = snapshot
-            .resolve_instance_path(&selection.instance_path)
-            .ok()?
-            .world_transform;
-        Some(PlanarOffsetSourcePlan {
-            source_document_id: snapshot.document_id(),
-            source_revision: snapshot.revision_id(),
-            source_digest: snapshot.canonical_digest(),
-            source_primary: self.selection.primary.clone(),
-            source_selected_group: self.selection.selected_group,
-            edit_context: self.selection.edit_context.clone(),
-            definition_id: selection.definition_id,
-            profile_feature_id: item.profile_feature_id,
-            profile_kind: profile.kind().clone(),
-            world_transform,
-        })
-    }
-
-    /// How far the pointer is from the selected profile's outline in the
-    /// profile's plane: negative inside, positive outside.
-    pub(crate) fn planar_offset_distance_at_screen(
-        &self,
-        pointer: Pos2,
-        rect: Rect,
-    ) -> Option<f64> {
-        let source = self.planar_offset_source_plan()?;
-        let FeatureKind::Profile { segments, .. } = &source.profile_kind else {
-            return None;
-        };
-        let outline = segments
-            .iter()
-            .map(|segment| profile_segment_polyline(segment, PROFILE_CURVE_STEPS))
-            .collect::<Option<Vec<_>>>()?
-            .concat();
-        let place = |point: Vec3| transform_model_point(source.world_transform, point);
-        let origin = place(Vec3::ZERO);
-        let x_axis = (place(Vec3::new(1.0, 0.0, 0.0)) - origin).normalized()?;
-        let y_axis = (place(Vec3::new(0.0, 1.0, 0.0)) - origin).normalized()?;
-        let frame = WorkplaneFrame {
-            origin_mm: origin.to_array(),
-            x_axis: x_axis.to_array(),
-            y_axis: y_axis.to_array(),
-            normal: x_axis.cross(y_axis).normalized()?.to_array(),
-        };
-        let hit = crate::drawing_plane::local_point(
-            frame,
-            self.screen_to_workplane(pointer, rect, frame)?,
-        );
-        signed_outline_distance(&outline, [hit.x, hit.y])
-    }
-
-    /// The offset the Offset tool applies: the typed distance, else the one the
-    /// pointer asks for, shown as it is written into the document.
-    fn planar_offset_request(&self) -> Option<(String, f64)> {
-        let expression = if self.value_box.input.trim().is_empty() {
-            format_height(self.gesture.planar_offset_mm?)
-        } else {
-            self.value_box.input.clone()
-        };
-        let distance_mm = parse_distance_mm(&expression, self.window.decimal)?;
-        Some((expression, distance_mm))
-    }
-
-    pub(crate) fn derive_planar_offset_preview_plan(
-        &self,
-        source: &PlanarOffsetSourcePlan,
-        distance_expression: &str,
-        distance_mm: f64,
-    ) -> Option<(PlanarOffsetPreviewPlan, CommandBatch)> {
-        if distance_mm.abs() <= APPROXIMATION
-            || self.planar_offset_source_plan().as_ref() != Some(source)
-        {
-            return None;
-        }
-        let distance = Dimension::new(distance_expression.to_owned(), distance_mm).ok()?;
-        let snapshot = self.document.current();
-        let generated_feature_id = snapshot
-            .features()
-            .map(|feature| feature.id().0)
-            .max()
-            .unwrap_or(0)
-            .checked_add(1)
-            .map(FeatureId)?;
-        let command = CanonicalCommand::CreateFeature {
-            id: generated_feature_id,
-            definition_id: source.definition_id,
-            name: self.catalog.text("model-planar-offset-feature"),
-            kind: FeatureKind::PlanarOffset {
-                profile: source.profile_feature_id,
-                distance,
-            },
-        };
-        let batch = CommandBatch::new(vec![command.clone()]);
-        let preview_snapshot = self.document.preview_batch(&batch).ok()?;
-        let exact_graph = ExactBRepGraph::from_snapshot(
-            &preview_snapshot,
-            source.definition_id,
-            generated_feature_id,
-        )
-        .ok()?;
-        Some((
-            PlanarOffsetPreviewPlan {
-                source: source.clone(),
-                generated_feature_id,
-                distance_expression: distance_expression.to_owned(),
-                distance_mm_bits: distance_mm.to_bits(),
-                command,
-                exact_graph,
-            },
-            batch,
-        ))
-    }
-
-    pub(crate) fn refresh_planar_offset_preview(&mut self) -> bool {
-        self.tool_preview.close::<PlanarOffsetPreview>();
-        let Some(source) = self.planar_offset_source_plan() else {
-            return false;
-        };
-        let Some((expression, distance_mm)) = self
-            .planar_offset_request()
-            .filter(|(_, distance)| distance.abs() > APPROXIMATION)
-        else {
-            self.digest = self.catalog.text("digest-planar-offset-invalid-distance");
-            return false;
-        };
-        let Some((plan, batch)) =
-            self.derive_planar_offset_preview_plan(&source, &expression, distance_mm)
-        else {
-            self.digest = self.catalog.text("digest-planar-offset-invalid-distance");
-            return false;
-        };
-        self.tool_preview.open(PlanarOffsetPreview { plan, batch });
-        self.status_key = "status-planar-offset-preview";
-        self.digest = self.catalog.format(
-            "digest-planar-offset-live",
-            &BTreeMap::from([("distance", format_height(distance_mm))]),
-        );
-        true
-    }
-
-    #[must_use]
-    pub fn planar_offset_preview_parameters(&self) -> Option<(FeatureId, f64, [[f64; 3]; 2])> {
-        let preview = self.tool_preview.get::<PlanarOffsetPreview>()?;
-        if !self.planar_offset_preview_is_current() {
-            return None;
-        }
-        Some((
-            preview.plan.source.profile_feature_id,
-            f64::from_bits(preview.plan.distance_mm_bits),
-            preview.plan.exact_graph.producer_bounds_mm().ok()??,
-        ))
-    }
-
-    #[must_use]
-    pub fn planar_offset_preview_is_current(&self) -> bool {
-        let Some(preview) = self.tool_preview.get::<PlanarOffsetPreview>() else {
-            return false;
-        };
-        self.planar_offset_request()
-            .is_some_and(|(expression, distance_mm)| {
-                expression == preview.plan.distance_expression
-                    && distance_mm.to_bits() == preview.plan.distance_mm_bits
-            })
-            && self
-                .derive_planar_offset_preview_plan(
-                    &preview.plan.source,
-                    &preview.plan.distance_expression,
-                    f64::from_bits(preview.plan.distance_mm_bits),
-                )
-                .is_some_and(|(plan, batch)| plan == preview.plan && batch == preview.batch)
-    }
-
-    #[must_use]
-    pub fn latest_planar_offset_parameters(&self) -> Option<(FeatureId, FeatureId, f64)> {
-        self.document
-            .current()
-            .features()
-            .filter_map(|feature| {
-                let FeatureKind::PlanarOffset { profile, distance } = feature.kind() else {
-                    return None;
-                };
-                Some((feature.id(), *profile, distance.millimetres()))
-            })
-            .last()
-    }
-
-    pub(crate) fn confirm_planar_offset_preview(&mut self) -> bool {
-        if !self.planar_offset_preview_is_current() {
-            self.tool_preview.close::<PlanarOffsetPreview>();
-            self.status_key = "error-preview-stale";
-            return false;
-        }
-        let Some(preview) = self.tool_preview.remove::<PlanarOffsetPreview>() else {
-            return false;
-        };
-        if self.apply_batch_with_work_recovery(&preview.batch).is_err() {
-            self.status_key = "error-preview-stale";
-            return false;
-        }
-        self.clear_ephemeral_edit_state();
-        self.active_tool = ActiveTool::Select;
-        self.value_box.input.clear();
-        self.status_key = "status-ready";
-        self.digest = self.catalog.format(
-            "digest-planar-offset-committed",
-            &BTreeMap::from([(
-                "distance",
-                format_height(f64::from_bits(preview.plan.distance_mm_bits)),
             )]),
         );
         true
@@ -556,7 +313,7 @@ impl KetchupApp {
             source_revision: snapshot.revision_id(),
             source_digest: snapshot.canonical_digest(),
             source_primary: self.selection.primary.clone(),
-            source_selected_group: self.selection.selected_group,
+            source_groups: self.selection.groups.clone(),
             edit_context: self.selection.edit_context.clone(),
             definition_id: selection.definition_id,
             profile_feature_id: *profile_feature_id,
@@ -666,11 +423,10 @@ impl KetchupApp {
             self.status_key = "error-preview-stale";
             return false;
         }
-        let Some(preview) = self.tool_preview.remove::<SweepPreview>() else {
+        let Some(preview) = self.tool_preview.get::<SweepPreview>().cloned() else {
             return false;
         };
-        if self.apply_batch_with_work_recovery(&preview.batch).is_err() {
-            self.status_key = "error-preview-stale";
+        if !self.commit_solid_batch(&preview.batch, preview.plan.source.definition_id) {
             return false;
         }
         self.clear_ephemeral_edit_state();
@@ -722,7 +478,7 @@ impl KetchupApp {
             source_revision: snapshot.revision_id(),
             source_digest: snapshot.canonical_digest(),
             source_primary: self.selection.primary.clone(),
-            source_selected_group: self.selection.selected_group,
+            source_groups: self.selection.groups.clone(),
             edit_context: self.selection.edit_context.clone(),
             definition_id: *definition_id,
             sections: sections.clone(),
@@ -841,11 +597,10 @@ impl KetchupApp {
             self.status_key = "error-preview-stale";
             return false;
         }
-        let Some(preview) = self.tool_preview.remove::<LoftPreview>() else {
+        let Some(preview) = self.tool_preview.get::<LoftPreview>().cloned() else {
             return false;
         };
-        if self.apply_batch_with_work_recovery(&preview.batch).is_err() {
-            self.status_key = "error-preview-stale";
+        if !self.commit_solid_batch(&preview.batch, preview.plan.source.definition_id) {
             return false;
         }
         self.clear_ephemeral_edit_state();
@@ -853,211 +608,6 @@ impl KetchupApp {
         self.active_tool = ActiveTool::Select;
         self.status_key = "status-ready";
         self.digest = self.catalog.text("digest-loft-committed");
-        true
-    }
-
-    pub(crate) fn general_finish_source_plan(
-        &self,
-        kind: GeneralFinishKind,
-    ) -> Option<GeneralFinishSourcePlan> {
-        let selection = self.selection.primary.as_ref()?;
-        let expected_kind = if kind == GeneralFinishKind::Shell {
-            TopologicalElementKind::Face
-        } else {
-            TopologicalElementKind::Edge
-        };
-        let (definition_id, target_feature_id, topological_selections, references) =
-            self.selected_general_finish_target(expected_kind)?;
-        let snapshot = self.document.current();
-        let target_feature_kind = snapshot.feature(target_feature_id)?.kind().clone();
-        let world_transform = snapshot
-            .resolve_instance_path(&selection.instance_path)
-            .ok()?
-            .world_transform;
-        let exact_graph =
-            ExactBRepGraph::from_snapshot(&snapshot, definition_id, target_feature_id).ok()?;
-        debug_assert!(
-            references
-                .iter()
-                .all(|reference| reference.producer_feature_id == target_feature_id)
-        );
-        Some(GeneralFinishSourcePlan {
-            source_document_id: snapshot.document_id(),
-            source_revision: snapshot.revision_id(),
-            source_digest: snapshot.canonical_digest(),
-            source_primary: self.selection.primary.clone(),
-            source_selected_group: self.selection.selected_group,
-            edit_context: self.selection.edit_context.clone(),
-            definition_id,
-            target_feature_id,
-            target_feature_kind,
-            topological_selections,
-            kind,
-            world_transform,
-            exact_graph,
-        })
-    }
-
-    pub(crate) fn derive_general_finish_preview_plan(
-        &self,
-        source: &GeneralFinishSourcePlan,
-        amount_input: &str,
-    ) -> Option<(GeneralFinishPreviewPlan, CommandBatch)> {
-        let active_kind = match self.active_tool {
-            ActiveTool::Shell => GeneralFinishKind::Shell,
-            ActiveTool::Fillet => GeneralFinishKind::Fillet,
-            ActiveTool::Chamfer => GeneralFinishKind::Chamfer,
-            _ => return None,
-        };
-        if active_kind != source.kind
-            || self.general_finish_source_plan(source.kind).as_ref() != Some(source)
-        {
-            return None;
-        }
-        let amount_mm =
-            parse_distance_mm(amount_input, self.window.decimal).filter(|amount| *amount > 0.0)?;
-        let dimension = Dimension::new(amount_input.to_owned(), amount_mm).ok()?;
-        let snapshot = self.document.current();
-        let generated_feature_id = snapshot
-            .features()
-            .map(|feature| feature.id().0)
-            .max()
-            .unwrap_or(0)
-            .checked_add(1)
-            .map(FeatureId)?;
-        let references = source
-            .topological_selections
-            .iter()
-            .map(|selection| {
-                selection
-                    .resolve_current(&snapshot, &self.exact.topology_results)
-                    .ok()
-                    .map(|resolved| resolved.reference)
-            })
-            .collect::<Option<Vec<_>>>()?;
-        let feature_kind = plan_topology_finish_kind(
-            source.kind,
-            source.target_feature_id,
-            references,
-            dimension,
-        )?;
-        let name_key = match source.kind {
-            GeneralFinishKind::Shell => "model-shell-feature",
-            GeneralFinishKind::Fillet => "model-fillet-feature",
-            GeneralFinishKind::Chamfer => "model-chamfer-feature",
-        };
-        let command = CanonicalCommand::CreateFeature {
-            id: generated_feature_id,
-            definition_id: source.definition_id,
-            name: self.catalog.text(name_key),
-            kind: feature_kind,
-        };
-        let batch = CommandBatch::new(vec![command.clone()]);
-        let preview_snapshot = self.document.preview_batch(&batch).ok()?;
-        let exact_graph = ExactBRepGraph::from_snapshot(
-            &preview_snapshot,
-            source.definition_id,
-            generated_feature_id,
-        )
-        .ok()?;
-        Some((
-            GeneralFinishPreviewPlan {
-                source: source.clone(),
-                generated_feature_id,
-                amount_mm_bits: amount_mm.to_bits(),
-                command,
-                exact_graph,
-            },
-            batch,
-        ))
-    }
-
-    pub(crate) fn refresh_general_finish_preview(&mut self) -> bool {
-        self.tool_preview.close::<GeneralFinishPreview>();
-        let kind = match self.active_tool {
-            ActiveTool::Shell => GeneralFinishKind::Shell,
-            ActiveTool::Fillet => GeneralFinishKind::Fillet,
-            ActiveTool::Chamfer => GeneralFinishKind::Chamfer,
-            _ => return false,
-        };
-        let Some(source) = self.general_finish_source_plan(kind) else {
-            return false;
-        };
-        let Some((plan, batch)) =
-            self.derive_general_finish_preview_plan(&source, &self.value_box.input)
-        else {
-            self.digest = self.catalog.text("digest-general-finish-invalid-amount");
-            return false;
-        };
-        let amount_mm = f64::from_bits(plan.amount_mm_bits);
-        self.tool_preview.open(GeneralFinishPreview { plan, batch });
-        self.status_key = "status-general-finish-preview";
-        self.digest = self.catalog.format(
-            "digest-general-finish-live",
-            &BTreeMap::from([("amount", format_height(amount_mm))]),
-        );
-        true
-    }
-
-    #[must_use]
-    pub fn general_finish_preview_parameters(
-        &self,
-    ) -> Option<(FeatureId, TopologicalElementRef, GeneralFinishKind, f64)> {
-        let (target, references, kind, amount) =
-            self.general_finish_preview_selection_parameters()?;
-        Some((target, references.into_iter().next()?, kind, amount))
-    }
-
-    #[must_use]
-    pub fn general_finish_preview_is_current(&self) -> bool {
-        let Some(preview) = self.tool_preview.get::<GeneralFinishPreview>() else {
-            return false;
-        };
-        self.derive_general_finish_preview_plan(&preview.plan.source, &self.value_box.input)
-            .is_some_and(|(plan, batch)| plan == preview.plan && batch == preview.batch)
-    }
-
-    pub(crate) fn confirm_general_finish_preview(&mut self) -> bool {
-        if !self.general_finish_preview_is_current() {
-            self.tool_preview.close::<GeneralFinishPreview>();
-            self.status_key = "error-preview-stale";
-            return false;
-        }
-        // Naming the picked edges needs the program evaluated; the preview
-        // stays and the commit runs again once it is ready.
-        if self.program_is_planning() {
-            self.status_key = "status-program-planning";
-            self.digest = self.catalog.text("status-program-planning");
-            return false;
-        }
-        let Some(preview) = self.tool_preview.remove::<GeneralFinishPreview>() else {
-            return false;
-        };
-        let amount_mm = f64::from_bits(preview.plan.amount_mm_bits);
-        match self.program_general_finish(&preview.plan.source, amount_mm) {
-            Some(Err(error)) => {
-                self.digest = error.reason_text().to_owned();
-                return false;
-            }
-            Some(Ok(())) => {}
-            None => {
-                if self.apply_batch_with_work_recovery(&preview.batch).is_err() {
-                    self.status_key = "error-preview-stale";
-                    return false;
-                }
-            }
-        }
-        self.clear_ephemeral_edit_state();
-        self.active_tool = ActiveTool::Select;
-        self.value_box.input.clear();
-        self.status_key = "status-ready";
-        self.digest = self.catalog.format(
-            "digest-general-finish-committed",
-            &BTreeMap::from([(
-                "amount",
-                format_height(f64::from_bits(preview.plan.amount_mm_bits)),
-            )]),
-        );
         true
     }
 
@@ -1111,7 +661,14 @@ impl KetchupApp {
                 }) {
                     points.push([next.x, next.y]);
                 }
-                closed_spline_preview(&points)
+                closed_spline_segments(&points)
+                    .iter()
+                    .filter_map(|segment| {
+                        profile_segment_polyline(segment, PREVIEW_CURVE_SEGMENTS / 4)
+                    })
+                    // The end of each piece starts the next one.
+                    .flat_map(|line| line.into_iter().take(PREVIEW_CURVE_SEGMENTS / 4))
+                    .collect()
             }
             _ => return None,
         };
@@ -1138,7 +695,11 @@ impl KetchupApp {
                     else {
                         return None;
                     };
-                    Some((occurrence.id(), occurrence.transform(), segments.clone()))
+                    Some((
+                        occurrence.id(),
+                        snapshot.world_transform_for_occurrence(occurrence.id())?,
+                        segments.clone(),
+                    ))
                 })
             })
             .max_by_key(|(id, _, _)| *id)
@@ -1176,7 +737,7 @@ impl KetchupApp {
                     };
                     exact_circle_geometry(segments, *closed)
                 })?;
-                let transform = occurrence.transform();
+                let transform = snapshot.world_transform_for_occurrence(occurrence.id())?;
                 let [x, y, z] = transform.transform_point([center[0], center[1], 0.0]);
                 Some((occurrence.id(), Vec3::new(x, y, z), radius))
             })
@@ -1204,22 +765,22 @@ impl KetchupApp {
             })
     }
 
-    /// Number of canonical closed Arc-plus-chord profiles in the document.
+    /// Number of arcs in the document, drawn alone or closed by the line between their ends.
     #[must_use]
     pub fn arc_profile_count(&self) -> usize {
         self.document
             .current()
             .features()
             .filter(|feature| {
-                let FeatureKind::Profile { segments, closed } = feature.kind() else {
+                let FeatureKind::Profile { segments, .. } = feature.kind() else {
                     return false;
                 };
-                exact_arc_profile_geometry(segments, *closed).is_some()
+                exact_arc_profile_geometry(segments).is_some()
             })
             .count()
     }
 
-    /// World-space geometry of the newest canonical Arc-plus-chord profile.
+    /// World-space geometry of the newest of them.
     #[must_use]
     pub fn latest_arc_geometry(&self) -> Option<(Vec3, Vec3, Vec3, bool)> {
         let snapshot = self.document.current();
@@ -1229,14 +790,14 @@ impl KetchupApp {
                 let definition = snapshot.definition(occurrence.definition_id())?;
                 let (start, end, center, clockwise) =
                     definition.feature_ids().iter().find_map(|feature_id| {
-                        let FeatureKind::Profile { segments, closed } =
+                        let FeatureKind::Profile { segments, .. } =
                             snapshot.feature(*feature_id)?.kind()
                         else {
                             return None;
                         };
-                        exact_arc_profile_geometry(segments, *closed)
+                        exact_arc_profile_geometry(segments)
                     })?;
-                let transform = occurrence.transform();
+                let transform = snapshot.world_transform_for_occurrence(occurrence.id())?;
                 let world = |point: [f64; 2]| {
                     let [x, y, z] = transform.transform_point([point[0], point[1], 0.0]);
                     Vec3::new(x, y, z)
@@ -1358,7 +919,7 @@ impl KetchupApp {
                 visible: true,
             },
         ]);
-        if self.apply_batch_with_work_recovery(&batch).is_err() {
+        if !self.commit_batch(&batch) {
             return false;
         }
         self.clear_ephemeral_edit_state();
@@ -1462,7 +1023,7 @@ impl KetchupApp {
                 visible: true,
             },
         ]);
-        if self.apply_batch_with_work_recovery(&batch).is_err() {
+        if !self.commit_batch(&batch) {
             return false;
         }
         self.clear_ephemeral_edit_state();
@@ -1551,10 +1112,7 @@ impl KetchupApp {
             tags: Default::default(),
             visible: true,
         });
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(commands))
-            .is_err()
-        {
+        if !self.commit_batch(&CommandBatch::new(commands)) {
             return false;
         }
         self.clear_ephemeral_edit_state();
@@ -1574,160 +1132,25 @@ impl KetchupApp {
         true
     }
 
-    pub(crate) fn create_segment_profile_at(
-        &mut self,
-        transform: Transform,
-        segments: Vec<ProfileSegment>,
-        closed: bool,
-        default_name_key: &str,
-        profile_name_key: &str,
-    ) -> bool {
-        if self.sketch_source_is_stale() {
-            return false;
-        }
-        let snapshot = self.document.current();
-        let Some(definition_id) = snapshot
-            .definitions()
-            .map(|definition| definition.id().0)
-            .max()
-            .unwrap_or(0)
-            .checked_add(1)
-            .map(DefinitionId)
-        else {
-            return false;
-        };
-        let Some(profile_id) = snapshot
-            .features()
-            .map(|feature| feature.id().0)
-            .max()
-            .unwrap_or(0)
-            .checked_add(1)
-            .map(FeatureId)
-        else {
-            return false;
-        };
-        let Some(occurrence_id) = snapshot
-            .occurrences()
-            .map(|occurrence| occurrence.id().0)
-            .max()
-            .unwrap_or(0)
-            .checked_add(1)
-            .map(OccurrenceId)
-        else {
-            return false;
-        };
-        let name = self.catalog.format(
-            default_name_key,
-            &BTreeMap::from([("number", definition_id.0.to_string())]),
-        );
-        let occurrence_name = self.catalog.format(
-            "model-default-occurrence",
-            &BTreeMap::from([("name", name.clone())]),
-        );
-        let batch = CommandBatch::new(vec![
-            CanonicalCommand::CreateDefinition {
-                id: definition_id,
-                name,
-            },
-            CanonicalCommand::CreateFeature {
-                id: profile_id,
-                definition_id,
-                name: self.catalog.text(profile_name_key),
-                kind: FeatureKind::Profile { segments, closed },
-            },
-            CanonicalCommand::CreateOccurrence {
-                id: occurrence_id,
-                definition_id,
-                name: occurrence_name,
-                transform,
-
-                parent: None,
-                tags: Default::default(),
-                visible: true,
-            },
-        ]);
-        if !self.apply_drawing_batch(&batch) {
-            return false;
-        }
-        self.clear_ephemeral_edit_state();
-        self.push_pull.distance_input.clear();
-        self.select_drawn_profile(definition_id, occurrence_id);
-        true
-    }
-
     pub(crate) fn create_profile_at(&mut self, origin_mm: Vec3, points_mm: Vec<[f64; 2]>) -> bool {
-        if self.sketch_source_is_stale() {
-            return false;
-        }
-        let snapshot = self.document.current();
-        let Some(definition_id) = snapshot
-            .definitions()
-            .map(|definition| definition.id().0)
-            .max()
-            .unwrap_or(0)
-            .checked_add(1)
-            .map(DefinitionId)
-        else {
-            return false;
+        let transform = match Transform::from_translation(origin_mm.x, origin_mm.y, origin_mm.z) {
+            Ok(transform) => transform,
+            Err(error) => {
+                self.digest = failed("drawing.origin", error).reason_text().to_owned();
+                return false;
+            }
         };
-        let Some(profile_id) = snapshot
-            .features()
-            .map(|feature| feature.id().0)
-            .max()
-            .unwrap_or(0)
-            .checked_add(1)
-            .map(FeatureId)
-        else {
-            return false;
-        };
-        let Some(occurrence_id) = snapshot
-            .occurrences()
-            .map(|occurrence| occurrence.id().0)
-            .max()
-            .unwrap_or(0)
-            .checked_add(1)
-            .map(OccurrenceId)
-        else {
-            return false;
-        };
-        let name = self.catalog.format(
+        let created = self.create_segment_profile_at(
+            transform,
+            polygon_segments(&points_mm),
+            true,
             "model-default-box",
-            &BTreeMap::from([("number", definition_id.0.to_string())]),
+            "model-default-profile",
         );
-        let occurrence_name = self.catalog.format(
-            "model-default-occurrence",
-            &BTreeMap::from([("name", name.clone())]),
-        );
-        let batch = CommandBatch::new(vec![
-            CanonicalCommand::CreateDefinition {
-                id: definition_id,
-                name,
-            },
-            CanonicalCommand::CreateFeature {
-                id: profile_id,
-                definition_id,
-                name: self.catalog.text("model-default-profile"),
-                kind: FeatureKind::polygon(&points_mm),
-            },
-            CanonicalCommand::CreateOccurrence {
-                id: occurrence_id,
-                definition_id,
-                name: occurrence_name,
-                transform: Transform::from_translation(origin_mm.x, origin_mm.y, origin_mm.z)
-                    .expect("validated profile origin is canonical"),
-                parent: None,
-                tags: Default::default(),
-                visible: true,
-            },
-        ]);
-        if !self.apply_drawing_batch(&batch) {
-            return false;
+        if created {
+            self.status_key = "status-sketch-created";
         }
-        self.clear_ephemeral_edit_state();
-        self.push_pull.distance_input.clear();
-        self.select_drawn_profile(definition_id, occurrence_id);
-        self.status_key = "status-sketch-created";
-        true
+        created
     }
 
     pub(crate) fn create_box_at(&mut self, origin_mm: Vec3, size_mm: Vec3) -> bool {
@@ -1773,22 +1196,19 @@ impl KetchupApp {
             "model-default-occurrence",
             &BTreeMap::from([("name", name.clone())]),
         );
-        if self
-            .apply_batch_with_work_recovery(&create_box_batch(
-                definition_id,
-                [profile_id, extrusion_id],
-                occurrence_id,
-                [
-                    &name,
-                    &self.catalog.text("model-default-profile"),
-                    &self.catalog.text("model-default-extrusion"),
-                    &occurrence_name,
-                ],
-                origin_mm,
-                size_mm,
-            ))
-            .is_err()
-        {
+        if !self.commit_batch(&create_box_batch(
+            definition_id,
+            [profile_id, extrusion_id],
+            occurrence_id,
+            [
+                &name,
+                &self.catalog.text("model-default-profile"),
+                &self.catalog.text("model-default-extrusion"),
+                &occurrence_name,
+            ],
+            origin_mm,
+            size_mm,
+        )) {
             return false;
         }
         self.tool_preview.close::<EphemeralBoxPreview>();
@@ -1821,10 +1241,8 @@ impl KetchupApp {
     }
 
     pub(crate) fn start_preview_for(&mut self, planning: SmartPushPullPlanning) -> bool {
-        self.status_key = "error-preview-stale";
-        self.digest = self.catalog.text("error-preview-stale");
         if self.exact.mutation_readiness != MutationReadiness::Ready {
-            return false;
+            return self.refuse_push_pull(PushPullRefusal::Stale);
         }
         let prepared = self.try_start_preview_for(planning);
         if !prepared {
@@ -1837,17 +1255,16 @@ impl KetchupApp {
         self.push_pull.smart_planning = Some(planning.clone());
         let Some(selection) = self.selection.primary.clone() else {
             self.clear_ephemeral_edit_state();
-            self.status_key = "error-push-pull-selection-required";
-            self.digest = self.catalog.text("error-push-pull-selection-required");
+            self.refuse_push_pull_without_face();
             return false;
         };
-        if !self.occurrence_in_active_context(&selection.instance_path) {
+        if self.refuse_push_pull_out_of_reach(&selection.instance_path) {
             return false;
         }
         let Some(distance_mm) =
             parse_distance_mm(&self.push_pull.distance_input, self.window.decimal)
         else {
-            return false;
+            return self.refuse_push_pull(PushPullRefusal::ZeroDistance);
         };
         if let Some(failure) = self.face_workflow.take_headless_failure() {
             self.clear_ephemeral_edit_state();
@@ -1868,29 +1285,7 @@ impl KetchupApp {
         if let Some(prepared) = self.prepare_drawn_shape_preview(&selection, distance_mm) {
             return prepared;
         }
-        let planning_snapshot = self.push_pull_planning_snapshot();
-        let Some(source) = self.push_pull_source_plan(&selection) else {
-            return false;
-        };
-        let item = source.target_box;
-        if distance_mm < -0.01
-            && item.extrusion_feature_id.is_none()
-            && planning_snapshot
-                .feature(item.profile_feature_id)
-                .is_some_and(|feature| {
-                    // Pulling below a profile is planned from its polygon.
-                    matches!(feature.kind(), FeatureKind::Profile { .. })
-                        && feature.kind().polygon_points().is_none()
-                })
-        {
-            return false;
-        }
-        self.prepare_box_push_pull_preview(
-            selection,
-            item,
-            distance_mm,
-            ProposalPrincipal::ManualClient,
-        )
+        self.prepare_box_push_pull_preview(selection, distance_mm, ProposalPrincipal::ManualClient)
     }
 
     pub(crate) fn has_preview(&self) -> bool {
@@ -1927,6 +1322,7 @@ impl KetchupApp {
                         &preview.plan.distance_expression,
                         f64::from_bits(preview.plan.distance_mm_bits),
                     )
+                    .ok()
                     .filter(|(plan, batch, candidate)| {
                         *plan == preview.plan
                             && *batch == preview.batch
@@ -1964,7 +1360,7 @@ impl KetchupApp {
             planning,
             exact_results_stamps,
             primary,
-            selected_group,
+            groups,
             edit_context,
             topological,
             preview: key_preview,
@@ -1977,7 +1373,7 @@ impl KetchupApp {
                     self.exact.topology_results.contents_stamp(),
                 )
             && *primary == self.selection.primary
-            && *selected_group == self.selection.selected_group
+            && *groups == self.selection.groups
             && *edit_context == self.selection.edit_context
             && *topological == self.selection.topological
             && key_preview == preview
@@ -2000,7 +1396,7 @@ impl KetchupApp {
                 self.exact.topology_results.contents_stamp(),
             ),
             primary: self.selection.primary.clone(),
-            selected_group: self.selection.selected_group,
+            groups: self.selection.groups.clone(),
             edit_context: self.selection.edit_context.clone(),
             topological: self.selection.topological.clone(),
             preview: preview.clone(),
@@ -2016,108 +1412,69 @@ impl KetchupApp {
         if let Some(confirmed) = self.confirm_drawn_shape_preview() {
             return confirmed;
         }
-        if self.push_pull.face_offset_evaluation.is_some()
-            || (self.has_preview() && self.preview_requires_face_offset_evaluation())
-        {
+        if self.has_preview() && self.previews_face_offset() {
             return self.confirm_face_offset_preview();
         }
-        if !self.has_preview() {
-            self.tool_preview.close::<EphemeralBoxPreview>();
-            self.push_pull.smart_proposal = None;
-            self.status_key = "error-preview-stale";
-            return false;
-        }
-        let Some(preview) = self.tool_preview.get::<EphemeralBoxPreview>().cloned() else {
-            return false;
+        let preview = self.tool_preview.get::<EphemeralBoxPreview>().cloned();
+        let planned = match preview.filter(|_| self.has_preview()) {
+            Some(EphemeralBoxPreview { plan, .. }) => self.derive_push_pull_preview_plan(
+                &plan.source,
+                plan.principal,
+                &plan.distance_expression,
+                f64::from_bits(plan.distance_mm_bits),
+            ),
+            None => {
+                self.tool_preview.close::<EphemeralBoxPreview>();
+                self.push_pull.smart_proposal = None;
+                Err(PushPullRefusal::Stale)
+            }
         };
-        let Some((plan, batch, proposal)) = self.derive_push_pull_preview_plan(
-            &preview.plan.source,
-            preview.plan.principal,
-            &preview.plan.distance_expression,
-            f64::from_bits(preview.plan.distance_mm_bits),
-        ) else {
-            return false;
+        let (plan, _, proposal) = match planned {
+            Ok(planned) => planned,
+            Err(refusal) => return self.refuse_push_pull(refusal),
         };
-        let rule_program = match self.rewrite_program_push_pull(
-            &preview.plan.source,
-            f64::from_bits(preview.plan.distance_mm_bits),
-        ) {
+        let rule_program = match self
+            .rewrite_program_push_pull(&plan.source, f64::from_bits(plan.distance_mm_bits))
+        {
             Ok(source) => source,
             Err(error) => {
                 self.digest = error.reason_text().to_owned();
                 return false;
             }
         };
-        if plan != preview.plan
-            || batch != preview.batch
-            || self
-                .complete_mutation_with_work_recovery(move |document| {
-                    proposal
-                        .commit(document)
-                        .map_err(|error| failed("push_pull.commit", error))?;
-                    rule_program
-                        .map_or(Ok(()), |source| document.bind_rule_program(source))
-                        .map_err(|error| failed("push_pull.bind_program", error))
-                })
-                .is_err()
-        {
-            self.tool_preview.close::<EphemeralBoxPreview>();
-            self.push_pull.smart_proposal = None;
-            self.status_key = "error-preview-stale";
+        let Some(candidate_snapshot) = proposal.preview(&self.document) else {
+            return self.refuse_push_pull(PushPullRefusal::Stale);
+        };
+        // Resizing a box always gives a solid; a drawn outline may not.
+        let candidate = if plan.extrudes_profile() {
+            self.evaluate_candidate(candidate_snapshot.clone(), plan.source.target.definition_id)
+        } else {
+            Ok(None)
+        };
+        let committed = candidate.and_then(|candidate| {
+            self.commit_candidate(&candidate_snapshot, candidate.as_deref(), move |document| {
+                proposal
+                    .commit(document)
+                    .map_err(|error| failed("push_pull.commit", error))?;
+                rule_program
+                    .map_or(Ok(()), |source| document.bind_rule_program(source))
+                    .map_err(|error| failed("push_pull.bind_program", error))
+            })
+        });
+        if let Err(refusal) = committed {
+            self.report_exact_refusal(&refusal);
             return false;
         }
-        let committed_extent = face_extent(
-            &preview.plan.preview_box,
-            Some(&preview.plan.source.target.element),
-        );
+        self.select_pulled_face(&plan);
         self.tool_preview.close::<EphemeralBoxPreview>();
         self.push_pull.smart_proposal = None;
         self.status_key = "status-ready";
         if let Some(selection) = self.selection.primary.clone() {
-            self.remember_push_pull(selection.clone(), None);
-            self.digest = self.catalog.format(
-                match selection.element {
-                    ElementId::Face { axis: Axis::Z, .. } => "digest-push-pull-committed-height",
-                    _ => "digest-push-pull-committed-profile",
-                },
-                &BTreeMap::from([
-                    (
-                        "distance",
-                        parse_distance_mm(&self.push_pull.distance_input, self.window.decimal)
-                            .map_or_else(String::new, format_signed_mm),
-                    ),
-                    (
-                        "height",
-                        committed_extent.map_or_else(String::new, format_height),
-                    ),
-                ]),
-            );
+            self.remember_push_pull(selection, None, f64::from_bits(plan.distance_mm_bits));
+            self.digest = self.push_pull_digest(&plan, true);
+            self.note_changed_copies_of([&plan.source.target.definition_id]);
         }
         true
-    }
-
-    /// Remember the Push/Pull just committed so a typed value corrects it.
-    pub(crate) fn remember_push_pull(
-        &mut self,
-        selection: SelectionId,
-        face: Option<(PushPullSourcePlan, planar_push_pull::PlanarFace)>,
-    ) {
-        self.push_pull.last = Some(LastPushPull {
-            selection,
-            topological: self.selection.topological.clone(),
-            face,
-            revision: self.document_revision(),
-            canonical_digest: self.canonical_digest(),
-        });
-    }
-
-    /// The Push/Pull the document still sits on, if a typed value may correct it.
-    pub(crate) fn current_last_push_pull(&self) -> Option<&LastPushPull> {
-        let current = self.document.current();
-        self.push_pull.last.as_ref().filter(|operation| {
-            operation.revision == current.revision_id()
-                && operation.canonical_digest == current.canonical_digest()
-        })
     }
 
     #[must_use]
@@ -2144,15 +1501,9 @@ impl KetchupApp {
                 )?)
             ));
         }
-        let from = self
-            .active_boxes()
-            .into_iter()
-            .find(|item| item.instance_path == selection.instance_path)
-            .and_then(|item| face_extent(&item, Some(&selection.element)))?;
-        let to = self
-            .tool_preview
-            .get::<EphemeralBoxPreview>()
-            .and_then(|item| face_extent(&item.plan.preview_box, Some(&selection.element)))?;
+        let from = self.selected_face_extent_mm()?;
+        let plan = &self.tool_preview.get::<EphemeralBoxPreview>()?.plan;
+        let to = f64::from_bits(plan.new_extent_mm_bits).abs();
         Some(self.catalog.format(
             "action-smart-push-pull-height",
             &BTreeMap::from([
@@ -2163,103 +1514,20 @@ impl KetchupApp {
         ))
     }
 
-    /// Visible open line-profile segments in world space.
-    #[must_use]
-    pub fn open_profile_line_segments(&self) -> Vec<(SelectionId, [Vec3; 2])> {
-        let snapshot = self.document.current();
-        snapshot
-            .scene_query()
-            .into_iter()
-            .filter(|occurrence| occurrence.visible)
-            .flat_map(|occurrence| {
-                let Some(definition) = snapshot.definition(occurrence.definition_id) else {
-                    return Vec::new();
-                };
-                definition
-                    .feature_ids()
-                    .iter()
-                    .filter_map(|feature_id| snapshot.feature(*feature_id))
-                    .filter_map(|feature| match feature.kind() {
-                        FeatureKind::Profile {
-                            segments,
-                            closed: false,
-                        } => Some(segments),
-                        _ => None,
-                    })
-                    .flat_map(|segments| {
-                        segments.iter().enumerate().filter_map(|(index, segment)| {
-                            let ProfileSegment::Line { start_mm, end_mm } = segment else {
-                                return None;
-                            };
-                            Some((
-                                SelectionId {
-                                    definition_id: occurrence.definition_id,
-                                    instance_path: occurrence.instance_path.clone(),
-                                    element: ElementId::Edge(index.try_into().ok()?),
-                                },
-                                [
-                                    transform_model_point(
-                                        occurrence.transform,
-                                        Vec3::new(start_mm[0], start_mm[1], 0.0),
-                                    ),
-                                    transform_model_point(
-                                        occurrence.transform,
-                                        Vec3::new(end_mm[0], end_mm[1], 0.0),
-                                    ),
-                                ],
-                            ))
-                        })
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .collect()
-    }
-
     /// Whether the value box currently owns the keyboard, either because it
     /// already has focus or because a keystroke this frame asked for it.
     pub(crate) fn value_box_is_being_typed_into(&self, context: &egui::Context) -> bool {
         self.value_box.focus || context.wants_keyboard_input()
     }
 
-    pub(crate) fn proxy_preview_is_active(&self, item: &RenderBox) -> bool {
-        let push_pull_preview = self.has_preview()
-            && self.push_pull.face_offset_evaluation.is_none()
-            && self
-                .tool_preview
-                .get::<EphemeralBoxPreview>()
-                .is_some_and(|preview| preview.plan.source.topological_reference.is_none())
-            && self.push_pull_preview_definition() == Some(item.definition_id);
-        // Asked for every box of the scene: the cheap path test first, so the
-        // transform plan is only prepared for the boxes being moved.
-        let move_preview = self.move_session().is_some_and(|(drag, _)| {
-            (drag.copy || drag.profile_target.is_none())
-                && self.move_drag_applies_to_path(drag, &item.instance_path)
-                && self.move_preview_is_current(drag)
-        });
-
-        let occurrence_preview = self.has_occurrence_operation_preview()
-            && item.instance_path.is_root()
-            && self
-                .tool_preview
-                .get::<OccurrenceOperationPreview>()
-                .is_some_and(|preview| {
-                    preview
-                        .boxes
-                        .contains_key(&item.instance_path.root_occurrence())
-                });
-        push_pull_preview || move_preview || occurrence_preview
-    }
-
     pub(crate) fn cancel_rectangle_sketch(&mut self) {
-        self.gesture.sketch.armed = false;
         self.gesture.sketch.start = None;
         self.gesture.sketch.end = None;
         self.gesture.sketch.cursor = None;
         self.gesture.sketch.chain_origin = None;
         self.gesture.sketch.chain_points.clear();
-        self.gesture.sketch.chain_items.clear();
         self.gesture.sketch.axis_lock = None;
-        self.status_key = "status-ready";
+        self.status_key = self.first_point_status();
     }
 
     /// Records the current document as the one the shape in progress is drawn on.
@@ -2270,7 +1538,7 @@ impl KetchupApp {
 
     /// Drops the shape in progress when the document changed since its last
     /// point was placed: its points were picked against geometry that may be gone.
-    fn sketch_source_is_stale(&mut self) -> bool {
+    pub(crate) fn sketch_source_is_stale(&mut self) -> bool {
         let snapshot = self.document.current();
         let current = (snapshot.document_id(), snapshot.revision_id());
         if self.gesture.sketch.start.is_none()
@@ -2291,205 +1559,27 @@ impl KetchupApp {
         if let Some(drawn) = self.finish_into_underlay(|app| app.draw_underlay_line(start, end)) {
             return drawn;
         }
-        if let Some(origin) = self.gesture.sketch.chain_origin {
-            let close_distance = length(Vec3::new(
-                end.x - origin.x,
-                end.y - origin.y,
-                end.z - origin.z,
-            ));
-            if close_distance.is_finite() && close_distance <= 0.1 {
-                return self.gesture.sketch.chain_points.len() >= 3 && self.close_line_chain();
-            }
-        }
-
         let length_mm = length(end - start);
-        if !length_mm.is_finite() || length_mm <= 0.01 {
-            return false;
+        if !length_mm.is_finite() || length_mm <= limits::MIN_LENGTH_MM {
+            return self.refuse_shape(ShapeRefusal::TooSmall);
         }
-        let Some((transform, points)) = line_geometry::planar_points(&[start, end]) else {
-            return false;
-        };
-        let created = self.create_segment_profile_at(
-            transform,
-            vec![ProfileSegment::Line {
-                start_mm: [0.0, 0.0],
-                end_mm: [points[1].x, points[1].y],
-            }],
-            false,
-            "model-default-line",
-            "model-line-profile",
+        let digest = self.catalog.format(
+            "digest-exact-line",
+            &BTreeMap::from([("length", format_height(length_mm))]),
         );
-        if created {
-            if let Some(selection) = self.selection.primary.as_ref() {
-                self.gesture.sketch.chain_items.push((
-                    selection.definition_id,
-                    selection.instance_path.root_occurrence(),
-                ));
-            }
-            self.gesture.sketch.chain_points.push(end);
-            self.gesture.sketch.armed = true;
-            self.gesture.sketch.start = Some(end);
-            self.mark_sketch_source();
-            self.gesture.sketch.cursor = Some(end);
-            self.value_box.input.clear();
-            self.status_key = "status-line-end";
-            self.digest = self.catalog.format(
-                "digest-exact-line",
-                &BTreeMap::from([("length", format_height(length_mm))]),
-            );
-        }
-        created
-    }
-
-    pub(crate) fn close_line_chain(&mut self) -> bool {
-        if self.sketch_source_is_stale() {
-            return false;
-        }
-        let Some((transform, points)) =
-            line_geometry::planar_points(&self.gesture.sketch.chain_points)
-        else {
-            return false;
-        };
-        let mut twice_area = 0.0;
-        for edge in points.windows(2) {
-            twice_area += edge[0].x * edge[1].y - edge[1].x * edge[0].y;
-        }
-        if let Some(last) = points.last() {
-            twice_area += last.x * points[0].y - points[0].x * last.y;
-        }
-        if !twice_area.is_finite() || twice_area.abs() <= APPROXIMATION {
-            return false;
-        }
-
-        let mut segments = points
-            .as_slice()
-            .windows(2)
-            .map(|edge| ProfileSegment::Line {
-                start_mm: [edge[0].x, edge[0].y],
-                end_mm: [edge[1].x, edge[1].y],
-            })
-            .collect::<Vec<_>>();
-        let last = *points.last().expect("validated line chain");
-        segments.push(ProfileSegment::Line {
-            start_mm: [last.x, last.y],
-            end_mm: [0.0, 0.0],
-        });
-
-        let snapshot = self.document.current();
-        if self
-            .gesture
-            .sketch
-            .chain_items
-            .iter()
-            .any(|(definition_id, occurrence_id)| {
-                snapshot
-                    .occurrence(*occurrence_id)
-                    .is_none_or(|occurrence| occurrence.definition_id() != *definition_id)
-            })
-        {
-            return false;
-        }
-        let Some(definition_id) = snapshot
-            .definitions()
-            .map(|definition| definition.id().0)
-            .max()
-            .unwrap_or(0)
-            .checked_add(1)
-            .map(DefinitionId)
-        else {
-            return false;
-        };
-        let Some(profile_id) = snapshot
-            .features()
-            .map(|feature| feature.id().0)
-            .max()
-            .unwrap_or(0)
-            .checked_add(1)
-            .map(FeatureId)
-        else {
-            return false;
-        };
-        let Some(occurrence_id) = snapshot
-            .occurrences()
-            .map(|occurrence| occurrence.id().0)
-            .max()
-            .unwrap_or(0)
-            .checked_add(1)
-            .map(OccurrenceId)
-        else {
-            return false;
-        };
-        let name = self.catalog.format(
-            "model-default-line",
-            &BTreeMap::from([("number", definition_id.0.to_string())]),
-        );
-        let occurrence_name = self.catalog.format(
-            "model-default-occurrence",
-            &BTreeMap::from([("name", name.clone())]),
-        );
-        let mut commands = self
-            .gesture
-            .sketch
-            .chain_items
-            .iter()
-            .map(|(_, occurrence_id)| CanonicalCommand::DeleteOccurrence { id: *occurrence_id })
-            .collect::<Vec<_>>();
-        commands.extend(
-            self.gesture
-                .sketch
-                .chain_items
-                .iter()
-                .map(|(definition_id, _)| CanonicalCommand::DeleteDefinition {
-                    id: *definition_id,
-                }),
-        );
-        commands.extend([
-            CanonicalCommand::CreateDefinition {
-                id: definition_id,
-                name,
+        let drawn = self.draw_edge(
+            EdgeCurve::line([start, end]),
+            None,
+            EdgeWords {
+                default_name_key: "model-default-line",
+                profile_name_key: "model-line-profile",
+                digest,
             },
-            CanonicalCommand::CreateFeature {
-                id: profile_id,
-                definition_id,
-                name: self.catalog.text("model-line-profile"),
-                kind: FeatureKind::Profile {
-                    segments,
-                    closed: true,
-                },
-            },
-            CanonicalCommand::CreateOccurrence {
-                id: occurrence_id,
-                definition_id,
-                name: occurrence_name,
-                transform,
-
-                parent: None,
-                tags: Default::default(),
-                visible: true,
-            },
-        ]);
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(commands))
-            .is_err()
-        {
-            return false;
-        }
-        let segment_count = self.gesture.sketch.chain_points.len();
-        self.clear_ephemeral_edit_state();
-        self.gesture.sketch.armed = false;
-        self.gesture.sketch.start = None;
-        self.gesture.sketch.cursor = None;
-        self.gesture.sketch.chain_origin = None;
-        self.gesture.sketch.chain_points.clear();
-        self.gesture.sketch.chain_items.clear();
-        self.value_box.input.clear();
-        self.select_drawn_profile(definition_id, occurrence_id);
-        self.status_key = "status-line-closed";
-        self.digest = self.catalog.format(
-            "digest-line-closed",
-            &BTreeMap::from([("count", segment_count.to_string())]),
         );
-        true
+        if drawn {
+            self.value_box.input = format_height(length_mm);
+        }
+        drawn
     }
 
     pub(crate) fn complete_circle_sketch(&mut self, center: Vec3, radial_point: Vec3) -> bool {
@@ -2504,7 +1594,7 @@ impl KetchupApp {
         direction: Vec3,
     ) -> bool {
         if !radius_mm.is_finite() || radius_mm <= 0.01 {
-            return false;
+            return self.refuse_shape(ShapeRefusal::TooSmall);
         }
         if let Some(drawn) =
             self.finish_into_underlay(|app| app.draw_underlay_circle(center, radius_mm))
@@ -2545,7 +1635,6 @@ impl KetchupApp {
             "model-circle-profile",
         );
         if created {
-            self.gesture.sketch.armed = self.uses_drawing_plane();
             self.gesture.sketch.start = None;
             self.gesture.sketch.cursor = None;
             self.value_box.input = format_height(radius_mm);
@@ -2562,6 +1651,7 @@ impl KetchupApp {
     /// it, later points finish it or fix one more of its dimensions.
     pub(crate) fn place_sketch_point(&mut self, point: Vec3) {
         let Some(start) = self.gesture.sketch.start else {
+            self.end_transform_correction();
             self.gesture.sketch.start = Some(point);
             self.gesture.sketch.cursor = Some(point);
             // A new shape has shown nothing yet, even when an earlier one on
@@ -2574,7 +1664,6 @@ impl KetchupApp {
             if matches!(self.active_tool, ActiveTool::Line | ActiveTool::Spline) {
                 self.gesture.sketch.chain_points.clear();
                 self.gesture.sketch.chain_points.push(point);
-                self.gesture.sketch.chain_items.clear();
             }
             self.value_box.input.clear();
             self.status_key = match self.active_tool {
@@ -2588,41 +1677,31 @@ impl KetchupApp {
             };
             return;
         };
-        match (self.active_tool, self.gesture.sketch.end) {
-            (ActiveTool::Line, _) => {
-                self.complete_line_sketch(start, point);
-            }
-            (ActiveTool::Circle, _) => {
-                self.complete_circle_sketch(start, point);
-            }
-            (ActiveTool::Polygon, _) => {
-                self.complete_polygon_sketch(start, point);
-            }
-            (ActiveTool::Spline, _) => {
-                self.add_spline_point(point);
-            }
-            (ActiveTool::Arc, Some(end)) => {
-                self.complete_arc_sketch(start, end, point);
-            }
-            (ActiveTool::Ellipse, Some(end)) => {
-                self.complete_ellipse_sketch(start, end, point);
-            }
-            (ActiveTool::Arc | ActiveTool::Ellipse, None) => {
-                if length(point - start) > limits::MIN_LENGTH_MM {
-                    self.gesture.sketch.end = Some(point);
-                    self.gesture.sketch.cursor = Some(point);
-                    self.value_box.input.clear();
-                    self.status_key = if self.active_tool == ActiveTool::Arc {
+        self.finish_shape(Some(point), |app| {
+            match (app.active_tool, app.gesture.sketch.end) {
+                (ActiveTool::Line, _) => app.complete_line_sketch(start, point),
+                (ActiveTool::Circle, _) => app.complete_circle_sketch(start, point),
+                (ActiveTool::Polygon, _) => app.complete_polygon_sketch(start, point),
+                (ActiveTool::Spline, _) => app.add_spline_point(point),
+                (ActiveTool::Arc, Some(end)) => app.complete_arc_sketch(start, end, point),
+                (ActiveTool::Ellipse, Some(end)) => app.complete_ellipse_sketch(start, end, point),
+                (ActiveTool::Arc | ActiveTool::Ellipse, None) => {
+                    if length(point - start) <= limits::MIN_LENGTH_MM {
+                        return app.refuse_shape(ShapeRefusal::TooSmall);
+                    }
+                    app.gesture.sketch.end = Some(point);
+                    app.gesture.sketch.cursor = Some(point);
+                    app.value_box.input.clear();
+                    app.status_key = if app.active_tool == ActiveTool::Arc {
                         "status-arc-bulge"
                     } else {
                         "status-ellipse-minor"
                     };
+                    true
                 }
+                _ => app.complete_rectangle_sketch(start, point),
             }
-            _ => {
-                self.complete_rectangle_sketch(start, point);
-            }
-        }
+        });
     }
 
     /// Adds the next point the spline being drawn passes through; its first
@@ -2639,7 +1718,7 @@ impl KetchupApp {
             .last()
             .is_none_or(|last| length(point - *last) <= limits::MIN_LENGTH_MM)
         {
-            return false;
+            return self.refuse_shape(ShapeRefusal::TooSmall);
         }
         self.gesture.sketch.chain_points.push(point);
         self.gesture.sketch.cursor = Some(point);
@@ -2649,6 +1728,7 @@ impl KetchupApp {
         } else {
             "status-spline-next"
         };
+        self.forget_refused_value();
         true
     }
 
@@ -2676,19 +1756,18 @@ impl KetchupApp {
             return false;
         };
         if points.len() < SPLINE_MIN_POINTS {
-            return false;
+            return self.refuse_shape(ShapeRefusal::TooFewPoints {
+                needed: SPLINE_MIN_POINTS,
+            });
         }
         let created = self.create_segment_profile_at(
             self.drawing_transform(origin),
-            vec![ProfileSegment::Spline {
-                points_mm: points.iter().chain(points.first()).copied().collect(),
-            }],
+            closed_spline_segments(&points),
             true,
             "model-default-spline",
             "model-spline-curve",
         );
         if created {
-            self.gesture.sketch.armed = self.uses_drawing_plane();
             self.gesture.sketch.start = None;
             self.gesture.sketch.cursor = None;
             self.gesture.sketch.chain_points.clear();
@@ -2727,10 +1806,12 @@ impl KetchupApp {
         major_end: Vec3,
         minor_point: Vec3,
     ) -> bool {
-        self.ellipse_axes(center, major_end, minor_point)
-            .is_some_and(|(radius_x, radius_y, turn)| {
+        match self.ellipse_axes(center, major_end, minor_point) {
+            Some((radius_x, radius_y, turn)) => {
                 self.complete_ellipse(center, radius_x, radius_y, turn)
-            })
+            }
+            None => self.refuse_shape(ShapeRefusal::NoArea),
+        }
     }
 
     pub(crate) fn complete_ellipse(
@@ -2743,7 +1824,7 @@ impl KetchupApp {
         if !(radius_x_mm.is_finite() && radius_y_mm.is_finite())
             || radius_x_mm.min(radius_y_mm) <= limits::MIN_LENGTH_MM
         {
-            return false;
+            return self.refuse_shape(ShapeRefusal::TooSmall);
         }
         let created = self.create_segment_profile_at(
             self.drawing_transform(center),
@@ -2753,7 +1834,6 @@ impl KetchupApp {
             "model-ellipse-profile",
         );
         if created {
-            self.gesture.sketch.armed = self.uses_drawing_plane();
             self.gesture.sketch.start = None;
             self.gesture.sketch.end = None;
             self.gesture.sketch.cursor = None;
@@ -2802,144 +1882,32 @@ impl KetchupApp {
         {
             return drawn;
         }
-        let Some(arc) = self.drawing_arc(start, end, bulge_point) else {
-            return false;
+        let bulge_mm = self.drawing_bulge(start, end, bulge_point).abs();
+        let arc = self.drawing_arc(start, end, bulge_point);
+        let Some(arc) = arc.filter(|_| bulge_mm > limits::MIN_LENGTH_MM) else {
+            return self.refuse_shape(ShapeRefusal::NoArea);
         };
-        let local_end = [arc.end.x, arc.end.y];
-        let local_center = [arc.center.x, arc.center.y];
-        let created = self.create_segment_profile_at(
-            self.drawing_transform(start),
-            vec![
-                ProfileSegment::CircularArc {
-                    start_mm: [0.0, 0.0],
-                    end_mm: local_end,
-                    center_mm: local_center,
-                    clockwise: arc.clockwise,
-                },
-                ProfileSegment::Line {
-                    start_mm: local_end,
-                    end_mm: [0.0, 0.0],
-                },
-            ],
-            true,
-            "model-default-arc",
-            "model-arc-profile",
+        let middle = super::viewport::arc_polyline(arc, 2)[1];
+        let height = format_height(bulge_mm);
+        let drawn = self.draw_edge(
+            EdgeCurve::arc([start, end], self.drawing_world_delta(start, middle)),
+            Some(ShapePlane {
+                frame: self.drawing_frame(Some(start)),
+                on_face: false,
+            }),
+            EdgeWords {
+                default_name_key: "model-default-arc",
+                profile_name_key: "model-arc-profile",
+                digest: (self.catalog).format(
+                    "digest-exact-arc",
+                    &BTreeMap::from([("bulge", height.clone())]),
+                ),
+            },
         );
-        if created {
-            let bulge_mm = self.drawing_bulge(start, end, bulge_point).abs();
-            self.gesture.sketch.armed = self.uses_drawing_plane();
-            self.gesture.sketch.start = None;
-            self.gesture.sketch.end = None;
-            self.gesture.sketch.cursor = None;
-            self.value_box.input = format_height(bulge_mm);
-            self.status_key = "status-arc-created";
-            self.digest = self.catalog.format(
-                "digest-exact-arc",
-                &BTreeMap::from([("bulge", format_height(bulge_mm))]),
-            );
+        if drawn {
+            self.value_box.input = height;
         }
-        created
-    }
-
-    pub(crate) fn complete_datum_rectangle(&mut self, start: Vec3, end: Vec3) -> bool {
-        if self.sketch_source_is_stale() {
-            return false;
-        }
-        let Some(batch) = self.datum_rectangle_batch(start, end) else {
-            return false;
-        };
-        let frame = self.drawing_frame(Some(start));
-        let frame_origin = Vec3::new(frame.origin_mm[0], frame.origin_mm[1], frame.origin_mm[2]);
-        let frame_x = Vec3::new(frame.x_axis[0], frame.x_axis[1], frame.x_axis[2]);
-        let frame_y = Vec3::new(frame.y_axis[0], frame.y_axis[1], frame.y_axis[2]);
-        let start_uv = [
-            dot(start - frame_origin, frame_x),
-            dot(start - frame_origin, frame_y),
-        ];
-        let end_uv = [
-            dot(end - frame_origin, frame_x),
-            dot(end - frame_origin, frame_y),
-        ];
-        let width_mm = (end_uv[0] - start_uv[0]).abs();
-        let depth_mm = (end_uv[1] - start_uv[1]).abs();
-        if self.apply_batch_with_work_recovery(&batch).is_err() {
-            self.digest = self.catalog.text("error-preview-stale");
-            return false;
-        }
-        self.clear_ephemeral_edit_state();
-        self.gesture.sketch.armed = self.uses_drawing_plane();
-        self.gesture.sketch.start = None;
-        self.gesture.sketch.cursor = None;
-        self.value_box.input.clear();
-        self.status_key = "status-sketch-first-point";
-        self.digest = self.catalog.format(
-            "digest-exact-rectangle",
-            &BTreeMap::from([
-                ("width", format_height(width_mm)),
-                ("depth", format_height(depth_mm)),
-            ]),
-        );
-        true
-    }
-
-    pub(crate) fn complete_rectangle_sketch(&mut self, start: Vec3, end: Vec3) -> bool {
-        if let Some(drawn) =
-            self.finish_into_underlay(|app| app.draw_underlay_rectangle(start, end))
-        {
-            return drawn;
-        }
-        if self.face_workflow_datum() != PrincipalPlane::Xy {
-            return self.complete_datum_rectangle(start, end);
-        }
-        let frame = self.drawing_frame(Some(start));
-        let frame_origin = Vec3::new(frame.origin_mm[0], frame.origin_mm[1], frame.origin_mm[2]);
-        let frame_x = Vec3::new(frame.x_axis[0], frame.x_axis[1], frame.x_axis[2]);
-        let frame_y = Vec3::new(frame.y_axis[0], frame.y_axis[1], frame.y_axis[2]);
-        let start_uv = [
-            dot(start - frame_origin, frame_x),
-            dot(start - frame_origin, frame_y),
-        ];
-        let end_uv = [
-            dot(end - frame_origin, frame_x),
-            dot(end - frame_origin, frame_y),
-        ];
-        let origin_uv = [start_uv[0].min(end_uv[0]), start_uv[1].min(end_uv[1])];
-        let origin = frame_origin + frame_x * origin_uv[0] + frame_y * origin_uv[1];
-        let size = Vec3::new(
-            (end_uv[0] - start_uv[0]).abs(),
-            (end_uv[1] - start_uv[1]).abs(),
-            0.0,
-        );
-        let created = self.create_profile_at(
-            origin,
-            vec![[0.0, 0.0], [size.x, 0.0], [size.x, size.y], [0.0, size.y]],
-        );
-        if created {
-            self.gesture.sketch.armed = self.uses_drawing_plane();
-            self.gesture.sketch.start = None;
-            self.gesture.sketch.cursor = None;
-            self.value_box.input.clear();
-            self.status_key = "status-sketch-first-point";
-            self.digest = self.catalog.format(
-                "digest-exact-rectangle",
-                &BTreeMap::from([
-                    ("width", format_height(size.x)),
-                    ("depth", format_height(size.y)),
-                ]),
-            );
-        }
-        created
-    }
-
-    pub(crate) fn drawing_frame(&self, point: Option<Vec3>) -> WorkplaneFrame {
-        let plane = self.face_workflow_datum();
-        let mut frame = WorkplaneFrame::principal(plane);
-        if let Some(point) = point {
-            let n = frame.normal;
-            let offset = dot(point, Vec3::new(n[0], n[1], n[2]));
-            frame.origin_mm = n.map(|v| v * offset);
-        }
-        frame
+        drawn
     }
 
     /// The height of the upward face under the pointer, a box's top or a
@@ -2961,19 +1929,13 @@ impl KetchupApp {
             return item.origin_mm.z + item.size_mm.z;
         }
         self.surface_hit_at_screen(pointer, rect)
-            .filter(|(_, normal)| normal.z >= 1.0 - ROUNDING)
-            .map_or(0.0, |(point, _)| point.z)
+            .filter(|hit| hit.normal.z >= 1.0 - ROUNDING)
+            .map_or(0.0, |hit| hit.point.z)
     }
 
     pub(crate) fn handle_shortcuts(&mut self, context: &egui::Context) {
-        // Escape in a scene name field keeps the old name; the field, drawn
-        // later in this frame, would otherwise save what was typed.
-        if self.saved_views_ui.renaming.is_some()
-            && context
-                .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-        {
-            self.saved_views_ui.renaming = None;
-        }
+        self.escape_scene_name(context);
+        let typing = self.keys_belong_elsewhere(context);
         let command_modifier = context.input(|input| input.modifiers.command);
         let command_chord = context.input(|input| {
             input.events.iter().any(|event| {
@@ -2990,7 +1952,7 @@ impl KetchupApp {
                 )
             })
         });
-        let transform_input_enabled = !context.wants_keyboard_input()
+        let transform_input_enabled = !typing
             && match self.active_tool {
                 ActiveTool::Move => self.move_session().is_some(),
                 ActiveTool::Rotate => self.rotate_session().is_some(),
@@ -3002,7 +1964,7 @@ impl KetchupApp {
             command_modifier,
             command_chord,
         );
-        let alt_pick_through = !context.wants_keyboard_input()
+        let alt_pick_through = !typing
             && context.input(|input| input.modifiers.alt)
             && self
                 .hover
@@ -3011,7 +1973,6 @@ impl KetchupApp {
                 .is_some_and(|pick| pick.overlapping.len() > 1);
         let cycle_with_alt = self.face_workflow.update_alt_pick_through(alt_pick_through);
         self.face_workflow.set_xray_preview(alt_pick_through);
-        let typing = context.wants_keyboard_input();
         // Read before the keymap consumes the paste event.
         let pasted = context.input(|input| {
             input.events.iter().rev().find_map(|event| match event {
@@ -3024,13 +1985,8 @@ impl KetchupApp {
             })
         });
         // A value begun this frame takes every key typed with it: on a slow
-        // frame "1m" arrives at once, and its "m" must not pick Move. No plain
-        // key binds a digit, a decimal separator, a sign or an opening bracket,
-        // so "(1+2)*10" and "+5" begin a value as "10" does. In the Hole tool
-        // a typed "M" starts a thread size ("M8 12") the same way.
-        let hole = self.active_tool == ActiveTool::Hole;
-        // The Text into drawing and Leader tools take any text typed.
-        let text = self.active_tool.takes_text();
+        // frame "1m" arrives at once, and its "m" must not pick Move.
+        let tool = self.active_tool;
         let starts_value = !typing
             && context.input(|input| {
                 input
@@ -3040,12 +1996,7 @@ impl KetchupApp {
                         egui::Event::Text(text) => text.chars().next(),
                         _ => None,
                     })
-                    .is_some_and(|first| {
-                        first.is_ascii_digit()
-                            || matches!(first, '.' | ',' | '-' | '+' | '(')
-                            || (hole && matches!(first, 'M' | 'm'))
-                            || (text && !first.is_whitespace())
-                    })
+                    .is_some_and(|first| super::waiting_input::begins_value(tool, first))
             });
         // The keys from that first character on are the value's, in the
         // order typed, as if the field had them already (review 2026-10-19
@@ -3098,9 +2049,8 @@ impl KetchupApp {
         let typing_value = context.memory(|memory| {
             memory.has_focus(value_field) || memory.had_focus_last_frame(value_field)
         }) && !self.value_box.input.trim().is_empty();
-        // Under Select with no edit in progress the value is for no operation,
-        // and the field keeps its own text Undo and Redo. The shortcut matches
-        // Ctrl+Shift+Z too, which is Redo.
+        // Under Select with no edit in progress the value is for no operation, and the field
+        // keeps its own text Undo and Redo. The shortcut matches Ctrl+Shift+Z too, which is Redo.
         let undo_typed_value = typing_value
             && (self.active_tool != ActiveTool::Select || self.ephemeral_edit_active())
             && context.input_mut(|input| {
@@ -3110,7 +2060,9 @@ impl KetchupApp {
                         egui::Key::Z,
                     ))
             });
-        let command = if undo_typed_value || typed_value.dropped {
+        let value_dropped = undo_typed_value || typed_value.dropped;
+        self.edit_finish_value(context, typing);
+        let command = if value_dropped {
             Some(AppCommand::Deselect)
         } else {
             context.input_mut(|input| keymap::pressed(input, typing))
@@ -3119,7 +2071,7 @@ impl KetchupApp {
             || (!typing
                 && context.input_mut(|input| input.consume_shortcut(&keymap::CYCLE_OVERLAP)));
         let confirm = !typing && context.input(|input| input.key_pressed(keymap::CONFIRM));
-        if !context.wants_keyboard_input() && !typed_value.dropped {
+        if !typing && !typed_value.dropped {
             let typed = if starts_value {
                 typed_value.text.clone()
             } else {
@@ -3146,16 +2098,7 @@ impl KetchupApp {
                 self.value_box.input.clear();
                 self.value_box.input.push_str(&typed);
                 self.value_box.focus = true;
-                if self.active_tool == ActiveTool::PlanarOffset {
-                    self.refresh_planar_offset_preview();
-                } else if self.active_tool == ActiveTool::Revolve {
-                    self.refresh_revolve_preview();
-                } else if matches!(
-                    self.active_tool,
-                    ActiveTool::Shell | ActiveTool::Fillet | ActiveTool::Chamfer
-                ) {
-                    self.refresh_general_finish_preview();
-                }
+                self.preview_typed_value();
                 if typed_value.confirmed {
                     // As Enter in the field: the typed value, not the preview.
                     self.value_box.focus = false;
@@ -3180,7 +2123,7 @@ impl KetchupApp {
                 | ActiveTool::Ellipse
                 | ActiveTool::Spline
                 | ActiveTool::Measure
-        ) && (!context.wants_keyboard_input()
+        ) && (!typing
             || context.memory(|memory| memory.has_focus(egui::Id::new("value-box-input"))))
         {
             let requested = keymap::AXIS_LOCKS.into_iter().find(|(key, _)| {
@@ -3195,11 +2138,13 @@ impl KetchupApp {
                     ActiveTool::Scale => self.gesture.transform.scale_axis_lock,
                     ActiveTool::Line => self.gesture.sketch.axis_lock,
                     ActiveTool::Measure => self.gesture.measure.axis_lock,
-                    _ if self.uses_drawing_plane() => Some(match self.face_workflow_datum() {
-                        PrincipalPlane::Xy => Axis::Z,
-                        PrincipalPlane::Xz => Axis::Y,
-                        PrincipalPlane::Yz => Axis::X,
-                    }),
+                    _ if self.uses_drawing_plane() => {
+                        self.pinned_drawing_plane().map(|plane| match plane {
+                            PrincipalPlane::Xy => Axis::Z,
+                            PrincipalPlane::Xz => Axis::Y,
+                            PrincipalPlane::Yz => Axis::X,
+                        })
+                    }
                     _ => self.gesture.transform.rotate_axis_lock,
                 };
                 // Pressing the axis already held releases it, so one key both
@@ -3214,11 +2159,13 @@ impl KetchupApp {
                     ActiveTool::Scale => self.set_scale_axis_lock(axis),
                     ActiveTool::Line => self.set_line_axis_lock(axis),
                     ActiveTool::Measure => self.set_measure_axis_lock(axis),
-                    _ if self.uses_drawing_plane() => self.set_drawing_plane(match axis {
-                        Some(Axis::X) => PrincipalPlane::Yz,
-                        Some(Axis::Y) => PrincipalPlane::Xz,
-                        _ => PrincipalPlane::Xy,
-                    }),
+                    _ if self.uses_drawing_plane() => {
+                        self.pin_drawing_plane(axis.map(|axis| match axis {
+                            Axis::X => PrincipalPlane::Yz,
+                            Axis::Y => PrincipalPlane::Xz,
+                            Axis::Z => PrincipalPlane::Xy,
+                        }));
+                    }
                     _ => self.set_rotate_axis_lock(axis),
                 }
                 if let Some(value) = typed_value {
@@ -3229,8 +2176,9 @@ impl KetchupApp {
 
         if let Some(command) = command {
             match command {
-                // Esc first cancels whatever is in progress; only with nothing
-                // left to cancel does it deselect.
+                // Esc first closes what lies over the model, then cancels whatever is in
+                // progress; only with nothing left to cancel does it deselect.
+                AppCommand::Deselect if !value_dropped && self.escape_closes_dialog(context) => {}
                 AppCommand::Deselect => {
                     if typing_value {
                         context.memory_mut(|memory| memory.surrender_focus(value_field));
@@ -3256,27 +2204,11 @@ impl KetchupApp {
         } else if cycle_overlap {
             self.cycle_hover_overlap();
             self.hover.alt_choice = cycle_with_alt;
-        } else if confirm && self.active_tool == ActiveTool::TrimUnderlayLine {
-            self.confirm_trim();
-        } else if confirm && self.active_tool == ActiveTool::Spline {
-            self.complete_spline();
-        } else if confirm && (self.has_preview() || self.has_drawn_shape_preview()) {
-            self.confirm_preview();
-        } else if confirm && self.has_occurrence_operation_preview() {
-            self.confirm_push_pull_preview();
-        } else if confirm && self.tool_preview.get::<SweepPreview>().is_some() {
-            self.confirm_sweep_preview();
-        } else if confirm && self.tool_preview.get::<LoftPreview>().is_some() {
-            self.confirm_loft_preview();
+        } else if confirm {
+            self.confirm_shown_preview();
         }
         // A menu copy of the previous frame is written here as well.
-        if std::mem::take(&mut self.clipboard.announce) {
-            context.copy_text(if self.clipboard.text.is_empty() {
-                self.catalog.text("digest-clipboard-unsupported")
-            } else {
-                self.clipboard.text.clone()
-            });
-        }
+        self.announce_clipboard(context);
     }
 
     pub(crate) fn show_pocket_properties(&mut self, ui: &mut egui::Ui) {
@@ -3320,10 +2252,7 @@ impl KetchupApp {
             if let Some(depth_mm) =
                 parse_distance_mm(&self.solid_tools.pocket_depth_input, self.window.decimal)
             {
-                if self.set_selected_pocket_depth(depth_mm) {
-                    self.solid_tools.pocket_depth_input = format_height(depth_mm);
-                    self.solid_tools.pocket_depth_source = format_height(depth_mm);
-                }
+                self.choice_in_turn(move |app| app.apply_pocket_depth(depth_mm));
             } else {
                 self.digest = self.catalog.text("digest-pocket-invalid-depth");
             }
@@ -3424,44 +2353,22 @@ pub(crate) fn parse_rectangle_dimensions(
     Some([side(sides[0])?, side(sides[1])?])
 }
 
-fn exact_arc_profile_geometry(
-    segments: &[ProfileSegment],
-    closed: bool,
-) -> Option<ExactArcProfileGeometry> {
-    if !closed {
+/// The arc of a profile that is one arc, or an arc and the line between its ends.
+fn exact_arc_profile_geometry(segments: &[ProfileSegment]) -> Option<ExactArcProfileGeometry> {
+    let arc = match segments {
+        [arc] | [arc, ProfileSegment::Line { .. }] | [ProfileSegment::Line { .. }, arc] => arc,
+        _ => return None,
+    };
+    let ProfileSegment::CircularArc {
+        start_mm,
+        end_mm,
+        center_mm,
+        clockwise,
+    } = arc
+    else {
         return None;
-    }
-    match segments {
-        [
-            ProfileSegment::CircularArc {
-                start_mm,
-                end_mm,
-                center_mm,
-                clockwise,
-            },
-            ProfileSegment::Line {
-                start_mm: line_start,
-                end_mm: line_end,
-            },
-        ] if end_mm == line_start && start_mm == line_end => {
-            Some((*start_mm, *end_mm, *center_mm, *clockwise))
-        }
-        [
-            ProfileSegment::Line {
-                start_mm: line_start,
-                end_mm: line_end,
-            },
-            ProfileSegment::CircularArc {
-                start_mm,
-                end_mm,
-                center_mm,
-                clockwise,
-            },
-        ] if line_end == start_mm && line_start == end_mm => {
-            Some((*start_mm, *end_mm, *center_mm, *clockwise))
-        }
-        _ => None,
-    }
+    };
+    Some((*start_mm, *end_mm, *center_mm, *clockwise))
 }
 
 pub(crate) fn exact_circle_geometry(
@@ -3506,33 +2413,6 @@ pub(crate) fn exact_circle_geometry(
     }
     let radius = first_vector[0].hypot(first_vector[1]);
     (radius.is_finite() && radius > 0.0).then_some((*first_center, radius))
-}
-
-/// A closed curve through `points` that previews the spline being drawn: a
-/// uniform Catmull-Rom loop, close to the periodic spline the exact kernel
-/// builds through the same points.
-fn closed_spline_preview(points: &[[f64; 2]]) -> Vec<[f64; 2]> {
-    let count = points.len();
-    if count < 2 {
-        return points.to_vec();
-    }
-    let steps = (PREVIEW_CURVE_SEGMENTS / count).max(4);
-    (0..count)
-        .flat_map(|span| {
-            let [p0, p1, p2, p3] =
-                [count - 1, 0, 1, 2].map(|offset| points[(span + offset) % count]);
-            (0..steps).map(move |step| {
-                let t = step as f64 / steps as f64;
-                let (t2, t3) = (t * t, t * t * t);
-                std::array::from_fn(|axis| {
-                    0.5 * (2.0 * p1[axis]
-                        + (p2[axis] - p0[axis]) * t
-                        + (2.0 * p0[axis] - 5.0 * p1[axis] + 4.0 * p2[axis] - p3[axis]) * t2
-                        + (3.0 * p1[axis] - p0[axis] - 3.0 * p2[axis] + p3[axis]) * t3)
-                })
-            })
-        })
-        .collect()
 }
 
 /// A value typed on the canvas within one frame, read from its keys in order.

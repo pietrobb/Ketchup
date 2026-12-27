@@ -1104,14 +1104,14 @@ fn contained_circle_subtract_intersect_split_and_containing_union_round_trip_ato
     assert!(subtract.redo());
     assert_eq!(subtract.canonical_digest(), subtract_digest);
 
-    for (center, radius) in [([10.0, 30.0], 10.0), ([120.0, 30.0], 5.0)] {
-        let mut rejected = app_with_circle_tool(center, radius);
-        rejected.active_tool = ActiveTool::SolidSubtract;
-        let digest = rejected.canonical_digest();
-        rejected.solid_tools.target = Some(target());
-        assert!(rejected.prepare_solid_tool_preview(tool(), false));
-        assert_eq!(rejected.canonical_digest(), digest);
-        assert!(rejected.has_occurrence_operation_preview());
+    for (center, radius, cuts) in [([10.0, 30.0], 10.0, true), ([120.0, 30.0], 5.0, false)] {
+        let mut app = app_with_circle_tool(center, radius);
+        app.active_tool = ActiveTool::SolidSubtract;
+        let digest = app.canonical_digest();
+        app.solid_tools.target = Some(target());
+        assert_eq!(app.prepare_solid_tool_preview(tool(), false), cuts);
+        assert_eq!(app.canonical_digest(), digest);
+        assert_eq!(app.has_occurrence_operation_preview(), cuts);
     }
 
     let mut union = app_with_circle_tool([50.0, 30.0], 70.0);
@@ -2801,7 +2801,7 @@ fn topology_bound_push_pull_uses_the_selected_planar_face_and_rejects_tamper() {
     );
     planar_push_pull::tests::wait_preview(&mut app);
     let preview_bounds = app
-        .face_offset_preview_package(planar_push_pull::tests::TEST_PRISM_DEFINITION)
+        .live_preview_package(planar_push_pull::tests::TEST_PRISM_DEFINITION)
         .unwrap()
         .bounds_mm();
     assert!((preview_bounds[1][1] - 65.0).abs() < 1.0e-5);
@@ -2829,7 +2829,7 @@ fn topology_bound_push_pull_uses_the_selected_planar_face_and_rejects_tamper() {
     assert!(minimum_face.start_preview());
     planar_push_pull::tests::wait_preview(&mut minimum_face);
     let bounds = minimum_face
-        .face_offset_preview_package(planar_push_pull::tests::TEST_PRISM_DEFINITION)
+        .live_preview_package(planar_push_pull::tests::TEST_PRISM_DEFINITION)
         .unwrap()
         .bounds_mm();
     assert!((bounds[0][0] + 5.0).abs() < 1.0e-5);

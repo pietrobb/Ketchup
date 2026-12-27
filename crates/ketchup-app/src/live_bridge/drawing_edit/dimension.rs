@@ -112,7 +112,11 @@ impl LiveBridge {
             .map_err(Recorded)?;
         let id = underlay.id;
         let local = |point: &[f64; 2]| underlay.to_local(*point);
-        let style = app.window.dimension.style(underlay.scale());
+        let style = match request.kind {
+            // Its text is a level in metres, whatever unit the drawing is dimensioned in.
+            DimensionKind::Elevation => app.window.dimension.style(underlay.scale()),
+            kind => app.new_dimension_style(underlay, kind == DimensionKind::Angular),
+        };
         let at = local(&request.at_mm);
         let text = request.text.clone();
         let lines = app
@@ -127,7 +131,7 @@ impl LiveBridge {
                     if index.object(*object).is_none() {
                         return Err(Recorded("entity_not_found"));
                     }
-                    points.extend(dimensioned_points(&index, &underlay.edits, *object));
+                    points.extend(dimensioned_points(&index, &lines, &underlay.edits, *object));
                 }
                 let mut chain = quick_dimensions(&points, at, style);
                 if chain.is_empty() {

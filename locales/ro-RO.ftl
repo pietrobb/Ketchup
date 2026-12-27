@@ -115,13 +115,13 @@ model-default-polygon = Poligon-{ $number }
 model-polygon-profile = Poligon
 model-default-ellipse = Elipsă-{ $number }
 model-ellipse-profile = Elipsă
+model-default-offset = Decalaj-{ $number }
 model-default-spline = Spline-{ $number }
 model-spline-curve = Spline
 model-default-arc = Arc-{ $number }
 model-arc-profile = Arc
 model-default-extrusion = Extrudare
 model-default-occurrence = { $name } #1
-model-copy-occurrence = { $name } #{ $number }
 tool-sketch = Solid dreptunghiular
 field-sketch-height = Înălțime (mm)
 action-rectangle-solid = Desenează dreptunghi
@@ -132,6 +132,7 @@ help-move = Mută obiectul selectat cu milimetri
 action-move = Mută
 action-rotate-90 = Rotește 90°
 action-delete = Șterge
+command-delete-guides = Șterge liniile ajutătoare
 tool-push-pull = Împinge/Trage
 help-push-pull = Selectați orice față, apoi trageți-o sau introduceți extinderea exactă.
 action-push-pull-preview = Modifică extinderea feței selectate
@@ -167,7 +168,7 @@ status-object-copied = Instanța partajată a fost copiată
 status-object-rotated = Obiectul selectat a fost rotit cu 90°
 status-object-scaled = Obiectul selectat a fost scalat
 status-object-deleted = Obiectul selectat a fost șters
-status-measure-first-point = Faceți clic pe primul punct măsurat · țineți Ctrl deasupra unei muchii pentru a-i citi lungimea
+status-measure-first-point = Faceți clic pe primul punct măsurat · trageți de la o muchie sau un colț pentru o linie ajutătoare · țineți Ctrl deasupra unei muchii pentru a-i citi lungimea
 status-measure-second-point = Faceți clic pe al doilea punct măsurat
 status-fit-underlay-first-line = Faceți clic pe primul punct de pe o linie a fundalului
 status-trim-boundaries = Alege muchiile de tăiere și apasă Enter sau clic dreapta. Enter fără selecție folosește toate muchiile.
@@ -191,11 +192,11 @@ status-underlay-elevation-datum = Faceți clic pe un punct al nivelului ±0,000
 status-underlay-elevation-point = Faceți clic pe fiecare nivel de marcat; Esc încheie
 status-underlay-leader-tip = Faceți clic pe punctul indicat de linia de indicație
 status-underlay-leader-next = Faceți clic pe fiecare frântură, ultima unde începe textul; tastați textul (| începe un rând nou) și apăsați Enter
-status-underlay-quick-dimension-line = Faceți clic unde merge linia de cotă (deasupra sau dedesubtul obiectelor: de-a lungul X, lângă ele: de-a lungul Y)
+status-underlay-quick-dimension-line = Faceți clic unde merge linia de cotă (deasupra sau dedesubtul obiectelor: de-a lungul X, lângă ele: de-a lungul Y), sau scrieți distanța ei față de puncte
 status-underlay-dimension-next = Faceți clic pe următorul punct al lanțului de cote; Esc îl încheie
 status-underlay-dimension-second = Faceți clic pe al doilea punct
-status-underlay-dimension-line = Faceți clic unde merge linia de cotă (deasupra sau dedesubtul punctelor: orizontală, lângă ele: verticală)
-status-underlay-aligned-dimension-line = Faceți clic unde merge linia de cotă, lângă cele două puncte
+status-underlay-dimension-line = Faceți clic unde merge linia de cotă (deasupra sau dedesubtul punctelor: orizontală, lângă ele: verticală), sau scrieți distanța ei față de puncte
+status-underlay-aligned-dimension-line = Faceți clic unde merge linia de cotă, lângă cele două puncte, sau scrieți distanța ei față de puncte
 status-underlay-hatch = Faceți clic în interiorul unei zone închise a desenului pentru a o hașura
 status-underlay-offset-side = Faceți clic pe parte sau tastați distanța și faceți clic pe parte
 status-underlay-extrude = Tastați înălțimea, apoi faceți clic în interiorul unei zone închise a desenului
@@ -210,7 +211,7 @@ status-sketch-created = Solid dreptunghiular creat
 status-line-start = Faceți clic pe punctul de început al liniei
 status-line-end = Faceți clic pe punctul final al liniei sau tastați lungimea exactă
 status-line-created = Linie deschisă exactă creată
-status-line-closed = Profil de linie închis creat
+status-line-closed = Contur închis
 status-circle-center = Faceți clic pe centrul cercului
 status-circle-radius = Faceți clic pe un punct al razei sau tastați raza exactă
 status-circle-created = Profil de cerc exact creat
@@ -229,9 +230,9 @@ status-mirror-face = Faceți clic pe fața al cărei plan oglindește selecția 
 status-hole-face = Tastați gaura (6, 6 10 sau M8 12), apoi faceți clic pe fața unde merge
 status-draft-neutral = Selectați fețele de înclinat, tastați unghiul, apoi faceți clic pe fața neutră
 status-arc-start = Faceți clic pe capătul de început al arcului
-status-arc-end = Faceți clic pe capătul final al arcului
+status-arc-end = Faceți clic pe capătul final al arcului sau tastați distanța exactă până la el
 status-arc-bulge = Faceți clic pe punctul de bombare sau tastați bombarea exactă
-status-arc-created = Profil de arc exact creat
+status-arc-created = Arc desenat
 status-pocket-created = Buzunar creat
 status-revolve-axis-start = Faceți clic pe primul punct al axei în planul profilului selectat
 status-revolve-axis-end = Faceți clic pe un al doilea punct distinct al axei
@@ -249,13 +250,22 @@ status-solid-tool-tool = Faceți clic pe solidul unealtă; țineți Ctrl pentru 
 status-solid-split-tool = Faceți clic pe solidul de divizare; este întotdeauna păstrat
 status-solid-tool-preview = Previzualizare unealtă solidă — apăsați Enter pentru a confirma sau Esc pentru a anula
 status-exact-pending = Se calculează rezultatul exact…
+status-exact-calculating = Se calculează forma exactă… Esc anulează
 action-smart-push-pull-height = Modifică înălțimea { $feature } de la { $from } mm la { $to } mm
 error-push-pull-selection-required = Selectați o față înainte de a folosi Împinge/Trage inteligent
+error-push-pull-outside-context = Această formă este în afara grupului sau componentei deschise. Ieșiți cu Esc, apoi împingeți sau trageți forma
+error-push-pull-hidden = Această piesă este ascunsă. Afișați-o, apoi împingeți-o sau trageți-o
+error-push-pull-several-faces = Sunt selectate mai multe fețe. Faceți clic pe singura față pe care doriți să o împingeți sau să o trageți
+error-push-pull-not-supported = Împinge/Trage nu poate deplasa această față. Faceți clic pe o față plană a unei piese sau pe o formă închisă desenată
+error-part-inside-component = Această piesă se află într-o componentă. Deschideți componenta cu dublu clic, apoi lucrați cu piesa
+error-part-outside-context = Această piesă este în afara grupului sau componentei deschise. Ieșiți cu Esc, apoi lucrați cu piesa
 error-preview-stale = Modelul s-a modificat; porniți din nou previzualizarea
-error-drawn-shape-curve = O curbă desenată nu poate fi încă transformată într-o piesă de program; desenați-o cu linii și arce
+error-drawn-shape-spline = Dintr-un contur salvat ca un singur spline, ca în fișierele mai vechi, nu se poate face un solid; desenați-l din nou cu instrumentul Spline
 error-drawn-shape-tool-length = Nu se poate crea o unealtă lungă de { $length }
 error-drawn-shape-not-buildable = Forma desenată nu poate fi încă tăiată în piesa { $part }
 error-drawn-shape-program-fails = Programul nu poate fi evaluat: { $reason }
+error-drawn-shape-part-outside-context = Forma se află pe piesa { $part }, care este în afara grupului deschis. Ieșiți din grup cu Esc, apoi împingeți forma
+error-drawn-shape-part-stretched = Piesa { $part } se află într-un grup întins mai mult de-a lungul unei axe decât al alteia, așa că forma nu poate fi tăiată în ea. Dați mai întâi grupului aceeași scară pe toate axele
 part-authoring-title = CREARE PARAMETRICĂ DE PIESE
 part-authoring-plate-dimensions = Lungimea, lățimea, înălțimea plăcii (mm)
 part-authoring-pocket-dimensions = Lățimea, adâncimea buzunarului (mm)
@@ -651,6 +661,8 @@ document-untitled = Fără titlu.ketchup
 document-title-clean = { $name }
 document-title-dirty = { $name } *
 unit-mm = mm
+unit-degree = °
+unit-factor = ×
 theme-light = Luminos
 theme-graphite = Grafit
 theme-paper = Hârtie
@@ -674,6 +686,7 @@ view-zoom-in = Mărește
 view-zoom-out = Micșorează
 view-grid = Grilă
 view-axes = Axe
+view-guides = Linii ajutătoare
 view-white-background = Fundal alb
 view-background-brightness = Fundal mai deschis / mai închis
 view-thin-black-edges = Muchii negre subțiri (1 px)
@@ -710,14 +723,19 @@ selection-source-hint = Arată aceste linii în program
 selection-size-w = L
 selection-size-d = A
 selection-size-h = Î
+selection-card-empty = Nu este selectat nimic. Faceți clic pe o piesă în vedere sau în listă.
 selection-measures-title = Selecție
 selection-measures-parts = Piese selectate: { $count }
 selection-measures-size = Dimensiune X × Y × Z: { $size } mm
 selection-measures-own-size = Dimensiune proprie (piesă strunjită): { $size } mm
 selection-measures-world-box = Casetă de încadrare X × Y × Z: { $size } mm
-selection-measures-position = Colțul cel mai de jos: X { $x }, Y { $y }, Z { $z } mm
+selection-position-title = Colțul cel mai de jos (mm)
+selection-position-hint = Colțul cel mai de jos al cutiei din jurul selecției. Tastați o coordonată și apăsați Enter pentru a muta acolo toată selecția; Esc o lasă neschimbată.
+selection-position-axis = Colțul cel mai de jos { $axis }
 selection-measures-volume = Volum: { $litres } dm³ ({ $cubic } m³)
 selection-measures-volume-pending = Volum: se calculează…
+selection-measures-volume-none = Volum: niciunul, o linie sau un contur nu este un solid
+selection-measures-volume-mesh = Volum: nemăsurat, piesa este o plasă
 selection-measures-volume-refused = Volum: nemăsurat, plasarea instanței { $occurrence } scalează sau forfecă piesa; plasările pot doar muta și roti
 selection-mass = Masă: { $kg } kg
 selection-mass-partial = Masă (incompletă, { $counted } din { $total } piese): { $kg } kg
@@ -726,6 +744,13 @@ selection-mass-unknown = Masă: nu poate fi determinată
 selection-mass-centre = Centrul de masă: X { $x }, Y { $y }, Z { $z } mm
 selection-mass-inertia = Momente principale de inerție: { $moments } kg·m²
 selection-mass-missing = Fără masă: { $name } – { $reason }
+selection-mass-hidden = piesa este ascunsă; afișați-o pentru a o cântări
+selection-mass-no-solid = solidul ei nu este încă calculat
+selection-mass-imported = un solid importat nu este cântărit
+selection-mass-mesh = o plasă nu este cântărită
+selection-mass-not-closed = corpul ei nu este închis
+selection-mass-no-material = piesa nu are material
+selection-mass-no-density = densitatea materialului ei nu este cunoscută
 selection-mass-more-missing = …și încă { $count ->
         [one] { $count } piesă
         [few] { $count } piese
@@ -757,6 +782,7 @@ view-projection-parallel = Paralelă
 menu-file = Fișier
 menu-edit = Editare
 menu-view = Vizualizare
+menu-display = Afișare
 menu-draw = Desenare
 menu-tools = Instrumente
 menu-model = Model
@@ -777,6 +803,12 @@ plugins-published = Pluginul a modificat modelul într-un singur pas de anulare.
 plugins-unchanged = Pluginul s-a terminat fără a modifica modelul.
 command-search = Căutare comenzi
 command-search-placeholder = Căutați comenzi…
+search-words-push-pull = extrudare, extrudează, îngroașă
+search-words-delete = radieră, elimină, înlătură
+search-words-guides = linie ajutătoare, linie de construcție, linie de ghidaj, punct ajutător, ruletă
+search-words-measure = ruletă, riglă, distanță, lungime
+search-words-ungroup = degrupează, desfă grupul, separă
+search-words-section = secțiune, tăiere, taie
 command-search-empty = Nicio comandă potrivită
 command-unavailable-nothing-to-undo = Indisponibil acum: nu există nimic de anulat.
 command-unavailable-nothing-to-redo = Indisponibil acum: nu există nimic de refăcut.
@@ -786,9 +818,43 @@ command-unavailable-zoom-limit = Indisponibil acum: zoomul este la limită.
 command-unavailable-nothing-hidden = Indisponibil acum: nimic nu este ascuns.
 command-unavailable-already-shaded = Indisponibil acum: vederea este deja umbrită.
 command-unavailable-nothing-unused = Indisponibil acum: nimic nu este nefolosit.
-command-unavailable-two-solids = Indisponibil acum: selectați mai întâi două solide.
-command-unavailable-selection = Indisponibil acum: selectați mai întâi elementul asupra căruia acționează comanda.
-command-unavailable-open-group = Indisponibil într-un grup deschis: ieșiți mai întâi din el cu Esc.
+command-unavailable-no-guides = Indisponibil acum: documentul nu are linii ajutătoare.
+command-unavailable-two-solids = Indisponibil acum: modelul are nevoie de cel puțin două solide exacte.
+command-unavailable-pick-object = Indisponibil acum: selectați mai întâi o piesă, un grup sau o componentă.
+command-unavailable-pick-two-objects = Indisponibil acum: selectați mai întâi cel puțin două piese, grupuri sau componente.
+command-unavailable-pick-one-object = Indisponibil acum: selectați mai întâi o singură piesă, un singur grup sau o singură componentă.
+command-unavailable-pick-one-part = Indisponibil acum: selectați mai întâi o singură piesă.
+command-unavailable-pick-same-parts = Indisponibil acum: selectați mai întâi o piesă sau mai multe copii ale aceleiași piese.
+command-unavailable-pick-mesh = Indisponibil acum: selectați mai întâi o piesă importată ca plasă.
+command-unavailable-no-solid = Indisponibil acum: modelul nu are încă niciun solid.
+command-unavailable-pick-outline = Indisponibil acum: selectați mai întâi un contur închis desenat cu instrumentele de desen.
+command-unavailable-pick-hidden = Indisponibil acum: selectați mai întâi o piesă ascunsă în lista „Grupuri și componente”.
+command-unavailable-pick-drawing = Indisponibil acum: faceți mai întâi clic pe desenul la care vă referiți.
+command-unavailable-pick-drawing-objects = Indisponibil acum: selectați mai întâi într-un desen obiecte care au cel puțin două puncte de măsurat.
+command-unavailable-draw-dimension = Indisponibil acum: desenați mai întâi o cotă în desen sau selectați una acolo.
+command-unavailable-no-drawing = Indisponibil acum: documentul nu are niciun desen în care să se lucreze.
+command-unavailable-no-other-copy = Indisponibil acum: nu este afișată nicio altă copie a piesei selectate.
+command-unavailable-no-other-component = Indisponibil acum: documentul nu are altă componentă care să fie pusă în locul ei.
+command-unavailable-no-layer = Indisponibil acum: documentul nu are încă niciun strat; adăugați mai întâi unul în lista Straturi.
+command-unavailable-grounded = Indisponibil acum: piesa selectată este deja fixată.
+command-unavailable-not-grounded = Indisponibil acum: piesa selectată nu este fixată.
+command-unavailable-already-hidden = Indisponibil acum: piesele selectate sunt deja ascunse.
+command-unavailable-no-other-visible = Indisponibil acum: nu este afișată nicio altă piesă.
+command-unavailable-nothing-here = Indisponibil acum: aici nu este nimic de selectat.
+command-unavailable-all-selected = Indisponibil acum: aici totul este deja selectat.
+command-unavailable-nothing-selected = Indisponibil acum: nimic nu este selectat.
+command-unavailable-nothing-refused = Indisponibil acum: nicio modificare a unui desen nu a fost refuzată.
+command-unavailable-mesh-converting = Indisponibil acum: o plasă este în curs de conversie; încheiați sau anulați mai întâi conversia.
+command-unavailable-not-an-outline = Indisponibil acum: comanda lucrează cu un contur închis desenat cu instrumentele de desen, nu cu o piesă.
+command-unavailable-open-outline = Indisponibil acum: conturul selectat este deschis; desenați-l astfel încât să se termine unde începe.
+command-unavailable-spline-outline = Indisponibil acum: conturul selectat este salvat ca un singur spline, ca în fișierele mai vechi; desenați-l din nou cu instrumentul Spline.
+command-unavailable-sketch-outline = Indisponibil acum: conturul selectat este salvat ca schiță, ca în fișierele mai vechi; desenați-l din nou cu instrumentele de desen.
+command-unavailable-open-component = Indisponibil în interiorul unei componente deschise: pe piesele ei funcționează Mutare, Rotire, Ștergere și Culoare și schimbă fiecare copie. Pentru orice altceva, ieși cu Esc și lucrează cu toată componenta.
+command-unavailable-group-parents = Indisponibil acum: obiectele selectate se află în grupuri diferite. Deschide grupul care le conține și selectează-le acolo sau desfă mai întâi grupurile.
+command-unavailable-group-logical = Indisponibil acum: „{ $part }” se află în grupul „{ $group }”, prin care clicurile din vedere trec, iar celelalte obiecte selectate nu. Selectează doar ce se află în „{ $group }” sau selectează acest grup în lista „Grupuri și componente” și desfă-l mai întâi.
+command-unavailable-explode = Indisponibil acum: selectează un grup sau o componentă. O singură piesă nu are în ce să fie descompusă.
+command-unavailable-distribute = Selectați cel puțin trei grupuri, componente sau piese.
+command-unavailable-align = Selectați exact două grupuri, componente sau piese.
 menu-command = { $label }    { $shortcut }
 file-new = Model nou
 file-open = Deschide…
@@ -1179,6 +1245,7 @@ error-export-homag-mpr = Exportul HOMAG woodWOP MPR în { $path } a fost blocat:
 digest-exported-dxf = Profilele 2D curente și raportul lor de pierderi au fost exportate în { $path }
 digest-exported-lost = { $path } a fost exportat. Fișierul nu le realizează pe acestea; faceți-le manual: { $lost }
 digest-exported-dxf-omitted = Profilele 2D curente au fost exportate în { $path } fără piesele care nu sunt paralele cu XY: { $parts }. Exportul de desene le proiectează pe o planșă.
+digest-exported-lost-dimensions = Aceste cote au ? în loc de valoare, fiindcă ceea ce măsurau nu mai există: { $names }.
 digest-exported-step = Modelul exact curent a fost exportat în { $path }
 digest-exported-iges = Modelul IGES exact curent și raportul de pierderi au fost exportate în { $path }
 digest-exported-stl = Modelul de plasă curent a fost exportat în { $path }
@@ -1219,9 +1286,10 @@ dialog-replace-component-definition = Definiția de înlocuire
 dialog-replace-component-confirm = Înlocuiește
 dialog-replace-component-cancel = Anulează
 digest-replaced-component = Componenta a fost înlocuită cu { $name }
-model-align-occurrences = Aliniază instanțele…
-dialog-align-occurrences-title = Aliniază instanțele
-dialog-align-occurrences-semantics = Instanța principală se mută; cealaltă instanță selectată este referința.
+model-align-occurrences = Aliniere…
+dialog-align-occurrences-title = Aliniere
+dialog-align-occurrences-semantics = { $moving } se mută, { $reference } rămâne pe loc.
+dialog-align-occurrences-swap = Mută celălalt obiect
 dialog-align-occurrences-axis = Axă
 dialog-align-occurrences-axis-x = Axa X
 dialog-align-occurrences-axis-y = Axa Y
@@ -1233,10 +1301,10 @@ dialog-align-occurrences-maximum = Maxim
 dialog-align-occurrences-preview = Previzualizare
 dialog-align-occurrences-confirm = Aliniază
 dialog-align-occurrences-cancel = Anulează
-model-distribute-occurrences = Distribuie instanțele…
-dialog-distribute-occurrences-title = Distribuie instanțele
-dialog-distribute-occurrences-centers-semantics = Centrele primei și ultimei instanțe rămân fixe; centrele dintre ele sunt distanțate uniform.
-dialog-distribute-occurrences-gaps-semantics = Limitele primei și ultimei instanțe rămân fixe; limitele dintre ele primesc spații egale.
+model-distribute-occurrences = Distribuire uniformă…
+dialog-distribute-occurrences-title = Distribuire uniformă
+dialog-distribute-occurrences-centers-semantics = Primul și ultimul obiect rămân pe loc; centrele dintre ele sunt distanțate uniform.
+dialog-distribute-occurrences-gaps-semantics = Primul și ultimul obiect rămân pe loc; spațiile dintre toate obiectele devin egale.
 dialog-distribute-occurrences-mode = Distribuție
 dialog-distribute-occurrences-centers = Centre egale
 dialog-distribute-occurrences-equal-gaps = Spații egale
@@ -1286,16 +1354,16 @@ dialog-circular-pattern-count = Total instanțe
 dialog-circular-pattern-preview = Previzualizare
 dialog-circular-pattern-confirm = Creează modelul
 dialog-circular-pattern-cancel = Anulează
-dialog-pattern-copy-limit = Cel mult { $limit } copii noi
-dialog-pattern-copy-limit-exceeded = { $copies } copii noi depășesc limita de { $limit }
+dialog-pattern-copy-limit = Limita de piese noi: { $limit }
+dialog-pattern-copy-limit-exceeded = Ar fi { $copies } piese noi, iar limita la o singură editare este { $limit }. Fă mai puține copii sau copiază mai puține piese
 model-ground-occurrence = Fixează instanța
 model-unground-occurrence = Eliberează instanța
-model-rename-occurrence = Redenumește instanța…
-dialog-rename-occurrence-title = Redenumește instanța
-dialog-rename-occurrence-name = Numele instanței
+model-rename-occurrence = Redenumește…
+dialog-rename-occurrence-title = Redenumește
+dialog-rename-occurrence-name = Nume
 dialog-rename-occurrence-confirm = Redenumește
 dialog-rename-occurrence-cancel = Anulează
-digest-renamed-occurrence = Instanța a fost redenumită în { $name }
+digest-renamed-occurrence = Redenumit în { $name }
 model-rename-definition = Redenumește definiția…
 dialog-rename-definition-title = Redenumește definiția
 dialog-rename-definition-name = Numele definiției
@@ -1576,6 +1644,7 @@ tool-text-into-underlay = Text în desen
 tool-dimension-into-underlay = Cotă în desen
 tool-aligned-dimension-into-underlay = Cotă aliniată în desen
 tool-continued-dimension-into-underlay = Cotă în lanț în desen
+tool-baseline-dimension-into-underlay = Cotă față de o bază comună în desen
 tool-angular-dimension-into-underlay = Cotă unghiulară în desen
 tool-radius-dimension-into-underlay = Cotă de rază în desen
 tool-diameter-dimension-into-underlay = Cotă de diametru în desen
@@ -1593,11 +1662,11 @@ key-delete = Del
 key-backspace = Backspace
 key-escape = Esc
 key-f1 = F1
+key-f2 = F2
 key-f8 = F8
 key-home = Home
 key-space = Spațiu
 tool-tooltip = { $tool } — { $shortcut }
-tool-tooltip-unavailable = { $tool } — { $shortcut }. Indisponibil acum: selectați mai întâi elementul asupra căruia acționează instrumentul.
 tool-icon-select = Selectează
 context-edit = Editează grupul / componenta
 context-create-group = Creează grup
@@ -1647,6 +1716,10 @@ dimension-card-text = Text în locul valorii
 dimension-card-text-hint = Gol: lungimea reală; <> o reprezintă
 dimension-card-place = Textul pe cotă
 dimension-card-apply = Aplică cotei
+dimension-card-first-loose = Primul ei punct nu se află pe nimic din desen: trageți-l pe ceea ce trebuie să măsoare cota
+dimension-card-second-loose = Al doilea ei punct nu se află pe nimic din desen: trageți-l pe ceea ce trebuie să măsoare cota
+dimension-card-both-loose = Niciunul dintre punctele ei nu se află pe ceva din desen: trageți-le pe ceea ce trebuie să măsoare cota
+dimension-card-loose = Ce măsura această cotă nu mai este în desen: inelele arată unde
 digest-underlay-dimension-changed = Cota a fost modificată; Anulează o readuce
 hatch-card-title = Hașură
 hatch-card-pattern = Model
@@ -1741,19 +1814,18 @@ error-print-window = Tipărirea ferestrei în { $path } a eșuat: { $reason }
 file-filter-linetypes = Tipuri de linie AutoCAD (*.lin)
 context-close-context = Închide grupul / componenta
 tooltip-delete = Șterge selecția
-tooltip-delete-unavailable = Șterge selecția. Nu este selectat nimic ce poate fi șters.
-hint-select = Faceți clic pentru a selecta un obiect. Trageți de la stânga la dreapta pentru a selecta doar obiectele întregi din fereastra albastră; trageți de la dreapta la stânga și fereastra verde selectează și obiectele atinse. Shift adaugă la selecție. Trageți cu butonul din mijloc sau cel drept pentru orbitare, rotița pentru zoom.
+hint-select = Faceți clic pentru a selecta un obiect. Trageți de la stânga la dreapta pentru a selecta doar obiectele întregi din fereastra albastră; trageți de la dreapta la stânga și fereastra verde selectează și obiectele atinse. Shift adaugă la selecție. Trageți cu butonul drept pentru a muta vederea, cu cel din mijloc pentru orbitare, rotița pentru zoom.
 hint-select-flat = Faceți clic pentru a selecta un obiect. Trageți de la stânga la dreapta pentru a selecta doar obiectele întregi din fereastra albastră; trageți de la dreapta la stânga și fereastra verde selectează și obiectele atinse. Shift adaugă la selecție. Trageți cu butonul drept pentru a muta desenul, cu cel din mijloc pentru orbitare, rotița pentru zoom.
-hint-line = Faceți clic pe punctele de început și de sfârșit. Tastele săgeți blochează direcția: → X roșu, ← Y verde, ↑ Z albastru, ↓ o eliberează. Tastați lungimea exactă și apăsați Enter; închideți un lanț coplanar făcând clic pe primul său punct.
-hint-rectangle = Faceți clic pe primul colț, apoi pe cel opus. Sau tastați „3000,2000” + Enter pentru un dreptunghi exact.
-hint-circle = Faceți clic pe centru, apoi pe un punct al razei. Capetele și centrele cercurilor existente atrag cursorul; tastați o rază + Enter pentru un cerc exact.
-hint-arc = Faceți clic pe început, sfârșit, apoi pe un punct de bombare. Capetele, mijloacele, centrele cercurilor și punctele de tangență atrag cursorul; tastați bombarea exactă + Enter.
-hint-polygon = Tastați numărul de laturi + Enter, faceți clic pe centru, apoi pe un colț (sau trageți de la centru la colț). Punctele atrag cursorul; tastați raza exactă + Enter.
-hint-ellipse = Faceți clic pe centru, pe capătul unei semiaxe (sau trageți până la el), apoi cât de departe ajunge cealaltă. Punctele atrag cursorul; tastați fiecare semiaxă + Enter.
+hint-line = Faceți clic pe punctele de început și de sfârșit. Tastele săgeți blochează direcția: → X roșu, ← Y verde, ↑ Z albastru, ↓ o eliberează. Aproape de o axă sau paralel ori perpendicular pe ultima muchie indicată, linia se fixează pe acea direcție; Shift o păstrează. Tastați lungimea exactă, un pas ca 300;400 sau o lungime și un unghi ca 1000<45 și apăsați Enter. O linie care închide un contur cu linii și arce deja desenate în același plan creează o față. Tastată înainte de a muta cursorul, o lungime corectează linia abia trasată.
+hint-rectangle = Faceți clic pe primul colț, apoi pe cel opus. Sau tastați „3000;2000” + Enter pentru un dreptunghi exact. Tastată imediat după desenare, o dimensiune corectează forma.
+hint-circle = Faceți clic pe centru, apoi pe un punct al razei. Capetele și centrele cercurilor existente atrag cursorul; tastați o rază + Enter pentru un cerc exact. Tastată imediat după desenare, o dimensiune corectează forma.
+hint-arc = Faceți clic pe început, sfârșit, apoi pe un punct de bombare, sau tastați distanța exactă dintre capete și bombarea exactă + Enter. Capetele, mijloacele, centrele cercurilor și punctele de tangență atrag cursorul. Un arc este o muchie: închideți-l în planul lui cu linii și alte arce ca să obțineți o față. Un lanț început continuă cu Linie și cu Arc de la ultimul său punct. Tastată imediat după desenare, o dimensiune corectează forma.
+hint-polygon = Tastați numărul de laturi + Enter, faceți clic pe centru, apoi pe un colț (sau trageți de la centru la colț). Punctele atrag cursorul; tastați raza exactă + Enter. Tastată imediat după desenare, o dimensiune corectează forma. Esc, apoi un număr, stabilește laturile următorului poligon.
+hint-ellipse = Faceți clic pe centru, pe capătul unei semiaxe (sau trageți până la el), apoi cât de departe ajunge cealaltă. Punctele atrag cursorul; tastați fiecare semiaxă + Enter. Tastată imediat după desenare, o dimensiune corectează forma.
 hint-spline = Faceți clic pe punctele prin care trece curba (trageți de la primul pentru a-l plasa pe al doilea). Tastați o distanță + Enter pentru următorul punct spre indicator. Faceți clic pe primul punct sau apăsați Enter pentru a o închide; Esc o renunță.
 hint-mirror = Selectați piese, apoi faceți clic pe o față: copiile oglindite ajung de cealaltă parte a ei. Tastați un decalaj al planului față de față + Enter. Esc anulează.
 hint-revolve = Selectați un profil închis, faceți clic pe două puncte pentru axa sa din plan, apoi tastați un unghi exact între 0° și 360°.
-hint-planar-offset = Selectați un profil închis independent. Distanța indicatorului față de contur este decalajul (în interior micșorează); faceți clic pentru a confirma sau tastați o distanță exactă cu semn + Enter. Esc anulează.
+hint-planar-offset = Selectați un profil închis independent. Distanța indicatorului față de contur este decalajul (în interior micșorează); faceți clic pentru a confirma sau tastați o distanță exactă cu semn + Enter. Esc anulează. Profilul selectat rămâne.
 hint-helix = Creați o elice netedă în jurul oricărei axe 3D cu origine, direcție, rază, pas, spire, unghi de început și sens exacte; baleiați un dinte sau un cerc de-a lungul ei pentru un filet, arc sau bobină exacte (Uniune solidă pentru filet exterior, Scădere solidă pentru canal interior).
 helix-panel-title = ELICE
 helix-panel-help = Direcția axei poate indica oriunde în 3D. Curba galbenă este o previzualizare live care nu modifică nimic.
@@ -1787,9 +1859,9 @@ helix-circle-radius = Raza cercului (mm)
 action-create-helix = Creează elice
 hint-sweep = Selectați un profil dreptunghiular delimitat cu traseul său drept deschis, inspectați previzualizarea exactă, apoi apăsați Enter. Previzualizarea nu modifică niciodată documentul.
 hint-loft = Selectați 2–16 profile spline delimitate în ordinea crescătoare a cotei, inspectați previzualizarea exactă, apoi apăsați Enter. Previzualizarea nu modifică niciodată documentul.
-hint-shell = Selectați fața superioară stabilă, introduceți grosimea exactă a peretelui, apoi apăsați Enter. Previzualizarea nu modifică niciodată documentul.
-hint-fillet = Selectați o muchie sau mai multe cu Shift, introduceți raza exactă, apoi apăsați Enter. Raza rămâne editabilă în Istoricul caracteristicilor.
-hint-chamfer = Selectați o muchie sau mai multe cu Shift, introduceți distanța exactă, apoi apăsați Enter. Distanța rămâne editabilă în Istoricul caracteristicilor.
+hint-shell = Faceți clic pe fețele care trebuie să fie deschise; încă un clic închide fața la loc. Tastați grosimea peretelui și apăsați Enter. Instrumentul rămâne activ pentru piesa următoare; Spațiu sau Esc îl încheie.
+hint-fillet = Faceți clic pe muchiile de rotunjit; încă un clic scoate muchia. Tastați raza și apăsați Enter. Instrumentul rămâne activ pentru muchiile următoare; Spațiu sau Esc îl încheie.
+hint-chamfer = Faceți clic pe muchiile de teșit; încă un clic scoate muchia. Tastați distanța și apăsați Enter. Instrumentul rămâne activ pentru muchiile următoare; Spațiu sau Esc îl încheie.
 hint-hole = Tastați diametrul (6 = străpuns), diametrul și adâncimea (6 10) sau un filet și adâncimea sa (M8 12, găurit cu burghiul de filetare din bibliotecă), apoi faceți clic pe o față plană a unei piese. Fiecare clic găurește o gaură · 1 pas de anulare. Esc anulează.
 hint-draft = Selectați fețele de înclinat (Shift adaugă), tastați unghiul în grade (0.1 până la 45, negativ înclină spre exterior), apoi faceți clic pe fața neutră care își păstrează dimensiunea. 1 pas de anulare. Esc anulează.
 hint-solid-subtract = Faceți clic pe solidul țintă, apoi pe unealta de tăiere. Țineți Ctrl la clicul pe unealtă pentru a o păstra; Enter confirmă un pas de anulare.
@@ -1797,11 +1869,11 @@ hint-solid-trim = Faceți clic pe solidul țintă, apoi pe cel de tăiere. Tăie
 hint-solid-union = Faceți clic pe solidul țintă, apoi pe solidul de unit. Țineți Ctrl la clicul pe unealtă pentru a o păstra; Enter confirmă un pas de anulare.
 hint-solid-intersect = Faceți clic pe solidul țintă, apoi pe solidul care se suprapune. Țineți Ctrl la clicul pe unealtă pentru a o păstra; Enter confirmă volumul comun exact într-un pas de anulare.
 hint-solid-split = Faceți clic pe solidul țintă, apoi pe un divizor care îi traversează limita. Divizorul este întotdeauna păstrat; Enter confirmă partiția exactă într-un pas de anulare.
-hint-push-pull = Pentru o gaură străpunsă, desenați un profil închis pe cutie, activați Împinge/Trage, faceți clic în interiorul profilului, apoi pe fața opusă sau pe unul dintre punctele sau muchiile ei. Funcționează și tragerea; Tab parcurge suprapunerile. Distanța pozitivă împinge spre exterior, cea negativă trage spre interior. Confirmați o valoare tastată în milimetri cu Enter; Esc anulează.
-hint-move = Trageți un obiect sau faceți clic pe el și apoi pe destinație; tragerea peretelui interior al unei deschideri îi mută profilul fără a muta cutia gazdă. Ctrl comută oricând Mută/Copiază. După o copiere, tastați ×5 pentru a o repeta de cinci ori pe același vector sau /5 pentru a împărți distanța în cinci intervale egale. Tastele săgeți fixează deplasarea pe X, Y sau Z; Jos eliberează, iar Shift mută liber. Tastați o distanță de-a lungul axei sau a direcției arătate, sau x;y;z pentru un vector exact; Ctrl+C și Ctrl+V copiază și lipesc de asemenea selecția.
-hint-rotate = Selectați un obiect, apoi faceți clic pe centrul de rotație, direcția de început și unghiul final. Centrul se atașează la geometrie și poate fi în afara obiectului. Tastele săgeți blochează axa: → X, ← Y, ↑ Z, ↓ eliberează. Unghiurile se atașează la 15°; Shift este liber; Ctrl comută oricând Rotește/Copiază. Tastați un unghi și apăsați Enter sau Esc pentru a anula.
+hint-push-pull = Pentru o gaură străpunsă, desenați un profil închis pe cutie, activați Împinge/Trage, faceți clic în interiorul profilului, apoi pe fața opusă sau pe unul dintre punctele sau muchiile ei. Funcționează și tragerea; Tab parcurge suprapunerile. Distanța pozitivă împinge spre exterior, cea negativă trage spre interior. Dublul clic repetă ultima distanță pe altă față. Confirmați o valoare tastată în milimetri cu Enter; Esc anulează.
+hint-move = Trageți un obiect sau faceți clic pe el și apoi pe destinație; tragerea peretelui interior al unei deschideri îi mută profilul fără a muta cutia gazdă. Ctrl comută oricând Mută/Copiază. După o copiere, tastați ×5 pentru a o repeta de cinci ori pe același vector sau /5 pentru a împărți distanța în cinci intervale egale. Tastele săgeți fixează deplasarea pe X, Y sau Z; Jos eliberează. Aproape de o axă sau paralel ori perpendicular pe ultima muchie indicată, mutarea se fixează pe acea direcție; Shift o păstrează, chiar și când mutarea se atașează la un punct. Tastați o distanță de-a lungul axei sau a direcției arătate, sau x;y;z pentru un vector exact; [x;y;z] pune în acel punct colțul prins sau, dacă nu ați prins niciunul, colțul cel mai de jos al selecției; Ctrl+C și Ctrl+V copiază și lipesc de asemenea selecția.
+hint-rotate = Selectați un obiect, apoi faceți clic pe centrul de rotație, direcția de început și unghiul final. Centrul se atașează la geometrie și poate fi în afara obiectului. Tastele săgeți blochează axa: → X, ← Y, ↑ Z, ↓ eliberează. Unghiurile se atașează la 15°, un punct marcat dă unghiul exact; Shift este liber; Ctrl comută oricând Rotește/Copiază. Tastați un unghi sau o pantă, de ex. 3:12 ori 35%, și apăsați Enter; după o copiere, ×5 o repetă de cinci ori, iar /5 împarte unghiul în cinci. Esc anulează.
 hint-scale = Trageți un mâner al selecției: un colț scalează uniform, o muchie pe două axe, o față pe una, fiecare față de mânerul opus; țineți Ctrl pentru a scala față de centru. Faceți clic pe un mâner, mișcați și faceți clic din nou sau trageți în altă parte, departe de centru. Tastați un factor, câte unul pe axă ca x;y;z, sau o lungime cu unitate pentru o axă, și apăsați Enter. Tastele săgeți constrâng scalarea: → X, ← Y, ↑ Z, ↓ uniform. O confirmare este un pas de anulare; Esc anulează fără a modifica documentul.
-hint-measure = Faceți clic pe primul punct, apoi pe al doilea. Tastele săgeți blochează direcția măsurată: → X roșu, ← Y verde, ↑ Z albastru, ↓ o eliberează. Distanța este doar o citire — nu modifică niciodată modelul. Esc o șterge.
+hint-measure = Faceți clic pe primul punct, apoi pe al doilea. Trageți de la o muchie pentru a lăsa o linie ajutătoare paralelă cu ea sau de la un colț pentru un punct ajutător; introduceți distanța exactă, inclusiv imediat după ce eliberați butonul. Tastele săgeți blochează direcția măsurată: → X roșu, ← Y verde, ↑ Z albastru, ↓ o eliberează. Aproape de o axă sau paralel ori perpendicular pe ultima muchie indicată, măsurarea se fixează pe acea direcție; Shift o păstrează. Două clicuri doar citesc distanța și nu modifică niciodată modelul. Esc o șterge.
 hint-fit-underlay = Faceți clic pe două puncte de pe liniile unui fundal, apoi pe cele două puncte ale modelului pe care trebuie să ajungă. Fundalul se rotește și se mută, și se scalează doar când această opțiune este activă în meniul Instrumente. Un pas de anulare; Esc anulează.
 hint-trim-underlay-line = Faceți clic pe o linie a unui desen: porțiunea ei dintre liniile care o intersectează acolo dispare
 hint-extend-underlay-line = Faceți clic pe o linie a unui desen lângă un capăt: acel capăt se prelungește până la următoarea linie pe care o întâlnește
@@ -1819,6 +1891,7 @@ hint-text-into-underlay = Tastați textul, faceți clic unde începe, apoi face�
 hint-dimension-into-underlay = Faceți clic pe două puncte, apoi unde merge linia de cotă
 hint-aligned-dimension-into-underlay = Faceți clic pe două puncte, apoi unde merge linia de cotă; măsoară distanța lor reală
 hint-continued-dimension-into-underlay = Continuă de la cota aleasă sau ultima desenată: fiecare clic desenează următoarea pe linia ei
+hint-baseline-dimension-into-underlay = Măsoară de la primul punct al cotei alese sau ultimei desenate: fiecare clic desenează încă una, cu un pas mai în afară
 hint-angular-dimension-into-underlay = Două linii sau vârful și câte un punct pe fiecare latură, apoi unde merge arcul
 hint-radius-dimension-into-underlay = Faceți clic pe un cerc sau arc, apoi unde merge textul: R și raza sa
 hint-diameter-dimension-into-underlay = Faceți clic pe un cerc sau arc, apoi unde merge textul: Ø și diametrul său
@@ -1835,6 +1908,7 @@ digest-opened-document = „{ $path }” a fost deschis — identitatea canonic�
 digest-opened-recovery = Avertisment: a fost deschisă sursa de recuperare „{ $source }” deoarece „{ $requested }” este indisponibil sau corupt. Documentul recuperat este nesalvat; folosiți Salvează ca pentru a-l păstra în siguranță.
 digest-opened-work-recovery = Avertisment: munca nesalvată din „{ $path }” a fost restaurată din punctul său de control „{ $source }”. Documentul restaurat este nesalvat; folosiți Salvează ca pentru a-l păstra.
 digest-opened-underlay-reset = Avertisment: fundalul „{ $underlay }” din „{ $path }” conținea ceva ce această versiune nu mai acceptă: { $reason }. Salvarea îl păstrează așa.
+digest-opened-underlay-numbers = Cotele desenate în „{ $underlay }” din „{ $path }” arată acum dimensiunea modelului (modificate: { $count }). Desenul este plasat la scară, iar versiunile mai vechi arătau lungimea liniilor lui. Salvarea păstrează așa.
 digest-opened-work-recovery-step-damaged = Avertisment: ultimele editări din punctul de control al muncii nesalvate din „{ $path }” nu au putut fi citite ({ $reason }). Munca până la editarea dinaintea lor a fost restaurată.
 digest-opened-without-work-recovery = „{ $path }” a fost deschis fără recuperarea muncii, deoarece dosarul său este doar în citire sau blocarea de recuperare nu poate fi obținută acolo: munca nesalvată nu este salvată periodic, deci salvați-o în alt dosar cu Salvează ca pentru a o păstra.
 digest-opened-without-history = Avertisment: „{ $path }” a fost deschis fără istoricul de anulare ({ $reason }). Modelul este complet.
@@ -1877,6 +1951,31 @@ digest-selected-all = Selectate { $count ->
         [few] { $count } instanțe
        *[other] { $count } de instanțe
     }
+digest-window-left-drawing = { $count ->
+        [one] Un obiect al desenului a fost lăsat deoparte
+        [few] { $count } obiecte ale desenului au fost lăsate deoparte
+       *[other] { $count } de obiecte ale desenului au fost lăsate deoparte
+    }; pentru a selecta obiecte ale desenului, porniți „Desenează în desen”
+digest-window-left-parts = { $count ->
+        [one] O piesă a fost lăsată deoparte
+        [few] { $count } piese au fost lăsate deoparte
+       *[other] { $count } de piese au fost lăsate deoparte
+    }; pentru a selecta piese, opriți „Desenează în desen”
+digest-window-left-parts-group = { $count ->
+        [one] O piesă a fost lăsată deoparte
+        [few] { $count } piese au fost lăsate deoparte
+       *[other] { $count } de piese au fost lăsate deoparte
+    }; pentru a selecta piese, închideți cu Esc grupul deschis al desenului
+digest-window-left-parts-brush = { $count ->
+        [one] O piesă a fost lăsată deoparte
+        [few] { $count } piese au fost lăsate deoparte
+       *[other] { $count } de piese au fost lăsate deoparte
+    }; pentru a selecta piese, încheiați pensula cu Esc
+digest-window-left-other-kind = { $count ->
+        [one] Un obiect a fost lăsat deoparte
+        [few] { $count } obiecte au fost lăsate deoparte
+       *[other] { $count } de obiecte au fost lăsate deoparte
+    }; Shift adaugă doar piese la piese și obiecte ale desenului la obiecte ale desenului
 digest-inverted-selection = Selecție inversată · { $count ->
         [one] { $count } instanță selectată
         [few] { $count } instanțe selectate
@@ -1887,8 +1986,17 @@ digest-selected-group = Grupul „{ $name }” selectat · { $count ->
         [few] { $count } membri
        *[other] { $count } de membri
     }
+digest-group-has-no-visible-part = Grupul „{ $name }” nu are nicio piesă vizibilă, așa că nu poate fi selectat; afișează mai întâi o piesă din el
 digest-entered-group-context = Editare grup · obiectele din exterior sunt izolate
 digest-entered-component-context = Editare definiție componentă · instanțele partajate urmează
+digest-local-deleted = Piese șterse din componentă: { $count } · copii ale ei schimbate: { $copies } · 1 pas de anulare
+digest-local-colored = Piese recolorate din componentă: { $count } · copii ale ei schimbate: { $copies } · 1 pas de anulare
+digest-local-colored-under-copy = Piese recolorate din componentă: { $count } · copii: { $copies }. Această copie are o culoare proprie care le acoperă; resetează culoarea întregii componente ca să le vezi
+digest-local-copies-follow = copii schimbate: { $copies }
+digest-local-one-copy-follows = s-a schimbat numai această copie: piesa avea în ea un loc al ei
+digest-local-delete-would-empty = Nu s-a șters: o componentă are nevoie de cel puțin o piesă. Ieși cu Esc și șterge toată componenta
+digest-open-part-does-not-move = Nu s-a mutat: forma acestei piese este deschisă pentru editare. Ieși cu Esc și mută toată piesa
+digest-arrange-no-place = Nu s-a mutat: noul loc nu poate fi stabilit. Piesa se află într-un grup sau într-o componentă turtită complet, sau ar ajunge prea departe
 digest-exited-edit-context = S-a ieșit dintr-un context de editare
 digest-grouped = { $count ->
         [one] { $count } instanță a fost grupată fără a fi mutată
@@ -1901,15 +2009,50 @@ digest-ungrouped = { $count ->
        *[other] { $count } de elemente au fost descompuse fără a fi mutate
     } · 1 pas de anulare
 digest-made-component = Componenta „{ $name }” este gata · { $count ->
-        [one] { $count } instanță partajată
-        [few] { $count } instanțe partajate
-       *[other] { $count } de instanțe partajate
+        [one] { $count } piesă
+        [few] { $count } piese
+       *[other] { $count } de piese
     }
+digest-exploded-component = Componenta „{ $name }” este acum un grup, piesele ei au rămas la locul lor · piese: { $count } · 1 pas de anulare
+digest-exploded-objects = Descompuse: grupuri { $groups }, componente { $components } · totul a rămas la locul lui · 1 pas de anulare
+component-refused-open-component = Nu este posibil într-o componentă deschisă. Ieșiți mai întâi din ea cu Esc
+component-refused-open-group = Acest grup este deschis. Ieșiți din el cu Esc, apoi selectați-l
+component-refused-hidden = Piesele sunt ascunse. Afișați-le mai întâi, ca să se vadă din ce va fi făcută componenta
+component-refused-empty-group = Grupul nu are piese. Puneți mai întâi piese în el
+component-refused-one-part = O singură piesă nu ajunge pentru o componentă. Selectați mai multe piese sau un grup
+component-refused-inside-component = „{ $part }” face parte dintr-o componentă. Deschideți acea componentă sau descompuneți-o mai întâi
+component-refused-single-part = „{ $part }” este o singură piesă și nu are în ce să fie descompusă
+component-refused-own-shape = Componenta „{ $part }” are, pe lângă piesele ei, și o formă proprie, care s-ar pierde. Deschideți componenta și ștergeți mai întâi acea formă
+component-held-collection = „{ $part }” este în colecția „{ $holder }”, care ar pierde-o. Scoateți-o mai întâi din colecție
+component-held-mate = Constrângerea { $holder } ține „{ $part }” și s-ar pierde. Ștergeți mai întâi constrângerea și refaceți-o apoi
+component-held-assembly-joint = Articulația { $holder } ține „{ $part }” și s-ar pierde. Ștergeți mai întâi articulația și refaceți-o apoi
+component-held-spring = Arcul { $holder } este prins de „{ $part }” și s-ar pierde. Ștergeți mai întâi arcul și refaceți-l apoi
+component-held-ground-contact = Contactul cu solul { $holder } este pe „{ $part }” și s-ar pierde. Ștergeți mai întâi contactul și refaceți-l apoi
+component-held-interface = Interfața mecanică { $holder } este pe „{ $part }” și s-ar pierde. Ștergeți mai întâi interfața și refaceți-o apoi
+component-held-pin-joint = Îmbinarea cu știfturi „{ $holder }” ține „{ $part }” și s-ar pierde. Ștergeți mai întâi îmbinarea și refaceți-o apoi
+component-held-joint = Îmbinarea { $holder } ține „{ $part }” și s-ar pierde. Ștergeți mai întâi îmbinarea și refaceți-o apoi
+component-held-contact-joint = Programul declară pentru „{ $part }” îmbinarea „{ $holder }”, care s-ar pierde. Ștergeți mai întâi linia ei joint() din program și declarați-o din nou apoi
+component-held-recipe = Rețeta de asamblare așază „{ $part }” și nu ar mai găsi-o. Ștergeți mai întâi rețeta și refaceți-o apoi
+component-held-clearance = Volumul liber { $holder } ține de „{ $part }” și s-ar pierde. Ștergeți mai întâi volumul și refaceți-l apoi
+component-held-sheet = Planșa „{ $holder }” arată „{ $part }” și nu ar mai găsi-o. Ștergeți mai întâi planșa și desenați-o din nou apoi
+component-held-code = „{ $part }” are codul de producție { $holder }, care s-ar pierde. Ștergeți mai întâi codul și atribuiți-l din nou apoi
+component-held-grounded = „{ $part }” este fixată, iar celelalte piese nu. Fixați-le pe toate sau pe niciuna și încercați din nou
+component-held-category = „{ $part }” are categoria { $holder }, iar celelalte piese nu, așa că s-ar pierde. Dați tuturor aceeași categorie sau ștergeți-o și încercați din nou
 digest-made-unique = Făcut unic — definiție nouă, celelalte instanțe neatinse · 1 pas de anulare
 digest-undo = Anulare — un lot de comenzi a fost revocat
 digest-redo = Refacere
+digest-view-place-undone = Anulare — vederea este din nou la locul anterior pe planșă
+digest-view-place-redone = Refacere — vederea este din nou la locul ales pe planșă
 digest-annotation-picked = Adnotarea { $name }: { $text }
 digest-annotation-line-picked = Linia desenată { $name }
+digest-annotation-lost = Cota { $name } nu mai măsoară nimic: { $why }. Când a fost desenată, arăta { $value }; ștergeți-o sau desenați-o din nou.
+annotation-lost-part-deleted = piesa { $part } a fost ștearsă
+annotation-lost-point-gone = punctul măsurat pe piesa { $part } nu mai există
+annotation-lost-ambiguous = două puncte ale piesei { $part } ar putea fi cel măsurat
+annotation-lost-points-meet = ambele ei puncte sunt acum în același loc
+digest-annotation-fixed = Adnotarea { $name }: { $text }. Un capăt care nu este pe o piesă rămâne pe loc.
+digest-annotation-deleted = Adnotarea { $name } a fost ștearsă · 1 pas de anulare
+digest-annotation-of-program = Adnotarea { $name } este creată de program, de aceea nu a fost ștearsă. Eliminați-o din program.
 digest-deleted = { $count ->
         [one] { $count } instanță ștearsă
         [few] { $count } instanțe șterse
@@ -1923,17 +2066,27 @@ digest-purged-unused = { $count ->
 digest-cancelled = Anulat
 digest-exact-rectangle = Dreptunghi exact { $width } × { $depth } mm — urmează Împinge/Trage
 digest-exact-line = Linie deschisă exactă { $length } mm · 1 pas de anulare
-digest-line-closed = Profil de linie închis cu { $count ->
-        [one] { $count } segment
-        [few] { $count } segmente
-       *[other] { $count } de segmente
+digest-line-closed = Contur închis cu { $count ->
+        [one] { $count } muchie
+        [few] { $count } muchii
+       *[other] { $count } de muchii
     } — gata pentru Împinge/Trage · 1 pas de anulare
+digest-edge-loop-crosses = { $edge } — nu s-a creat nicio față: muchiile pe care le închide se intersectează sau se ating între capete. Desenați-le astfel încât să se întâlnească doar la capete
+digest-edge-loop-not-flat = { $edge } — nu s-a creat nicio față: muchiile pe care le închide nu sunt într-un singur plan. Desenați-le într-un singur plan ca să obțineți o față
+digest-edge-loop-too-many = { $edge } — nu s-a creat nicio față: aici se închid mai mult de { $count } de muchii. Desenați conturul cu mai puține
 digest-exact-circle = Cerc exact R { $radius } mm — urmează Împinge/Trage · 1 pas de anulare
-digest-exact-arc = Arc exact cu bombare de { $bulge } mm — urmează Împinge/Trage · 1 pas de anulare
+digest-exact-arc = Arc exact cu bombare de { $bulge } mm — o linie între capetele lui creează o față · 1 pas de anulare
 digest-exact-polygon = Poligon exact cu { $sides } laturi R { $radius } mm — urmează Împinge/Trage · 1 pas de anulare
 digest-polygon-sides = Următorul poligon: { $sides } laturi
 digest-polygon-invalid-sides = Un poligon necesită un număr întreg de laturi de la 3 la { $max }
 digest-sketch-invalid-length = Tastați o lungime mai mare decât zero, de ex. 25, 2.5 cm sau 600+2*18
+digest-offset-invalid = Tastați o lungime mai mare decât zero, de ex. 2500, un pas pe axe, de ex. 300;400, sau o lungime și un unghi, de ex. 1000<45
+digest-shape-too-small = Nu s-a desenat nimic: punctul este în același loc cu cel dinainte. Faceți clic mai departe
+digest-shape-no-area = Nu s-a desenat nimic: toate punctele sunt pe o singură dreaptă, deci forma nu are suprafață. Faceți clic pe un punct de lângă ea
+digest-shape-crosses = Conturul nu poate fi închis: s-ar intersecta cu el însuși. Apăsați Esc și desenați-l din nou fără intersecție
+digest-shape-not-flat = Conturul nu poate fi închis: punctele lui nu sunt într-un singur plan. Apăsați Esc și desenați-l din nou cu toate punctele într-un singur plan
+digest-shape-too-few-points = O formă închisă are nevoie de cel puțin { $count } puncte. Faceți clic pe mai multe puncte înainte de a o închide
+digest-shape-too-many-edges = Conturul nu poate fi închis: are mai mult de { $count } de muchii. Apăsați Esc și desenați-l cu mai puține
 digest-rectangle-invalid-size = Tastați lățimea și adâncimea ca două lungimi mai mari decât zero, de ex. 80;60 sau 8 cm x 6 cm
 digest-exact-ellipse = Elipsă exactă cu semiaxele { $radius_x } × { $radius_y } mm — urmează Împinge/Trage · 1 pas de anulare
 digest-exact-spline = Spline închis exact prin { $count ->
@@ -1949,7 +2102,7 @@ digest-hole-created = Gaură executată · 1 pas de anulare
 digest-hole-invalid-size = Tastați gaura ca 6, 6 10 sau M8 12
 digest-hole-face-required = Faceți clic pe o față a unei piese pentru a o găuri
 digest-draft-created = Fețe înclinate · 1 pas de anulare
-digest-draft-invalid-angle = Tastați unghiul de înclinare în grade
+digest-draft-invalid-angle = Tastați unghiul de înclinare în grade sau o pantă, de ex. 5%
 digest-draft-faces-required = Selectați mai întâi fețele de înclinat
 digest-draft-neutral-required = Faceți clic pe fața neutră a piesei
 digest-pocket-depth-edited = Adâncimea buzunarului a fost schimbată la { $depth } mm · 1 pas de anulare
@@ -1958,7 +2111,10 @@ digest-revolve-committed = Rotația { $angle }° a fost confirmată · 1 pas de 
 digest-revolve-invalid-angle = Unghiul de rotație trebuie să fie mai mare de 0° și cel mult 360°
 digest-planar-offset-live = Previzualizare decalaj plan { $distance } mm · document neschimbat
 digest-planar-offset-committed = Decalajul plan { $distance } mm a fost confirmat · 1 pas de anulare
-digest-planar-offset-invalid-distance = Distanța decalajului plan trebuie să fie nenulă și să nu facă profilul să se prăbușească
+digest-planar-offset-zero = Tastați o distanță diferită de zero sau îndepărtați indicatorul de contur
+digest-planar-offset-stretched = Conturul se află într-un grup întins mai mult pe o axă decât pe alta, așa că nicio distanță nu se potrivește de jur împrejur. Dați mai întâi grupului aceeași scară pe toate axele
+digest-planar-offset-collapses = La această distanță nu mai rămâne nimic din contur; tastați o distanță mai mică
+digest-planar-offset-too-many = Conturul are peste { $count } laturi înainte sau după decalaj; desenați-l cu mai puține
 digest-helix-live = Previzualizare elice · document neschimbat
 digest-helix-axis-selection-required = Selectați o muchie dreaptă înainte de a folosi geometria ca axă a elicei
 digest-helix-axis-selected = Muchia selectată a fost încărcată ca axă 3D exactă · document neschimbat
@@ -1977,6 +2133,7 @@ digest-loft-live = Previzualizare loft exact cu profile spline · document nesch
 digest-loft-committed = Loftul a fost confirmat · 1 pas de anulare
 digest-loft-invalid-inputs = Loftul necesită 2–16 profile spline delimitate în ordinea strict crescătoare a cotei
 digest-general-finish-live = Previzualizare caracteristică exactă { $amount } mm · document neschimbat
+digest-general-finish-unchecked = Forma cu { $amount } mm nu poate fi previzualizată; Enter o aplică fără verificare exactă
 digest-general-finish-committed = Caracteristica exactă { $amount } mm a fost confirmată · 1 pas de anulare
 digest-drawn-shape-pocket-live = Buzunar de { $amount } mm în piesa { $part } · Enter confirmă
 digest-drawn-shape-boss-live = Proeminență de { $amount } mm din piesa { $part } · Enter confirmă
@@ -1984,8 +2141,14 @@ digest-drawn-shape-pocket-committed = Buzunarul de { $amount } mm în piesa { $p
 digest-drawn-shape-boss-committed = Proeminența de { $amount } mm pe piesa { $part } a fost confirmată · 1 pas de anulare
 digest-drawn-shape-part-live = Piesă nouă { $part } de { $amount } mm din forma desenată · Enter confirmă
 digest-drawn-shape-part-committed = Piesa nouă { $part } de { $amount } mm a fost confirmată · 1 pas de anulare
+digest-drawn-shape-left-uncut = Nu s-a tăiat în: { $parts }. Desenați forma și pe ele sau uniți mai întâi piesele
 model-drawn-shape-tool = Unealtă din forma desenată
 digest-general-finish-invalid-amount = Grosimea carcasei, raza racordării sau distanța teșirii trebuie să fie pozitive
+digest-finish-pick-edge = Faceți mai întâi clic pe o muchie a unei piese
+digest-finish-pick-face = Faceți mai întâi clic pe o față a unei piese
+error-finish-other-part = Selecția aparține unei singure piese. Terminați-o cu Enter, apoi selectați pe cealaltă piesă
+error-finish-too-many = Nu se pot selecta mai multe odată. Terminați-le pe acestea cu Enter, apoi selectați restul
+error-finish-mesh = Această piesă este o plasă și nu are muchii sau fețe care să poată fi selectate. Convertiți-o mai întâi în solid
 digest-pocket-invalid-depth = Adâncimea buzunarului trebuie să fie pozitivă și mai mică decât înălțimea țintei
 digest-parameter-applied = Nodul evaluatorului { $node } a fost recalculat la { $value } mm · 1 pas de anulare
 error-parameter-expression = Expresia parametrului nu a fost aplicată: { $reason }
@@ -1994,6 +2157,7 @@ digest-solid-tool-target-selected = Țintă selectată — faceți clic pe solid
 digest-solid-split-target-selected = Țintă selectată — faceți clic pe divizorul care traversează limita; va fi păstrat
 digest-solid-tool-distinct = Ținta și unealta trebuie să fie solide diferite
 digest-solid-tool-invalid = Aceste solide nu formează un rezultat exact suportat de Unelte solide
+digest-solid-tool-removes-nothing = Cele două solide nu se suprapun, deci nu s-ar schimba nimic. Mutați solidul unealtă în solidul țintă și încercați din nou
 digest-solid-tool-live = Previzualizare { $operation } — { $tool } · Enter confirmă 1 pas de anulare
 digest-solid-subtract-committed = Scăderea a fost confirmată · unealtă consumată · 1 pas de anulare
 digest-solid-subtract-kept-committed = Scăderea a fost confirmată · unealtă păstrată · 1 pas de anulare
@@ -2008,17 +2172,26 @@ digest-push-pull-live = Împinge/Trage { $distance } — înălțimea rezultată
         [few] { $count } instanțe urmează
        *[other] { $count } de instanțe urmează
     }
+digest-push-pull-face-live = Împinge/Trage { $distance }
 digest-push-pull-profile-live = Împinge/Trage inteligent { $distance } — extinderea rezultată a profilului { $extent } mm
 digest-push-pull-committed-height = Confirmat — Împinge/Trage { $distance }; înălțime { $height } mm · 1 pas de anulare
 digest-push-pull-committed-profile = Confirmat — muchia profilului { $distance } · 1 pas de anulare
 digest-exact-value-applied = Împinge/Trage exact aplicat — { $value }
 digest-awaited-value-dropped = { $value } nu a fost aplicat: unealta, selecția sau modelul s-au schimbat în timp ce se calcula rezultatul exact
+digest-awaited-edit-dropped = { $tool } nu a fost executat: unealta, selecția sau modelul s-au schimbat în timp ce se calcula rezultatul exact
+digest-waiting-dropped = ce ați apăsat, tastat sau ales între timp a fost omis
+digest-close-waits = Fereastra se închide imediat ce modificarea este calculată; Esc oprește calculul
+digest-close-waits-its-turn = Fereastra se închide imediat ce este gata ce ați cerut înainte
+digest-waits-for-edit = Se face imediat ce modificarea este calculată; Esc oprește calculul
+digest-waits-its-turn = Se face imediat ce este gata ce ați cerut înainte
+digest-waiting-taken-back = Ultima acțiune cerută a fost anulată; ce ați cerut înaintea ei continuă
+digest-exact-calculation-cancelled = Calculul a fost anulat și nimic nu s-a schimbat; puteți tasta altă valoare
 digest-push-pull-invalid-distance = Tastați o distanță diferită de zero, de ex. 25 pentru a trage, -10 pentru a împinge sau 2.5 cm
 digest-push-pull-not-possible = Împinge/Trage { $distance } nu este posibil: fața nu se poate deplasa atât de mult, de exemplu prin întreaga piesă; nimic nu s-a schimbat
 digest-move-live = Mută { $distance } mm · { $vector }
 digest-copy-live = Copiază { $distance } mm · { $vector } · definiție partajată
 digest-move-committed = Mutat { $distance } mm · doar transformarea instanței · 1 pas de anulare
-digest-copy-committed = Copiat { $distance } mm · aceeași definiție, instanță nouă · 1 pas de anulare
+digest-copy-committed = Copiat { $distance } mm · copia are forma comună cu originalul · 1 pas de anulare
 digest-copy-array-multiplied = Șir de copii — { $count ->
         [one] { $count } copie
         [few] { $count } copii
@@ -2029,11 +2202,37 @@ digest-copy-array-divided = Șir de copii — distanța împărțită în { $cou
         [few] { $count } intervale egale
        *[other] { $count } de intervale egale
     } · 1 pas de anulare
+digest-turn-array-multiplied = Copii rotite — { $count ->
+        [one] { $count } copie
+        [few] { $count } copii
+       *[other] { $count } de copii
+    }, fiecare cu { $angle }° mai departe · 1 pas de anulare
+digest-turn-array-divided = Copii rotite — { $angle }° împărțite în { $count ->
+        [one] { $count } unghi egal
+        [few] { $count } unghiuri egale
+       *[other] { $count } de unghiuri egale
+    } · 1 pas de anulare
+digest-turn-array-left-out = { $count ->
+        [one] { $count } copie omisă: ar sta în original sau în altă copie
+        [few] { $count } copii omise: ar sta în original sau în altă copie
+       *[other] { $count } de copii omise: ar sta în original sau în altă copie
+    }
+digest-turn-array-in-original = Toate copiile ar sta în original. Tastează alt unghi sau mai puține copii
 digest-copy-array-invalid = Numărul din șirul de copii trebuie să fie un întreg de la 1 la { $limit }
-digest-copy-array-limit-exceeded = { $copies } copii noi depășesc limita de { $limit }
-digest-copy-array-unavailable = Copiați mai întâi un obiect cu Mută, apoi introduceți ×N sau /N înainte de a schimba modelul sau selecția
-digest-align-live = Previzualizare aliniere — { $axis } { $mode } · doar transformarea instanței
-digest-align-committed = Instanța a fost aliniată exact · definiția partajată neatinsă · 1 pas de anulare
+digest-copy-array-limit-exceeded = Ar fi { $copies } piese noi, iar limita la o singură editare este { $limit }. Fă mai puține copii sau copiază mai puține piese
+copy-refused-hidden = Nu s-a copiat: „{ $name }” este ascunsă. Afișeaz-o mai întâi, apoi copiaz-o din nou
+copy-refused-empty-group = Grupul „{ $name }” nu are nicio piesă de copiat. Pune mai întâi o piesă în el sau selectează alt grup
+copy-refused-shape-gone = Forma copiată a piesei „{ $name }” nu mai este în document. Anulează eliminarea ei sau copiază din nou piesa
+copy-refused-shape-changed = Forma piesei „{ $name }” s-a schimbat de când a fost copiată. Copiaz-o din nou ca s-o lipești așa cum este acum
+copy-refused-flat-group = „{ $name }” se află într-un grup turtit în plan, unde o copie nu are loc. Scoate-o mai întâi din acel grup
+copy-refused-placement = O copie a piesei „{ $name }” ar ajunge în afara spațiului pe care îl poate cuprinde modelul. Folosește o distanță mai mică
+copy-refused-no-number = Documentul nu mai are niciun număr liber pentru o piesă nouă. Copiază piesele într-un document nou
+copy-refused-too-many-objects = Obiecte selectate: { $count }; o editare acceptă cel mult { $limit }. Selectează mai puține sau grupează-le mai întâi
+copy-joints-left = copiile nu au îmbinările dintre piesele copiate ({ $count }); setează-le din nou
+digest-copy-array-unavailable = Copiază mai întâi un obiect cu Mută sau Rotește (Ctrl), apoi tastează ×N sau /N înainte de a schimba modelul sau selecția
+digest-align-live = Previzualizare aliniere — { $axis } { $mode }
+digest-align-committed = Aliniat · 1 pas de anulare
+digest-arrange-nothing-to-move = Nimic de mutat: obiectele stau deja așa
 digest-distribute-live = Previzualizare distribuție — { $count ->
         [one] { $count } instanță
         [few] { $count } instanțe
@@ -2044,7 +2243,8 @@ digest-distribute-gaps-live = Previzualizare distribuție — { $count ->
         [few] { $count } instanțe
        *[other] { $count } de instanțe
     } · spații egale de { $spacing } mm pe { $axis }
-digest-distribute-committed = Instanțele au fost distribuite exact · definițiile partajate neatinse · 1 pas de anulare
+digest-distribute-committed = Distribuit uniform · 1 pas de anulare
+digest-distribute-no-room = Nu s-a distribuit: de-a lungul acestei axe obiectele se suprapun sau stau în același loc
 digest-linear-pattern-live = Previzualizare model liniar — { $count } în total · { $spacing } mm pe { $axis } · definiție partajată
 digest-linear-pattern-committed = Modelul liniar a fost confirmat exact · definiția partajată neatinsă · 1 pas de anulare
 digest-rectangular-pattern-live = Previzualizare model dreptunghiular — { $count } în total · { $primary-spacing } mm pe { $primary-axis } × { $secondary-spacing } mm pe { $secondary-axis } · definiție partajată
@@ -2053,8 +2253,27 @@ digest-circular-pattern-live = Previzualizare model circular — { $count } în 
 digest-circular-pattern-committed = Modelul circular a fost confirmat exact · definiția partajată neatinsă · 1 pas de anulare
 digest-move-anchor-set = Punctul de ancorare a mutării a fost setat — faceți clic pe destinație sau trageți de obiect
 digest-move-direction-missing = Indicați mai întâi direcția mutării, apoi tastați distanța — sau tastați x;y;z
+digest-move-invalid = Tastați o distanță, de ex. 250, un pas, de ex. 100;0;50, sau punctul de destinație, de ex. [1000;0;2800]
+digest-move-already-there = Este deja acolo, nu e nimic de mutat
+digest-selection-position-invalid = { $value } nu este o coordonată, nimic nu s-a mutat: { $reason }
 digest-push-pull-anchor-set = Punctul de ancorare Împinge/Trage a fost setat — mișcați indicatorul, apoi faceți clic pentru a confirma
+digest-push-pull-nothing-to-repeat = Dublul clic repetă ultimul Împinge/Trage, dar încă nu a fost niciunul: faceți clic o dată, apoi tastați sau indicați distanța
 digest-push-pull-exact-failed = Împinge/Trage: evaluarea exactă a eșuat, document neschimbat: { $reason }
+digest-exact-refused = Neaplicat: { $reason }
+error-exact-out-of-time = calculul exact nu s-a terminat la timp; introduceți din nou valoarea sau alta și apăsați Enter
+error-exact-outline = din contur nu rezultă un solid, poate că se intersectează pe sine; desenați-l fără intersectări
+error-exact-revolve = conturul nu poate fi rotit în jurul acestei axe; plasați axa lângă contur sau de-a lungul muchiei lui, nu prin el
+error-exact-offset = la această distanță este posibil să nu mai rămână nimic din contur; introduceți una mai mică
+error-exact-sweep = conturul nu poate fi condus de-a lungul acestui traseu; poate că o curbă este prea strânsă pentru lățimea lui
+error-exact-loft = aceste contururi nu pot fi unite într-un solid; desenați-le mai asemănătoare și orientate la fel
+error-exact-round = aceste muchii nu pot fi rotunjite cu această rază; introduceți una mai mică sau selectați alte muchii
+error-exact-round-largest = această rază nu încape pe muchiile selectate; cea mai mare care încape este { $largest } mm
+error-exact-chamfer = aceste muchii nu pot fi teșite cu această distanță; introduceți una mai mică sau selectați alte muchii
+error-exact-chamfer-largest = această distanță nu încape pe muchiile selectate; cea mai mare care încape este { $largest } mm
+error-exact-shell = pereți atât de groși nu încap în piesă; introduceți o grosime mai mică
+error-exact-face = fața nu poate fi deplasată atât de departe; introduceți altă distanță
+error-exact-other = această formă nu poate fi construită; introduceți altă valoare
+error-exact-no-result = calculul exact nu a dat niciun rezultat; încercați din nou, iar dacă se repetă, reporniți Kečup
 digest-move-start-missed = Mutarea trebuie să înceapă pe o instanță — selecția curentă a fost păstrată
 digest-rotate-live = Rotește { $angle }° în jurul { $axis } · doar transformarea instanței
 digest-rotate-copy-live = Copie rotită { $angle }° în jurul { $axis } · definiție partajată
@@ -2065,7 +2284,7 @@ digest-rotate-arm-too-short = Rotirea trebuie să înceapă departe de centrul o
 digest-rotate-axis-locked = Axa de rotație: { $axis }
 digest-move-axis-locked = Axa de mutare: { $axis }
 digest-line-axis-locked = Direcția liniei: { $axis }
-digest-rotate-invalid-angle = Tastați un unghi în grade între -360 și 360
+digest-rotate-invalid-angle = Tastați un unghi în grade între -360 și 360 sau o pantă, de ex. 3:12 ori 35%
 digest-scale-live = Previzualizare scalare { $axis } ×{ $factor } · eliberați sau faceți clic pentru a confirma
 digest-scale-committed = Scalarea { $axis } ×{ $factor } a fost confirmată · 1 pas de anulare
 digest-scale-axis-locked = Mod de scalare: { $axis }
@@ -2076,7 +2295,8 @@ digest-scale-length-needs-one-axis = O lungime tastată setează o singură dime
 digest-scale-invalid-factor = Tastați un factor de scalare mai mare decât 0 și diferit de 1
 digest-scale-refused-placement = Plasarea salvată a acestei piese o scalează deja; Scalarea funcționează doar pe piese a căror plasare doar le mută și le rotește
 digest-scale-refused-shared = Piesa își partajează definiția cu alte copii; folosiți mai întâi Fă unic, apoi scalați-o
-digest-scale-refused-assembly = Un ansamblu nu poate fi scalat; scalați în schimb piesele sale
+digest-scale-refused-shared-twice = Două dintre piesele alese sunt copii ale aceleiași forme, iar scalarea schimbă forma. Alege doar una dintre ele; celelalte se schimbă odată cu ea
+digest-scale-refused-component = O componentă nu poate fi scalată ca întreg; desfaceți-o cu Ctrl+Shift+G și scalați piesele ei
 digest-scale-refused-no-solid = Pot fi scalate doar piesele cu un solid exact
 digest-scale-refused-thread = Piesa are o gaură filetată sau un filet modelat, iar un filet scalat nu mai are dimensiunea standard (M6 nu ar mai fi M6); eliminați filetul sau faceți-l cosmetic mai întâi
 digest-scale-refused-sheet-metal = Piesa este din tablă: desfășurata și tabelul de îndoire provin din grosimea, îndoirile și razele ei, pe care o scalare nu le-ar schimba; editați-le pe acestea
@@ -2084,28 +2304,49 @@ digest-scale-refused-shear = Pe această axă piesa rotită ar fi forfecată; sc
 digest-drawing-copy = Obiectele desenului au fost copiate. Apasă Ctrl+V pentru a lipi.
 digest-drawing-copy-failed = Aceste obiecte de desen nu au putut fi copiate.
 digest-drawing-paste-place = Fă clic pentru a plasa copia. Apasă Esc pentru a anula.
+digest-drawing-pasted = { $count ->
+        [one] { $count } obiect lipit
+        [few] { $count } obiecte lipite
+       *[other] { $count } de obiecte lipite
+    } în desen · 1 pas de anulare
 digest-clipboard-unsupported = Această selecție nu poate fi transferată. Verifică tipurile de obiecte, dimensiunea și desenul de destinație.
 digest-clipboard-linetype = Desenul nu a fost modificat. Tipul de linie { $name } lipsește sau are o definiție incompatibilă.
+digest-clipboard-linetype-otherwise = Desenul nu a fost modificat. Tipul de linie { $name } are acum alt model decât liniile copiate. Dați alt tip de linie liniilor care îl folosesc, apoi lipiți din nou.
 digest-copied-to-clipboard = { $count ->
-        [one] { $count } instanță copiată
-        [few] { $count } instanțe copiate
-       *[other] { $count } de instanțe copiate
+        [one] { $count } piesă copiată
+        [few] { $count } piese copiate
+       *[other] { $count } de piese copiate
     } în clipboard
 digest-cut-to-clipboard = { $count ->
-        [one] { $count } instanță decupată
-        [few] { $count } instanțe decupate
-       *[other] { $count } de instanțe decupate
+        [one] { $count } piesă decupată
+        [few] { $count } piese decupate
+       *[other] { $count } de piese decupate
     } în clipboard · 1 pas de anulare
-digest-pasted-from-clipboard = { $count ->
-        [one] { $count } instanță partajată lipită
-        [few] { $count } instanțe partajate lipite
-       *[other] { $count } de instanțe partajate lipite
+cut-lost = Lipirea nu readuce: { $what }
+cut-lost-joints = îmbinări ({ $count })
+cut-lost-grounding = fixări ({ $count })
+cut-lost-categories = categorii ({ $count })
+digest-pasted-parts = { $count ->
+        [one] { $count } piesă lipită
+        [few] { $count } piese lipite
+       *[other] { $count } de piese lipite
+    } · 1 pas de anulare
+digest-pasted-copies = { $count ->
+        [one] { $count } copie a aceleiași forme lipită
+        [few] { $count } copii ale aceleiași forme lipite
+       *[other] { $count } de copii ale aceleiași forme lipite
     } · 1 pas de anulare
 digest-clipboard-holds-other-content = Clipboardul conține ceva copiat din altă parte; nu s-a lipit nimic. Copiați din nou piesele pentru a le lipi.
-digest-duplicated-selection = { $count ->
-        [one] { $count } instanță partajată duplicată
-        [few] { $count } instanțe partajate duplicate
-       *[other] { $count } de instanțe partajate duplicate
+digest-clipboard-other-document = Aceste piese se pot lipi numai în documentul din care au fost copiate; nu s-a lipit nimic. Pentru a le folosi aici, exportați acel model în STEP și importați fișierul.
+digest-duplicated-parts = { $count ->
+        [one] { $count } piesă duplicată
+        [few] { $count } piese duplicate
+       *[other] { $count } de piese duplicate
+    } · 1 pas de anulare
+digest-duplicated-copies = { $count ->
+        [one] { $count } copie a aceleiași forme duplicată
+        [few] { $count } copii ale aceleiași forme duplicate
+       *[other] { $count } de copii ale aceleiași forme duplicate
     } · 1 pas de anulare
 digest-exact-move-applied = Mutare exactă aplicată — { $value }
 digest-nothing-to-apply = Nimic căruia să i se aplice valoarea
@@ -2135,7 +2376,29 @@ digest-style-library-not-kept = Tipul de linie este în biblioteca de stiluri a 
 digest-underlay-group-opened = Se editează un grup de { $count } obiecte: un clic alege unul dintre ele, restul desenului este estompat; Esc sau un dublu clic în afara lui îl închide
 digest-underlay-group-closed = Grupul este închis: un clic îl alege din nou în întregime
 digest-underlay-objects-removed = { $count } obiecte scoase din desen
+digest-underlay-objects-cut = Obiecte ale desenului decupate în clipboard: { $count } · 1 pas de anulare
+digest-underlay-objects-duplicated = Obiecte ale desenului duplicate: { $count } · 1 pas de anulare
 digest-underlay-area-followed = { $name } urmează desenul și s-a schimbat: { $now } (era { $was })
+digest-underlay-dimensions-followed = { $count ->
+        [one] { $count } cotă s-a mutat odată cu obiectele
+        [few] { $count } cote s-au mutat odată cu obiectele
+       *[other] { $count } de cote s-au mutat odată cu obiectele
+    }
+digest-underlay-leaders-followed = { $count ->
+        [one] { $count } linie de indicație și-a mutat vârful odată cu obiectele
+        [few] { $count } linii de indicație și-au mutat vârful odată cu obiectele
+       *[other] { $count } de linii de indicație și-au mutat vârful odată cu obiectele
+    }
+digest-underlay-dimensions-kept-as-read = { $count ->
+        [one] { $count } cotă din fișier nu s-a putut muta: rămâne așa cum este în fișier; verificați-i valoarea
+        [few] { $count } cote din fișier nu s-au putut muta: rămân așa cum sunt în fișier; verificați-le valorile
+       *[other] { $count } de cote din fișier nu s-au putut muta: rămân așa cum sunt în fișier; verificați-le valorile
+    }
+digest-underlay-dimensions-loose = { $count ->
+        [one] Ce măsura { $count } cotă nu mai există: un inel arată unde
+        [few] Ce măsurau { $count } cote nu mai există: inelele arată unde
+       *[other] Ce măsurau { $count } de cote nu mai există: inelele arată unde
+    }
 digest-areas-unlinked = Zonele ridicate își păstrează contururile și nu mai urmează desenul
 menu-unlink-pulled-areas = Deconectează zonele ridicate de desen
 menu-assign-production-codes = Atribuie coduri de producție
@@ -2149,6 +2412,7 @@ blank-drawing-name = Desen
 digest-blank-drawing-added = Proiectul nu avea niciun desen, așa că a fost creat unul gol, Desen, așezat ca plan cu stratul 0 (un pas de anulare).
 digest-underlay-draw-on = Linie, Dreptunghi, Cerc și Arc desenează acum în desen, pe stratul { $layer }; Desenează în desen din nou încheie
 digest-underlay-draw-not-plan = Instrumentele de desen desenează doar într-un desen așezat ca plan, pe sol sau ridicat; așezați din nou desenul ca plan pentru a desena în el
+digest-underlay-draw-select = Selectați desenul în care se desenează, apoi faceți clic din nou
 digest-underlay-draw-ended = Desenul în care se desena stă ca vedere sau a dispărut, așa că desenarea în el s-a încheiat și nu s-a desenat nimic; instrumentele de desen desenează din nou în model
 digest-underlay-exported = Desenul cu modificările sale a fost scris în { $path }
 digest-underlay-exported-incomplete = Desenul cu modificările sale a fost scris în { $path } fără { $count ->
@@ -2170,11 +2434,15 @@ digest-underlay-edit-not-discarded = Nu s-a renunțat la editare: { $reason }
 digest-underlay-text-required = Tastați mai întâi textul, apoi faceți clic unde începe
 digest-underlay-draw-off = Instrumentele de desen desenează din nou în model
 digest-underlay-drawn = { $kind } desenat în desen pe stratul { $layer }
+digest-underlay-layer-hidden = Eticheta „{ $tag }” este ascunsă: afișați-o în Etichete ca să vedeți ce se desenează
 digest-underlay-line-required = Faceți clic pe o linie a unui desen
+digest-underlay-offset-not-a-line = Se decalează doar o singură linie dreaptă: faceți clic pe o linie a desenului sau trasați paralela cu Linie
 digest-underlay-line-trimmed = Linia desenului a fost tăiată
 digest-underlay-line-extended = Linia desenului a fost prelungită
 digest-underlay-line-end-moved = Capătul liniei desenului a fost mutat
-digest-underlay-grip-taken = Mânerul a fost prins: faceți clic unde să-l puneți sau tastați o distanță și Enter; Esc îl pune înapoi
+digest-underlay-arc-end-moved = Capătul arcului desenului a fost mutat
+digest-underlay-arc-end-too-far = Pe cercul acestui arc niciun punct nu este atât de departe de capăt; introduceți o distanță mai mică
+digest-underlay-grip-taken = Mânerul a fost prins: faceți clic unde să-l puneți sau tastați o distanță sau un pas ca 200;0 și Enter; Esc îl pune înapoi
 digest-underlay-corner-moved = Colțul poliliniei desenului a fost mutat
 digest-underlay-side-moved = Latura poliliniei desenului a fost mutată
 digest-underlay-dimension-edited = Cota desenului a fost redesenată: { $value }
@@ -2185,8 +2453,12 @@ digest-underlay-leader-points-required = Faceți clic pe punctul indicat și pe 
 digest-underlay-leader-full = O linie de indicație are cel mult 32 de puncte; tastați textul și apăsați Enter
 digest-underlay-dimension-drawn = Cota { $value } este în desen, pe stratul { $layer }
 digest-model-dimension-drawn = Cota { $value } este pe model
+digest-model-dimension-drawn-fixed = Cota { $value } este pe model. Un capăt care nu este pe o piesă rămâne pe loc.
+digest-model-dimension-wait = Piesa încă se calculează, așa că nu se știe ce măsoară cota. Faceți clic din nou peste un moment în locul liniei ei
 model-dimension-name = Cota { $number }
 digest-underlay-dimension-points-apart = O cotă necesită două puncte diferite
+digest-underlay-dimension-line-distance = Scrieți la ce distanță de puncte merge linia de cotă, de exemplu 500, sau -500 pentru cealaltă parte
+digest-underlay-dimension-line-side = Indicați partea punctelor în care merge linia de cotă, apoi scrieți distanța ei
 digest-underlay-angular-line-required = Faceți clic pe o a doua linie a desenului
 digest-underlay-angular-none = Nu există unghi aici: liniile sunt paralele sau un punct de pe latură se află pe vârf
 digest-underlay-radial-circle-required = Faceți clic pe un cerc sau arc al desenului în care se desenează
@@ -2255,6 +2527,27 @@ digest-grid-shown = Grilă afișată
 digest-grid-hidden = Grilă ascunsă
 digest-axes-shown = Axe afișate
 digest-axes-hidden = Axe ascunse
+digest-guides-shown = Linii ajutătoare afișate
+digest-guides-hidden = Linii ajutătoare ascunse
+digest-guide-placed = Linie ajutătoare plasată la { $distance } mm · 1 pas de anulare
+digest-guide-point-placed = Punct ajutător plasat la { $distance } mm · 1 pas de anulare
+digest-guide-already-there = Acolo există deja o linie ajutătoare sau un punct ajutător.
+digest-guides-too-many = Documentul are deja { $limit } linii ajutătoare. Ștergeți câteva cu Editare > Șterge liniile ajutătoare.
+digest-guide-too-far = Linia ajutătoare ar fi în afara modelului. Introduceți o distanță care o păstrează la cel mult ±{ $limit } mm de origine.
+digest-guide-curved-edge = O linie ajutătoare urmează o muchie dreaptă, iar aceasta este curbă. Trageți de la o muchie dreaptă sau, pentru un punct ajutător, din centru.
+digest-guide-no-distance = Linia ajutătoare ar fi chiar de unde pornește. Trageți mai departe sau introduceți o distanță diferită de 0.
+digest-guide-no-way = Nu există încă o direcție. Mutați indicatorul în partea în care trebuie să ajungă linia ajutătoare, apoi introduceți distanța.
+digest-guide-needs-start = Nu există de la ce să se măsoare distanța. Trageți de la o muchie sau de la un colț, apoi introduceți-o.
+digest-guide-invalid-distance = „{ $text }” nu este o lungime. Introduceți un număr de milimetri, de exemplu 600.
+digest-guide-picked = Linie ajutătoare selectată · Delete o șterge
+digest-guide-point-picked = Punct ajutător selectat · Delete îl șterge
+digest-guide-deleted = Linie ajutătoare ștearsă · 1 pas de anulare
+digest-guide-point-deleted = Punct ajutător șters · 1 pas de anulare
+digest-guides-deleted = { $count ->
+        [one] { $count } linie ajutătoare ștearsă
+        [few] { $count } linii ajutătoare șterse
+       *[other] { $count } de linii ajutătoare șterse
+    } · 1 pas de anulare
 digest-white-background-shown = Fundal alb activat
 digest-white-background-hidden = Fundal alb dezactivat
 digest-shadows-shown = Umbre activate
@@ -2280,6 +2573,9 @@ program-detached-reason-other = a schimbat ceva ce programul nu descrie (grupuri
 program-detached-reason-emptied = a șters fiecare piesă creată de program, iar un program nu poate fi gol
 program-detached-undo = Anulează editarea și păstrează programul
 program-detached-keep = Păstrează editarea
+program-edit-refused = Nu s-a schimbat nimic, deoarece programul acestui model nu poate prelua modificarea. Schimbă chiar programul, manual sau prin AI-ul conectat. Programul spune: { $cause }
+program-edge-unnamed = nu are un nume pentru o muchie aleasă pe „{ $part }”
+program-face-unnamed = nu are un nume pentru o față aleasă pe „{ $part }”
 digest-language-changed = Interfața este acum în limba română
 digest-language-not-remembered = Interfața este acum în limba română, dar alegerea nu a putut fi salvată pentru următoarea pornire: { $error }
 digest-btlx-options-not-remembered = Opțiunile BTLx sunt setate pentru această fereastră, dar nu au putut fi salvate pentru următoarea pornire: { $error }
@@ -2346,10 +2642,12 @@ viewport-context-unique = Componentă unică · { $count ->
 viewport-context-up = Un nivel mai sus
 viewport-next-target = Ținta următoare
 viewport-snap-origin = Origine [0, 0, 0]
+hover-edge = { $name } · muchie
 hover-face = { $name } · fața { $face }
 hover-inference = { $name } · fața { $face } · { $snap } · alegerea { $index }/{ $count }
 face-workflow-title = FLUX PE FEȚE
 face-workflow-datum = Baza dreptunghiului
+face-workflow-datum-auto = Automat: fața de sub cursor sau vederea
 face-workflow-datum-xy = XY
 face-workflow-datum-xz = XZ
 face-workflow-datum-yz = YZ
@@ -2359,7 +2657,8 @@ face-workflow-xray = Selectare prin Raze X { $index }/{ $count }
 face-workflow-overlap-hint = Ținta { $index }/{ $count } · Alt sau Tab pentru următoarea
 face-workflow-pick-through-hint = Apăsați Alt pentru a parcurge fețele acoperite
 face-workflow-diagnostic = Diagnostic: { $message }
-digest-face-workflow-datum = Baza dreptunghiului: { $datum }
+digest-face-workflow-datum = Plan de desenare: { $datum }
+digest-plane-edge-on = Acolo nu se poate plasa un punct: planul se vede din muchie. Rotiți vederea
 digest-face-workflow-snaps-on = Atașarea fluxului pe fețe activată
 digest-face-workflow-snaps-off = Atașarea fluxului pe fețe dezactivată
 snap-endpoint = atașare la capăt
@@ -2373,7 +2672,7 @@ face-top = sus
 face-bottom = jos
 face-side = lateral
 value-label-dimensions = DIMENSIUNI
-value-label-width-depth = LĂȚIME, ADÂNCIME
+value-label-width-depth = LĂȚIME; ADÂNCIME
 value-label-radius = RAZĂ
 value-label-bulge = BOMBARE
 value-label-sides = LATURI
@@ -2389,10 +2688,14 @@ axis-name-free = liber (Z albastru)
 axis-name-plane = liber (planul solului)
 axis-name-uniform = uniform
 axis-name-per-axis = pe axă
+way-plane = de-a lungul feței
+way-parallel = paralel cu muchia
+way-square = perpendicular pe muchie
+way-on-from-arc = în continuarea arcului
 value-label-thickness = GROSIME (MM)
 value-label-radius-distance = RAZĂ / DISTANȚĂ (MM)
 value-label-distance = DISTANȚĂ (MM)
-value-placeholder = tastați valoarea exactă
+value-placeholder = valoare exactă
 value-length-preview = = { $value } mm
 value-move-axis-preview = = { $value } mm ({ $direction })
 value-comma-not-decimal = Aici virgula nu este separator zecimal: scrieți 12.5 și separați valorile cu ; x sau : (80;60)
@@ -2403,11 +2706,14 @@ outliner-group = ▸ { $name }    { $count ->
         [few] { $count } membri
        *[other] { $count } de membri
     }
-outliner-object = { $visibility }  { $name }    { $dimensions } mm
-outliner-object-grouped = { $visibility }  { $name }    { $dimensions } mm    · Grupul { $group }
+outliner-object = { $name }    { $dimensions } mm
+outliner-object-grouped = { $name }    { $dimensions } mm    · Grupul { $group }
 outliner-component = { $name }    { $count }×    { $dimensions } mm
-outliner-instance = { $visibility }  { $name }
-outliner-instance-grouped = { $visibility }  { $name }    · Grupul { $group }
+outliner-instance = { $name }
+outliner-instance-grouped = { $name }    · Grupul { $group }
+outliner-hide-part = Ascunde { $name }
+outliner-show-part = Afișează { $name }
+digest-part-hidden-by-layer = { $name } rămâne ascuns, deoarece stratul „{ $layer }” este oprit; porniți stratul
 visibility-shown = afișat
 visibility-hidden = ascuns
 tags-visibility = { $hidden } ascunse din { $total ->
@@ -2604,8 +2910,10 @@ model-unhide-all = Reafișează tot
 status-tool = Instrument: { $tool }
 status-selected = { $count } selectate
 status-selected-hidden = dintre care { $count } ascunse
-status-editing-group = editare grup { $id }
-status-editing-component = editare componentă { $id }
+status-editing = se editează { $path }
+hover-group = Grupul „{ $name }”
+hover-component = Componenta „{ $name }”
+hover-object-choice = { $name } · { $index }/{ $count }
 status-snap-on = atașare activă
 status-snap-off = atașare inactivă
 status-grid = grilă { $step } mm
@@ -2819,6 +3127,7 @@ drawings-preview-again = Desenează din nou
 drawings-preview-drag-hint = Trageți o vedere pentru a o plasa pe planșa ei; documentul păstrează locul pentru fiecare export ulterior.
 drawings-preview-place-off-area = { $view }: locul său iese din zona de desen de deasupra cartușului, deci rămâne în rândul său.
 drawings-preview-place-overlaps = { $view }: locul său se suprapune cu altă vedere, deci rămâne în rândul său.
+drawings-preview-place-automatically = { $view }: plasează automat
 window-sheet-preview = Previzualizarea planșei
 drawings-document-sheets = Planșele de desen ale documentului
 drawings-document-sheets-hint = Vederi exacte cu muchiile ascunse pe propriul strat, scrise ca DXF sau DWG (AutoCAD 2018).

@@ -190,9 +190,13 @@ fn imported_document(
         ))
         .unwrap();
     let snapshot = document.current();
-    let package =
-        ImportedExactPackage::from_snapshot(&snapshot, definition_id, source.to_vec(), mesh)
-            .unwrap();
+    let package = ImportedExactPackage::from_snapshot(
+        &snapshot,
+        definition_id,
+        source.to_vec(),
+        mesh.clone(),
+    )
+    .unwrap();
     let results =
         ExactResultRegistry::accept(&snapshot, [Arc::new(ExactBodyPackage::Imported(package))])
             .unwrap();

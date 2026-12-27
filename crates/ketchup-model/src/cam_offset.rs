@@ -39,6 +39,14 @@ fn unit(vector: Point) -> Point {
     [vector[0] / length, vector[1] / length]
 }
 
+/// `point` moved by `distance_mm` to the right of `direction`.
+pub(crate) fn right_of(point: Point, direction: Point, distance_mm: f64) -> Point {
+    [
+        point[0] + direction[1] * distance_mm,
+        point[1] - direction[0] * distance_mm,
+    ]
+}
+
 /// Counter-clockwise angle from `from` to `to` about `center`, in `[0, TAU)`.
 fn ccw_angle(center: Point, from: Point, to: Point) -> f64 {
     let start = (from[1] - center[1]).atan2(from[0] - center[0]);
@@ -59,7 +67,7 @@ impl Segment {
         }
     }
 
-    fn with_ends(self, start: Point, end: Point) -> Self {
+    pub(crate) fn with_ends(self, start: Point, end: Point) -> Self {
         match self {
             Self::Line { .. } => Self::Line { start, end },
             Self::Arc { center, ccw, .. } => Self::Arc {
@@ -92,7 +100,7 @@ impl Segment {
     }
 
     /// Angle the arc turns through, in `(0, TAU]`; a closed arc turns a full circle.
-    fn sweep(&self) -> f64 {
+    pub(crate) fn sweep(&self) -> f64 {
         match self {
             Self::Line { .. } => 0.0,
             Self::Arc {
@@ -115,7 +123,7 @@ impl Segment {
         }
     }
 
-    fn tangent_at(&self, point: Point) -> Point {
+    pub(crate) fn tangent_at(&self, point: Point) -> Point {
         match self {
             Self::Line { start, end } => unit(sub(*end, *start)),
             Self::Arc { center, ccw, .. } => {
@@ -133,6 +141,21 @@ impl Segment {
         match self {
             Self::Line { start, end } => distance(*start, *end),
             Self::Arc { start, center, .. } => distance(*start, *center) * self.sweep(),
+        }
+    }
+
+    /// The point halfway along.
+    pub(crate) fn middle(&self) -> Point {
+        match self {
+            Self::Line { start, end } => [0, 1].map(|axis| (start[axis] + end[axis]) / 2.0),
+            Self::Arc {
+                start, center, ccw, ..
+            } => {
+                let half = self.sweep() / 2.0;
+                let (sin, cos) = (if *ccw { half } else { -half }).sin_cos();
+                let [x, y] = sub(*start, *center);
+                [center[0] + cos * x - sin * y, center[1] + sin * x + cos * y]
+            }
         }
     }
 
@@ -286,7 +309,7 @@ pub(crate) fn offset_right(
     let count = segments.len();
     let mut shifted = Vec::with_capacity(count);
     for segment in segments {
-        shifted.push(shift_right(*segment, distance_mm)?);
+        shifted.push(shift_right(*segment, distance_mm).ok_or_else(refused)?);
     }
     // Where each shifted segment starts and ends once its corners are joined,
     // and the arc, if any, that rolls round the corner after it.
@@ -334,18 +357,19 @@ pub(crate) fn offset_right(
         offset.push(trimmed);
         offset.extend(corner_arcs[index]);
     }
-    if self_intersects(&offset) {
+    if self_intersects(&offset, 0.0) {
         return Err(refused());
     }
     Ok(offset)
 }
 
-fn shift_right(segment: Segment, distance_mm: f64) -> Result<Segment, CamPlannerError> {
+/// `segment` moved to its right; `None` for an arc with no radius left there.
+pub(crate) fn shift_right(segment: Segment, distance_mm: f64) -> Option<Segment> {
     match segment {
         Segment::Line { start, end } => {
             let direction = unit(sub(end, start));
             let normal = [direction[1] * distance_mm, -direction[0] * distance_mm];
-            Ok(Segment::Line {
+            Some(Segment::Line {
                 start: [start[0] + normal[0], start[1] + normal[1]],
                 end: [end[0] + normal[0], end[1] + normal[1]],
             })
@@ -364,7 +388,7 @@ fn shift_right(segment: Segment, distance_mm: f64) -> Result<Segment, CamPlanner
                 radius - distance_mm
             };
             if shifted <= LOOP_TOLERANCE_MM {
-                return Err(refused());
+                return None;
             }
             let scale = |point: Point| {
                 [
@@ -372,7 +396,7 @@ fn shift_right(segment: Segment, distance_mm: f64) -> Result<Segment, CamPlanner
                     center[1] + (point[1] - center[1]) * shifted / radius,
                 ]
             };
-            Ok(Segment::Arc {
+            Some(Segment::Arc {
                 start: scale(start),
                 end: scale(end),
                 center,
@@ -383,7 +407,7 @@ fn shift_right(segment: Segment, distance_mm: f64) -> Result<Segment, CamPlanner
 }
 
 /// Whether trimming left the segment running the way it ran, with length.
-fn keeps_direction(original: &Segment, trimmed: &Segment) -> bool {
+pub(crate) fn keeps_direction(original: &Segment, trimmed: &Segment) -> bool {
     match (original, trimmed) {
         (
             Segment::Line { start, end },
@@ -404,7 +428,7 @@ fn keeps_direction(original: &Segment, trimmed: &Segment) -> bool {
 }
 
 /// Where the full line or circle of `left` meets that of `right`.
-fn curve_intersections(left: &Segment, right: &Segment) -> Vec<Point> {
+pub(crate) fn curve_intersections(left: &Segment, right: &Segment) -> Vec<Point> {
     match (left, right) {
         (
             Segment::Line { start, end },
@@ -506,7 +530,7 @@ pub(crate) fn intersections(left: &Segment, right: &Segment) -> Vec<Point> {
     points
 }
 
-fn same_curve(left: &Segment, right: &Segment) -> bool {
+pub(crate) fn same_curve(left: &Segment, right: &Segment) -> bool {
     match (left, right) {
         (
             Segment::Line { start, end },
@@ -535,26 +559,36 @@ fn same_curve(left: &Segment, right: &Segment) -> bool {
     }
 }
 
-/// Whether a closed loop crosses or touches itself anywhere but where
-/// consecutive segments join.
-pub(crate) fn self_intersects(segments: &[Segment]) -> bool {
+/// Whether a closed loop crosses or touches itself anywhere but where consecutive segments
+/// join. Where two of them touch at their joint, a line and an arc tangent to it say, a
+/// rounding makes them meet once more beside it: that is still the joint while no more than
+/// `sliver_mm` lies between them up to there.
+pub(crate) fn self_intersects(segments: &[Segment], sliver_mm: f64) -> bool {
     let count = segments.len();
     (0..count).any(|first| {
         (first + 1..count).any(|second| {
+            let (left, right) = (&segments[first], &segments[second]);
             let joints: Vec<Point> = [
-                (second == first + 1).then(|| segments[first].end()),
-                (first == 0 && second == count - 1).then(|| segments[second].end()),
+                (second == first + 1).then(|| left.end()),
+                (first == 0 && second == count - 1).then(|| right.end()),
             ]
             .into_iter()
             .flatten()
             .collect();
-            intersections(&segments[first], &segments[second])
+            let is_joint = |point: Point, joint: Point| {
+                let at_sliver = || {
+                    let piece = if joint == left.end() {
+                        left.with_ends(point, joint)
+                    } else {
+                        left.with_ends(joint, point)
+                    };
+                    !same_curve(left, right) && right.distance_to(piece.middle()) <= sliver_mm
+                };
+                distance(point, joint) <= LOOP_TOLERANCE_MM || at_sliver()
+            };
+            intersections(left, right)
                 .into_iter()
-                .any(|point| {
-                    joints
-                        .iter()
-                        .all(|joint| distance(point, *joint) > LOOP_TOLERANCE_MM)
-                })
+                .any(|point| joints.iter().all(|joint| !is_joint(point, *joint)))
         })
     })
 }

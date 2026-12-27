@@ -104,6 +104,8 @@ pub(crate) struct OverlayKey {
     /// works the overlay out again.
     result: ExactResultKey,
     viewport: [u32; 4],
+    /// Whether it is the solid an open tool previews rather than the committed one.
+    previewed: bool,
 }
 
 /// The key of an overlay: one occurrence seen by one camera.
@@ -343,6 +345,12 @@ impl<K: OccurrenceKey, V: OverlayBytes + Send + Sync + 'static> OccurrenceOverla
         self.occurrence_bytes = bytes;
     }
 
+    /// Drops the overlays whose key does not satisfy `wanted`, kept or being worked out.
+    pub(crate) fn retain(&mut self, wanted: impl Fn(&K) -> bool) {
+        self.kept.retain(|(key, _)| wanted(key));
+        self.building.retain(|(key, ..)| wanted(key));
+    }
+
     /// Drops the kept overlays and stops waiting for those worked out
     /// elsewhere, as when the document goes.
     pub(crate) fn clear(&mut self) {
@@ -405,19 +413,44 @@ impl KetchupApp {
         }
     }
 
+    /// Drops the overlays of solids that were previewed: no frame shows them again.
+    pub(crate) fn forget_previewed_overlays(&self) {
+        let mut overlays = self.render.occurrence_overlays.borrow_mut();
+        overlays.retain(|key| !key.previewed);
+    }
+
     /// `occurrence`'s overlay from `package` placed by `transform`, and its
-    /// overlay edges: `None` while another thread projects them. A previewed
-    /// part changes every frame, so nothing of it is kept. `None` while
+    /// overlay edges: `None` while another thread projects them.
+    pub(crate) fn occurrence_overlay(
+        &self,
+        occurrence: &ProjectedOccurrence,
+        package: &Arc<ExactBodyPackage>,
+        transform: Transform,
+        view: (Rect, Vec3),
+        (previewed, cpu_fill): (bool, bool),
+    ) -> Option<PaintedOverlay> {
+        let (overlay, job) =
+            self.placed_overlay(occurrence, package, transform, view, (previewed, cpu_fill))?;
+        let edges = self
+            .render
+            .projected_overlay_edges
+            .borrow_mut()
+            .get(job, &overlay.vertices);
+        Some((overlay, edges))
+    }
+
+    /// `occurrence`'s overlay from `package` placed by `transform`, and what its
+    /// overlay edges are projected from. `None` while
     /// another thread works a large part's overlay out; a part the CPU
     /// fills (`cpu_fill`) would vanish meanwhile, so its is worked out here.
-    pub(crate) fn occurrence_overlay(
+    pub(crate) fn placed_overlay(
         &self,
         occurrence: &ProjectedOccurrence,
         package: &Arc<ExactBodyPackage>,
         transform: Transform,
         (rect, forward): (Rect, Vec3),
         (previewed, cpu_fill): (bool, bool),
-    ) -> Option<PaintedOverlay> {
+    ) -> Option<(Arc<OccurrenceOverlay>, OverlayEdgeJob)> {
         let definition_id = occurrence.body.definition_id;
         // The render plan already derived the edges of a part it draws.
         let feature_edges = self
@@ -468,15 +501,11 @@ impl KetchupApp {
                 OccurrenceOverlay::new(&package, vertices)
             }
         };
-        if previewed {
-            let overlay = build();
-            let edges = job.project(&overlay.vertices);
-            return Some((Arc::new(overlay), Some(edges)));
-        }
         let key = OverlayKey {
             job: job.key(),
             result: package.result_key(),
             viewport: [rect.min.x, rect.min.y, rect.max.x, rect.max.y].map(f32::to_bits),
+            previewed,
         };
         let overlay = self.render.occurrence_overlays.borrow_mut().get(
             key,
@@ -487,11 +516,6 @@ impl KetchupApp {
             ),
             build,
         )?;
-        let edges = self
-            .render
-            .projected_overlay_edges
-            .borrow_mut()
-            .get(job, &overlay.vertices);
-        Some((overlay, edges))
+        Some((overlay, job))
     }
 }

@@ -7,7 +7,7 @@
 use crate::app::underlay_edit::{FindRegions, UnderlayEditError};
 use crate::*;
 use ketchup_model::underlay::UnderlayId;
-use ketchup_model::underlay::line_edit::LineEdit;
+use ketchup_model::underlay::line_edit::{LineEdit, is_straight_line};
 use ketchup_model::underlay::objects::Affine;
 
 impl KetchupApp {
@@ -73,8 +73,11 @@ impl KetchupApp {
                     &lines,
                     self.cached_object_tree(u, &lines),
                 );
-                for run in index.own_polylines(object) {
-                    draw(u, run, self.palette().accent);
+                // A block is picked whole and draws nothing itself.
+                for own in index.below(object) {
+                    for run in index.own_polylines(own) {
+                        draw(u, run, self.palette().accent);
+                    }
                 }
             }
         }
@@ -87,6 +90,10 @@ impl KetchupApp {
                 &snapshot,
                 u,
                 &lines,
+                &ketchup_model::underlay::object_query::ObjectIndex::with_tree(
+                    &lines,
+                    self.cached_object_tree(u, &lines),
+                ),
                 object,
                 pick,
                 &self.gesture.trim_boundaries,
@@ -98,9 +105,23 @@ impl KetchupApp {
 
     fn trim_click(&mut self, id: UnderlayId, object: u32, pick: [f64; 2]) {
         let boundaries = self.gesture.trim_boundaries.clone();
-        match self.edit_underlay_drawing(id, FindRegions::OffUiThread, |snapshot, lines| {
-            ketchup_model::underlay::trim::plan_trim(snapshot, id, lines, object, pick, &boundaries)
-        }) {
+        let before = self.underlay_object_count(id);
+        let trimmed = Some(&[object][..]);
+        match self.edit_underlay_objects(
+            id,
+            trimmed,
+            FindRegions::OffUiThread,
+            |snapshot, lines| {
+                ketchup_model::underlay::trim::plan_trim(
+                    snapshot,
+                    id,
+                    lines,
+                    object,
+                    pick,
+                    &boundaries,
+                )
+            },
+        ) {
             Err(UnderlayEditError::FindingRegions(batch)) => {
                 self.await_followed_regions(batch, move |app| {
                     if app.active_tool == ActiveTool::TrimUnderlayLine
@@ -121,8 +142,42 @@ impl KetchupApp {
                 )
             }
             Ok(changes) => {
+                self.trimmed_pieces_cut_as(id, object, before);
                 self.digest = self.catalog.text("digest-underlay-line-trimmed")
                     + &self.followed_note(&changes)
+            }
+        }
+    }
+
+    /// How many objects the drawing of `id` has as drawn now, those taken out too.
+    pub(super) fn underlay_object_count(&self, id: UnderlayId) -> u32 {
+        (self.document.current().underlay(id))
+            .and_then(|underlay| self.cached_underlay_lines(underlay))
+            .map_or(0, |lines| {
+                u32::try_from(lines.objects().objects.len()).unwrap_or(u32::MAX)
+            })
+    }
+
+    /// Whether the drawing of `id` has `object`, not taken out.
+    pub(super) fn has_underlay_object(&self, id: UnderlayId, object: u32) -> bool {
+        (self.document.current().underlay(id))
+            .and_then(|underlay| self.cached_underlay_lines(underlay))
+            .zip(usize::try_from(object).ok())
+            .is_some_and(|(lines, at)| {
+                (lines.objects().objects.get(at)).is_some_and(|object| !object.removed)
+            })
+    }
+
+    /// The pieces a trim left of `object`, the objects from number `before` on, cut the next
+    /// lines where `object` was picked to cut, and only there (R1223og-UL-4). `object` stays
+    /// picked: Undo brings it back.
+    fn trimmed_pieces_cut_as(&mut self, id: UnderlayId, object: u32, before: u32) {
+        let cuts = self.gesture.trim_boundaries.contains(&(id, object));
+        for piece in before..self.underlay_object_count(id) {
+            if cuts {
+                self.gesture.trim_boundaries.insert((id, piece));
+            } else {
+                self.gesture.trim_boundaries.remove(&(id, piece));
             }
         }
     }
@@ -153,12 +208,26 @@ impl KetchupApp {
                 "digest-underlay-line-extended",
             ),
             _ => {
+                // Said now, not after the side was clicked too (R1223og-UL-8).
+                if !self.is_underlay_line(underlay, object) {
+                    self.digest = self.catalog.text("digest-underlay-offset-not-a-line");
+                    return;
+                }
                 self.gesture.underlay_offset = Some((underlay, object));
                 self.status_key = "status-underlay-offset-side";
                 return;
             }
         };
         self.apply_underlay_line_edit(underlay, object, edit, done);
+    }
+
+    /// Whether object `object` of `underlay` is a straight line.
+    fn is_underlay_line(&self, underlay: UnderlayId, object: u32) -> bool {
+        let snapshot = self.document.current();
+        (snapshot.underlay(underlay)).is_some_and(|found| {
+            self.cached_underlay_lines(found)
+                .is_some_and(|lines| is_straight_line(&lines, &found.edits, object))
+        })
     }
 
     /// The offset of the picked line to the side of `pointer`: as far as typed, else

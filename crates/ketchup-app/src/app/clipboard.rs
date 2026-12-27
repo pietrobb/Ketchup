@@ -1,13 +1,18 @@
 //! Platform clipboard: only selected geometry, no document, source paths or commands.
+use super::selection::delete_commands;
 use super::underlay_draw::UnderlayDrawTarget;
 use super::underlay_edit::{FindRegions, UnderlayEditError};
+use super::underlay_loose_dimensions::DrawingEdited;
 use crate::*;
+use ketchup_application::copies::{CopyRoots, CopySource, FreeNames, NewIds};
+use ketchup_model::document::PartHolder;
 use ketchup_model::underlay::colors::ObjectColor;
-use ketchup_model::underlay::drawn::{AddedObject, DrawnShape, inverse};
+use ketchup_model::underlay::drawn::{AddedObject, DrawnShape, inverse, then};
 use ketchup_model::underlay::drawn_style::drawn_style;
 use ketchup_model::underlay::edits::UnderlayObjectError;
 use ketchup_model::underlay::object_query::ObjectIndex;
 use ketchup_model::underlay::objects::ObjectDetail;
+use ketchup_model::underlay::paste::{CopiedObjects, plan_underlay_object_paste};
 use ketchup_model::underlay::{UnderlayId, UnderlayLayer, UnderlayPlanError, linetypes, weights};
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +23,11 @@ const PREFIX: &str = "Ketchup selection v1 ";
 enum Transfer {
     Drawing(Vec<DrawingItem>),
     Parts(Vec<Part>),
+    /// Parts only this document can paste, from its own copy (R1223og-MV-1). It takes
+    /// the place of an older transfer on the platform clipboard.
+    Local,
+    /// A copy that took nothing; in the same way it leaves no older transfer to paste.
+    Nothing,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -57,10 +67,28 @@ impl DrawingStyle {
 #[derive(Serialize, Deserialize)]
 struct Part {
     name: String,
+    /// The name of the shape, when the part has another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shape: Option<String>,
     outline: Vec<[f64; 2]>,
     height: f64,
     matrix: [f64; 16],
     color: Option<[u8; 3]>,
+    /// The copied groups the part lies in, the outermost first. A copy of an older version
+    /// has neither these nor `hidden`, and an older version pastes the parts without them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    groups: Vec<PartGroup>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    hidden: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PartGroup {
+    /// The same number for parts of the same group. Never an ID of the document.
+    key: usize,
+    name: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    logical: bool,
 }
 
 enum Payload {
@@ -97,7 +125,10 @@ impl Transfer {
 
     fn preview(&self) -> Option<(Vec3, Vec<[Vec3; 2]>)> {
         let mut edges = Vec::new();
+        // Drawn by no preview, but pasted with the rest and held to the same limits.
+        let mut hidden_edges = Vec::new();
         match self {
+            Self::Local | Self::Nothing => return None,
             Self::Drawing(shapes) => {
                 for DrawingItem {
                     shape,
@@ -190,11 +221,17 @@ impl Transfer {
                 if parts.len() > limits::CLIPBOARD_PARTS {
                     return None;
                 }
+                let all_hidden = parts.iter().all(|part| part.hidden);
+                let named = |name: &str| {
+                    !name.trim().is_empty() && name.len() <= limits::CLIPBOARD_NAME_BYTES
+                };
                 for part in parts {
                     let transform =
                         transfer_step("part transform", Transform::from_matrix(part.matrix))?;
-                    if part.name.trim().is_empty()
-                        || part.name.len() > limits::CLIPBOARD_NAME_BYTES
+                    if !named(&part.name)
+                        || !part.shape.as_deref().is_none_or(named)
+                        || part.groups.len() > limits::CLIPBOARD_GROUP_DEPTH
+                        || !part.groups.iter().all(|group| named(&group.name))
                         || part.outline.len() < 3
                         || part.outline.len() > limits::CLIPBOARD_OUTLINE_POINTS
                         || !(0.0..=1e9).contains(&part.height)
@@ -202,6 +239,11 @@ impl Transfer {
                     {
                         return None;
                     }
+                    let edges = if part.hidden && !all_hidden {
+                        &mut hidden_edges
+                    } else {
+                        &mut edges
+                    };
                     let corner =
                         |p: [f64; 2], z| transform_model_point(transform, Vec3::new(p[0], p[1], z));
                     for (i, p) in part.outline.iter().enumerate() {
@@ -211,12 +253,14 @@ impl Transfer {
                         }
                         edges.push([corner(*p, 0.), corner(*p, part.height)]);
                     }
+                    if edges.len() > limits::CLIPBOARD_EDGES {
+                        return None;
+                    }
                 }
             }
         }
-        if edges.len() > limits::CLIPBOARD_EDGES
-            || edges
-                .iter()
+        if edges.len() + hidden_edges.len() > limits::CLIPBOARD_EDGES
+            || (edges.iter().chain(&hidden_edges))
                 .flatten()
                 .any(|p| ![p.x, p.y, p.z].iter().all(|n| n.abs() <= 1e10))
         {
@@ -227,138 +271,156 @@ impl Transfer {
 }
 
 impl KetchupApp {
-    pub(crate) fn copy_source_plan(&self) -> Option<CopySourcePlan> {
-        if self.selection.selected_group.is_some() {
-            return None;
-        }
-        let occurrence_ids = self.selected_occurrence_ids();
-        let occurrence_count = occurrence_ids.len();
-        let snapshot = self.document.current();
-        (occurrence_count > 0
-            && occurrence_ids.iter().all(|id| {
-                snapshot.occurrence(*id).is_some_and(|occurrence| {
-                    snapshot.definition(occurrence.definition_id()).is_some()
-                        && self.occurrence_in_active_context(&InstancePath::root(*id))
-                })
-            }))
-        .then_some(CopySourcePlan {
-            occurrence_ids,
-            occurrence_count,
-        })
-    }
-
-    pub(crate) fn apply_copy_source_plan(&mut self, plan: CopySourcePlan) -> bool {
-        if plan.occurrence_count != plan.occurrence_ids.len()
-            || self.copy_source_plan().as_ref() != Some(&plan)
-        {
-            return false;
-        }
-        self.clipboard.drawing = None;
-        self.clipboard.occurrences = plan.occurrence_ids.into_iter().collect();
-        self.clipboard.cut_occurrences.clear();
-        self.digest = self.catalog.format(
-            "digest-copied-to-clipboard",
-            &BTreeMap::from([("count", plan.occurrence_count.to_string())]),
-        );
-        true
-    }
-
     pub(crate) fn copy_selection_to_clipboard(&mut self) -> bool {
         if let Some((id, objects)) = self.picked_underlay_objects() {
             return self.copy_drawing_objects(id, objects);
         }
-        let Some(plan) = self.copy_source_plan() else {
+        let copied = self
+            .selected_copy_source()
+            .and_then(|source| Ok((self.parts_transfer(&source)?, source)));
+        let Some((text, source)) = self.refused(copied) else {
             return false;
         };
-        self.clipboard.text = self.parts_transfer(&plan.occurrence_ids);
-        self.clipboard.local_revision = Some(self.document.current().revision_id());
-        self.apply_copy_source_plan(plan)
-    }
-
-    pub(crate) fn cut_source_plan(&self) -> Option<CutSourcePlan> {
-        if !self.selection.edit_context.is_empty() {
-            return None;
-        }
-        let CopySourcePlan {
-            occurrence_ids,
-            occurrence_count,
-        } = self.copy_source_plan()?;
-        let DeleteSelectionSourcePlan { commands, .. } = self.delete_selection_source_plan()?;
-        // The clipboard carries parts, not the joints that hold them (MD-62).
-        if self.held_by_joints(&occurrence_ids) {
-            return None;
-        }
-        let deleted_ids = commands
-            .iter()
-            .map(|command| match command {
-                CanonicalCommand::DeleteOccurrence { id } => Some(*id),
-                _ => None,
-            })
-            .collect::<Option<BTreeSet<_>>>()?;
-        if occurrence_count != commands.len() || deleted_ids != occurrence_ids {
-            return None;
-        }
-        let snapshot = self.document.current();
-        let clipboard = occurrence_ids
-            .iter()
-            .copied()
-            .map(|source_occurrence_id| {
-                let occurrence = snapshot.occurrence(source_occurrence_id)?;
-                Some(CutClipboardOccurrence {
-                    color: occurrence.color(),
-                    source_occurrence_id,
-                    definition_id: occurrence.definition_id(),
-                    transform: occurrence.transform(),
-                    parent: occurrence.parent(),
-                    tags: occurrence.tags().clone(),
-                    visible: occurrence.visible(),
-                })
-            })
-            .collect::<Option<Vec<_>>>()?;
-        Some(CutSourcePlan {
-            source_revision: snapshot.revision_id(),
-            occurrence_ids,
-            occurrence_count,
-            clipboard,
-            commands,
-        })
-    }
-
-    pub(crate) fn apply_cut_source_plan(&mut self, plan: CutSourcePlan) -> bool {
-        if plan.source_revision != self.document.current().revision_id()
-            || plan.occurrence_count != plan.occurrence_ids.len()
-            || plan.clipboard.len() != plan.occurrence_count
-            || self.cut_source_plan().as_ref() != Some(&plan)
-        {
-            return false;
-        }
-        let CutSourcePlan {
-            occurrence_ids,
-            occurrence_count,
-            clipboard,
-            commands,
-            ..
-        } = plan;
-        let text = self.parts_transfer(&occurrence_ids);
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(commands))
-            .is_err()
-        {
-            return false;
-        }
+        self.digest = self.catalog.format(
+            "digest-copied-to-clipboard",
+            &BTreeMap::from([("count", source.part_count().to_string())]),
+        );
         self.clipboard.text = text;
-        self.clipboard.local_revision = Some(self.document.current().revision_id());
         self.clipboard.drawing = None;
-        self.clipboard.occurrences = occurrence_ids.into_iter().collect();
-        self.clipboard.cut_occurrences = clipboard;
+        self.clipboard.local = Some(source);
+        true
+    }
+
+    /// What Cut takes. Groups go with everything in them, hidden parts too: the clipboard
+    /// brings them back. A part that something else names stays, for the clipboard carries
+    /// parts and not the joints that hold them (MD-62).
+    pub(crate) fn cut_source(&self) -> Result<CopySource, Rejection> {
+        let source = self.selected_copy_source()?;
+        let refusal = self.cut_held_by(&source, |holder| {
+            matches!(
+                holder,
+                PartHolder::Collection(_)
+                    | PartHolder::AssemblyMate(_)
+                    | PartHolder::AssemblyJoint(_)
+                    | PartHolder::PinJoint(_)
+            )
+        });
+        refusal.map_or(Ok(source), Err)
+    }
+
+    /// Why the parts of `source` stay: the first of the things that `keeps` one of them.
+    fn cut_held_by(
+        &self,
+        source: &CopySource,
+        keeps: impl Fn(&PartHolder) -> bool,
+    ) -> Option<Rejection> {
+        let members: BTreeSet<_> = source.members().collect();
+        let held = source
+            .snapshot()
+            .held_parts(|path| members.contains(&path.root_occurrence()));
+        let held = held.iter().find(|held| keeps(&held.holder))?;
+        Some(
+            Rejection::new("cut.part_held", RejectionPhase::Planning)
+                .target(format!("occurrence:{}", held.path.root_occurrence().0))
+                .reason(self.held_part_text(held)),
+        )
+    }
+
+    pub(crate) fn cut_selection_to_clipboard(&mut self) -> bool {
+        // With no transfer to name them, Ctrl+V could not bring the parts back.
+        let cut = self
+            .cut_source()
+            .and_then(|source| Ok((self.parts_transfer(&source)?, source)))
+            .and_then(|(text, source)| {
+                self.delete_cut(&source)?;
+                Ok((text, source))
+            });
+        let Some((text, source)) = self.refused(cut) else {
+            return false;
+        };
         self.selection.clear();
         self.tool_preview.close::<EphemeralBoxPreview>();
         self.status_key = "status-object-deleted";
         self.digest = self.catalog.format(
             "digest-cut-to-clipboard",
-            &BTreeMap::from([("count", occurrence_count.to_string())]),
-        );
+            &BTreeMap::from([("count", source.part_count().to_string())]),
+        ) + &self.lost_in_cut_note(&source);
+        self.clipboard.text = text;
+        self.clipboard.drawing = None;
+        self.clipboard.local = Some(source);
         true
+    }
+
+    /// Deletes the parts and groups of `source` as Delete does: from the program that makes
+    /// them, else from the document.
+    fn delete_cut(&mut self, source: &CopySource) -> Result<(), Rejection> {
+        let commands = delete_commands(source.snapshot(), source.members(), source.groups());
+        let in_program = self
+            .delete_groups_in_program(source.roots().clone())
+            .or_else(|| self.publish_commands(&commands));
+        if let Some(deleted) = in_program {
+            return deleted;
+        }
+        let deleted = self.apply_batch_with_work_recovery(&CommandBatch::new(commands));
+        deleted.map(|_| ()).map_err(|error| {
+            // What the document drops with a part was not in the way.
+            let keeps = |holder: &PartHolder| {
+                !matches!(holder, PartHolder::Grounding | PartHolder::ContactJoint(_))
+            };
+            match self.cut_held_by(source, keeps) {
+                Some(refusal) => refusal.caused_by(error),
+                None => failed("cut.commit", error),
+            }
+        })
+    }
+
+    /// What was said about the cut parts and no paste brings back, or nothing.
+    fn lost_in_cut_note(&self, source: &CopySource) -> String {
+        let lost = source.lost_with_original();
+        let named = [
+            ("cut-lost-joints", lost.joints),
+            ("cut-lost-grounding", lost.grounded),
+            ("cut-lost-categories", lost.categories),
+        ];
+        let what = (named.into_iter())
+            .filter(|(_, count)| *count > 0)
+            .map(|(key, count)| {
+                let count = BTreeMap::from([("count", count.to_string())]);
+                self.catalog.format(key, &count)
+            })
+            .collect::<Vec<_>>();
+        if what.is_empty() {
+            return String::new();
+        }
+        let what = BTreeMap::from([("what", what.join(", "))]);
+        format!(" · {}", self.catalog.format("cut-lost", &what))
+    }
+
+    /// Edit > Paste, which has no pointer to follow: a copied drawing waits for its place,
+    /// parts and groups land beside where they were copied.
+    pub fn paste_clipboard(&mut self) -> bool {
+        if self.clipboard.drawing.is_some() {
+            let text = self.clipboard.text.clone();
+            self.receive_clipboard(&text);
+            return self.clipboard.pending.is_some();
+        }
+        let Some(source) = self.clipboard.local.clone() else {
+            return false;
+        };
+        let place = self.free_place_beside(&source);
+        let pasted = place.and_then(|map| self.paste_copied(&source, map));
+        self.refused(pasted).is_some()
+    }
+
+    /// Pastes what was copied, moved by `map`, into the open group and selects it.
+    fn paste_copied(&mut self, source: &CopySource, map: Transform) -> Result<(), Rejection> {
+        if !self.component_is_closed() {
+            return Err(self.catalog.refusal("command-unavailable-open-component"));
+        }
+        let copy = self.commit_copy(source, map)?;
+        self.select_copy(source, &copy, None);
+        self.say_copied("digest-pasted-parts", "digest-pasted-copies", source);
+        Ok(())
     }
 
     pub(super) fn drawing_transfer(&self, id: UnderlayId, ids: &[u32]) -> Option<String> {
@@ -437,23 +499,12 @@ impl KetchupApp {
                 _ => None,
             };
             if let Some(shape) = curve {
-                let mut drawn = match added {
+                let drawn = match added {
                     None | Some(AddedObject::Copy { .. }) => {
-                        drawn_style(&lines, &index, id, std::iter::empty())
+                        drawn_style(&lines, &u.edits, &index, id, std::iter::empty())
                     }
                     _ => None,
                 };
-                // The copy has its own strokes, but only the imported object has BYLAYER flags.
-                if let (Some(AddedObject::Copy { of, .. }), Some(style)) = (added, &mut drawn) {
-                    use ketchup_model::underlay::by_layer::{COLOR, WEIGHT};
-                    let flags = lines.objects().read_by_layer(*of);
-                    if flags & COLOR != 0 {
-                        style.color = ObjectColor::ByLayer;
-                    }
-                    if flags & WEIGHT != 0 {
-                        style.weight = weights::BY_LAYER;
-                    }
-                }
                 shapes.push(DrawingItem {
                     shape: shape.transformed(&u.plane_map()),
                     layer: lines.objects().layer_name(object).to_owned(),
@@ -477,10 +528,10 @@ impl KetchupApp {
                 });
                 continue;
             }
-            let before = shapes.len();
+            // An object that draws nothing of its own (a point) has nothing to carry.
             let mut add = |shape: DrawnShape| {
                 let style = if object.kind.name() == "LINE" && shape.kind() == "LINE" {
-                    let drawn = drawn_style(&lines, &index, id, std::iter::empty());
+                    let drawn = drawn_style(&lines, &u.edits, &index, id, std::iter::empty());
                     Some(DrawingStyle {
                         weight: u
                             .edits
@@ -524,6 +575,12 @@ impl KetchupApp {
                         closed,
                     });
                 }
+                // What it paints besides: a SOLID, the arrow of a dimension.
+                for fill in index.own_fills(id) {
+                    add(DrawnShape::Hatch {
+                        rings_mm: fill.rings().map(<[_]>::to_vec).collect(),
+                    });
+                }
             }
             for t in index.own_texts(id) {
                 add(DrawnShape::Text {
@@ -533,61 +590,34 @@ impl KetchupApp {
                     text: t.text.clone(),
                 });
             }
-            if shapes.len() == before && index.children(id).is_empty() {
-                return None;
-            }
         }
         let data = Transfer::Drawing(shapes);
         data.preview()?;
         data.encode()
     }
 
-    pub(super) fn parts_transfer(&self, ids: &BTreeSet<OccurrenceId>) -> String {
-        // A local-only selection must clear the previous platform transfer.
-        let Some(text) = self.portable_parts(ids) else {
-            return String::new();
-        };
-        text
+    /// What the platform clipboard gets for `source`: its geometry, or for parts it cannot
+    /// carry (holes, curves, imports, …) the mark that this document has them.
+    fn parts_transfer(&self, source: &CopySource) -> Result<String, Rejection> {
+        portable_parts(source)
+            .or_else(|| Transfer::Local.encode())
+            .ok_or_else(|| self.catalog.refusal("digest-clipboard-unsupported"))
     }
 
-    fn portable_parts(&self, ids: &BTreeSet<OccurrenceId>) -> Option<String> {
-        let snapshot = self.document.current();
-        let mut parts = Vec::new();
-        for &id in ids {
-            let occ = snapshot.occurrence(id)?;
-            let def = snapshot.definition(occ.definition_id())?;
-            let [profile, extrusion] = def.feature_ids() else {
-                return None;
-            };
-            if snapshot.feature_is_suppressed(*profile)
-                || snapshot.feature_is_suppressed(*extrusion)
-            {
-                return None;
-            }
-            let outline = snapshot.feature(*profile)?.kind().polygon_points()?;
-            let FeatureKind::Pad(PadSpec {
-                profile: PadProfile::Feature(source),
-                direction: FeatureDirection::AlongNormal,
-                extent: FeatureExtent::Blind(height),
-                operation: PadOperation::NewBody,
-            }) = snapshot.feature(*extrusion)?.kind()
-            else {
-                return None;
-            };
-            if source != profile {
-                return None;
-            }
-            parts.push(Part {
-                name: def.name().to_owned(),
-                outline,
-                height: height.millimetres(),
-                matrix: *snapshot.world_transform_for_occurrence(id)?.matrix(),
-                color: occ.color(),
-            });
+    /// Writes a copy or cut not yet written to the platform clipboard; one that took
+    /// nothing replaces what was there as well, never by a sentence of the window.
+    pub(super) fn announce_clipboard(&mut self, context: &egui::Context) {
+        if !std::mem::take(&mut self.clipboard.announce) {
+            return;
         }
-        let data = Transfer::Parts(parts);
-        data.preview()?;
-        data.encode()
+        let text = if self.clipboard.text.is_empty() {
+            Transfer::Nothing.encode()
+        } else {
+            Some(self.clipboard.text.clone())
+        };
+        if let Some(text) = text {
+            context.copy_text(text);
+        }
     }
 
     pub(super) fn handle_pending_paste(&mut self, id: AppCommand) -> bool {
@@ -605,8 +635,12 @@ impl KetchupApp {
     }
 
     pub(super) fn receive_clipboard(&mut self, text: &str) {
+        if self.wait_with(super::waiting_input::Waiting::Paste(text.to_owned())) {
+            return;
+        }
         self.clipboard.pending = None;
-        if text != self.clipboard.text {
+        let own = text == self.clipboard.text;
+        if !own {
             self.clipboard = Default::default();
         }
         let Some((_, json)) = text
@@ -619,21 +653,20 @@ impl KetchupApp {
             self.digest = self.catalog.text("digest-clipboard-holds-other-content");
             return;
         };
-        let Some(placement) = self.clipboard_placement(json) else {
-            self.digest = self.catalog.text("digest-clipboard-unsupported");
-            return;
-        };
-        self.dispatch_command(AppCommand::Select);
-        self.clipboard.pending = Some(placement);
-        self.digest = self.catalog.text("digest-drawing-paste-place");
-    }
-
-    fn clipboard_placement(&self, json: &str) -> Option<Placement> {
-        if !self.selection.edit_context.is_empty() || self.ephemeral_edit_active() {
-            return None;
-        }
-        let data: Transfer = match serde_json::from_str(json) {
-            Ok(data) => data,
+        let data = match serde_json::from_str(json) {
+            Ok(Transfer::Local) if own => {
+                self.paste_clipboard();
+                return;
+            }
+            Ok(Transfer::Local) => {
+                self.digest = self.catalog.text("digest-clipboard-other-document");
+                return;
+            }
+            Ok(Transfer::Nothing) => {
+                self.digest = self.command_unavailable_reason(AppCommand::Paste);
+                return;
+            }
+            Ok(data) => Some(data),
             Err(error) => {
                 // The raw error can include private clipboard contents.
                 ketchup_rejection::log!(
@@ -642,9 +675,26 @@ impl KetchupApp {
                     error.line(),
                     error.column()
                 );
-                return None;
+                None
             }
         };
+        if !self.component_is_closed() {
+            self.digest = self.catalog.text("command-unavailable-open-component");
+            return;
+        }
+        let Some(placement) = data.and_then(|data| self.clipboard_placement(data)) else {
+            self.digest = self.catalog.text("digest-clipboard-unsupported");
+            return;
+        };
+        self.dispatch_command(AppCommand::Select);
+        self.clipboard.pending = Some(placement);
+        self.digest = self.catalog.text("digest-drawing-paste-place");
+    }
+
+    fn clipboard_placement(&self, data: Transfer) -> Option<Placement> {
+        if self.ephemeral_edit_active() {
+            return None;
+        }
         let (anchor, edges) = data.preview()?;
         let data = match data {
             Transfer::Drawing(items) => {
@@ -654,6 +704,7 @@ impl KetchupApp {
                 Payload::Drawing(items, UnderlayDrawTarget { underlay, layer })
             }
             Transfer::Parts(parts) => Payload::Parts(parts),
+            Transfer::Local | Transfer::Nothing => return None,
         };
         Some(Placement {
             revision: self.document.current().revision_id(),
@@ -712,21 +763,13 @@ impl KetchupApp {
         };
         match pending.data {
             Payload::Drawing(shapes, target) => {
-                if let Some(source) = &self.clipboard.drawing
-                    && source.underlay == target.underlay
-                    && self.clipboard.local_revision == Some(pending.revision)
-                {
-                    let ids = source.objects.clone();
-                    let Some(edit) = transfer_step(
-                        "drawing placement",
-                        Transform::from_translation(delta.x, delta.y, 0.),
-                    ) else {
-                        self.digest = self.catalog.text("digest-clipboard-unsupported");
-                        return;
-                    };
-                    if self.commit_underlay_objects_edit(target.underlay, &ids, Some(edit), true) {
-                        self.clipboard.local_revision = Some(self.document.current().revision_id());
-                    }
+                let copied = (self.clipboard.drawing.as_ref()).filter(|copied| {
+                    (self.document.current().underlay(target.underlay))
+                        .is_some_and(|underlay| copied.are_of(underlay))
+                });
+                if let Some(copied) = copied {
+                    let copied = copied.clone();
+                    self.paste_copied_objects(target.underlay, copied, [delta.x, delta.y]);
                     return;
                 }
                 let Some(mut map) = self
@@ -748,11 +791,78 @@ impl KetchupApp {
                 self.paste_styled_drawing(target, items);
             }
             Payload::Parts(parts) => {
-                if self.place_parts(parts, delta).is_none() {
-                    self.digest = self.catalog.text("digest-clipboard-unsupported");
-                }
+                let local = self.clipboard.local.clone();
+                let pasted = local.map(|source| {
+                    Transform::from_translation(delta.x, delta.y, delta.z)
+                        .map_err(|error| failed("paste.place", error))
+                        .and_then(|map| self.paste_copied(&source, map))
+                });
+                let pasted = match pasted {
+                    // The text still has the shapes as they were copied.
+                    Some(Err(refusal))
+                        if matches!(refusal.code(), "copy.shape_gone" | "copy.shape_changed") =>
+                    {
+                        self.place_parts(parts, delta)
+                    }
+                    Some(pasted) => pasted,
+                    None => self.place_parts(parts, delta),
+                };
+                self.refused(pasted);
             }
         }
+    }
+
+    /// Pastes `copied` into `underlay`, the drawing they were copied from, moved by `by` in
+    /// the document from where they were then, one Undo step. What is picked stays picked.
+    fn paste_copied_objects(&mut self, underlay: UnderlayId, copied: CopiedObjects, by: [f64; 2]) {
+        let result = self.plan_copied_paste(underlay, &copied, by);
+        match result {
+            Err(UnderlayEditError::FindingRegions(batch)) => {
+                self.await_followed_regions(batch, move |app| {
+                    app.paste_copied_objects(underlay, copied, by);
+                })
+            }
+            Err(UnderlayEditError::Plan(UnderlayObjectError::LinetypeDefinedOtherwise(name))) => {
+                self.digest = self.catalog.format(
+                    "digest-clipboard-linetype-otherwise",
+                    &BTreeMap::from([("name", name)]),
+                );
+            }
+            Err(error) => self.refuse_underlay_edit(error.to_string()),
+            Ok(changes) => {
+                self.status_key = "status-object-copied";
+                self.digest = self.catalog.format(
+                    "digest-underlay-objects-copied",
+                    &BTreeMap::from([("count", copied.objects.len().to_string())]),
+                ) + &self.followed_note(&changes);
+            }
+        }
+    }
+
+    fn plan_copied_paste(
+        &mut self,
+        underlay: UnderlayId,
+        copied: &CopiedObjects,
+        [x, y]: [f64; 2],
+    ) -> Result<DrawingEdited, UnderlayEditError> {
+        let snapshot = self.document.current();
+        let found = snapshot.underlay(underlay).ok_or(UnderlayEditError::Plan(
+            UnderlayObjectError::Plan(UnderlayPlanError::NotFound(underlay)),
+        ))?;
+        let read = self
+            .cached_decoded_underlay_lines(found)
+            .ok_or(UnderlayEditError::NoLines)?;
+        let back = inverse(&found.plane_map())
+            .ok_or(UnderlayEditError::Plan(UnderlayObjectError::InvalidMap))?;
+        // Into the document where it was, moved, and back into the lines as they lie now.
+        let moved = then(
+            &copied.underlay.plane_map(),
+            &[[1.0, 0.0, x], [0.0, 1.0, y]],
+        );
+        let map = then(&moved, &back);
+        self.edit_underlay_drawing(underlay, FindRegions::OffUiThread, |snapshot, lines| {
+            plan_underlay_object_paste(snapshot, underlay, &read, lines, copied, &map)
+        })
     }
 
     fn paste_styled_drawing(&mut self, target: UnderlayDrawTarget, items: Vec<DrawingItem>) {
@@ -855,50 +965,72 @@ impl KetchupApp {
             }
             Ok(changes) => {
                 self.digest = self.catalog.format(
-                    "digest-pasted-from-clipboard",
+                    "digest-drawing-pasted",
                     &BTreeMap::from([("count", items.len().to_string())]),
                 ) + &self.followed_note(&changes)
             }
         }
     }
 
-    fn place_parts(&mut self, parts: Vec<Part>, delta: Vec3) -> Option<()> {
+    /// Makes the parts of a clipboard text, with the groups they lay in, in the open group.
+    fn place_parts(&mut self, parts: Vec<Part>, delta: Vec3) -> Result<(), Rejection> {
         let snapshot = self.document.current();
-        if self.clipboard.local_revision == Some(snapshot.revision_id())
-            && self.clipboard.occurrences.len() == parts.len()
-            && self.clipboard.occurrences.iter().all(|id| {
-                snapshot
-                    .occurrence(*id)
-                    .is_some_and(|o| o.parent().is_none())
-            })
-        {
-            if self.paste_local_at(delta) {
-                self.clipboard.local_revision = Some(self.document.current().revision_id());
-                return Some(());
-            }
-            return None;
-        }
+        let exhausted = || failed("paste.numbers", CanonicalError::IdExhausted);
+        let mut ids = NewIds::new(&[&snapshot], parts.len())?;
+        let mut group_names = FreeNames::beside(snapshot.groups().map(Group::name));
+        let mut part_names = FreeNames::beside(snapshot.occurrences().map(Occurrence::name));
         let mut def = snapshot.definitions().map(|d| d.id().0).max().unwrap_or(0);
         let mut feature = snapshot.features().map(|f| f.id().0).max().unwrap_or(0);
-        let mut occ = snapshot.occurrences().map(|o| o.id().0).max().unwrap_or(0);
         let mut commands = Vec::new();
-        let mut selection = BTreeSet::new();
+        let mut made = CopyRoots::default();
+        let mut groups = BTreeMap::<Vec<usize>, GroupId>::new();
+        let count = parts.len().to_string();
         for part in parts {
-            def = def.checked_add(1)?;
-            feature = feature.checked_add(2)?;
-            occ = occ.checked_add(1)?;
+            def = def.checked_add(1).ok_or_else(exhausted)?;
+            feature = feature.checked_add(2).ok_or_else(exhausted)?;
             let definition_id = DefinitionId(def);
-            let id = OccurrenceId(occ);
+            let id = ids.part()?;
             let profile = FeatureId(feature - 1);
-            let original = transfer_step("part transform", Transform::from_matrix(part.matrix))?;
-            let transform = transfer_step("placement", translated_transform(original, delta))?;
-            let height = transfer_step(
-                "height",
-                Dimension::new(format_height(part.height), part.height),
-            )?;
+            let world = Transform::from_matrix(part.matrix)
+                .and_then(|original| translated_transform(original, delta))
+                .map_err(|error| failed("paste.place", error))?;
+            let (open, transform) = self.placed_in_open_group(world).ok_or_else(|| {
+                let name = BTreeMap::from([("name", part.name.clone())]);
+                self.catalog.refusal_with("copy-refused-placement", &name)
+            })?;
+            let mut parent = open;
+            let mut path = Vec::new();
+            for group in &part.groups {
+                path.push(group.key);
+                if let Some(id) = groups.get(&path) {
+                    parent = Some(*id);
+                    continue;
+                }
+                let id = ids.group()?;
+                commands.push(CanonicalCommand::CreateGroup {
+                    id,
+                    name: group_names.take(&group.name, None),
+                    transform: Transform::identity(),
+                    parent,
+                });
+                if group.logical {
+                    commands.push(CanonicalCommand::SetGroupLogical { id, logical: true });
+                }
+                if path.len() == 1 {
+                    made.groups.insert(id);
+                }
+                groups.insert(path.clone(), id);
+                parent = Some(id);
+            }
+            if part.groups.is_empty() {
+                made.parts.insert(id);
+            }
+            let height = Dimension::new(format_height(part.height), part.height)
+                .map_err(|error| failed("paste.height", error))?;
+            let name = part_names.take(&part.name, part.shape.as_deref());
             commands.push(CanonicalCommand::CreateDefinition {
                 id: definition_id,
-                name: part.name.clone(),
+                name: part.shape.unwrap_or(part.name),
             });
             commands.push(CanonicalCommand::CreateFeature {
                 id: profile,
@@ -915,11 +1047,11 @@ impl KetchupApp {
             commands.push(CanonicalCommand::CreateOccurrence {
                 id,
                 definition_id,
-                name: part.name,
+                name,
                 transform,
-                parent: None,
+                parent,
                 tags: Default::default(),
-                visible: true,
+                visible: !part.hidden,
             });
             if part.color.is_some() {
                 commands.push(CanonicalCommand::SetOccurrenceColor {
@@ -927,18 +1059,77 @@ impl KetchupApp {
                     color: part.color,
                 });
             }
-            selection.insert(InstancePath::root(id));
         }
-        transfer_step(
-            "commit",
-            self.apply_batch_with_work_recovery(&CommandBatch::new(commands)),
-        )?;
-        self.selection.clear();
-        self.selection.occurrences = selection;
-        self.digest = self.catalog.format(
-            "digest-pasted-from-clipboard",
-            &BTreeMap::from([("count", self.selection.occurrences.len().to_string())]),
-        );
-        Some(())
+        self.apply_batch_with_work_recovery(&CommandBatch::new(commands))
+            .map_err(|error| failed("paste.commit", error))?;
+        let new_groups = made.groups.into_iter().map(PickedObject::Group);
+        let loose = made.parts.into_iter().map(InstancePath::root);
+        let made = new_groups.chain(loose.map(PickedObject::Occurrence));
+        self.select_objects(made, false);
+        self.digest = self
+            .catalog
+            .format("digest-pasted-parts", &BTreeMap::from([("count", count)]));
+        Ok(())
     }
+}
+
+/// The geometry of `source` for another document, when it is all plain bodies.
+fn portable_parts(source: &CopySource) -> Option<String> {
+    let snapshot = source.snapshot();
+    let keys: BTreeMap<_, _> = source
+        .groups()
+        .enumerate()
+        .map(|(key, id)| (id, key))
+        .collect();
+    let mut parts = Vec::new();
+    for id in source.members() {
+        let occ = snapshot.occurrence(id)?;
+        let def = snapshot.definition(occ.definition_id())?;
+        let [profile, extrusion] = def.feature_ids() else {
+            return None;
+        };
+        if snapshot.feature_is_suppressed(*profile) || snapshot.feature_is_suppressed(*extrusion) {
+            return None;
+        }
+        let outline = snapshot.feature(*profile)?.kind().polygon_points()?;
+        let FeatureKind::Pad(PadSpec {
+            profile: PadProfile::Feature(drawn),
+            direction: FeatureDirection::AlongNormal,
+            extent: FeatureExtent::Blind(height),
+            operation: PadOperation::NewBody,
+        }) = snapshot.feature(*extrusion)?.kind()
+        else {
+            return None;
+        };
+        if drawn != profile {
+            return None;
+        }
+        // The groups that are not copied stay out of the text.
+        let around = std::iter::successors(occ.parent(), |id| snapshot.group(*id)?.parent());
+        let mut groups = around
+            .filter_map(|id| {
+                let group = snapshot.group(id)?;
+                Some(PartGroup {
+                    key: *keys.get(&id)?,
+                    name: group.name().to_owned(),
+                    logical: group.logical(),
+                })
+            })
+            .collect::<Vec<_>>();
+        groups.reverse();
+        parts.push(Part {
+            name: occ.name().to_owned(),
+            shape: (def.name() != occ.name()).then(|| def.name().to_owned()),
+            outline,
+            height: height.millimetres(),
+            matrix: *snapshot.world_transform_for_occurrence(id)?.matrix(),
+            color: occ.color(),
+            groups,
+            // The tag that hides a part does not go along.
+            hidden: snapshot.occurrence_effectively_visible(id) != Some(true),
+        });
+    }
+    let data = Transfer::Parts(parts);
+    data.preview()?;
+    data.encode()
 }

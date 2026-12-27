@@ -6,7 +6,10 @@
 
 use super::style::UNCLAIMED;
 use super::*;
+use crate::tolerance::APPROXIMATION;
+use crate::underlay::dimension::apart;
 use crate::underlay::objects::{Affine, ObjectDetail, ObjectKind};
+use ketchup_geometry::linalg::{dot2, sub2};
 
 /// An object as read, in the coordinates of what it was read in (the drawing or a block).
 #[derive(Clone)]
@@ -17,6 +20,8 @@ pub(super) struct SourceObject {
     /// An object read before it with it.
     pub(super) parent: Option<u32>,
     pub(super) detail: ObjectDetail,
+    /// Of a dimension that names one, what a millimetre it measures counts for.
+    pub(super) dimension_factor: Option<f64>,
 }
 
 /// Where an insert places the points of its block, as [`super::place_point`] does: from
@@ -83,6 +88,7 @@ pub(super) fn claim_unread(output: &mut ParsedEntities, kind: &str, record: &[Dx
         layer: parse_layer(record).unwrap_or_else(|_| "0".to_owned()),
         parent: None,
         detail: ObjectDetail::None,
+        dimension_factor: None,
     });
 }
 
@@ -178,6 +184,9 @@ pub(super) fn claim(
             layer: parse_layer(record)?,
             parent: None,
             detail,
+            dimension_factor: (kind == "DIMENSION")
+                .then(|| dimension_factor(record, units))
+                .flatten(),
         });
         let children = own + 1;
         if let (true, Some(map), Some(block)) = (places, map, block) {
@@ -252,6 +261,7 @@ fn claim_attributes(
                 },
                 parent: Some(own),
                 detail: ObjectDetail::None,
+                dimension_factor: None,
             });
         }
         rest = after;
@@ -345,6 +355,30 @@ fn leader_detail(record: &[DxfPair<'_>], units: ImportUnitDecision) -> ObjectDet
     }
 }
 
+/// Puts point 10 of a rotated dimension, any point of its line along `angle_deg` (50),
+/// where AutoCAD writes it: across from the second point measured (14), or from the first
+/// (13) when the second lies on the line. The two then tell the way the line runs, which
+/// the objects of an underlay do not keep (R1223og-AN-2).
+fn lay_across(points_mm: &mut [(u8, [f64; 2])], angle_deg: f64) {
+    let at = |code: u8| (points_mm.iter()).find_map(|(own, at)| (*own == code).then_some(*at));
+    let (Some(line), Some(first), Some(second)) = (at(10), at(13), at(14)) else {
+        return;
+    };
+    let (sin, cos) = angle_deg.to_radians().sin_cos();
+    let foot = |point: [f64; 2]| {
+        let t = dot2(sub2(point, line), [cos, sin]);
+        [line[0] + t * cos, line[1] + t * sin]
+    };
+    let across = [second, first]
+        .into_iter()
+        .find(|point| apart(foot(*point), *point));
+    if let Some(from) = across
+        && let Some((_, line)) = points_mm.iter_mut().find(|(code, _)| *code == 10)
+    {
+        *line = foot(from);
+    }
+}
+
 /// The type, measurement, text and definition points of a DIMENSION `record`.
 fn dimension_detail(record: &[DxfPair<'_>], units: ImportUnitDecision) -> ObjectDetail {
     let number = |code| parse_optional_number(record, code).ok().flatten();
@@ -363,14 +397,27 @@ fn dimension_detail(record: &[DxfPair<'_>], units: ImportUnitDecision) -> Object
             value * scale
         }
     });
-    let points_mm = [10_u8, 11, 13, 14, 15, 16]
+    let mut points_mm = [10_u8, 11, 13, 14, 15, 16]
         .into_iter()
         .filter_map(|code| {
             let x = number(i16::from(code))?;
             let y = number(i16::from(code) + 10)?;
             Some((code, [x * scale, y * scale]))
         })
-        .collect();
+        .collect::<Vec<_>>();
+    if dimension_type == 0 {
+        // One that does not say runs along X, unless what it measures lies another way.
+        let [first, second] = [13, 14]
+            .map(|code| (points_mm.iter()).find_map(|(own, [x, _])| (*own == code).then_some(*x)));
+        let level = (measurement.filter(|value| *value > 0.0))
+            .zip(first.zip(second))
+            .is_none_or(|(value, (first, second))| {
+                ((second - first).abs() - value).abs() <= APPROXIMATION * value.max(1.0)
+            });
+        if let Some(angle_deg) = number(50).or(level.then_some(0.0)) {
+            lay_across(&mut points_mm, angle_deg);
+        }
+    }
     ObjectDetail::Dimension {
         dimension_type,
         measurement,
@@ -380,4 +427,25 @@ fn dimension_detail(record: &[DxfPair<'_>], units: ImportUnitDecision) -> Object
             .unwrap_or_default(),
         points_mm,
     }
+}
+
+/// What a millimetre a DIMENSION `record` measures counts for by the DIMLFAC of its own
+/// override (`DSTYLE` in the extended data of ACAD), if it has one.
+fn dimension_factor(record: &[DxfPair<'_>], units: ImportUnitDecision) -> Option<f64> {
+    let style = record
+        .iter()
+        .position(|pair| pair.code == 1000 && pair.value.trim() == "DSTYLE")?;
+    // Each variable is its number, then its value; the braces are of code 1002.
+    let mut variables = (record[style..].iter())
+        .skip_while(|pair| pair.code != 1070)
+        .take_while(|pair| pair.code != 1002);
+    while let (Some(variable), Some(value)) = (variables.next(), variables.next()) {
+        if variable.value.trim() == "144" && value.code == 1040 {
+            // One it cannot read is left out, as the other values here are.
+            return parse_number(value.value.trim())
+                .ok()
+                .map(|factor| factor / units.millimetres_per_unit());
+        }
+    }
+    None
 }

@@ -76,6 +76,7 @@ impl BatchEdit {
             | CanonicalCommand::UpsertUnderlay(..)
             | CanonicalCommand::DeleteUnderlay { .. }
             | CanonicalCommand::SetAnnotations { .. }
+            | CanonicalCommand::SetGuides { .. }
             | CanonicalCommand::SetTagVisibility { .. }
             | CanonicalCommand::SetTagName { .. }
             | CanonicalCommand::UpsertClassificationDimension { .. }
@@ -145,12 +146,14 @@ impl BatchEdit {
             | CanonicalCommand::SetLocalGroupParent { .. }
             | CanonicalCommand::SetGroupTransform { .. }
             | CanonicalCommand::SetGroupParent { .. }
+            | CanonicalCommand::RenameGroup { .. }
             | CanonicalCommand::SetGroupLogical { .. }
             | CanonicalCommand::CloneDefinitionAndRepoint(..)
             | CanonicalCommand::ConvertGroupToComponent(..)
             | CanonicalCommand::ApplySolidTool(..) => occurrences::apply(self, command)?,
             CanonicalCommand::GuardAssemblyRecompute { .. }
             | CanonicalCommand::ApplyAssemblySolve { .. }
+            | CanonicalCommand::SetInstancePose { .. }
             | CanonicalCommand::CreateAssemblyMate(..)
             | CanonicalCommand::RebindAssemblyMate(..)
             | CanonicalCommand::SetAssemblyMateKind { .. }

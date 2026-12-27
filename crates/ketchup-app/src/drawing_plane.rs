@@ -41,38 +41,60 @@ impl KetchupApp {
         )
     }
 
+    /// The tool chosen draws a shape from the points clicked, as long as it is chosen.
+    pub(crate) fn draws_shape(&self) -> bool {
+        self.uses_drawing_plane() || self.active_tool == ActiveTool::Line
+    }
+
+    /// The plane the shape in progress is drawn in, or the pinned one, through `point`.
+    pub(crate) fn drawing_frame(&self, point: Option<Vec3>) -> WorkplaneFrame {
+        let sketch = &self.gesture.sketch;
+        let plane = sketch.plane.filter(|_| sketch.start.is_some());
+        let frame = plane
+            .map(|plane| plane.frame)
+            .unwrap_or_else(|| WorkplaneFrame::principal(self.face_workflow_datum()));
+        point.map_or(frame, |point| app::flat_face::frame_through(frame, point))
+    }
+
+    /// The plane the point under the pointer is taken in. The first point locates it; only
+    /// later points are constrained by it.
     pub(super) fn drawing_input_frame(&self, pointer: Pos2, rect: Rect) -> WorkplaneFrame {
-        // The first point locates the plane; only later points are constrained by it.
+        if self.gesture.sketch.start.is_some() {
+            return self.drawing_frame(self.gesture.sketch.start);
+        }
+        let frame = self.plane_to_draw_in(pointer, rect).frame;
         let point = self
+            .scene_snap_at_screen(pointer, rect, 8.0, None)
+            .map(|snap| snap.position_mm)
+            .or_else(|| {
+                self.seen_datum_snap_at_screen(pointer, rect, None)
+                    .map(|(p, _)| p)
+            })
+            .or_else(|| self.surface_point_at_screen(pointer, rect))
+            // Beside every part an upright plane stands on the ground pointed at
+            // (R1223og-DR-7).
+            .or_else(|| {
+                let ground = self.plane_facing_view().is_none();
+                ground.then(|| self.screen_to_plane(pointer, rect, 0.0))?
+            })
+            .unwrap_or(Vec3::ZERO);
+        app::flat_face::frame_through(frame, point)
+    }
+
+    /// The plane later points of the shape in progress snap in; a line goes anywhere.
+    pub(crate) fn snapping_frame(&self) -> Option<WorkplaneFrame> {
+        let start = self
             .gesture
             .sketch
             .start
-            .or_else(|| {
-                self.scene_snap_at_screen(pointer, rect, 8.0, None)
-                    .map(|snap| snap.position_mm)
-                    .or_else(|| {
-                        self.datum_snap_at_screen(pointer, rect, None)
-                            .map(|(p, _)| p)
-                    })
-            })
-            .unwrap_or_else(|| {
-                self.surface_point_at_screen(pointer, rect)
-                    .unwrap_or(Vec3::ZERO)
-            });
-        self.drawing_frame(Some(point))
+            .filter(|_| self.uses_drawing_plane());
+        start.map(|start| self.drawing_frame(Some(start)))
     }
 
     pub(super) fn drawing_origin_snap(&self, pointer: Pos2, rect: Rect) -> Option<Vec3> {
-        self.datum_snap_at_screen(
-            pointer,
-            rect,
-            self.gesture
-                .sketch
-                .start
-                .map(|p| self.drawing_frame(Some(p))),
-        )
-        .filter(|(_, axis)| axis.is_none())
-        .map(|(point, _)| point)
+        self.seen_datum_snap_at_screen(pointer, rect, self.snapping_frame())
+            .filter(|(_, axis)| axis.is_none())
+            .map(|(point, _)| point)
     }
 
     /// The first point of the spline being drawn while the pointer is over it
@@ -89,15 +111,7 @@ impl KetchupApp {
         if self.drawing_origin_snap(pointer, rect).is_some() {
             return None;
         }
-        self.scene_snap_at_screen(
-            pointer,
-            rect,
-            DRAWING_SNAP_PIXELS,
-            self.gesture
-                .sketch
-                .start
-                .map(|p| self.drawing_frame(Some(p))),
-        )
+        self.scene_snap_at_screen(pointer, rect, DRAWING_SNAP_PIXELS, self.snapping_frame())
     }
 
     pub(super) fn drawing_input_point(&self, pointer: Pos2, rect: Rect) -> Option<Vec3> {
@@ -108,13 +122,14 @@ impl KetchupApp {
         self.spline_first_point_at_screen(pointer, rect)
             .or_else(|| self.drawing_origin_snap(pointer, rect))
             .or_else(|| {
-                self.drawing_snap_at_screen(pointer, rect)
-                    .map(|snap| snap.position_mm)
+                let snap = self.drawing_snap_at_screen(pointer, rect);
+                self.snapped_or_on_way(snap, self.way_start(), pointer, rect)
             })
             .or_else(|| {
-                self.datum_snap_at_screen(pointer, rect, self.gesture.sketch.start.map(|_| frame))
+                self.seen_datum_snap_at_screen(pointer, rect, self.snapping_frame())
                     .map(|(point, _)| point)
             })
+            .or_else(|| self.level_point(pointer))
             .or_else(|| self.screen_to_workplane(pointer, rect, frame))
     }
 
@@ -125,7 +140,20 @@ impl KetchupApp {
             x[0], y[0], n[0], origin.x, x[1], y[1], n[1], origin.y, x[2], y[2], n[2], origin.z,
             0.0, 0.0, 0.0, 1.0,
         ])
-        .expect("principal drawing frame is rigid")
+        .expect("a drawing frame is rigid")
+    }
+
+    /// Where something drawn at `world` belongs: the opened group, or none, and
+    /// its placement there.
+    pub(crate) fn placed_in_open_group(
+        &self,
+        world: Transform,
+    ) -> Option<(Option<GroupId>, Transform)> {
+        let Some(EditContext::Group(group)) = self.selection.edit_context.last() else {
+            return Some((None, world));
+        };
+        let placed = self.document.current().world_transform_for_group(*group)?;
+        Some((Some(*group), placed.inverse()?.compose(world)))
     }
 
     pub(super) fn drawing_local_delta(&self, start: Vec3, point: Vec3) -> Vec3 {
@@ -164,26 +192,30 @@ impl KetchupApp {
         ]
     }
 
-    pub(super) fn set_drawing_plane(&mut self, plane: PrincipalPlane) {
-        let start = self.gesture.sketch.start.unwrap_or(Vec3::ZERO);
-        let end = self
-            .gesture
-            .sketch
-            .end
-            .map(|p| self.drawing_local_delta(start, p));
-        let cursor = self
-            .gesture
-            .sketch
-            .cursor
-            .map(|p| self.drawing_local_delta(start, p));
-        self.face_workflow.set_datum(plane);
-        self.gesture.sketch.end = end.map(|p| self.drawing_world_delta(start, p));
-        self.gesture.sketch.cursor = cursor.map(|p| self.drawing_world_delta(start, p));
-        self.hover.snap = None;
+    /// Pins the plane the drawing tools draw in, or lets it follow the face pointed at and
+    /// the view again. A shape in progress turns into it about its first point.
+    pub(super) fn pin_drawing_plane(&mut self, plane: Option<PrincipalPlane>) {
+        if plane.is_some() || self.pinned_drawing_plane().is_some() {
+            let start = self.gesture.sketch.start.unwrap_or(Vec3::ZERO);
+            let local = |app: &Self, point: Option<Vec3>| {
+                point.map(|point| app.drawing_local_delta(start, point))
+            };
+            let end = local(self, self.gesture.sketch.end);
+            let cursor = local(self, self.gesture.sketch.cursor);
+            self.face_workflow.set_datum(plane);
+            self.gesture.sketch.plane = self.plane_of_next_arc(start);
+            self.gesture.sketch.end = end.map(|p| self.drawing_world_delta(start, p));
+            self.gesture.sketch.cursor = cursor.map(|p| self.drawing_world_delta(start, p));
+            self.hover.snap = None;
+        }
+        self.digest = self.catalog.format(
+            "digest-face-workflow-datum",
+            &BTreeMap::from([("datum", self.catalog.text(self.drawing_plane_label()))]),
+        );
     }
 }
 
-fn arc_geometry(start: Vec3, end: Vec3, bulge: Vec3) -> Option<ArcGeometry> {
+pub(crate) fn arc_geometry(start: Vec3, end: Vec3, bulge: Vec3) -> Option<ArcGeometry> {
     if (start.z - end.z).abs() > APPROXIMATION || (start.z - bulge.z).abs() > APPROXIMATION {
         return None;
     }

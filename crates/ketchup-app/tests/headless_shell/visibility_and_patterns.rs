@@ -1371,7 +1371,7 @@ fn occurrence_align_is_localized_previewed_and_one_undo_step() {
             .expect("the reference occurrence exists");
         let reference_row = shell.catalog().format(
             "outliner-instance",
-            &BTreeMap::from([("visibility", "◉".to_owned()), ("name", reference_name)]),
+            &BTreeMap::from([("name", reference_name)]),
         );
         shell.click_row(&reference_row);
         shell.settle();
@@ -1383,14 +1383,14 @@ fn occurrence_align_is_localized_previewed_and_one_undo_step() {
         let undo_steps = shell.app().undo_step_count();
         shell.click_menu_command("menu-model", AppCommand::AlignOccurrences);
         assert_eq!(
-            shell.app().occurrence_align_inputs(),
-            Some((OccurrenceId(2), OccurrenceId(1), Axis::X, AlignMode::Center))
+            shell.app().pending_arrange(),
+            Some((Axis::X, Arrangement::Align(AlignMode::Center)))
         );
         shell.click_role_and_label(
             Role::Button,
             &shell.catalog().text("dialog-align-occurrences-cancel"),
         );
-        assert!(!shell.app().occurrence_align_visible());
+        assert!(!shell.app().pending_arrange().is_some());
         assert_eq!(shell.app().document_revision(), revision);
         assert_eq!(shell.app().canonical_digest(), digest);
         assert_eq!(shell.app().undo_step_count(), undo_steps);
@@ -1438,7 +1438,7 @@ fn occurrence_align_is_localized_previewed_and_one_undo_step() {
             Role::Button,
             &shell.catalog().text("dialog-align-occurrences-confirm"),
         );
-        assert!(!shell.app().occurrence_align_visible());
+        assert!(!shell.app().pending_arrange().is_some());
         assert_eq!(shell.app().document_revision(), revision + 1);
         assert_eq!(shell.app().definition_count(), 1);
         assert_eq!(shell.app().undo_step_count(), undo_steps + 1);
@@ -1467,10 +1467,10 @@ fn occurrence_align_is_localized_previewed_and_one_undo_step() {
         let drift_digest = shell.app().canonical_digest();
         let drift_undo_steps = shell.app().undo_step_count();
         let drift_action_digest = shell.app().action_digest().to_owned();
-        assert!(!shell.app_mut().preview_pending_occurrence_align());
-        assert!(!shell.app_mut().confirm_occurrence_align());
-        assert!(shell.app().occurrence_align_visible());
-        assert!(!shell.app().occurrence_align_preview_is_current());
+        assert!(!shell.app_mut().preview_pending_arrange());
+        assert!(!shell.app_mut().confirm_pending_arrange());
+        assert!(shell.app().pending_arrange().is_some());
+        assert!(!shell.app().pending_arrange_preview_is_current());
         assert_eq!(shell.app().document_revision(), drift_revision);
         assert_eq!(shell.app().canonical_digest(), drift_digest);
         assert_eq!(shell.app().undo_step_count(), drift_undo_steps);
@@ -1484,8 +1484,8 @@ fn occurrence_align_is_localized_previewed_and_one_undo_step() {
         shell.click_at_with(shell.top_face_centre(2), shift());
         assert!(shell.app().command_is_enabled(AppCommand::AlignOccurrences));
         shell.click_menu_command("menu-model", AppCommand::AlignOccurrences);
-        assert!(shell.app_mut().preview_pending_occurrence_align());
-        assert!(shell.app().occurrence_align_preview_is_current());
+        assert!(shell.app_mut().preview_pending_arrange());
+        assert!(shell.app().pending_arrange_preview_is_current());
         assert!(
             shell
                 .app_mut()
@@ -1494,9 +1494,9 @@ fn occurrence_align_is_localized_previewed_and_one_undo_step() {
         let foreign_revision = shell.app().document_revision();
         let foreign_digest = shell.app().canonical_digest();
         let foreign_undo_steps = shell.app().undo_step_count();
-        assert!(!shell.app().occurrence_align_preview_is_current());
-        assert!(!shell.app_mut().confirm_occurrence_align());
-        assert!(shell.app().occurrence_align_visible());
+        assert!(!shell.app().pending_arrange_preview_is_current());
+        assert!(!shell.app_mut().confirm_pending_arrange());
+        assert!(shell.app().pending_arrange().is_some());
         assert_eq!(shell.app().document_revision(), foreign_revision);
         assert_eq!(shell.app().canonical_digest(), foreign_digest);
         assert_eq!(shell.app().undo_step_count(), foreign_undo_steps);
@@ -1514,9 +1514,9 @@ fn occurrence_align_is_localized_previewed_and_one_undo_step() {
         let stale_digest = shell.app().canonical_digest();
         let stale_undo_steps = shell.app().undo_step_count();
         let stale_action_digest = shell.app().action_digest().to_owned();
-        assert!(!shell.app_mut().preview_pending_occurrence_align());
-        assert!(!shell.app_mut().confirm_occurrence_align());
-        assert!(shell.app().occurrence_align_visible());
+        assert!(!shell.app_mut().preview_pending_arrange());
+        assert!(!shell.app_mut().confirm_pending_arrange());
+        assert!(shell.app().pending_arrange().is_some());
         assert_eq!(shell.app().document_revision(), stale_revision);
         assert_eq!(shell.app().canonical_digest(), stale_digest);
         assert_eq!(shell.app().undo_step_count(), stale_undo_steps);
@@ -1530,15 +1530,15 @@ fn occurrence_align_is_localized_previewed_and_one_undo_step() {
         shell.click_at_with(shell.top_face_centre(2), shift());
         assert!(shell.app().command_is_enabled(AppCommand::AlignOccurrences));
         shell.click_menu_command("menu-model", AppCommand::AlignOccurrences);
-        let (moving_id, reference_id, _, _) = shell.app().occurrence_align_inputs().unwrap();
+        let [moving_id, reference_id] = [OccurrenceId(1), OccurrenceId(2)];
         shell.click_menu_command("menu-edit", AppCommand::Delete);
         let missing_revision = shell.app().document_revision();
         let missing_digest = shell.app().canonical_digest();
         let missing_undo_steps = shell.app().undo_step_count();
         let missing_action_digest = shell.app().action_digest().to_owned();
-        assert!(!shell.app_mut().preview_pending_occurrence_align());
-        assert!(!shell.app_mut().confirm_occurrence_align());
-        assert!(shell.app().occurrence_align_visible());
+        assert!(!shell.app_mut().preview_pending_arrange());
+        assert!(!shell.app_mut().confirm_pending_arrange());
+        assert!(shell.app().pending_arrange().is_some());
         assert_eq!(shell.app().occurrence_definition_id(moving_id), None);
         assert_eq!(shell.app().occurrence_definition_id(reference_id), None);
         assert_eq!(shell.app().document_revision(), missing_revision);
@@ -1566,7 +1566,7 @@ fn distribute_occurrences_is_localized_previewed_even_and_one_undo_step() {
                 .command_is_enabled(AppCommand::DistributeOccurrences)
         );
         shell.click_menu_command("menu-model", AppCommand::DistributeOccurrences);
-        assert!(!shell.app().occurrence_distribution_visible());
+        assert!(!shell.app().pending_arrange().is_some());
 
         shell.click_at(shell.top_face_centre(1));
         assert!(shell.app_mut().copy_selected(Vec3::new(100.0, 0.0, 0.0)));
@@ -1583,12 +1583,15 @@ fn distribute_occurrences_is_localized_previewed_even_and_one_undo_step() {
         let undo_steps = shell.app().undo_step_count();
 
         shell.click_menu_command("menu-model", AppCommand::DistributeOccurrences);
-        assert_eq!(shell.app().occurrence_distribution_axis(), Some(Axis::X));
+        assert_eq!(
+            shell.app().pending_arrange(),
+            Some((Axis::X, Arrangement::Distribute(DistributionMode::Centers)))
+        );
         shell.click_role_and_label(
             Role::Button,
             &shell.catalog().text("dialog-distribute-occurrences-cancel"),
         );
-        assert!(!shell.app().occurrence_distribution_visible());
+        assert!(!shell.app().pending_arrange().is_some());
         assert_eq!(shell.app().document_revision(), revision);
         assert_eq!(shell.app().canonical_digest(), digest);
         assert_eq!(shell.app().undo_step_count(), undo_steps);
@@ -1661,7 +1664,7 @@ fn distribute_occurrences_is_localized_previewed_even_and_one_undo_step() {
                 .catalog()
                 .text("dialog-distribute-occurrences-confirm"),
         );
-        assert!(!shell.app().occurrence_distribution_visible());
+        assert!(!shell.app().pending_arrange().is_some());
         assert_eq!(shell.app().document_revision(), revision + 2);
         assert_eq!(shell.app().occurrence_count(), 4);
         assert_eq!(shell.app().definition_count(), 1);
@@ -1696,10 +1699,10 @@ fn distribute_occurrences_is_localized_previewed_even_and_one_undo_step() {
         let drift_digest = shell.app().canonical_digest();
         let drift_undo_steps = shell.app().undo_step_count();
         let drift_action_digest = shell.app().action_digest().to_owned();
-        assert!(!shell.app_mut().preview_pending_occurrence_distribution());
-        assert!(!shell.app_mut().confirm_occurrence_distribution());
-        assert!(shell.app().occurrence_distribution_visible());
-        assert!(!shell.app().occurrence_distribution_preview_is_current());
+        assert!(!shell.app_mut().preview_pending_arrange());
+        assert!(!shell.app_mut().confirm_pending_arrange());
+        assert!(shell.app().pending_arrange().is_some());
+        assert!(!shell.app().pending_arrange_preview_is_current());
         assert_eq!(shell.app().document_revision(), drift_revision);
         assert_eq!(shell.app().canonical_digest(), drift_digest);
         assert_eq!(shell.app().undo_step_count(), drift_undo_steps);
@@ -1712,7 +1715,7 @@ fn distribute_occurrences_is_localized_previewed_even_and_one_undo_step() {
         shell.click_menu_command("menu-edit", AppCommand::SelectAll);
         shell.click_menu_command("menu-model", AppCommand::DistributeOccurrences);
         assert!(
-            shell.app_mut().preview_pending_occurrence_distribution(),
+            shell.app_mut().preview_pending_arrange(),
             "status={}, selected={}, boxes={:?}",
             shell.app().action_digest(),
             shell.app().selected_occurrence_count(),
@@ -1720,7 +1723,7 @@ fn distribute_occurrences_is_localized_previewed_even_and_one_undo_step() {
                 .map(|id| shell.app().occurrence_box_geometry(id))
                 .collect::<Vec<_>>()
         );
-        assert!(shell.app().occurrence_distribution_preview_is_current());
+        assert!(shell.app().pending_arrange_preview_is_current());
         assert!(
             shell
                 .app_mut()
@@ -1730,9 +1733,9 @@ fn distribute_occurrences_is_localized_previewed_even_and_one_undo_step() {
         let foreign_digest = shell.app().canonical_digest();
         let foreign_undo_steps = shell.app().undo_step_count();
         let foreign_action_digest = shell.app().action_digest().to_owned();
-        assert!(!shell.app().occurrence_distribution_preview_is_current());
-        assert!(!shell.app_mut().confirm_occurrence_distribution());
-        assert!(shell.app().occurrence_distribution_visible());
+        assert!(!shell.app().pending_arrange_preview_is_current());
+        assert!(!shell.app_mut().confirm_pending_arrange());
+        assert!(shell.app().pending_arrange().is_some());
         assert_eq!(shell.app().document_revision(), foreign_revision);
         assert_eq!(shell.app().canonical_digest(), foreign_digest);
         assert_eq!(shell.app().undo_step_count(), foreign_undo_steps);
@@ -1749,9 +1752,9 @@ fn distribute_occurrences_is_localized_previewed_even_and_one_undo_step() {
         let stale_digest = shell.app().canonical_digest();
         let stale_undo_steps = shell.app().undo_step_count();
         let stale_action_digest = shell.app().action_digest().to_owned();
-        assert!(!shell.app_mut().preview_pending_occurrence_distribution());
-        assert!(!shell.app_mut().confirm_occurrence_distribution());
-        assert!(shell.app().occurrence_distribution_visible());
+        assert!(!shell.app_mut().preview_pending_arrange());
+        assert!(!shell.app_mut().confirm_pending_arrange());
+        assert!(shell.app().pending_arrange().is_some());
         assert_eq!(shell.app().document_revision(), stale_revision);
         assert_eq!(shell.app().canonical_digest(), stale_digest);
         assert_eq!(shell.app().undo_step_count(), stale_undo_steps);
@@ -1768,9 +1771,9 @@ fn distribute_occurrences_is_localized_previewed_even_and_one_undo_step() {
         let missing_digest = shell.app().canonical_digest();
         let missing_undo_steps = shell.app().undo_step_count();
         let missing_action_digest = shell.app().action_digest().to_owned();
-        assert!(!shell.app_mut().preview_pending_occurrence_distribution());
-        assert!(!shell.app_mut().confirm_occurrence_distribution());
-        assert!(shell.app().occurrence_distribution_visible());
+        assert!(!shell.app_mut().preview_pending_arrange());
+        assert!(!shell.app_mut().confirm_pending_arrange());
+        assert!(shell.app().pending_arrange().is_some());
         assert_eq!(shell.app().occurrence_count(), 0);
         assert_eq!(shell.app().document_revision(), missing_revision);
         assert_eq!(shell.app().canonical_digest(), missing_digest);
@@ -1802,8 +1805,8 @@ fn distribute_equal_gaps_is_localized_previewed_and_one_undo_step() {
 
         shell.click_menu_command("menu-model", AppCommand::DistributeOccurrences);
         assert_eq!(
-            shell.app().occurrence_distribution_mode(),
-            Some(DistributionMode::Centers)
+            shell.app().pending_arrange(),
+            Some((Axis::X, Arrangement::Distribute(DistributionMode::Centers)))
         );
         shell.click_role_and_label(
             Role::Button,
@@ -1812,8 +1815,11 @@ fn distribute_equal_gaps_is_localized_previewed_and_one_undo_step() {
                 .text("dialog-distribute-occurrences-equal-gaps"),
         );
         assert_eq!(
-            shell.app().occurrence_distribution_mode(),
-            Some(DistributionMode::EqualGaps)
+            shell.app().pending_arrange(),
+            Some((
+                Axis::X,
+                Arrangement::Distribute(DistributionMode::EqualGaps)
+            ))
         );
         shell.click_role_and_label(
             Role::Button,
@@ -1854,8 +1860,11 @@ fn distribute_equal_gaps_is_localized_previewed_and_one_undo_step() {
                 .text("dialog-distribute-occurrences-equal-gaps"),
         );
         assert_eq!(
-            shell.app().occurrence_distribution_mode(),
-            Some(DistributionMode::EqualGaps)
+            shell.app().pending_arrange(),
+            Some((
+                Axis::X,
+                Arrangement::Distribute(DistributionMode::EqualGaps)
+            ))
         );
         shell.click_role_and_label(
             Role::Button,
@@ -1864,7 +1873,7 @@ fn distribute_equal_gaps_is_localized_previewed_and_one_undo_step() {
                 .text("dialog-distribute-occurrences-preview"),
         );
         assert!(shell.app().has_occurrence_operation_preview());
-        assert!(shell.app().occurrence_distribution_preview_is_current());
+        assert!(shell.app().pending_arrange_preview_is_current());
         shell.settle();
         shell.click_role_and_label(
             Role::Button,
@@ -1872,7 +1881,7 @@ fn distribute_equal_gaps_is_localized_previewed_and_one_undo_step() {
                 .catalog()
                 .text("dialog-distribute-occurrences-confirm"),
         );
-        assert!(!shell.app().occurrence_distribution_visible());
+        assert!(!shell.app().pending_arrange().is_some());
         assert_eq!(shell.app().document_revision(), revision + 1);
         assert_eq!(shell.app().definition_count(), 1);
         assert_eq!(shell.app().undo_step_count(), undo_steps + 1);
@@ -1902,10 +1911,10 @@ fn distribute_equal_gaps_rejects_an_overlapping_span_without_mutation() {
     let revision = shell.app().document_revision();
     let digest = shell.app().canonical_digest();
     let undo_steps = shell.app().undo_step_count();
-    assert!(!shell.app_mut().preview_distribute_occurrences(
-        &BTreeSet::from([OccurrenceId(1), OccurrenceId(2), OccurrenceId(3)]),
+    assert!(!shell.app_mut().preview_arrange_occurrences(
+        &[OccurrenceId(1), OccurrenceId(2), OccurrenceId(3)],
         Axis::X,
-        DistributionMode::EqualGaps,
+        Arrangement::Distribute(DistributionMode::EqualGaps)
     ));
     assert!(!shell.app().has_occurrence_operation_preview());
     assert_eq!(shell.app().document_revision(), revision);
@@ -1925,10 +1934,10 @@ fn distribute_equal_gaps_rejects_an_overlapping_span_without_mutation() {
             .copy_selected(Vec3::new(250.0, 0.0, 0.0))
     );
     stale_shell.click_menu_command("menu-edit", AppCommand::SelectAll);
-    assert!(stale_shell.app_mut().preview_distribute_occurrences(
-        &BTreeSet::from([OccurrenceId(1), OccurrenceId(2), OccurrenceId(3)]),
+    assert!(stale_shell.app_mut().preview_arrange_occurrences(
+        &[OccurrenceId(1), OccurrenceId(2), OccurrenceId(3)],
         Axis::X,
-        DistributionMode::EqualGaps,
+        Arrangement::Distribute(DistributionMode::EqualGaps)
     ));
     assert!(stale_shell.app_mut().create_box());
     let stale_revision = stale_shell.app().document_revision();
@@ -2028,11 +2037,19 @@ fn linear_pattern_is_localized_previewed_shared_and_one_undo_step() {
             );
         }
         // The planner's one copy name rule, the same as for an MCP pattern.
+        // "Box-1 #1" is a number of the shape; the pseudo locale puts it in brackets, which
+        // makes it a name of its own.
         let definition_name = shell.app().definition_name(DefinitionId(1)).unwrap();
+        let original = shell.app().occurrence_name(OccurrenceId(1)).unwrap();
+        let base = if original.starts_with(&definition_name) {
+            definition_name
+        } else {
+            original
+        };
         for occurrence_id in 2..=4 {
             assert_eq!(
                 shell.app().occurrence_name(OccurrenceId(occurrence_id)),
-                Some(format!("{definition_name} {occurrence_id}"))
+                Some(format!("{base} {occurrence_id}"))
             );
             assert_eq!(
                 shell.app().occurrence_box_geometry(occurrence_id),
@@ -2057,15 +2074,18 @@ fn linear_pattern_is_localized_previewed_shared_and_one_undo_step() {
         let drift_revision = shell.app().document_revision();
         let drift_digest = shell.app().canonical_digest();
         let drift_undo_steps = shell.app().undo_step_count();
-        let drift_action_digest = shell.app().action_digest().to_owned();
-        assert!(!shell.app_mut().preview_pending_linear_pattern());
-        assert!(!shell.app_mut().confirm_linear_pattern());
+        // The part it was opened for is no longer selected: it says so.
+        assert!(!shell.app_mut().preview_pending_pattern());
+        assert!(!shell.app_mut().confirm_pattern());
         assert!(shell.app().linear_pattern_visible());
-        assert!(!shell.app().linear_pattern_preview_is_current());
+        assert!(!shell.app().pattern_preview_is_current());
         assert_eq!(shell.app().document_revision(), drift_revision);
         assert_eq!(shell.app().canonical_digest(), drift_digest);
         assert_eq!(shell.app().undo_step_count(), drift_undo_steps);
-        assert_eq!(shell.app().action_digest(), drift_action_digest);
+        assert_eq!(
+            shell.app().action_digest(),
+            shell.catalog().text("error-preview-stale")
+        );
         shell.click_role_and_label(
             Role::Button,
             &shell.catalog().text("dialog-linear-pattern-cancel"),
@@ -2073,8 +2093,8 @@ fn linear_pattern_is_localized_previewed_shared_and_one_undo_step() {
 
         shell.click_at(shell.top_face_centre(1));
         shell.click_menu_command("menu-model", AppCommand::LinearPattern);
-        assert!(shell.app_mut().preview_pending_linear_pattern());
-        assert!(shell.app().linear_pattern_preview_is_current());
+        assert!(shell.app_mut().preview_pending_pattern());
+        assert!(shell.app().pattern_preview_is_current());
         assert!(shell.app_mut().preview_rectangular_pattern(
             OccurrenceId(1),
             RectangularPatternSpec {
@@ -2090,8 +2110,8 @@ fn linear_pattern_is_localized_previewed_shared_and_one_undo_step() {
         let foreign_digest = shell.app().canonical_digest();
         let foreign_undo_steps = shell.app().undo_step_count();
         let foreign_action_digest = shell.app().action_digest().to_owned();
-        assert!(!shell.app().linear_pattern_preview_is_current());
-        assert!(!shell.app_mut().confirm_linear_pattern());
+        assert!(!shell.app().pattern_preview_is_current());
+        assert!(!shell.app_mut().confirm_pattern());
         assert!(shell.app().linear_pattern_visible());
         assert_eq!(shell.app().document_revision(), foreign_revision);
         assert_eq!(shell.app().canonical_digest(), foreign_digest);
@@ -2108,14 +2128,16 @@ fn linear_pattern_is_localized_previewed_shared_and_one_undo_step() {
         let stale_revision = shell.app().document_revision();
         let stale_digest = shell.app().canonical_digest();
         let stale_undo_steps = shell.app().undo_step_count();
-        let stale_action_digest = shell.app().action_digest().to_owned();
-        assert!(!shell.app_mut().preview_pending_linear_pattern());
-        assert!(!shell.app_mut().confirm_linear_pattern());
+        assert!(!shell.app_mut().preview_pending_pattern());
+        assert!(!shell.app_mut().confirm_pattern());
         assert!(shell.app().linear_pattern_visible());
         assert_eq!(shell.app().document_revision(), stale_revision);
         assert_eq!(shell.app().canonical_digest(), stale_digest);
         assert_eq!(shell.app().undo_step_count(), stale_undo_steps);
-        assert_eq!(shell.app().action_digest(), stale_action_digest);
+        assert_eq!(
+            shell.app().action_digest(),
+            shell.catalog().text("error-preview-stale")
+        );
         shell.click_role_and_label(
             Role::Button,
             &shell.catalog().text("dialog-linear-pattern-cancel"),
@@ -2126,15 +2148,17 @@ fn linear_pattern_is_localized_previewed_shared_and_one_undo_step() {
         let missing_revision = shell.app().document_revision();
         let missing_digest = shell.app().canonical_digest();
         let missing_undo_steps = shell.app().undo_step_count();
-        let missing_action_digest = shell.app().action_digest().to_owned();
-        assert!(!shell.app_mut().preview_pending_linear_pattern());
-        assert!(!shell.app_mut().confirm_linear_pattern());
+        assert!(!shell.app_mut().preview_pending_pattern());
+        assert!(!shell.app_mut().confirm_pattern());
         assert!(shell.app().linear_pattern_visible());
         assert_eq!(shell.app().occurrence_definition_id(OccurrenceId(1)), None);
         assert_eq!(shell.app().document_revision(), missing_revision);
         assert_eq!(shell.app().canonical_digest(), missing_digest);
         assert_eq!(shell.app().undo_step_count(), missing_undo_steps);
-        assert_eq!(shell.app().action_digest(), missing_action_digest);
+        assert_eq!(
+            shell.app().action_digest(),
+            shell.catalog().text("error-preview-stale")
+        );
     }
 }
 
@@ -2236,8 +2260,8 @@ fn every_pattern_dialog_refuses_513_new_copies_and_makes_512() {
     }
     shell.click_menu_command("menu-model", AppCommand::LinearPattern);
     set_dialog_field(&mut shell, "dialog-linear-pattern-count", "514");
-    assert!(!shell.app_mut().preview_pending_linear_pattern());
-    assert!(!shell.app_mut().confirm_linear_pattern());
+    assert!(!shell.app_mut().preview_pending_pattern());
+    assert!(!shell.app_mut().confirm_pattern());
     assert_eq!(shell.app().document_revision(), revision);
     assert_eq!(shell.app().canonical_digest(), digest);
     assert_eq!(shell.app().undo_step_count(), undo_steps);
@@ -2404,15 +2428,18 @@ fn rectangular_pattern_is_localized_previewed_shared_and_one_undo_step() {
         let drift_revision = shell.app().document_revision();
         let drift_digest = shell.app().canonical_digest();
         let drift_undo_steps = shell.app().undo_step_count();
-        let drift_action_digest = shell.app().action_digest().to_owned();
-        assert!(!shell.app_mut().preview_pending_rectangular_pattern());
-        assert!(!shell.app_mut().confirm_rectangular_pattern());
+        // The part it was opened for is no longer selected: it says so.
+        assert!(!shell.app_mut().preview_pending_pattern());
+        assert!(!shell.app_mut().confirm_pattern());
         assert!(shell.app().rectangular_pattern_visible());
-        assert!(!shell.app().rectangular_pattern_preview_is_current());
+        assert!(!shell.app().pattern_preview_is_current());
         assert_eq!(shell.app().document_revision(), drift_revision);
         assert_eq!(shell.app().canonical_digest(), drift_digest);
         assert_eq!(shell.app().undo_step_count(), drift_undo_steps);
-        assert_eq!(shell.app().action_digest(), drift_action_digest);
+        assert_eq!(
+            shell.app().action_digest(),
+            shell.catalog().text("error-preview-stale")
+        );
         shell.click_role_and_label(
             Role::Button,
             &shell.catalog().text("dialog-rectangular-pattern-cancel"),
@@ -2420,8 +2447,8 @@ fn rectangular_pattern_is_localized_previewed_shared_and_one_undo_step() {
 
         shell.click_at(shell.top_face_centre(1));
         shell.click_menu_command("menu-model", AppCommand::RectangularPattern);
-        assert!(shell.app_mut().preview_pending_rectangular_pattern());
-        assert!(shell.app().rectangular_pattern_preview_is_current());
+        assert!(shell.app_mut().preview_pending_pattern());
+        assert!(shell.app().pattern_preview_is_current());
         assert!(
             shell
                 .app_mut()
@@ -2431,8 +2458,8 @@ fn rectangular_pattern_is_localized_previewed_shared_and_one_undo_step() {
         let foreign_digest = shell.app().canonical_digest();
         let foreign_undo_steps = shell.app().undo_step_count();
         let foreign_action_digest = shell.app().action_digest().to_owned();
-        assert!(!shell.app().rectangular_pattern_preview_is_current());
-        assert!(!shell.app_mut().confirm_rectangular_pattern());
+        assert!(!shell.app().pattern_preview_is_current());
+        assert!(!shell.app_mut().confirm_pattern());
         assert!(shell.app().rectangular_pattern_visible());
         assert_eq!(shell.app().document_revision(), foreign_revision);
         assert_eq!(shell.app().canonical_digest(), foreign_digest);
@@ -2449,14 +2476,16 @@ fn rectangular_pattern_is_localized_previewed_shared_and_one_undo_step() {
         let stale_revision = shell.app().document_revision();
         let stale_digest = shell.app().canonical_digest();
         let stale_undo_steps = shell.app().undo_step_count();
-        let stale_action_digest = shell.app().action_digest().to_owned();
-        assert!(!shell.app_mut().preview_pending_rectangular_pattern());
-        assert!(!shell.app_mut().confirm_rectangular_pattern());
+        assert!(!shell.app_mut().preview_pending_pattern());
+        assert!(!shell.app_mut().confirm_pattern());
         assert!(shell.app().rectangular_pattern_visible());
         assert_eq!(shell.app().document_revision(), stale_revision);
         assert_eq!(shell.app().canonical_digest(), stale_digest);
         assert_eq!(shell.app().undo_step_count(), stale_undo_steps);
-        assert_eq!(shell.app().action_digest(), stale_action_digest);
+        assert_eq!(
+            shell.app().action_digest(),
+            shell.catalog().text("error-preview-stale")
+        );
         shell.click_role_and_label(
             Role::Button,
             &shell.catalog().text("dialog-rectangular-pattern-cancel"),
@@ -2467,15 +2496,17 @@ fn rectangular_pattern_is_localized_previewed_shared_and_one_undo_step() {
         let missing_revision = shell.app().document_revision();
         let missing_digest = shell.app().canonical_digest();
         let missing_undo_steps = shell.app().undo_step_count();
-        let missing_action_digest = shell.app().action_digest().to_owned();
-        assert!(!shell.app_mut().preview_pending_rectangular_pattern());
-        assert!(!shell.app_mut().confirm_rectangular_pattern());
+        assert!(!shell.app_mut().preview_pending_pattern());
+        assert!(!shell.app_mut().confirm_pattern());
         assert!(shell.app().rectangular_pattern_visible());
         assert_eq!(shell.app().occurrence_definition_id(OccurrenceId(1)), None);
         assert_eq!(shell.app().document_revision(), missing_revision);
         assert_eq!(shell.app().canonical_digest(), missing_digest);
         assert_eq!(shell.app().undo_step_count(), missing_undo_steps);
-        assert_eq!(shell.app().action_digest(), missing_action_digest);
+        assert_eq!(
+            shell.app().action_digest(),
+            shell.catalog().text("error-preview-stale")
+        );
     }
 }
 
@@ -2682,15 +2713,18 @@ fn circular_pattern_is_localized_previewed_shared_and_one_undo_step() {
         let drift_revision = shell.app().document_revision();
         let drift_digest = shell.app().canonical_digest();
         let drift_undo_steps = shell.app().undo_step_count();
-        let drift_action_digest = shell.app().action_digest().to_owned();
-        assert!(!shell.app_mut().preview_pending_circular_pattern());
-        assert!(!shell.app_mut().confirm_circular_pattern());
+        // The part it was opened for is no longer selected: it says so.
+        assert!(!shell.app_mut().preview_pending_pattern());
+        assert!(!shell.app_mut().confirm_pattern());
         assert!(shell.app().circular_pattern_visible());
-        assert!(!shell.app().circular_pattern_preview_is_current());
+        assert!(!shell.app().pattern_preview_is_current());
         assert_eq!(shell.app().document_revision(), drift_revision);
         assert_eq!(shell.app().canonical_digest(), drift_digest);
         assert_eq!(shell.app().undo_step_count(), drift_undo_steps);
-        assert_eq!(shell.app().action_digest(), drift_action_digest);
+        assert_eq!(
+            shell.app().action_digest(),
+            shell.catalog().text("error-preview-stale")
+        );
         shell.click_role_and_label(
             Role::Button,
             &shell.catalog().text("dialog-circular-pattern-cancel"),
@@ -2698,8 +2732,8 @@ fn circular_pattern_is_localized_previewed_shared_and_one_undo_step() {
 
         shell.click_at(shell.top_face_centre(1));
         shell.click_menu_command("menu-model", AppCommand::CircularPattern);
-        assert!(shell.app_mut().preview_pending_circular_pattern());
-        assert!(shell.app().circular_pattern_preview_is_current());
+        assert!(shell.app_mut().preview_pending_pattern());
+        assert!(shell.app().pattern_preview_is_current());
         assert!(
             shell
                 .app_mut()
@@ -2709,8 +2743,8 @@ fn circular_pattern_is_localized_previewed_shared_and_one_undo_step() {
         let foreign_digest = shell.app().canonical_digest();
         let foreign_undo_steps = shell.app().undo_step_count();
         let foreign_action_digest = shell.app().action_digest().to_owned();
-        assert!(!shell.app().circular_pattern_preview_is_current());
-        assert!(!shell.app_mut().confirm_circular_pattern());
+        assert!(!shell.app().pattern_preview_is_current());
+        assert!(!shell.app_mut().confirm_pattern());
         assert!(shell.app().circular_pattern_visible());
         assert_eq!(shell.app().document_revision(), foreign_revision);
         assert_eq!(shell.app().canonical_digest(), foreign_digest);
@@ -2727,14 +2761,16 @@ fn circular_pattern_is_localized_previewed_shared_and_one_undo_step() {
         let stale_revision = shell.app().document_revision();
         let stale_digest = shell.app().canonical_digest();
         let stale_undo_steps = shell.app().undo_step_count();
-        let stale_action_digest = shell.app().action_digest().to_owned();
-        assert!(!shell.app_mut().preview_pending_circular_pattern());
-        assert!(!shell.app_mut().confirm_circular_pattern());
+        assert!(!shell.app_mut().preview_pending_pattern());
+        assert!(!shell.app_mut().confirm_pattern());
         assert!(shell.app().circular_pattern_visible());
         assert_eq!(shell.app().document_revision(), stale_revision);
         assert_eq!(shell.app().canonical_digest(), stale_digest);
         assert_eq!(shell.app().undo_step_count(), stale_undo_steps);
-        assert_eq!(shell.app().action_digest(), stale_action_digest);
+        assert_eq!(
+            shell.app().action_digest(),
+            shell.catalog().text("error-preview-stale")
+        );
         shell.click_role_and_label(
             Role::Button,
             &shell.catalog().text("dialog-circular-pattern-cancel"),
@@ -2745,15 +2781,17 @@ fn circular_pattern_is_localized_previewed_shared_and_one_undo_step() {
         let missing_revision = shell.app().document_revision();
         let missing_digest = shell.app().canonical_digest();
         let missing_undo_steps = shell.app().undo_step_count();
-        let missing_action_digest = shell.app().action_digest().to_owned();
-        assert!(!shell.app_mut().preview_pending_circular_pattern());
-        assert!(!shell.app_mut().confirm_circular_pattern());
+        assert!(!shell.app_mut().preview_pending_pattern());
+        assert!(!shell.app_mut().confirm_pattern());
         assert!(shell.app().circular_pattern_visible());
         assert_eq!(shell.app().occurrence_definition_id(OccurrenceId(1)), None);
         assert_eq!(shell.app().document_revision(), missing_revision);
         assert_eq!(shell.app().canonical_digest(), missing_digest);
         assert_eq!(shell.app().undo_step_count(), missing_undo_steps);
-        assert_eq!(shell.app().action_digest(), missing_action_digest);
+        assert_eq!(
+            shell.app().action_digest(),
+            shell.catalog().text("error-preview-stale")
+        );
     }
 
     let mut shell = Shell::new();

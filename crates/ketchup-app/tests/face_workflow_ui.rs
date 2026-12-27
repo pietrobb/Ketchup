@@ -9,8 +9,8 @@ use ketchup_app::{
     dialogs::ScriptedFileDialogs,
     renderer::{DerivedRenderCache, InstancedRenderPlan},
 };
+use ketchup_geometry::sketch::PrincipalPlane;
 use ketchup_geometry::sketch::{FeatureExtent, PadOperation, PadProfile, PadSpec};
-use ketchup_geometry::sketch::{PrincipalPlane, WorkplaneSupport};
 use ketchup_interaction::{ElementId, SnapKind, Vec3};
 use ketchup_model::document::{
     DefinitionId, FeatureId, FeatureKind, InstancePath, OccurrenceId, ProfileSegment, Snapshot,
@@ -313,17 +313,13 @@ fn serial_rectangle_push_pull(exact: ExactGeometry) {
     assert_eq!(shell.app().undo_step_count(), initial_undo + 1);
 
     let snapshot = shell.app().document_snapshot();
-    let FeatureKind::Workplane(workplane) = snapshot.feature(FeatureId(3)).unwrap().kind() else {
-        panic!("XZ Rectangle must create an explicit workplane");
-    };
+    // The upright rectangle is a profile of its own whose placement stands it up.
     assert_eq!(
-        workplane.support,
-        WorkplaneSupport::Principal(PrincipalPlane::Xz)
+        snapshot.feature(FeatureId(3)).unwrap().kind(),
+        &FeatureKind::polygon(&[[0.0, 0.0], [30.0, 0.0], [30.0, 20.0], [0.0, 20.0]])
     );
-    assert!(matches!(
-        snapshot.feature(FeatureId(4)).unwrap().kind(),
-        FeatureKind::Sketch(_)
-    ));
+    let drawn = snapshot.occurrence(OccurrenceId(2)).unwrap().transform();
+    assert_eq!(drawn.transform_vector([0.0, 0.0, 1.0]), [0.0, -1.0, 0.0]);
 
     if let ExactGeometry::BeforePick = exact {
         wait_for(&mut shell, "exact body", |shell| {
@@ -887,6 +883,9 @@ fn undo_and_redo_cancel_an_active_two_segment_line_chain() {
         "Undo must cancel the active chain, so the next click starts a new one without mutating"
     );
 
+    // The new line's first point is what goes first.
+    shell.click_menu_command("menu-edit", AppCommand::Redo);
+    assert_eq!(shell.app().canonical_digest(), after_undo.1);
     shell.click_menu_command("menu-edit", AppCommand::Redo);
     assert_eq!(shell.app().canonical_digest(), two_segment_digest);
     assert_eq!(shell.app().undo_step_count(), two_segment_undo_steps);
@@ -935,7 +934,7 @@ fn line_shortcut_keeps_a_surface_line_visible_and_snappable_after_commit() {
 
     assert_eq!(shell.app().document_revision(), revision + 1);
     assert_eq!(shell.app().undo_step_count(), undo_steps + 1);
-    let visible_lines = shell.app().open_profile_line_segments();
+    let visible_lines = shell.app().open_profile_edges();
     let stored_line = visible_lines
         .iter()
         .find(|(_, points)| {
@@ -1057,7 +1056,7 @@ fn line_click_preview_exact_length_cancel_undo_and_save_open_are_canonical() {
         first_origin.matrix()[7] + line_end[1],
         first_origin.matrix()[11],
     );
-    let second_target = first_end + Vec3::new(12.0, 8.0, 0.0);
+    let second_target = first_end + Vec3::new(4.0, 16.0, 0.0);
     let second_target_screen = shell.app().viewport_position(second_target).unwrap();
     shell.click_at(second_target_screen);
     assert_eq!(shell.app().document_revision(), before.0 + 2);
@@ -1579,10 +1578,7 @@ fn semicircular_arc_profile_negative_push_pull_creates_exact_through_cut_atomica
     let end = Vec3::new(40.0, 20.0, 20.0);
     let bulge = Vec3::new(30.0, 30.0, 20.0);
 
-    shell.click_command(AppCommand::Arc);
-    shell.click_at(shell.app().viewport_position(start).unwrap());
-    shell.click_at(shell.app().viewport_position(end).unwrap());
-    shell.click_at(shell.app().viewport_position(bulge).unwrap());
+    shell.draw_closed_arc(start, end, bulge);
     assert_eq!(shell.app().arc_profile_count(), 1);
     let profile_digest = shell.app().canonical_digest();
 
@@ -1718,10 +1714,7 @@ fn semicircular_arc_profile_negative_push_pull_creates_exact_depth_limited_pocke
     let end = Vec3::new(40.0, 20.0, 20.0);
     let bulge = Vec3::new(30.0, 30.0, 20.0);
 
-    shell.click_command(AppCommand::Arc);
-    shell.click_at(shell.app().viewport_position(start).unwrap());
-    shell.click_at(shell.app().viewport_position(end).unwrap());
-    shell.click_at(shell.app().viewport_position(bulge).unwrap());
+    shell.draw_closed_arc(start, end, bulge);
     assert_eq!(shell.app().arc_profile_count(), 1);
     let profile_digest = shell.app().canonical_digest();
 
@@ -1957,8 +1950,10 @@ fn circular_profile_positive_push_pull_creates_exact_extrusion_atomically() {
     assert_eq!(shell.app().canonical_digest(), profile_digest);
     assert_eq!(shell.app().undo_step_count(), before.1);
 
+    // The other side of the drawing plane is as good as this one.
     shell.app_mut().set_push_pull_distance_input("-7");
-    assert!(!shell.app_mut().start_preview());
+    assert!(shell.app_mut().start_preview());
+    shell.app_mut().cancel_preview();
     assert_eq!(shell.app().document_revision(), before.0);
     assert_eq!(shell.app().canonical_digest(), profile_digest);
     assert_eq!(shell.app().undo_step_count(), before.1);
@@ -2025,10 +2020,7 @@ fn semicircular_arc_profile_positive_push_pull_creates_exact_extrusion_atomicall
     let normal = Vec3::new(-chord.y / chord_length, chord.x / chord_length, 0.0);
     let bulge = midpoint + normal * (chord_length * 0.5);
 
-    shell.click_command(AppCommand::Arc);
-    shell.click_at(shell.app().viewport_position(start).unwrap());
-    shell.click_at(shell.app().viewport_position(end).unwrap());
-    shell.click_at(shell.app().viewport_position(bulge).unwrap());
+    shell.draw_closed_arc(start, end, bulge);
     assert_eq!(shell.app().arc_profile_count(), 1);
     shell.settle();
     assert!(
@@ -2060,8 +2052,10 @@ fn semicircular_arc_profile_positive_push_pull_creates_exact_extrusion_atomicall
     assert_eq!(shell.app().canonical_digest(), profile_digest);
     assert_eq!(shell.app().undo_step_count(), before.1);
 
+    // The other side of the drawing plane is as good as this one.
     shell.app_mut().set_push_pull_distance_input("-7");
-    assert!(!shell.app_mut().start_preview());
+    assert!(shell.app_mut().start_preview());
+    shell.app_mut().cancel_preview();
     assert_eq!(shell.app().document_revision(), before.0);
     assert_eq!(shell.app().canonical_digest(), profile_digest);
     assert_eq!(shell.app().undo_step_count(), before.1);

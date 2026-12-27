@@ -1,5 +1,6 @@
 //! Command dispatch, command search, value input, parameter editor and validator panel.
 
+use super::tool_snaps::holds_a_solid;
 use crate::*;
 
 impl KetchupApp {
@@ -25,22 +26,38 @@ impl KetchupApp {
         let snapshot = self.document.current();
         spec.implemented
             && match id {
-                AppCommand::Undo => self.can_undo() || self.ephemeral_edit_active(),
-                AppCommand::Redo => self.can_redo() || self.ephemeral_edit_active(),
+                AppCommand::Undo => {
+                    self.can_undo()
+                        || self.ephemeral_edit_active()
+                        || self.view_place_is_next(false)
+                        || !self.nothing_waits()
+                }
+                AppCommand::Redo => {
+                    self.can_redo() || self.ephemeral_edit_active() || self.view_place_is_next(true)
+                }
                 AppCommand::Copy => {
-                    self.picked_underlay_objects().is_some() || self.copy_source_plan().is_some()
+                    self.picked_underlay_objects().is_some() || self.selected_copy_source().is_ok()
                 }
-                AppCommand::Cut => self.cut_source_plan().is_some(),
+                AppCommand::Cut => {
+                    self.picked_underlay_objects().is_some() || self.cut_source().is_ok()
+                }
                 AppCommand::Paste => {
-                    self.clipboard.drawing.is_some() || self.paste_source_plan().is_some()
+                    self.clipboard.drawing.is_some()
+                        || (self.clipboard.local.is_some() && self.component_is_closed())
                 }
-                AppCommand::Duplicate => self.duplicate_source_plan().is_some(),
+                AppCommand::Duplicate if self.picked_underlay_objects().is_some() => true,
+                AppCommand::Duplicate
+                | AppCommand::LinearPattern
+                | AppCommand::RectangularPattern
+                | AppCommand::CircularPattern => self.selected_copy_source().is_ok(),
                 AppCommand::Delete => {
-                    self.delete_selection_source_plan().is_some()
+                    self.delete_source().is_ok()
+                        || self.has_local_parts_selected()
                         || self.picked_space_row().is_some()
                         || self.picked_dimension_id().is_some()
                         || self.picked_joint_id().is_some()
                         || self.picked_underlay_objects().is_some()
+                        || self.current_mark().is_some()
                 }
                 // With no drawing to draw into, drawing into one makes one.
                 AppCommand::DrawIntoUnderlay
@@ -56,7 +73,14 @@ impl KetchupApp {
                 {
                     true
                 }
-                AppCommand::ContinuedDimensionIntoUnderlay => {
+                // The parts can be dimensioned whichever drawing is meant.
+                AppCommand::DimensionIntoUnderlay | AppCommand::AlignedDimensionIntoUnderlay
+                    if snapshot.occurrences().next().is_some() =>
+                {
+                    true
+                }
+                AppCommand::ContinuedDimensionIntoUnderlay
+                | AppCommand::BaselineDimensionIntoUnderlay => {
                     self.underlay_dimension_to_continue().is_some()
                 }
                 AppCommand::QuickDimensionIntoUnderlay => self.quick_dimension_points().is_some(),
@@ -86,18 +110,18 @@ impl KetchupApp {
                 }
                 AppCommand::PrintWindowToPdf => snapshot.underlays().next().is_some(),
                 AppCommand::Deselect => self.deselect_source_plan().is_some(),
-                AppCommand::SelectAll => self.select_all_source_plan().is_some(),
+                AppCommand::SelectAll => {
+                    self.underlay_to_select_all().is_some()
+                        || self.select_all_source_plan().is_some()
+                }
                 AppCommand::InvertSelection => self.invert_selection_source_plan().is_some(),
-                AppCommand::PlanarOffset => self.selected_planar_offset_profile().is_some(),
+                AppCommand::PlanarOffset => self.planar_offset_source().is_some(),
                 AppCommand::Sweep => self.sweep_preview_candidate().is_some(),
                 AppCommand::Loft => self.loft_preview_candidate().is_some(),
                 AppCommand::Revolve => self.selected_revolve_profile().is_some(),
-                AppCommand::Shell => self
-                    .selected_general_finish_target(TopologicalElementKind::Face)
-                    .is_some(),
-                AppCommand::Fillet | AppCommand::Chamfer => self
-                    .selected_general_finish_target(TopologicalElementKind::Edge)
-                    .is_some(),
+                AppCommand::Shell | AppCommand::Fillet | AppCommand::Chamfer => {
+                    holds_a_solid(&snapshot)
+                }
                 AppCommand::SolidSubtract
                 | AppCommand::SolidTrim
                 | AppCommand::SolidUnion
@@ -147,17 +171,14 @@ impl KetchupApp {
                         >= 2
                 }
                 AppCommand::Mirror => {
-                    self.mirror_sources().is_some() || self.picked_underlay_objects().is_some()
+                    self.picked_underlay_objects().is_some() || self.selected_copy_source().is_ok()
                 }
                 AppCommand::Group => {
                     self.group_selection_source_plan().is_some()
                         || self.underlay_grouping_source().is_some()
                 }
-                AppCommand::Ungroup => {
-                    self.ungroup_selection_source_plan().is_some()
-                        || self.picked_underlay_objects_grouped()
-                }
-                AppCommand::MakeComponent => self.make_component_source_plan().is_some(),
+                AppCommand::Ungroup => self.can_ungroup() || self.picked_underlay_objects_grouped(),
+                AppCommand::MakeComponent => self.make_component_source_plan().is_ok(),
                 AppCommand::MakeUnique => self.make_unique_source_plan().is_some(),
                 AppCommand::ConvertSelectedMeshToExact => {
                     self.selected_mesh_feature_id().is_some() && !self.mesh_conversion_active()
@@ -165,27 +186,18 @@ impl KetchupApp {
                 AppCommand::ReplaceComponent => self.component_replacement_source_plan().is_some(),
                 AppCommand::SelectAllInstances => self.select_all_instances_source_plan().is_some(),
                 AppCommand::AssignTag => self.tag_assignment_source_plan().is_some(),
-                AppCommand::AlignOccurrences => {
-                    self.occurrence_alignment_source_plan().is_some()
-                        || (self.selection.selected_group.is_none()
-                            && self.selected_instance_paths().len() == 2
-                            && self.selected_root_occurrence_ids().is_err())
-                }
-                AppCommand::DistributeOccurrences => {
-                    self.occurrence_distribution_source_plan().is_some()
-                }
-                AppCommand::LinearPattern => self.linear_pattern_source_plan().is_some(),
-                AppCommand::RectangularPattern => self.rectangular_pattern_source_plan().is_some(),
-                AppCommand::CircularPattern => self.circular_pattern_source_plan().is_some(),
+                AppCommand::AlignOccurrences => self.can_align(),
+                AppCommand::DistributeOccurrences => self.can_distribute(),
                 AppCommand::GroundOccurrence => {
                     self.grounded_occurrence_source_plan(true).is_some()
                 }
                 AppCommand::UngroundOccurrence => {
                     self.grounded_occurrence_source_plan(false).is_some()
                 }
-                AppCommand::RenameOccurrence => self.occurrence_rename_source_plan().is_some(),
+                AppCommand::RenameOccurrence => self.can_rename(),
                 AppCommand::RenameDefinition => self.definition_rename_source_plan().is_some(),
                 AppCommand::PurgeUnused => self.purge_unused_source_plan().is_some(),
+                AppCommand::DeleteGuides => !snapshot.guides().is_empty(),
                 AppCommand::Hide => self.selection_visibility_source_plan(false).is_some(),
                 AppCommand::HideOthers => self.hide_others_source_plan().is_some(),
                 AppCommand::Unhide => self.selection_visibility_source_plan(true).is_some(),
@@ -209,8 +221,13 @@ impl KetchupApp {
             }
     }
 
+    /// Whether the command is kept for later, or used up by what still runs.
+    fn command_waits(&mut self, id: AppCommand) -> bool {
+        self.command_waits_for_edit(id) || self.defer_file_activity(id)
+    }
+
     pub(crate) fn dispatch_command(&mut self, id: AppCommand) {
-        if !self.command_enabled(id) || self.defer_file_activity(id) {
+        if !self.command_enabled(id) || self.command_waits(id) {
             return;
         }
         let spec = CommandRegistry::spec(id);
@@ -225,8 +242,9 @@ impl KetchupApp {
                 .then_some(self.gesture.transform.rotate_axis_lock);
             let retained_scale_axis = (tool == ActiveTool::Scale && self.active_tool == tool)
                 .then_some(self.gesture.transform.scale_axis_lock);
+            let chain = self.chain_to_carry(tool);
             self.clear_ephemeral_edit_state();
-            if tool_changed {
+            if tool_changed || self.draws_shape() {
                 self.end_transform_correction();
             }
             if let Some(axis) = retained_move_axis {
@@ -240,6 +258,7 @@ impl KetchupApp {
             }
             self.cancel_rectangle_sketch();
             self.active_tool = tool;
+            self.raise_face_pick_to_object();
             if tool == ActiveTool::PushPull {
                 // A profile just drawn is pushed next, even when the pointer still
                 // rests on the face it was drawn on.
@@ -259,10 +278,19 @@ impl KetchupApp {
                         ElementId::Face { .. } | ElementId::TopologicalFace(_)
                     )
                 };
+                // Of several selected faces none is the one meant.
+                let selected = (self.selection.topological.len() < 2)
+                    .then(|| self.selection.primary.clone())
+                    .flatten();
                 let target = drawn
                     .or_else(|| self.hover.target.clone())
                     .filter(is_face)
-                    .or_else(|| self.selection.primary.clone().filter(is_face));
+                    .or_else(|| selected.filter(is_face))
+                    // An outline selected as a part, in the outliner.
+                    .or_else(|| match self.selection.primary {
+                        Some(_) => None,
+                        None => self.selected_outline_face(),
+                    });
                 if let Some(target) = target {
                     self.select_push_pull_reference(target);
                 }
@@ -278,26 +306,13 @@ impl KetchupApp {
                 self.refresh_loft_preview();
             } else if tool == ActiveTool::Revolve {
                 self.begin_revolve_tool();
-            } else if matches!(
-                tool,
-                ActiveTool::Shell | ActiveTool::Fillet | ActiveTool::Chamfer
-            ) {
-                let thickness = if tool == ActiveTool::Shell { "2" } else { "1" };
-                self.value_box.input = thickness.to_owned();
-                self.refresh_general_finish_preview();
-            } else if matches!(
-                tool,
-                ActiveTool::Line
-                    | ActiveTool::Rectangle
-                    | ActiveTool::Circle
-                    | ActiveTool::Arc
-                    | ActiveTool::Polygon
-                    | ActiveTool::Ellipse
-                    | ActiveTool::Spline
-            ) {
+            } else if self.finish_kind().is_some() {
+                self.begin_finish_tool();
+            } else if self.draws_shape() {
                 if self.arm_sketch_tool(tool) {
                     return;
                 }
+                self.carry_on_chain(chain);
             } else if tool == ActiveTool::Mirror {
                 self.gesture.underlay_mirror_from = None;
                 self.status_key = if self.picked_underlay_objects().is_some() {
@@ -341,10 +356,7 @@ impl KetchupApp {
                 self.selection.clear();
                 self.status_key = "status-solid-tool-target";
             }
-            self.digest = self.catalog.format(
-                "digest-tool-active",
-                &BTreeMap::from([("tool", self.catalog.text(tool.label_key()))]),
-            );
+            self.say_active_tool();
             return;
         }
         let camera_before = matches!(
@@ -405,41 +417,36 @@ impl KetchupApp {
             }
             AppCommand::OpenViewerComments => self.open_viewer_comments(),
             AppCommand::ExportPresentationImage => self.open_presentation_dialog(),
-            AppCommand::Undo => {
-                if self.undo() {
-                    self.digest = self.catalog.text("digest-undo");
-                }
-            }
-            AppCommand::Redo => {
-                if self.redo() {
-                    self.digest = self.catalog.text("digest-redo");
-                }
-            }
+            AppCommand::Undo => self.step_in_history(false),
+            AppCommand::Redo => self.step_in_history(true),
             AppCommand::Copy => {
                 self.clipboard = Default::default();
-                if !self.copy_selection_to_clipboard() || self.clipboard.text.is_empty() {
-                    self.digest = self.catalog.text("digest-clipboard-unsupported");
-                }
+                self.copy_selection_to_clipboard();
                 self.clipboard.announce = true;
             }
             AppCommand::Cut => {
-                self.clipboard.announce |= self.cut_selection_to_clipboard();
+                self.clipboard.announce |= match self.picked_underlay_objects() {
+                    Some((id, objects)) => self.cut_drawing_objects(id, objects),
+                    None => self.cut_selection_to_clipboard(),
+                };
             }
             AppCommand::Paste => {
                 self.paste_clipboard();
             }
             AppCommand::Duplicate => {
-                self.duplicate_selection();
+                match self.picked_underlay_objects() {
+                    Some((id, objects)) => self.duplicate_drawing_objects(id, objects),
+                    None => self.duplicate_selection(),
+                };
             }
             AppCommand::Delete => {
                 self.delete_selected();
             }
+            AppCommand::DeleteGuides => self.delete_every_guide(),
             AppCommand::Deselect => {
                 self.clear_selection();
             }
-            AppCommand::SelectAll => {
-                self.select_all();
-            }
+            AppCommand::SelectAll => self.select_all_worked_on(),
             AppCommand::InvertSelection => {
                 self.invert_selection();
             }
@@ -468,10 +475,10 @@ impl KetchupApp {
                 self.begin_tag_assignment();
             }
             AppCommand::AlignOccurrences => {
-                self.begin_occurrence_align();
+                self.begin_arrange(Arrangement::Align(AlignMode::Center));
             }
             AppCommand::DistributeOccurrences => {
-                self.begin_occurrence_distribution();
+                self.begin_arrange(Arrangement::Distribute(DistributionMode::Centers));
             }
             AppCommand::LinearPattern => {
                 self.begin_linear_pattern();
@@ -513,7 +520,7 @@ impl KetchupApp {
             AppCommand::HomeView => self.home_view(),
             AppCommand::ViewIso => self.look_isometric(),
             AppCommand::ViewTop => self.look_from(0.0, 0.0, "view-top"),
-            AppCommand::ViewBottom => self.look_from(0.0, std::f32::consts::PI, "view-bottom"),
+            AppCommand::ViewBottom => self.look_from(0.0, -std::f32::consts::PI, "view-bottom"),
             AppCommand::ViewFront => {
                 self.look_from(0.0, -std::f32::consts::FRAC_PI_2, "view-front");
             }
@@ -535,6 +542,7 @@ impl KetchupApp {
             AppCommand::View(flag) => self.toggle_view(flag),
             AppCommand::ViewShaded => self.restore_shaded(),
             AppCommand::ViewProjection => self.toggle_projection_mode(),
+            AppCommand::Section => self.toggle_section(),
             AppCommand::ZoomFit => self.zoom_fit(),
             AppCommand::ZoomSelection => self.zoom_selection(),
             AppCommand::CenterSelection => self.center_selection(),
@@ -591,6 +599,7 @@ impl KetchupApp {
             | AppCommand::DimensionIntoUnderlay
             | AppCommand::AlignedDimensionIntoUnderlay
             | AppCommand::ContinuedDimensionIntoUnderlay
+            | AppCommand::BaselineDimensionIntoUnderlay
             | AppCommand::AngularDimensionIntoUnderlay
             | AppCommand::RadiusDimensionIntoUnderlay
             | AppCommand::DiameterDimensionIntoUnderlay
@@ -619,12 +628,19 @@ impl KetchupApp {
         if !self.ephemeral_edit_active() {
             return false;
         }
-        let helix = self.active_tool == ActiveTool::Helix;
         self.clear_ephemeral_edit_state();
         self.cancel_rectangle_sketch();
-        if helix {
+        self.drop_finish_picks();
+        self.digest = self.catalog.text("digest-cancelled");
+        // Neither has anything to go on with.
+        if matches!(
+            self.active_tool,
+            ActiveTool::Helix | ActiveTool::UnderlayQuickDimension
+        ) {
             self.active_tool = ActiveTool::Select;
+            self.status_key = "status-ready";
         }
+        self.ask_for_the_first_click();
         true
     }
 
@@ -637,6 +653,7 @@ impl KetchupApp {
         self.exact.mutation_readiness = MutationReadiness::Pending;
         let owned_before =
             (self.document.current_rule_program().is_some()).then(|| self.document.current());
+        let noticed = self.revision_before_noticed_edit();
         let result = self.mutate_document_with_work_recovery(checkpoint, mutate);
         match result {
             Ok(((value, publication), publication_error)) => {
@@ -646,6 +663,9 @@ impl KetchupApp {
                 {
                     self.program_detach_notice = Some(self.program_detach_notice(&before, program));
                     self.program_detach_warned = true;
+                }
+                if noticed.is_some() {
+                    self.keep_notice_of_corrected_edit(noticed);
                 }
                 // A program applied again owns the document again: the edit that detaches
                 // it next warns again (review 2026-10-31 P3).
@@ -672,10 +692,7 @@ impl KetchupApp {
     /// A typed value refused because the program or a part's exact solid is
     /// still being evaluated is applied by the frame that finds it ready.
     pub(crate) fn await_program_if_planning(&mut self) {
-        if matches!(
-            self.status_key,
-            "status-program-planning" | "status-exact-pending"
-        ) {
+        if self.push_pull_step_waits() {
             self.value_input_awaits_program = Some(self.awaited_value());
         }
     }
@@ -721,7 +738,7 @@ impl KetchupApp {
             occurrences: self.selection.occurrences.clone(),
             primary: self.selection.primary.clone(),
             topological: self.selection.topological.clone(),
-            selected_group: self.selection.selected_group,
+            groups: self.selection.groups.clone(),
         }
     }
 
@@ -730,11 +747,10 @@ impl KetchupApp {
         let label = self.catalog.text(spec.label_key);
         let shortcut = keymap::shortcut_text(&self.catalog, id);
         let enabled = self.command_enabled(id);
-        if ui
-            .add_enabled(enabled, egui::Button::new(label))
-            .on_hover_text(shortcut)
-            .clicked()
-        {
+        let response = ui.add_enabled(enabled, egui::Button::new(label));
+        if !enabled {
+            response.on_disabled_hover_text(self.command_unavailable_reason(id));
+        } else if response.on_hover_text(shortcut).clicked() {
             self.dispatch_command(id);
         }
     }
@@ -755,96 +771,34 @@ impl KetchupApp {
             ]),
         );
         let enabled = self.command_enabled(id);
-        let response = ui.add_enabled(enabled, egui::Button::new(label));
-        name_widget(&response, enabled, &self.catalog.text(spec.label_key));
-        if response.clicked() {
+        let button = egui::Button::new(label);
+        let name = self.catalog.text(spec.label_key);
+        // A switch shows whether it is on.
+        let on = match id {
+            AppCommand::View(flag) => Some(self.view.contains(flag)),
+            AppCommand::Section => Some(self.section().is_some()),
+            _ => None,
+        };
+        let response = if let Some(on) = on {
+            let response = ui.add_enabled(enabled, button.selected(on));
+            let button = egui::WidgetType::Button;
+            response.widget_info(|| egui::WidgetInfo::selected(button, enabled, on, name.clone()));
+            response
+        } else {
+            let response = ui.add_enabled(enabled, button);
+            name_widget(&response, enabled, &name);
+            response
+        };
+        if !enabled {
+            response.on_disabled_hover_text(self.command_unavailable_reason(id));
+        } else if response.clicked() {
             self.dispatch_command(id);
             ui.close();
         }
     }
 
-    /// Why a disabled command cannot run now, in the user's words.
-    pub(crate) fn command_unavailable_reason(&self, id: AppCommand) -> String {
-        // An opened group or component edits its parts, not what it holds.
-        let changes_membership = match id {
-            AppCommand::Paste => !self.clipboard.occurrences.is_empty(),
-            AppCommand::Cut
-            | AppCommand::Duplicate
-            | AppCommand::Delete
-            | AppCommand::Ungroup
-            | AppCommand::MakeComponent
-            | AppCommand::HideOthers => !self.selected_instance_paths().is_empty(),
-            _ => false,
-        };
-        if changes_membership && !self.selection.edit_context.is_empty() {
-            return self.catalog.text("command-unavailable-open-group");
-        }
-        let key = match id {
-            AppCommand::Undo => "command-unavailable-nothing-to-undo",
-            AppCommand::Redo => "command-unavailable-nothing-to-redo",
-            AppCommand::Paste => "command-unavailable-nothing-to-paste",
-            AppCommand::PreviousView => "command-unavailable-no-previous-view",
-            AppCommand::ZoomIn | AppCommand::ZoomOut => "command-unavailable-zoom-limit",
-            AppCommand::UnhideAll | AppCommand::View(ViewFlag::HiddenObjects) => {
-                "command-unavailable-nothing-hidden"
-            }
-            AppCommand::ViewShaded => "command-unavailable-already-shaded",
-            AppCommand::PurgeUnused => "command-unavailable-nothing-unused",
-            AppCommand::SolidSubtract
-            | AppCommand::SolidTrim
-            | AppCommand::SolidUnion
-            | AppCommand::SolidIntersect
-            | AppCommand::SolidSplit => "command-unavailable-two-solids",
-            _ => "command-unavailable-selection",
-        };
-        self.catalog.text(key)
-    }
-
-    /// Commands whose name in the shown language or in English matches
-    /// `query`, ignoring case and diacritics; names that start with it first.
-    pub fn command_search_matches(&self, query: &str) -> Vec<(AppCommand, String, bool)> {
-        static ENGLISH: std::sync::LazyLock<LocaleCatalog> =
-            std::sync::LazyLock::new(LocaleCatalog::english);
-        let query = fold_for_search(query.trim());
-        if query.is_empty() {
-            return Vec::new();
-        }
-        let mut ranked = CommandRegistry::COMMANDS
-            .iter()
-            .filter(|spec| spec.implemented && spec.id != AppCommand::CommandSearch)
-            .filter_map(|spec| {
-                let label = self.catalog.text(spec.label_key);
-                let rank = [
-                    fold_for_search(&label),
-                    fold_for_search(&ENGLISH.text(spec.label_key)),
-                ]
-                .iter()
-                .filter_map(|name| {
-                    if name.starts_with(&query) {
-                        Some(0)
-                    } else if name
-                        .split(|c: char| !c.is_alphanumeric())
-                        .any(|word| word.starts_with(&query))
-                    {
-                        Some(1)
-                    } else {
-                        name.contains(&query).then_some(2)
-                    }
-                })
-                .min()?;
-                Some((rank, spec.id, label))
-            })
-            .collect::<Vec<_>>();
-        ranked.sort_by_key(|(rank, ..)| *rank);
-        ranked
-            .into_iter()
-            .take(MAX_COMMAND_SEARCH_RESULTS)
-            .map(|(_, id, label)| (id, label, self.command_enabled(id)))
-            .collect()
-    }
-
     /// The command search: Ctrl+K focuses it, arrows move the highlight,
-    /// Enter runs it, Escape clears. Each row shows its shortcut, and a
+    /// Enter runs it, Escape clears (`escape_closes_dialog`). Each row shows its shortcut, and a
     /// command that cannot run now says why.
     pub(crate) fn show_command_search(&mut self, ui: &mut egui::Ui) {
         let label = self.catalog.text("command-search");
@@ -868,17 +822,16 @@ impl KetchupApp {
         }
         let matches = self.command_search_matches(&query);
         let typing = response.has_focus() || response.lost_focus();
-        let (down, up, enter, escape) = if typing {
+        let (down, up, enter) = if typing {
             ui.input_mut(|input| {
                 (
                     input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
                     input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
                     input.key_pressed(egui::Key::Enter),
-                    input.key_pressed(egui::Key::Escape),
                 )
             })
         } else {
-            (false, false, false, false)
+            (false, false, false)
         };
         let count = matches.len().max(1);
         let mut highlight = self.command_search.highlight.min(count - 1);
@@ -889,11 +842,6 @@ impl KetchupApp {
             highlight = (highlight + count - 1) % count;
         }
         self.command_search.highlight = highlight;
-        if escape {
-            self.command_search.query.clear();
-            response.surrender_focus();
-            return;
-        }
         let rows = matches
             .iter()
             .map(|(command, label, enabled)| {
@@ -1301,36 +1249,10 @@ impl KetchupApp {
             ));
         }
         if ui.button(self.catalog.text("parameters-apply")).clicked() {
-            self.apply_parameter_expression();
+            self.choice_in_turn(Self::apply_parameter_expression);
         }
         ui.separator();
     }
-}
-
-const MAX_COMMAND_SEARCH_RESULTS: usize = 8;
-
-/// Lower case without diacritics, so "posun" finds "Posunúť".
-fn fold_for_search(text: &str) -> String {
-    text.to_lowercase()
-        .chars()
-        .map(|c| match c {
-            'á' | 'ä' => 'a',
-            'č' => 'c',
-            'ď' => 'd',
-            'é' | 'ě' => 'e',
-            'í' => 'i',
-            'ĺ' | 'ľ' => 'l',
-            'ň' => 'n',
-            'ó' | 'ô' | 'ö' => 'o',
-            'ŕ' | 'ř' => 'r',
-            'š' => 's',
-            'ť' => 't',
-            'ú' | 'ů' | 'ü' => 'u',
-            'ý' => 'y',
-            'ž' => 'z',
-            other => other,
-        })
-        .collect()
 }
 
 pub(crate) fn format_vector_mm(vector: Vec3) -> String {
@@ -1340,19 +1262,6 @@ pub(crate) fn format_vector_mm(vector: Vec3) -> String {
         format_height(vector.y),
         format_height(vector.z)
     )
-}
-
-pub(super) fn parse_angle_degrees(
-    input: &str,
-    decimal: crate::length_input::DecimalSeparator,
-) -> Option<f64> {
-    let trimmed = input.trim();
-    let numeric = trimmed
-        .strip_suffix('\u{b0}')
-        .or_else(|| trimmed.strip_suffix("deg"))
-        .or_else(|| trimmed.strip_suffix("DEG"))
-        .unwrap_or(trimmed);
-    crate::length_input::parse_number(numeric, decimal)
 }
 
 pub(crate) fn format_signed_mm(distance: f64) -> String {

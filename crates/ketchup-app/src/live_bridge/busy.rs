@@ -1,5 +1,6 @@
 //! Observational busy diagnostics. Never finish or cancel human work here.
 use super::*;
+use crate::app::selection_position_ui::PositionDraft;
 use std::cell::Cell;
 
 #[derive(Clone, Copy, Default)]
@@ -92,9 +93,11 @@ pub(super) fn blockers(app: &KetchupApp, ui_busy: bool) -> Vec<Blocker> {
     let measure = &app.gesture.measure;
     #[rustfmt::skip]
     let conditions = [
-        (app.tool_preview.is_some(), "preview", "tool_preview", "An unfinished tool preview is retained."),
+        (app.finish_picks_open(), "tool", "finish_picks", "Edges or faces are picked in Fillet, Chamfer or Shell."),
+        (app.tool_preview.is_some() && !app.finish_picks_open(), "preview", "tool_preview", "An unfinished tool preview is retained."),
         (app.push_pull.smart_proposal.is_some(), "preview", "push_pull_proposal", "A Push/Pull proposal is awaiting review."),
         (app.push_pull.smart_planning.is_some(), "job", "push_pull_planning", "Push/Pull planning is running."),
+        (app.confirmation_running(), "job", "exact_confirmation", "The exact solid of a confirmed edit is being calculated."),
         (app.solid_tools.target.is_some(), "tool", "solid_tool_target", "A solid tool has an unfinished target selection."),
         (app.solid_tools.revolve.is_some(), "tool", "revolve", "A Revolve session is unfinished."),
         (app.active_tool == ActiveTool::Helix, "tool", "helix", "The Helix tool session is active."),
@@ -102,11 +105,12 @@ pub(super) fn blockers(app: &KetchupApp, ui_busy: bool) -> Vec<Blocker> {
         // Property editors open with the selection; only a typed, unapplied value is human work.
         (app.solid_tools.pocket_editor_feature.is_some() && app.solid_tools.pocket_depth_input != app.solid_tools.pocket_depth_source, "editor", "pocket_editor", "The pocket depth editor has an unapplied typed value."),
         (app.parameter.editor_node.is_some() && app.parameter.expression_input != app.parameter.canonical_source, "editor", "parameter_editor", "The parameter expression editor has an unapplied typed expression."),
+        (app.dock.position_draft.as_ref().is_some_and(PositionDraft::changed), "editor", "selection_position", "The position of the selection has an unapplied typed value."),
         (app.gesture.drag.is_some(), "pointer", "viewport_drag", "A viewport drag is active."),
         (app.transform_gesture_active(), "tool", "transform", "A transform gesture or anchor is retained."),
         (app.camera.drag_active, "pointer", "camera_drag", "A camera drag is active."),
         (app.camera.wheel_active, "pointer", "camera_wheel", "A camera wheel interaction is active."),
-        (sketch.armed || sketch.start.is_some() || sketch.end.is_some() || sketch.cursor.is_some() || sketch.chain_origin.is_some() || !sketch.chain_points.is_empty() || !sketch.chain_items.is_empty(), "tool", "sketch", "An unfinished drawing gesture or line chain is retained."),
+        (sketch.start.is_some() || sketch.end.is_some() || sketch.cursor.is_some() || sketch.chain_origin.is_some() || !sketch.chain_points.is_empty(), "tool", "sketch", "An unfinished drawing gesture or line chain is retained."),
         (app.value_box.focus, "editor", "value_box", "The tool value input is focused."),
         (measure.start.is_some() || measure.cursor.is_some() || measure.end.is_some(), "tool", "measurement", "A measurement session is retained."),
         (app.modal.is_some(), "dialog", "modal", "A modal dialog is open."),

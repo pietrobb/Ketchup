@@ -2,6 +2,7 @@
 //! component metadata, author notes and saved scenes, without CAD history or programs.
 
 use crate::blender_export::{MeshGlbInstance, model_glb_export_including_hidden};
+use ketchup_model::annotation::follow::FollowedAnnotations;
 use ketchup_model::annotation::{AnnotationMark, DimensionLayout};
 use ketchup_model::document::{
     DefinitionId, InstancePath, InstancePathStep, LocalOccurrenceKey, SavedView, SavedViewId,
@@ -64,6 +65,7 @@ pub struct ViewerExport {
 /// axes. Empty assembly ancestors have no invented dimensions or materials.
 pub fn model_viewer_export(
     snapshot: &Snapshot,
+    annotations: &FollowedAnnotations,
     instances: &[MeshGlbInstance<'_>],
     data: &ViewerExportData,
 ) -> Result<ViewerExport, Rejection> {
@@ -146,8 +148,8 @@ pub fn model_viewer_export(
             Ok((saved, context))
         })
         .collect::<Result<Vec<_>, Rejection>>()?;
-    let (annotated, omitted_annotations) =
-        annotation_dimensions(snapshot, &data.dimensions, &saved_views)?;
+    let (annotated, omitted_annotations, lost) =
+        annotation_dimensions(snapshot, annotations, &data.dimensions, &saved_views)?;
     let dimensions = data
         .dimensions
         .iter()
@@ -161,6 +163,11 @@ pub fn model_viewer_export(
             "viewer_omitted_annotations={omitted_annotations}; texts, leaders and lines are not carried, only dimensions"
         )
         .expect("writing to a String cannot fail");
+    }
+    for name in lost {
+        if let Some(why) = annotations.why_unknown(name) {
+            loss_report.push_str(&format!("viewer_omitted_dimension={name}: {why}\n"));
+        }
     }
     for (saved, context) in saved_views {
         let (mut scene, omitted) = scenes::saved_scene(snapshot, saved, context, &occurrences)?;
@@ -195,7 +202,7 @@ pub fn model_viewer_export(
             source: view::Source {
                 document_id: snapshot.document_id().0,
                 revision: snapshot.revision_id(),
-                canonical_digest: snapshot.canonical_digest(),
+                canonical_digest: snapshot.digest_without_guides(),
             },
             definitions,
             occurrences,
@@ -222,34 +229,42 @@ type TaggedDimension<'a> = (view::Dimension, &'a BTreeSet<TagId>);
 /// `saved_views` shows, with their tags, as world points with the measured
 /// value and the dimension line moved by its offset as the drawings place it;
 /// numbered after the IDs of `authored`. Also how many other such annotations
-/// the package leaves out.
+/// the package leaves out, and the names of the dimensions whose value is not known: the
+/// package holds only a number.
 fn annotation_dimensions<'a>(
-    snapshot: &'a Snapshot,
+    snapshot: &Snapshot,
+    annotations: &'a FollowedAnnotations,
     authored: &[view::Dimension],
     saved_views: &[(&SavedView, &DesktopCameraContext)],
-) -> Result<(Vec<TaggedDimension<'a>>, usize), Rejection> {
+) -> Result<(Vec<TaggedDimension<'a>>, usize, Vec<&'a str>), Rejection> {
     let display_unit = match snapshot.units() {
         UnitSystem::Millimetres => view::LengthUnit::Millimetre,
     };
-    let visible = snapshot.annotations().iter().filter(|annotation| {
+    let visible = annotations.iter().filter(|annotation| {
         snapshot.tags_visible(&annotation.tags)
             || saved_views
                 .iter()
                 .any(|(saved, _)| annotation.tags.is_disjoint(&saved.hidden_tags))
     });
     let mut omitted = 0;
+    let mut lost = Vec::new();
     let mut marks = Vec::new();
     for annotation in visible {
+        if annotations.why_unknown(&annotation.name).is_some() {
+            lost.push(annotation.name.as_str());
+            continue;
+        }
         match annotation.mark {
             AnnotationMark::Dimension {
                 from_mm,
                 to_mm,
                 offset_mm,
+                across,
                 ..
             } => marks.push((
                 from_mm,
                 to_mm,
-                DimensionLayout::new(from_mm, to_mm, offset_mm),
+                DimensionLayout::new(from_mm, to_mm, offset_mm, across),
                 &annotation.tags,
             )),
             _ => omitted += 1,
@@ -284,7 +299,7 @@ fn annotation_dimensions<'a>(
             (dimension, tags)
         })
         .collect();
-    Ok((dimensions, omitted))
+    Ok((dimensions, omitted, lost))
 }
 
 /// The manifest entry of one exported occurrence, with its name and color.

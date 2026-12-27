@@ -4,6 +4,7 @@
 //! so turning off the concept layer counts only the construction.
 
 use crate::app_state::{TakeoffCache, TakeoffError};
+use crate::bounds::body_volume_mm3;
 use crate::*;
 use ketchup_program::ProgramModel;
 use ketchup_program::bom::{bar_schedule_table, bom, hardware_table};
@@ -53,15 +54,15 @@ impl KetchupApp {
             .scene_query()
             .into_iter()
             .filter(|part| (every || part.visible) && counted(&part.instance_path))
+            .filter(|part| {
+                !(snapshot.definition(part.definition_id))
+                    .is_some_and(ketchup_model::document::Definition::is_only_parts)
+            })
             .filter_map(|part| {
                 let name =
                     ketchup_application::rule_program_part_name(snapshot, &part.instance_path)?;
-                let volume = exact
-                    .get(&part.definition_id)
-                    .map(|package| match package.as_ref() {
-                        ExactBodyPackage::Graph(graph) => graph.volume_mm3,
-                        ExactBodyPackage::Imported(imported) => imported.volume_mm3,
-                    });
+                let volume =
+                    (exact.get(&part.definition_id)).map(|package| body_volume_mm3(package));
                 Some((name, volume))
             })
             .collect()
@@ -134,11 +135,7 @@ impl KetchupApp {
             .and_then(|cached| cached.model.as_ref().ok())
             .ok_or(TakeoffError::NoProgram)?;
         let counted = self.takeoff_parts(&snapshot, model, |path| {
-            selected.iter().any(|selected| {
-                selected == path
-                    || (selected.steps().is_empty()
-                        && selected.root_occurrence() == path.root_occurrence())
-            })
+            selected.iter().any(|selected| selected.is_prefix_of(path))
         });
         Ok(material_takeoff(model, &counted))
     }

@@ -137,8 +137,13 @@ impl KetchupApp {
             .and_then(|extension| extension.to_str())
             .map(str::to_ascii_lowercase);
         let result = match extension.as_deref() {
-            Some(format @ ("dxf" | "dwg")) => export_visible_plan_dxf(&snapshot, scale, separator)
-                .map_err(ExportError::failed)
+            Some(format @ ("dxf" | "dwg")) => self
+                .annotations_to_export()
+                .map_err(ExportError::from)
+                .and_then(|annotations| {
+                    export_visible_plan_dxf(&snapshot, &annotations, scale, separator)
+                        .map_err(ExportError::failed)
+                })
                 .and_then(|bundle| {
                     let written = if format == "dwg" {
                         ketchup_dwg::dxf_to_dwg(&bundle.dxf).map_err(ExportError::failed)?
@@ -187,20 +192,28 @@ impl KetchupApp {
             )?;
             Ok(Written {
                 omitted_parts: bundle.omitted_parts,
+                lost_dimensions: bundle.lost_dimensions,
                 ..Written::with_loss_report(path, &report_path)
             })
         });
         let result = self.report_export_outcome("dxf", path, result);
-        if let Ok(written) = &result
-            && !written.omitted_parts.is_empty()
-        {
-            self.digest = self.catalog.format(
-                "digest-exported-dxf-omitted",
-                &BTreeMap::from([
-                    ("path", path.display().to_string()),
-                    ("parts", written.omitted_parts.join(", ")),
-                ]),
-            );
+        if let Ok(written) = &result {
+            if !written.omitted_parts.is_empty() {
+                self.digest = self.catalog.format(
+                    "digest-exported-dxf-omitted",
+                    &BTreeMap::from([
+                        ("path", path.display().to_string()),
+                        ("parts", written.omitted_parts.join(", ")),
+                    ]),
+                );
+            }
+            if !written.lost_dimensions.is_empty() {
+                let lost = self.catalog.format(
+                    "digest-exported-lost-dimensions",
+                    &BTreeMap::from([("names", written.lost_dimensions.join(", "))]),
+                );
+                self.digest = format!("{} {lost}", self.digest);
+            }
         }
         result
     }

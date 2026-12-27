@@ -8,7 +8,8 @@
 //! dots (0) each line repeats from that point, in millimetres at scale 1 and angle 0. A
 //! `.PAT` file gives the step along and across the line instead; [`parse_pat`] turns it.
 
-use ketchup_geometry::linalg::dot2;
+use crate::tolerance::APPROXIMATION;
+use ketchup_geometry::linalg::{dot2, sub2};
 
 /// The most line families one pattern holds.
 pub const MAX_PATTERN_LINES: usize = 256;
@@ -74,8 +75,7 @@ impl HatchPattern {
     /// Its lines as drawn at `scale` and turned by `angle_deg` about the origin.
     #[must_use]
     pub fn placed(&self, scale: f64, angle_deg: f64) -> Vec<PatternLine> {
-        let (sin, cos) = angle_deg.to_radians().sin_cos();
-        let turn = |[x, y]: [f64; 2]| [(x * cos - y * sin) * scale, (x * sin + y * cos) * scale];
+        let turn = |at: [f64; 2]| turned(at, scale, angle_deg);
         self.lines
             .iter()
             .map(|line| PatternLine {
@@ -85,6 +85,28 @@ impl HatchPattern {
                 dashes_mm: line.dashes_mm.iter().map(|dash| dash * scale).collect(),
             })
             .collect()
+    }
+
+    /// Where its origin lies in `other` when that is this pattern laid elsewhere: the same
+    /// families of lines in the same order, all moved by one step; `None` when it is not.
+    #[must_use]
+    pub fn laid_as(&self, other: &Self) -> Option<[f64; 2]> {
+        let near = |a: f64, b: f64, size: f64| (a - b).abs() <= APPROXIMATION * size.max(1.0);
+        let base = sub2(other.lines.first()?.base_mm, self.lines.first()?.base_mm);
+        let same = |own: &PatternLine, other: &PatternLine| {
+            let size = own.offset_mm[0].hypot(own.offset_mm[1]);
+            let moved = sub2(sub2(other.base_mm, own.base_mm), base);
+            let turn = (own.angle_deg - other.angle_deg).to_radians();
+            near(turn.cos(), 1.0, 1.0)
+                && near(turn.sin(), 0.0, 1.0)
+                && moved.iter().all(|left| near(*left, 0.0, size))
+                && (own.offset_mm.iter().zip(&other.offset_mm)).all(|(a, b)| near(*a, *b, size))
+                && own.dashes_mm.len() == other.dashes_mm.len()
+                && (own.dashes_mm.iter().zip(&other.dashes_mm)).all(|(a, b)| near(*a, *b, size))
+        };
+        let all = self.lines.len() == other.lines.len()
+            && (self.lines.iter().zip(&other.lines)).all(|(own, other)| same(own, other));
+        all.then_some(base)
     }
 
     /// Its lines as a `.PAT` file writes them, `angle, x, y, step along, step across,
@@ -110,6 +132,12 @@ impl HatchPattern {
             })
             .collect()
     }
+}
+
+/// `at` scaled by `scale` and turned by `angle_deg` about the origin.
+pub(super) fn turned([x, y]: [f64; 2], scale: f64, angle_deg: f64) -> [f64; 2] {
+    let (sin, cos) = angle_deg.to_radians().sin_cos();
+    [(x * cos - y * sin) * scale, (x * sin + y * cos) * scale]
 }
 
 /// How far apart the lines of `line` lie, signed: its step across its own direction.

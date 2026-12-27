@@ -2299,7 +2299,6 @@ fn raw_preview_sketch_parameter_editor_dialog_and_anchor_are_busy_and_retained()
                 assert!(!app.has_preview());
             }
             1 => {
-                app.gesture.sketch.armed = true;
                 app.gesture
                     .sketch
                     .chain_points
@@ -2327,7 +2326,9 @@ fn raw_preview_sketch_parameter_editor_dialog_and_anchor_are_busy_and_retained()
                     crate::MoveDrag {
                         source_document_id: app.document.current().document_id(),
                         source_revision: stamp.revision,
-                        occurrence_paths: BTreeSet::from([InstancePath::root(OccurrenceId(1))]),
+                        objects: crate::ObjectSet::loose(BTreeSet::from([InstancePath::root(
+                            OccurrenceId(1),
+                        )])),
                         selection: SelectionId {
                             definition_id: DefinitionId(1),
                             instance_path: InstancePath::root(OccurrenceId(1)),
@@ -2336,7 +2337,6 @@ fn raw_preview_sketch_parameter_editor_dialog_and_anchor_are_busy_and_retained()
                                 side: crate::Side::Maximum,
                             },
                         },
-                        group_id: None,
                         profile_target: None,
                         pointer_start_world: crate::Vec3::new(0.0, 0.0, 0.0),
                         plane_z: 0.0,
@@ -2383,7 +2383,6 @@ fn raw_preview_sketch_parameter_editor_dialog_and_anchor_are_busy_and_retained()
         match state {
             0 => assert!(app.tool_preview.is_some()),
             1 => {
-                assert!(app.gesture.sketch.armed);
                 assert_eq!(
                     app.gesture.sketch.chain_points,
                     vec![crate::Vec3::new(1.0, 2.0, 3.0)]
@@ -2613,7 +2612,7 @@ fn root_scope_rejects_grouped_hidden_tag_hidden_mixed_and_explicit_selectors_ato
     app.selection.select_occurrence(OccurrenceId(2), true);
     assert_eq!(
         LiveBridge::selection(&app),
-        Err("unsupported_selection_scope")
+        Err(super::selection_view::SelectionRefusal::Scope)
     );
     assert_eq!(
         bridge.execute(&mut app, commit, false),
@@ -2635,7 +2634,7 @@ fn root_scope_rejects_grouped_hidden_tag_hidden_mixed_and_explicit_selectors_ato
     assert_eq!(LiveBridge::viewed_selection(&app), Ok(vec![2]));
     assert_eq!(
         LiveBridge::selection(&app),
-        Err("unsupported_selection_scope")
+        Err(super::selection_view::SelectionRefusal::Scope)
     );
 }
 
@@ -2711,6 +2710,15 @@ impl Wire {
         response
     }
     fn answer_within(&mut self, request: Request, timeout: Duration) -> Response {
+        self.answer_polling(request, timeout, |_| {})
+    }
+    /// As [`Self::answer_within`]; `polled` sees the window after each poll.
+    fn answer_polling(
+        &mut self,
+        request: Request,
+        timeout: Duration,
+        mut polled: impl FnMut(&mut KetchupApp),
+    ) -> Response {
         self.stream.set_read_timeout(Some(timeout)).unwrap();
         self.send(request, false);
         let mut reader = self.stream.try_clone().unwrap();
@@ -2730,6 +2738,7 @@ impl Wire {
             }
             assert!(Instant::now() < deadline);
             self.app.poll_live_bridge(&self.context);
+            polled(&mut self.app);
             std::thread::sleep(Duration::from_millis(5));
         };
         handle.join().unwrap();

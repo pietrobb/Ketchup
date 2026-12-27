@@ -5,6 +5,7 @@ use super::push_pull_house_tests::*;
 use crate::tests::shell::step_until;
 use crate::*;
 use egui_kittest::Harness;
+use ketchup_model::guide::Guide;
 use std::time::{Duration, Instant};
 
 const TOP: f64 = PULL_STEP_MM * PULL_STEPS as f64;
@@ -93,23 +94,61 @@ fn perf_timed_click(harness: &mut Harness<'_, KetchupApp>, at: Vec3, what: &str)
 #[ignore = "perf: release timing budget, runs nightly"]
 fn perf_house_hovering_and_selecting_across_the_house_stays_interactive() {
     let _turn = one_at_a_time();
+    perf_hovering_within_budget(harness(house()));
+}
+
+/// Every guide is painted and asked for the point under the pointer in each frame.
+#[test]
+#[ignore = "perf: release timing budget, runs nightly"]
+fn perf_house_hovering_across_two_hundred_guides_stays_interactive() {
+    let _turn = one_at_a_time();
     let mut harness = harness(house());
-    tool(&mut harness, AppCommand::Select);
+    let guides = (0..100_u32).flat_map(|index| {
+        let away = f64::from(index) * 100.0;
+        [
+            ([away, 0.0, 0.0], [0.0, 1.0, 0.0]),
+            ([0.0, away, 0.0], [1.0, 0.0, 0.0]),
+        ]
+        .map(|(through, along)| Guide::line(through, along).unwrap())
+    });
+    let guides = CanonicalCommand::SetGuides {
+        guides: guides.collect(),
+    };
+    assert!((harness.state_mut()).commit_batch(&CommandBatch::new(vec![guides])));
+    settle(&mut harness);
+    assert_eq!(harness.state().shown_guides().len(), 200);
+    perf_hovering_within_budget(harness);
+}
+
+fn perf_hovering_within_budget(mut harness: Harness<'_, KetchupApp>) {
     let rect = harness.state().camera.viewport_rect.unwrap();
-    let mut frames = Vec::new();
-    for step in 0..=20 {
-        let t = step as f32 / 20.0;
-        let position = rect.lerp_inside(Vec2::new(0.25 + 0.5 * t, 0.3 + 0.4 * t));
-        frames.push(event(&mut harness, egui::Event::PointerMoved(position)));
+    // Line looks for its ways from the point it has.
+    for command in [AppCommand::Line, AppCommand::Select] {
+        tool(&mut harness, command);
+        if command == AppCommand::Line {
+            let start = rect.lerp_inside(Vec2::new(0.2, 0.3));
+            event(&mut harness, egui::Event::PointerMoved(start));
+            button(&mut harness, start, true);
+            button(&mut harness, start, false);
+            assert!(harness.state().gesture.sketch.start.is_some());
+        }
+        let mut frames = Vec::new();
+        for step in 0..=20 {
+            let t = step as f32 / 20.0;
+            let position = rect.lerp_inside(Vec2::new(0.25 + 0.5 * t, 0.3 + 0.4 * t));
+            frames.push(event(&mut harness, egui::Event::PointerMoved(position)));
+        }
+        perf_frames_within_budget("hover", &frames);
     }
-    perf_frames_within_budget("hover", &frames);
     let centre = rect.center();
     event(&mut harness, egui::Event::PointerMoved(centre));
     let press = button(&mut harness, centre, true);
     perf_frames_within_budget("select", &[press]);
     perf_release_within_budget("select", button(&mut harness, centre, false));
+    // Among guides this near each other the click picks one of them.
+    let app = harness.state();
     assert!(
-        !harness.state().selection.occurrences.is_empty(),
+        !app.selection.occurrences.is_empty() || app.picked_guide().is_some(),
         "the click selected no part of the house"
     );
 }
@@ -166,13 +205,14 @@ fn perf_house_rotating_a_box_beside_the_house_stays_interactive() {
 fn perf_house_filleting_a_box_edge_beside_the_house_stays_interactive() {
     let _turn = one_at_a_time();
     let mut harness = house_with_box();
-    tool(&mut harness, AppCommand::Select);
     let revision = harness.state().document_revision();
-    let edge = Vec3::new(START.x, centre().y, TOP);
-    perf_timed_click(&mut harness, edge, "edge select");
     let started = Instant::now();
     tool(&mut harness, AppCommand::Fillet);
     perf_release_within_budget("Fillet start", started.elapsed());
+    let edge = Vec3::new(START.x, centre().y, TOP);
+    perf_timed_click(&mut harness, edge, "edge pick");
+    let (_, frames) = sweep(&mut harness, edge, Vec3::new(START.x, END.y, TOP));
+    perf_frames_within_budget("next edge", &frames);
     assert!(
         harness
             .state()
@@ -185,12 +225,59 @@ fn perf_house_filleting_a_box_edge_beside_the_house_stays_interactive() {
     harness.state_mut().value_box.input = "20".to_owned();
     // What Enter in the focused value box does.
     let started = Instant::now();
+    let applied = harness.state_mut().apply_value_input();
     assert!(
-        harness.state_mut().apply_value_input(),
+        applied || harness.state().confirmation_running(),
         "{}",
         harness.state().digest
     );
     harness.step();
     perf_release_within_budget("Fillet confirm", started.elapsed());
     perf_wait_for_commit(&mut harness, revision, "Fillet");
+}
+
+/// The exact solid of a pushed face of the house is shown by the GPU scene: neither the drag,
+/// nor the frame that first draws the solid, nor turning the view around it is slow.
+#[test]
+#[ignore = "perf: release timing budget, runs nightly"]
+fn perf_house_previewing_a_pushed_face_of_the_house_stays_interactive() {
+    let _turn = one_at_a_time();
+    let mut harness = harness(house());
+    tool(&mut harness, AppCommand::PushPull);
+    let centre = harness.state().camera.viewport_rect.unwrap().center();
+    event(&mut harness, egui::Event::PointerMoved(centre));
+    button(&mut harness, centre, true);
+    button(&mut harness, centre, false);
+    assert!(harness.state().push_pull_click_anchor_active());
+    let before = harness.state().canonical_digest();
+    let drag = (1..=DRAG_STEPS)
+        .map(|step| {
+            let to = centre + Vec2::new(0.0, 4.0 * step as f32);
+            event(&mut harness, egui::Event::PointerMoved(to))
+        })
+        .collect::<Vec<_>>();
+    perf_frames_within_budget("dragged face", &drag);
+    assert!(
+        harness.state().previews_face_offset(),
+        "{}",
+        harness.state().digest
+    );
+
+    // The frame that draws the solid is the one after it is there.
+    step_until(&mut harness, PATIENCE, "the moved face", |app| {
+        app.live_preview_solid().is_some()
+    });
+    let frame = Instant::now();
+    harness.step();
+    perf_frames_within_budget("first solid", &[frame.elapsed()]);
+    let turned = (0..DRAG_STEPS)
+        .map(|_| {
+            harness.state_mut().camera.yaw += 0.02;
+            let frame = Instant::now();
+            harness.step();
+            frame.elapsed()
+        })
+        .collect::<Vec<_>>();
+    perf_frames_within_budget("turned view of the solid", &turned);
+    assert_eq!(harness.state().canonical_digest(), before);
 }

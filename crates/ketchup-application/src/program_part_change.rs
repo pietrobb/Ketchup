@@ -1,7 +1,7 @@
 //! Writes what the editor does to program parts into the program that makes
 //! them: the call that creates a part is removed or changed in place, a value
-//! one `param()` drives is overridden, and a mirrored copy, move, turn,
-//! Push/Pull, fillet or chamfer is a line of its own. A part made in a loop or by the program's
+//! one `param()` drives is overridden, and a move, turn, Push/Pull, fillet,
+//! chamfer or shell is a line of its own. A part made in a loop or by the program's
 //! own function is refused with the line to change instead, as is a part
 //! another line still uses.
 use crate::RuleProgramApplyError;
@@ -28,13 +28,6 @@ pub enum PartChange {
     Delete,
     Color(Option<[u8; 3]>),
     Rename(String),
-    /// A new part `copy`: the part mirrored across the world plane through
-    /// `point` with direction `normal`.
-    Mirror {
-        copy: String,
-        point: [f64; 3],
-        normal: [f64; 3],
-    },
     /// The named face pushed out (or pulled in) by `distance` millimetres.
     PushPull {
         face: String,
@@ -45,6 +38,11 @@ pub enum PartChange {
         kind: ProgramEdgeFinishKind,
         edges: Vec<[String; 2]>,
         amount: f64,
+    },
+    /// The part hollowed to walls `thickness` millimetres thick, open at the named faces.
+    Shell {
+        open: Vec<String>,
+        thickness: f64,
     },
     /// A value of one of the part's features, as the parameter editor sets it.
     Parameter {
@@ -57,7 +55,7 @@ pub enum PartChange {
 }
 
 /// `source` with `edits` (bytes and their new text) made.
-fn with_edits(
+pub(crate) fn with_edits(
     source: &RuleProgramSource,
     mut edits: Vec<(Range<usize>, String)>,
 ) -> RuleProgramSource {
@@ -70,7 +68,7 @@ fn with_edits(
 }
 
 /// `source` with `lines` added at its end.
-fn appended(source: &RuleProgramSource, lines: &str) -> RuleProgramSource {
+pub(crate) fn appended(source: &RuleProgramSource, lines: &str) -> RuleProgramSource {
     let mut rewritten = source.clone();
     source_edit::append_lines(&mut rewritten.source, lines);
     rewritten
@@ -117,8 +115,8 @@ pub fn rewrite_rule_program_parts_from(
         Some(current) => Cow::Borrowed(current),
         None => Cow::Owned(evaluate(&source)?),
     };
-    // A name an earlier change of the batch gives (a rename, a mirrored
-    // copy) is a part of the program by the time its change comes.
+    // The name an earlier rename of the batch gives is a part of the program
+    // by the time its change comes.
     let mut parts = (evaluated.model.parts.iter())
         .map(|part| part.name.clone())
         .collect::<BTreeSet<_>>();
@@ -130,9 +128,6 @@ pub fn rewrite_rule_program_parts_from(
             PartChange::Rename(new) => {
                 parts.remove(name);
                 parts.insert(new.clone());
-            }
-            PartChange::Mirror { copy, .. } => {
-                parts.insert(copy.clone());
             }
             PartChange::Delete => {
                 parts.remove(name);
@@ -178,11 +173,6 @@ pub fn rewrite_rule_program_parts_from(
                 document_names.insert(new.clone(), document_name);
                 renamed
             }
-            PartChange::Mirror {
-                copy,
-                point,
-                normal,
-            } => edit.mirror(copy, *point, *normal).map_err(on_users)?,
             PartChange::PushPull { face, distance } => {
                 edit.push_pull(face, *distance).map_err(on_users)?
             }
@@ -191,6 +181,7 @@ pub fn rewrite_rule_program_parts_from(
                 edges,
                 amount,
             } => edit.finish(*kind, edges, *amount).map_err(on_users)?,
+            PartChange::Shell { open, thickness } => edit.shell(open, *thickness),
             PartChange::Parameter {
                 feature,
                 path,
@@ -335,11 +326,6 @@ pub(crate) enum Expected {
         was: String,
         kept: Vec<usize>,
     },
-    /// `before` and a new part `copy` with these world bounds.
-    Mirrored {
-        copy: String,
-        bounds: ([f64; 3], [f64; 3]),
-    },
     /// `part` reads `value` where `reading` looks.
     Reads {
         part: String,
@@ -374,7 +360,7 @@ impl Reading {
                 .or(match &part.body {
                     ProgramPartBody::Extrusion {
                         distance_mm, caps, ..
-                    } if face == "end" || *face == caps[1] => Some(*distance_mm),
+                    } if *face == caps[1] => Some(*distance_mm),
                     _ => None,
                 }),
             Self::Feature { feature, path } => part
@@ -406,7 +392,7 @@ impl Reading {
     }
 }
 
-fn near(a: [f64; 3], b: [f64; 3]) -> bool {
+pub(crate) fn near(a: [f64; 3], b: [f64; 3]) -> bool {
     (0..3).all(|i| (a[i] - b[i]).abs() <= DEFAULT_LINEAR_TOLERANCE_MM)
 }
 
@@ -494,24 +480,6 @@ impl Expected {
                         |mismatch| format!("{mismatch} besides the name"),
                     )
             }
-            Self::Mirrored { copy, bounds } => match after.part(copy) {
-                None => format!("it makes no part {}", quote(copy)),
-                Some(made)
-                    if !(near(made.world_bounds().0, bounds.0)
-                        && near(made.world_bounds().1, bounds.1)) =>
-                {
-                    format!(
-                        "part {} lies from {} to {} instead of {} to {}",
-                        quote(copy),
-                        point_literal(written_point(made.world_bounds().0)),
-                        point_literal(written_point(made.world_bounds().1)),
-                        point_literal(written_point(bounds.0)),
-                        point_literal(written_point(bounds.1))
-                    )
-                }
-                Some(_) => changed_parts(before, after, Some(copy))
-                    .unwrap_or_else(|| "what it declares besides parts changed".to_owned()),
-            },
         }
     }
 
@@ -543,22 +511,13 @@ impl Expected {
                     rename_mismatch(&expected, &after, from, to, &kept, "").is_none()
                 })
             }
-            Self::Mirrored { copy, bounds } => {
-                let Some(made) = after.part(copy) else {
-                    return false;
-                };
-                let (min, max) = made.world_bounds();
-                let mut rest = after.clone();
-                rest.parts.retain(|part| &part.name != copy);
-                near(min, bounds.0) && near(max, bounds.1) && rest == *before
-            }
         }
     }
 }
 
 /// "parts a, b and 3 more changed" for the parts and tools `after` makes
 /// otherwise than `expected`, `except` aside; `None` when none differs.
-fn changed_parts(
+pub(crate) fn changed_parts(
     expected: &ProgramModel,
     after: &ProgramModel,
     except: Option<&str>,
@@ -1017,6 +976,9 @@ impl Edit<'_> {
         }
         let mut expected = self.evaluated.model.clone();
         expected.parts.retain(|part| part.name != self.name);
+        for group in &mut expected.groups {
+            group.members.retain(|member| member != self.name);
+        }
         expected.continuations.remove(self.name);
         Ok((rewritten, Expected::Same(Box::new(expected))))
     }
@@ -1199,69 +1161,6 @@ impl Edit<'_> {
             .expect("some name is unused")
     }
 
-    fn mirror(
-        &self,
-        copy: &str,
-        point: [f64; 3],
-        normal: [f64; 3],
-    ) -> Result<(RuleProgramSource, Expected), RuleProgramApplyError> {
-        let length = normal.iter().map(|value| value * value).sum::<f64>().sqrt();
-        if self.evaluated.model.part(copy).is_some() {
-            return Err(refused(
-                "program_part_mirror",
-                format!(
-                    "the program already makes a part named {}{}; choose another name for the mirrored copy",
-                    quote(copy),
-                    self.made_on(copy)
-                ),
-            ));
-        }
-        if length <= 0.0 || !length.is_finite() {
-            return Err(refused(
-                "program_part_mirror",
-                format!(
-                    "the mirrored copy of part {} needs a plane with a direction",
-                    quote(self.name)
-                ),
-            ));
-        }
-        let normal = normal.map(|value| (value / length * 1.0e9).round() / 1.0e9);
-        let point = written_point(point);
-        let part = self
-            .evaluated
-            .model
-            .part(self.name)
-            .expect("checked by the caller");
-        let (low, high) = part.local_bounds();
-        let n = normal;
-        let mut bounds = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-        for corner in 0..8 {
-            let local = std::array::from_fn(|i| {
-                if corner >> i & 1 == 0 {
-                    low[i]
-                } else {
-                    high[i]
-                }
-            });
-            let world = part.to_world(local);
-            let across = (0..3).map(|i| (world[i] - point[i]) * n[i]).sum::<f64>();
-            for i in 0..3 {
-                let reflected = world[i] - 2.0 * across * n[i];
-                bounds.0[i] = bounds.0[i].min(reflected);
-                bounds.1[i] = bounds.1[i].max(reflected);
-            }
-        }
-        let line = format!(
-            "mirrored({}, {}, point={}, normal={})\n",
-            quote(self.name),
-            quote(copy),
-            point_literal(point),
-            point_literal(normal)
-        );
-        let copy = copy.to_owned();
-        Ok((self.appended(&line), Expected::Mirrored { copy, bounds }))
-    }
-
     pub(crate) fn appended(&self, lines: &str) -> RuleProgramSource {
         appended(self.source, lines)
     }
@@ -1414,22 +1313,13 @@ impl Edit<'_> {
         {
             return Ok((rewritten, self.reads(reading, before + distance)));
         }
-        let part = self.evaluated.model.part(self.name);
-        // The editor names an extrusion's caps "start" and "end"; the
-        // program names them as the extrusion does.
-        let written_face = match (part.map(|part| &part.body), face) {
-            (Some(ProgramPartBody::Extrusion { caps, .. }), "start") => caps[0].as_str(),
-            (Some(ProgramPartBody::Extrusion { caps, .. }), "end") => caps[1].as_str(),
-            _ => face,
-        };
         let line = format!(
             "push_pull({}, face={}, distance={}, name={})\n",
             quote(self.name),
-            quote(written_face),
+            quote(face),
             number_literal(written(distance)),
             quote(&self.push_pull_name())
         );
-        let reading = Reading::Face(written_face.to_owned());
         Ok((self.appended(&line), self.reads(reading, written(distance))))
     }
 
@@ -1438,14 +1328,20 @@ impl Edit<'_> {
     /// as a deleted line can leave that name taken (review 2026-10-24 WB-22).
     fn push_pull_name(&self) -> String {
         let part = self.evaluated.model.part(self.name);
+        let count = part.map_or(0, |part| part.face_offsets().count());
+        self.free_name("GUI Push/Pull", count + 1)
+    }
+
+    /// `stem` with the first number from `first` on that names nothing of the part.
+    fn free_name(&self, stem: &str, first: usize) -> String {
+        let part = self.evaluated.model.part(self.name);
         let taken = part.map_or_else(BTreeSet::new, |part| {
             (part.features.iter().map(|made| made.name.as_str()))
-                .chain(part.face_offsets().map(|offset| offset.name.as_str()))
+                .chain(part.operations.iter().map(ProgramOperation::name))
                 .collect()
         });
-        let count = part.map_or(0, |part| part.face_offsets().count());
-        (count + 1..)
-            .map(|n| format!("GUI Push/Pull {n}"))
+        (first..)
+            .map(|n| format!("{stem} {n}"))
             .find(|name| !taken.contains(name.as_str()))
             .expect("some number is free")
     }
@@ -1470,9 +1366,26 @@ impl Edit<'_> {
             edges.join(", "),
             number_literal(written(amount))
         );
+        Ok(self.with_operation(&line))
+    }
+
+    /// Named, as the part's own name may hold characters its inner walls cannot take.
+    fn shell(&self, open: &[String], thickness: f64) -> (RuleProgramSource, Expected) {
+        let faces = open.iter().map(|face| quote(face)).collect::<Vec<_>>();
+        self.with_operation(&format!(
+            "shell({}, thickness={}, open=[{}], name={})\n",
+            quote(self.name),
+            number_literal(written(thickness)),
+            faces.join(", "),
+            quote(&self.free_name("shell", 1))
+        ))
+    }
+
+    /// The program with `line`, which adds one operation to the part.
+    fn with_operation(&self, line: &str) -> (RuleProgramSource, Expected) {
         let operations = Reading::Operations.of(&self.evaluated.model, self.name);
         let expected = self.reads(Reading::Operations, operations.unwrap_or_default() + 1.0);
-        Ok((self.appended(&line), expected))
+        (self.appended(line), expected)
     }
 
     /// The one `param()` that drives the value is overridden; an
@@ -1945,8 +1858,7 @@ fn own_values_changed(old: &Part, new: &Part, reading: &Reading) -> Vec<String> 
                 })
         }
         Reading::Face(face) => {
-            (feature.kind == ProgramFeatureKind::Pad
-                && caps.is_some_and(|caps| face == "end" || *face == caps[1]))
+            (feature.kind == ProgramFeatureKind::Pad && caps.is_some_and(|caps| *face == caps[1]))
                 || offset_face(&feature.name) == Some(face.as_str())
         }
         Reading::Operations => false,
