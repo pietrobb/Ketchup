@@ -92,7 +92,8 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
     /// operation of `part` it names, or at the two a wall stands between.
     /// `value` is the worst measured value accepted, in mm; a worse one is
     /// reported again. `side` tells a wall "beside" one operation from one
-    /// "under" it, and `face` names the face of the part that wall ends at.
+    /// "under" it, and `face` names the face of the part that wall ends at, or
+    /// the two sides of the operation it stands between, as the warning does.
     fn accept_limit<'v>(
         #[starlark(require = pos)] part: Value<'v>,
         #[starlark(require = pos)] operations: Value<'v>,

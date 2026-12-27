@@ -56,7 +56,8 @@ pub struct AcceptedLimit {
     /// Of a `wall_too_thin` at one operation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub side: Option<WallSide>,
-    /// The face of the part that wall ends at; without it the thinnest is meant.
+    /// The face of the part that wall ends at, or the two sides of the operation
+    /// it stands between; without it the thinnest is meant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub face: Option<String>,
     /// The worst measured value that is still accepted.
@@ -91,7 +92,7 @@ pub(crate) struct Miss {
     pub kind: &'static str,
     pub operations: Vec<String>,
     pub side: Option<WallSide>,
-    /// What a wall beside or under one operation ends at.
+    /// What a wall beside or under one operation ends at or stands between.
     pub face: Option<String>,
     pub measured_mm: f64,
     pub limit_mm: Option<f64>,

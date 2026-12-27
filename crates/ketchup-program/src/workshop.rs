@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod accepted;
+mod between_sides;
 mod bores;
 mod faces_met;
 mod finishes;
@@ -296,8 +297,8 @@ pub(crate) fn issues(
             if let Some(least) = shop.min_wall_mm {
                 walls::find(part, given, &recesses, &material, least, &mut found);
                 hole_walls(part, &material, least, &mut found);
-                if let Some(outline) = &outline {
-                    found.extend(outline::wall(part, outline, &material, least));
+                for recess in recesses.iter().chain(&outline) {
+                    between_sides::find(part, recess, &recesses, &material, least, &mut found);
                 }
             }
         }
@@ -584,6 +585,8 @@ struct Opening {
     points: Vec<[f64; 2]>,
     /// The side of the profile each side of `points` is a piece of.
     pieces: Vec<usize>,
+    /// The names of those sides; none for a pocket.
+    names: Vec<String>,
 }
 
 impl Opening {
@@ -681,6 +684,7 @@ fn recesses<'a>(drawn: &'a Drawn<'_>) -> Vec<Recess<'a>> {
                         vec![[0.0, 0.0], [across, 0.0], [across, along], [0.0, along]]
                     },
                     pieces: (0..4).collect(),
+                    names: Vec::new(),
                 },
             })
         })
@@ -722,6 +726,21 @@ fn footprint(corners: &[[f64; 3]; 8]) -> Vec<[f64; 2]> {
     [0, a, a | b, b]
         .map(|index| [corners[index][0], corners[index][1]])
         .to_vec()
+}
+
+/// What the sides of a profile are called; the one a finish put in a corner
+/// (`finishes::drawn`) has no name of its own.
+fn side_names(segments: &[ProgramProfileSegment]) -> Vec<String> {
+    (segments.iter().enumerate())
+        .map(|(index, segment)| {
+            let before = &segments[(index + segments.len() - 1) % segments.len()];
+            if segment.name.is_empty() {
+                format!("corner after {}", before.name)
+            } else {
+                segment.name.clone()
+            }
+        })
+        .collect()
 }
 
 /// The unit direction of travel at `t` of a segment, from a short chord.
@@ -838,6 +857,7 @@ fn prism_recess<'a>(
                     std::iter::repeat_n(index, pieces)
                 })
                 .collect(),
+            names: side_names(segments),
         },
     }
 }
@@ -881,16 +901,18 @@ impl Recess<'_> {
             .any(|(at, out)| material(add(self.deep(*at, 0.9), scale(*out, PROBE_MM))))
     }
 
-    /// `outline` with its sides parted where the material behind them ends.
+    /// `outline` with its sides parted where the material behind them ends, at
+    /// all of the `shares` of the depth.
     fn standing(
         &self,
         outline: width::Outline,
         part: &Part,
         material: &impl Fn([f64; 3]) -> bool,
+        shares: &[f64],
     ) -> width::Outline {
         let lines = (self.opening).body_lines(part, scale(self.down, self.depth_mm * 0.9));
         outline.standing(&lines, |at| {
-            (self.looks().iter()).any(|share| material(self.deep(self.opening.at(at), *share)))
+            (shares.iter()).any(|share| material(self.deep(self.opening.at(at), *share)))
         })
     }
 
@@ -907,7 +929,7 @@ impl Recess<'_> {
                 outline
             }
         };
-        let passage = self.standing(outline(), part, material).narrowest();
+        let passage = (self.standing(outline(), part, material, self.looks())).narrowest();
         if let Some(found) = passage {
             return Some(Narrowest {
                 width: found.width,
@@ -1099,26 +1121,41 @@ fn milled(
     }
 }
 
-/// A thin wall beside or under one operation, to the face named, or between two
-/// (no `side`).
+/// Where a thin wall stands.
+#[derive(Clone, Copy)]
+enum Stands<'a> {
+    /// Between two operations.
+    BetweenTwo,
+    /// Beside or under one, to the face of the part named.
+    Face(WallSide, &'a str),
+    /// Beside one, between the two sides of it named.
+    Between(&'a str),
+}
+
 fn thin(
-    side: Option<(WallSide, &str)>,
+    stands: Stands<'_>,
     operations: &[&str],
     wall: f64,
     least: f64,
     where_mm: [[f64; 3]; 2],
 ) -> Finding {
-    let stands = match side {
-        Some((side, walls::OWN_SIDE)) => format!("{} it, between two of its sides", side.name()),
-        Some((side, face)) => format!("{} it to face {face}", side.name()),
-        None => "between them".to_owned(),
+    let (side, face, stands) = match stands {
+        Stands::BetweenTwo => (None, None, "between them".to_owned()),
+        Stands::Face(side, face) => {
+            let stands = format!("{} it to face {face}", side.name());
+            (Some(side), Some(face), stands)
+        }
+        Stands::Between(sides) => {
+            let stands = format!("beside it, between its sides {sides}");
+            (Some(WallSide::Beside), Some(sides), stands)
+        }
     };
     Finding {
         miss: Miss {
             kind: WALL_TOO_THIN,
             operations: operations.iter().map(ToString::to_string).collect(),
-            side: side.map(|(side, _)| side),
-            face: side.map(|(_, face)| face.to_owned()),
+            side,
+            face: face.map(ToOwned::to_owned),
             measured_mm: wall,
             limit_mm: Some(least),
             assumes: None,
@@ -1230,8 +1267,8 @@ fn hole_walls(
         }
         let beside = faces.own_walls(beside, |corner| bores[index].off(corner));
         for (face, (wall, from, to)) in beside {
-            let side = Some((WallSide::Beside, faces.name(face)));
-            found.push(thin(side, &[&hole.id], wall, least, [from, to]));
+            let stands = Stands::Face(WallSide::Beside, faces.name(face));
+            found.push(thin(stands, &[&hole.id], wall, least, [from, to]));
         }
         // opposing_holes checks the holes from opposite sides.
         for (next, (other, (other_entry, other_inward))) in holes.iter().enumerate().skip(index + 1)
@@ -1243,7 +1280,7 @@ fn hole_walls(
             if dot(*inward, *other_inward) < 1.0 - ROUNDING {
                 let gap = bores::between(&bores[index], &bores[next], material, least);
                 if let Some((wall, from, to)) = gap {
-                    found.push(thin(None, &names, wall, least, [from, to]));
+                    found.push(thin(Stands::BetweenTwo, &names, wall, least, [from, to]));
                 }
                 continue;
             }
@@ -1258,7 +1295,7 @@ fn hole_walls(
                 if wall > PROBE_MM {
                     let gap = bores::between(&bores[index], &bores[next], material, least);
                     if let Some((wall, from, to)) = gap {
-                        found.push(thin(None, &names, wall, least, [from, to]));
+                        found.push(thin(Stands::BetweenTwo, &names, wall, least, [from, to]));
                     }
                 }
                 continue;
@@ -1273,7 +1310,7 @@ fn hole_walls(
                 scale(out, radius),
             );
             let place = [from, add(from, scale(out, wall))];
-            found.push(thin(None, &names, wall, least, place));
+            found.push(thin(Stands::BetweenTwo, &names, wall, least, place));
         }
     }
 }

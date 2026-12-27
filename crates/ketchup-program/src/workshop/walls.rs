@@ -7,7 +7,7 @@
 
 use super::faces_met::{Faces, keep};
 use super::finishes::{self, Prism};
-use super::{Finding, PROBE_MM, RIM_LINES, Recess, WallSide, outline_corners, thin};
+use super::{Finding, PROBE_MM, RIM_LINES, Recess, Stands, WallSide, outline_corners, thin};
 use crate::contact::polygon::{Rings, area, boolean, contains, edges, on_boundary};
 use crate::material::leaves;
 use crate::model::{Hole, Part, ProgramPartBody};
@@ -34,9 +34,6 @@ const LEAN: f64 = 0.1;
 /// which a wall to one face carries on along the next.
 // not a tolerance: about 45 degrees, more than between the pieces of an arc.
 pub(super) const CARRIES_ON: f64 = 0.7;
-
-/// What a wall to another side of the same cut is said to stand to.
-pub(super) const OWN_SIDE: &str = "itself";
 
 /// A wall's thickness and the two places it stands between.
 pub(super) type Gap = (f64, [f64; 3], [f64; 3]);
@@ -143,7 +140,7 @@ fn fills(
 }
 
 /// Whether material fills the wall all the way.
-fn stands(material: &impl Fn([f64; 3]) -> bool, gap: &Gap) -> bool {
+pub(super) fn stands(material: &impl Fn([f64; 3]) -> bool, gap: &Gap) -> bool {
     fills(material, gap, gap.0 - CONTACT_FIT_MM).any(|filled| filled > gap.0 - PROBE_MM)
 }
 
@@ -642,7 +639,7 @@ fn to_finishes<'a>(
             let told = thinnest.map_or(f64::INFINITY, |(wall, ..)| wall);
             if let Some((wall, from, to)) = thinnest {
                 let names = [name, finish.name];
-                found.push(thin(None, &names, wall, least, [from, to]));
+                found.push(thin(Stands::BetweenTwo, &names, wall, least, [from, to]));
             }
             // Under a wall that is told, or accepted, only a thinner one counts.
             if first_standing(material, walls.unsure)
@@ -705,7 +702,7 @@ pub(super) fn find(
             if let Some((wall, from, to)) = between(shape, &shapes[other], &others, material, least)
             {
                 let names = pair(index, other);
-                found.push(thin(None, &names, wall, least, [from, to]));
+                found.push(thin(Stands::BetweenTwo, &names, wall, least, [from, to]));
             }
         }
         let others: Vec<(usize, &Shape<'_>)> =
@@ -720,10 +717,11 @@ pub(super) fn find(
             };
             let place = [from, to];
             found.push(match met {
-                Met::Recess(other) => thin(None, &pair(index, other), wall, least, place),
-                Met::Own => thin(Some((side, OWN_SIDE)), &[shape.name], wall, least, place),
+                Met::Recess(other) => {
+                    thin(Stands::BetweenTwo, &pair(index, other), wall, least, place)
+                }
                 Met::Face(face) => {
-                    let at = Some((side, faces.name(face)));
+                    let at = Stands::Face(side, faces.name(face));
                     thin(at, &[shape.name], wall, least, place)
                 }
             });
@@ -747,7 +745,7 @@ pub(super) fn find(
             let gaps = bore.untold(walls, reported && !crosses, least);
             if let Some((wall, from, to)) = first_standing(material, gaps) {
                 let names = [hole.id.as_str(), shape.name];
-                found.push(thin(None, &names, wall, least, [from, to]));
+                found.push(thin(Stands::BetweenTwo, &names, wall, least, [from, to]));
             }
         }
     }
@@ -757,8 +755,6 @@ pub(super) fn find(
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 enum Met {
     Recess(usize),
-    /// Another side of the same recess.
-    Own,
     Face(usize),
 }
 
@@ -769,7 +765,7 @@ fn outward(
     shape: &Shape<'_>,
     others: &[(usize, &Shape<'_>)],
     (body, body_z): (&Rings, [f64; 2]),
-    faces: &Faces<'_>,
+    faces: &Faces,
     material: &impl Fn([f64; 3]) -> bool,
     least: f64,
 ) -> BTreeMap<(Met, bool), Gap> {
@@ -847,9 +843,8 @@ fn outward(
                 let gap = (wall, from, to);
                 if let Some((index, _)) = met {
                     keep(&mut thinnest, (Met::Recess(*index), false), gap);
-                } else if contains(&shape.outline, [past[0], past[1]]) {
-                    keep(&mut thinnest, (Met::Own, false), gap);
-                } else {
+                } else if !contains(&shape.outline, [past[0], past[1]]) {
+                    // The walls to another side of the recess are `between_sides`'.
                     keep_outside(gap);
                 }
             }

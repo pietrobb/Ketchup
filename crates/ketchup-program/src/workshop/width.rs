@@ -10,8 +10,9 @@
 //! cannot be made.
 
 use super::PROBE_MM;
-use ketchup_geometry::linalg::{cross2, dot2, sub2};
+use ketchup_geometry::linalg::{cross2, dot2, point_segment_distance2, sub2};
 use ketchup_model::tolerance::{CONTACT_FIT_MM, ROUNDING};
+use std::collections::BTreeMap;
 
 type Point = [f64; 2];
 
@@ -72,6 +73,36 @@ pub(super) struct Passage {
     /// It is the end of a notch narrower than `width`, the widest cutter that
     /// still reaches it.
     pub end: bool,
+}
+
+impl Passage {
+    /// The unit direction across it.
+    pub fn along(&self) -> Point {
+        unit(self.from, self.to)
+    }
+
+    pub fn middle(&self) -> Point {
+        middle(self.from, self.to)
+    }
+}
+
+/// The wall between two sides of the profile.
+pub(super) struct Wall {
+    /// The sides, the first one in the profile first.
+    pub sides: [usize; 2],
+    pub thinnest: Passage,
+    /// How thick it was read, and the middle of it there.
+    pub places: Vec<(f64, Point)>,
+}
+
+fn unit(from: Point, to: Point) -> Point {
+    let step = sub2(to, from);
+    let size = step[0].hypot(step[1]).max(ROUNDING);
+    step.map(|value| value / size)
+}
+
+fn middle(from: Point, to: Point) -> Point {
+    std::array::from_fn(|i| (from[i] + to[i]) / 2.0)
 }
 
 fn moved(from: Point, along: Point, by: f64) -> Point {
@@ -484,6 +515,94 @@ impl Outline {
     /// The narrowest place straight across, between two sides that both stand.
     pub fn across(&self) -> Option<Passage> {
         Self::least(self.discs().0)
+    }
+
+    /// The side of the profile that is touched at `at` from the direction
+    /// `towards`: at a corner the one squarest to it.
+    fn touched(&self, at: Point, towards: Point) -> Option<usize> {
+        let near = (self.sides.iter())
+            .filter(|side| side.stands)
+            .filter(|side| point_segment_distance2(at, side.start, side.at(1.0)) <= CONTACT_FIT_MM)
+            .map(|side| (dot2(side.inner(), towards), side.segment));
+        // Of two as square the first one in the profile.
+        near.reduce(|best, side| {
+            let first = side.1 < best.1;
+            let ahead = side.0 - best.0;
+            if ahead > ROUNDING || first && ahead > -ROUNDING {
+                side
+            } else {
+                best
+            }
+        })
+        .map(|(_, segment)| segment)
+    }
+
+    /// Straight across from the ends of each side to the one that faces it: a
+    /// disc lies wholly in the outline, so it does not get to the end of a wall
+    /// that narrows up to there.
+    fn across_ends(&self) -> Vec<Disc> {
+        let across = |index: usize, t: f64| {
+            let (from, inward) = (self.sides[index].at(t), self.sides[index].inner());
+            let (diameter, to, side) = (self.sides.iter().enumerate())
+                .filter_map(|(other, side)| {
+                    let closing = -dot2(inward, side.inner());
+                    let off = dot2(sub2(from, side.start), side.inner());
+                    let far = (closing > ROUNDING && off > ROUNDING).then(|| off / closing)?;
+                    let foot = moved(from, inward, far);
+                    let along = dot2(sub2(foot, side.start), side.along);
+                    (-CONTACT_FIT_MM..=side.length + CONTACT_FIT_MM)
+                        .contains(&along)
+                        .then_some((far, foot, other))
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))?;
+            let met = &self.sides[side];
+            let disc = Disc {
+                diameter,
+                from,
+                to,
+                side,
+                square: 1.0,
+                // The lean of a disc's line is half of that between the sides.
+                facing: -dot2(inward, met.inner()) >= 2.0 * FACING * FACING - 1.0,
+            };
+            (met.stands && disc.facing && !self.wedge(index, t, &disc)).then_some(disc)
+        };
+        (0..self.sides.len())
+            .filter(|index| self.sides[*index].stands)
+            .flat_map(|index| [0.0, 1.0].map(|t| across(index, t)))
+            .flatten()
+            .collect()
+    }
+
+    /// The walls between two sides each that are somewhere thinner than `least`
+    /// and `filled` with material there.
+    pub fn walls(&self, least: f64, filled: impl Fn(Point, Point) -> bool) -> Vec<Wall> {
+        let mut between: BTreeMap<[usize; 2], Vec<Disc>> = BTreeMap::new();
+        for disc in self.discs().0.into_iter().chain(self.across_ends()) {
+            if disc.diameter < least && !filled(disc.from, disc.to) {
+                continue;
+            }
+            let along = unit(disc.from, disc.to);
+            let from = self.touched(disc.from, along);
+            let to = self.touched(disc.to, along.map(|value| -value));
+            if let (Some(from), Some(to)) = (from, to) {
+                let sides = [from.min(to), from.max(to)];
+                between.entry(sides).or_default().push(disc);
+            }
+        }
+        (between.into_iter())
+            .filter_map(|(sides, discs)| {
+                let places = (discs.iter())
+                    .map(|disc| (disc.diameter, middle(disc.from, disc.to)))
+                    .collect();
+                let thinnest = Self::least(discs).filter(|found| found.width < least)?;
+                Some(Wall {
+                    sides,
+                    thinnest,
+                    places,
+                })
+            })
+            .collect()
     }
 
     fn least(mut discs: Vec<Disc>) -> Option<Passage> {

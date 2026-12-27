@@ -8,8 +8,7 @@
 //! is listed as unverified, not as wrong. An outline that only bulges out lets
 //! any cutter by and is not judged.
 
-use super::walls::OWN_SIDE;
-use super::{Drawn, Finding, Recess, ShopTool, WallSide, Workshop, prism_recess, thin, width};
+use super::{DOWN, Drawn, Recess, ShopTool, Workshop, between_sides, prism_recess};
 use crate::faces::profile_outline;
 use crate::model::{Part, ProgramOperation, ProgramPartBody, ProgramProfileSegment};
 use ketchup_geometry::linalg::{CubicBezier, cross2, sub2};
@@ -101,40 +100,6 @@ pub(super) fn too_long(
     fitting.peek().is_some() && fitting.all(|cutter| short(&cutter))
 }
 
-/// The thinnest place of the part between two sides of its outline.
-fn thinnest(
-    part: &Part,
-    outline: &Recess<'_>,
-    material: &impl Fn([f64; 3]) -> bool,
-) -> Option<width::Passage> {
-    let opening = &outline.opening;
-    let own = width::Outline::new(&opening.points, &opening.pieces).of_material();
-    outline.standing(own, part, material).across()
-}
-
-/// The wall thinner than `least` that the outline leaves.
-pub(super) fn wall(
-    part: &Part,
-    outline: &Recess<'_>,
-    material: &impl Fn([f64; 3]) -> bool,
-    least: f64,
-) -> Option<Finding> {
-    let found = thinnest(part, outline, material)?;
-    let place = [
-        outline.opening.at(found.from),
-        outline.deep(outline.opening.at(found.to), 1.0),
-    ];
-    (found.width < least - CONTACT_FIT_MM).then(|| {
-        thin(
-            Some((WallSide::Beside, OWN_SIDE)),
-            &[NAME],
-            found.width,
-            least,
-            place,
-        )
-    })
-}
-
 /// The chamfers and fillets of `part`, when one on either side of the thinnest
 /// place of its outline could leave less than `least` there.
 pub(super) fn finishes_near<'a>(
@@ -153,7 +118,8 @@ pub(super) fn finishes_near<'a>(
     let Some(size) = (finishes().map(|finish| finish.radius_mm)).max_by(f64::total_cmp) else {
         return BTreeSet::new();
     };
-    let left = thinnest(part, outline, material).map_or(f64::INFINITY, |found| found.width);
+    let left = (between_sides::outline(part, outline, material, &DOWN).across())
+        .map_or(f64::INFINITY, |found| found.width);
     if left - 2.0 * size >= least - CONTACT_FIT_MM {
         return BTreeSet::new();
     }

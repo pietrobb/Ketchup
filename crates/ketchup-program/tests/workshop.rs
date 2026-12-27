@@ -1644,6 +1644,13 @@ fn the_walls_beside_one_operation_are_told_by_face() {
                     "3.021 beside it to face segment1",
                 ],
             ),
+            // As thick round the corner as along both sides.
+            (
+                format!(
+                    "{rounded}cut(p,profile=round_corners([(2,2),(60,2),(60,60),(2,60)],4),depth=9,name='s')\n"
+                ),
+                vec!["1.999 beside it to face corner1"],
+            ),
             // One wall along a side in three pieces, and one to an inner corner.
             (
                 format!("{split}pocket(p,'end',rect=(20,2,180,50),depth=9,id='s')\n"),
@@ -1661,15 +1668,99 @@ fn the_walls_beside_one_operation_are_told_by_face() {
             );
         }
     }
-    // Between two sides of one cut there is no face, but it is accepted alike.
+    // Between two sides of one cut there is no face: the sides are named.
     let fin = format!(
         "{PLATE}cut(p,profile=[(20,20),(60,20),(60,80),(50,80),(50,30),(48,30),(48,80),(20,80)],\
          depth=9,name='u')\n"
     );
-    assert_eq!(walls(&fin), ["2 beside it, between two of its sides"]);
-    let accept =
-        "accept_limit(p,'u',kind='wall_too_thin',side='beside',face='itself',value=2,reason='x')\n";
+    assert_eq!(
+        walls(&fin),
+        ["2 beside it, between its sides segment4 and segment6"]
+    );
+    let accept = "accept_limit(p,'u',kind='wall_too_thin',side='beside',face='segment4 and segment6',value=2,reason='x')\n";
     assert_eq!(walls(&format!("{fin}{accept}")), Vec::<String>::new());
+}
+
+/// Review run 1805: one wall between two sides of a profile is one warning,
+/// however many sides it runs along, and two walls are two.
+#[test]
+fn the_walls_between_the_sides_of_one_profile_are_told_by_the_sides() {
+    let walls = |source: &str| -> Vec<String> {
+        let source = format!("workshop(min_wall=4)\n{source}");
+        let mut told: Vec<String> = (report(&source).0.iter())
+            .map(|issue| {
+                let (wall, sides) = issue
+                    .message
+                    .split_once(" mm of material is left beside it, between its sides ")
+                    .unwrap_or_else(|| panic!("{issue:?}"));
+                let wall = wall.split_once(": ").unwrap().1;
+                format!("{wall}: {}", sides.split_once(';').unwrap().0)
+            })
+            .collect();
+        told.sort();
+        told
+    };
+    let drawn = |profile: &str| format!("p=extrude('plate',profile={profile},distance=18)\n");
+    let bent = "[['a',(0,0),(60,0)],['b',(60,0),(72,12),{'center':(60,12)}],['c',(72,12),(72,60)],\
+                ['d',(72,60),(70,60)],['e',(70,60),(70,12)],\
+                ['f',(70,12),(60,2),{'center':(60,12),'clockwise':True}],['g',(60,2),(0,2)],['h',(0,2),(0,0)]]";
+    let channel = |left: u32, under: u32| {
+        drawn(&format!(
+            "[(0,0),(60,0),(60,60),(40,60),(40,{under}),({left},{under}),({left},60),(0,60)]"
+        ))
+    };
+    let rounded = "p=extrude('plate',profile=[['a',(10,0),(60,0)],['b',(60,0),(60,60)],['c',(60,60),(40,60)],\
+                   ['d',(40,60),(40,7)],['e',(40,7),(7,7)],['f',(7,7),(7,60)],['g',(7,60),(0,60)],\
+                   ['h',(0,60),(0,10)],['i',(0,10),(10,0)]],distance=18)\n\
+                   fillet(p,edges=[['e','f']],radius=2,name='inner')\n";
+    let fin = "p=box('plate',(200,100,18))\ncut(p,profile=[(20,20),(60,20),(60,80),(50,80),(50,30),\
+               (47,30),(47,80),(20,80)],depth=9,name='u')\n";
+    for turned in ["", "mirror(p,axis='x')\n", "mirror(p,axis='z')\n"] {
+        for (shape, expected) in [
+            // One wall: bent, along sides in pieces, tapered over a bend.
+            (drawn(bent), vec!["2: a and g"]),
+            (
+                drawn(
+                    "[(0,0),(60,0),(60,60),(12,60),(12,20),(2,20),(2,35),(2,60),(0,60),(0,40),(0,30)]",
+                ),
+                vec!["2: segment6 and segment10"],
+            ),
+            (
+                drawn("[(0,0),(60,0),(60,60),(12,60),(12,20),(3,20),(2.5,40),(2,60),(0,60)]"),
+                vec!["2: segment7 and segment9"],
+            ),
+            // Nearest at the point of a notch.
+            (
+                drawn("[(0,0),(60,0),(60,60),(40,60),(30,2),(20,60),(0,60)]"),
+                vec!["2: segment1 and segment4"],
+            ),
+            // Round a corner another wall, unless as thick.
+            (
+                channel(2, 3),
+                vec!["2: segment6 and segment8", "3: segment1 and segment5"],
+            ),
+            (channel(3, 3), vec!["3: segment1 and segment5"]),
+            // Thin at both ends of a side that stands off in between.
+            (
+                drawn("[(0,0),(60,0),(60,60),(13,60),(13,20),(2,20),(12,60),(3,100),(0,100)]"),
+                vec!["2: segment6 and segment9", "3: segment7 and segment9"],
+            ),
+            // At a corner a fillet rounds: the side it makes has no name.
+            (rounded.to_owned(), vec!["3.658: corner after e and i"]),
+            (fin.to_owned(), vec!["3: segment4 and segment6"]),
+            // Where other machining takes the fin away there is none.
+            (
+                format!("{fin}cut(p,profile=[(46,25),(51,25),(51,85),(46,85)],depth=9,name='w')\n"),
+                vec![],
+            ),
+        ] {
+            assert_eq!(
+                walls(&format!("{shape}{turned}")),
+                expected,
+                "{shape}{turned}"
+            );
+        }
+    }
 }
 
 /// An acceptance for one face is of no other, and says so once it is not needed.

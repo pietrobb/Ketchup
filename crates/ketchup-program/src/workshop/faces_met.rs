@@ -4,7 +4,7 @@
 //! 1803).
 
 use super::walls::{CARRIES_ON, Gap};
-use super::{PROBE_MM, outline_corners};
+use super::{PROBE_MM, outline_corners, side_names};
 use crate::faces::profile_outline;
 use crate::model::{Part, ProgramPartBody};
 use ketchup_geometry::linalg::{cross2, dot, dot2, point_segment_distance2, scale, sub, sub2};
@@ -14,17 +14,17 @@ use std::collections::BTreeMap;
 type Point = [f64; 2];
 
 /// The faces of an extruded part as they stand on the finished part.
-pub(super) struct Faces<'a> {
+pub(super) struct Faces {
     /// The outline across z, and the face each side of it is a piece of.
     outline: Vec<Point>,
     pieces: Vec<usize>,
     /// The heights of the last two faces.
     caps: [f64; 2],
-    names: Vec<&'a str>,
+    names: Vec<String>,
 }
 
-impl<'a> Faces<'a> {
-    pub fn of(part: &'a Part) -> Option<Self> {
+impl Faces {
+    pub fn of(part: &Part) -> Option<Self> {
         let ProgramPartBody::Extrusion {
             segments,
             distance_mm,
@@ -45,15 +45,14 @@ impl<'a> Faces<'a> {
                 .collect(),
             caps: [0.0, *distance_mm]
                 .map(|z| part.bounds_after(0, ([0.0, 0.0, z], [0.0, 0.0, z])).0[2]),
-            names: (segments.iter())
-                .map(|segment| segment.name.as_str())
-                .chain(caps.iter().map(String::as_str))
+            names: (side_names(segments).into_iter())
+                .chain(caps.iter().cloned())
                 .collect(),
         })
     }
 
-    pub fn name(&self, face: usize) -> &'a str {
-        self.names[face]
+    pub fn name(&self, face: usize) -> &str {
+        &self.names[face]
     }
 
     fn sides(&self) -> impl Iterator<Item = (usize, Point, Point)> + '_ {
@@ -128,25 +127,57 @@ impl<'a> Faces<'a> {
         let direction = |(wall, from, to): &Gap| scale(sub(*to, *from), 1.0 / wall);
         let mut order: Vec<usize> = walls.keys().copied().collect();
         order.sort_by(|a, b| walls[a].0.total_cmp(&walls[b].0));
-        // The wall each one is a part of: its own, or that of a thinner one.
-        let mut part_of: BTreeMap<usize, usize> = BTreeMap::new();
-        for face in order {
-            let gap = &walls[&face];
-            let carried = (joints.iter())
-                .filter(|(ends, off)| ends.contains(&face) && gap.0 >= off - CONTACT_FIT_MM)
-                .filter_map(|([a, b], _)| part_of.get(if *a == face { b } else { a }))
-                .copied()
-                .find(|other| {
-                    let other = &walls[other];
-                    gap.0 - other.0 <= CONTACT_FIT_MM
-                        || dot(direction(gap), direction(other)) > CARRIES_ON
-                });
-            part_of.insert(face, carried.unwrap_or(face));
-        }
-        (walls.into_iter())
-            .filter(|(face, _)| part_of[face] == *face)
+        let gap = |index: usize| &walls[&order[index]];
+        let own = of_their_own(
+            order.len(),
+            |index| gap(index).0,
+            |a, b| dot(direction(gap(a)), direction(gap(b))) > CARRIES_ON,
+            |wall, other| {
+                (joints.iter()).any(|(ends, off)| {
+                    ends.contains(&order[wall])
+                        && ends.contains(&order[other])
+                        && gap(wall).0 >= off - CONTACT_FIT_MM
+                })
+            },
+        );
+        (order.iter().zip(own))
+            .filter(|(_, own)| *own)
+            .map(|(face, _)| (*face, walls[face]))
             .collect()
     }
+}
+
+/// Which of `count` walls, the thinnest one first, are walls of their own: not
+/// one that carries another on, in about its direction or as thick as it.
+pub(super) fn of_their_own(
+    count: usize,
+    thickness: impl Fn(usize) -> f64,
+    alike: impl Fn(usize, usize) -> bool,
+    carries_on: impl Fn(usize, usize) -> bool,
+) -> Vec<bool> {
+    let as_thick = |a: usize, b: usize| (thickness(a) - thickness(b)).abs() <= CONTACT_FIT_MM;
+    // The first wall of those each one is a part of.
+    let mut part_of: Vec<usize> = Vec::new();
+    for wall in 0..count {
+        let mut firsts: Vec<usize> = (0..wall)
+            .filter(|other| carries_on(wall, *other))
+            .map(|other| part_of[other])
+            .filter(|first| as_thick(wall, *first) || alike(wall, *first))
+            .collect();
+        firsts.sort_unstable();
+        let first = firsts.first().copied().unwrap_or(wall);
+        part_of.push(first);
+        // As thick as both, it makes one of two walls read before it.
+        if as_thick(wall, first) {
+            firsts.retain(|other| as_thick(wall, *other));
+            for of in &mut part_of {
+                if firsts.contains(of) {
+                    *of = first;
+                }
+            }
+        }
+    }
+    (0..count).map(|wall| part_of[wall] == wall).collect()
 }
 
 /// Keeps `gap` as the wall to `key` when it is the thinnest one there.

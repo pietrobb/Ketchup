@@ -1764,6 +1764,105 @@ fn a_second_thin_wall_beside_one_operation_is_told_and_not_accepted_with_the_fir
     }
 }
 
+/// Review run 1805: the thin walls between the sides of one outline or cut were
+/// one issue too, and `face='itself'` accepted all of them.
+#[test]
+fn a_second_thin_wall_between_the_sides_of_one_profile_is_told_and_not_accepted_with_the_first() {
+    let kind = "wall_too_thin";
+    let shop = "workshop(drills=[(5,40)], cutters=[(8,40)], corner_radius=4, min_wall=4)\n";
+    // A tongue of 2 mm at the left end and one of `wide` at the right.
+    let outline = |wide: f64| {
+        let (r, l) = (200.0 - wide, 190.0 - wide);
+        format!(
+            "{shop}p = extrude('plate', profile=[(0,0),(200,0),(200,100),({r},100),({r},20),({l},20),\
+             ({l},100),(12,100),(12,20),(2,20),(2,100),(0,100)], distance=18, grounded=True)\n"
+        )
+    };
+    // The same between the sides of a cut.
+    let cut = |wide: f64| {
+        let r = 100.0 + wide;
+        format!(
+            "{shop}p = box('plate', (200, 100, 18), grounded=True)\n\
+             cut(p, profile=[(20,20),(140,20),(140,80),({r},80),({r},30),(100,30),(100,80),(50,80),\
+             (50,30),(48,30),(48,80),(20,80)], depth=9, name='u')\n"
+        )
+    };
+    for ([clear, mild, thin], name, meant, other, x) in [
+        (
+            [10.0, 3.0, 2.5].map(outline),
+            "own outline",
+            "segment10 and segment12",
+            "segment2 and segment4",
+            [197.0, 200.0],
+        ),
+        (
+            [10.0, 3.0, 2.5].map(cut),
+            "u",
+            "segment8 and segment10",
+            "segment4 and segment6",
+            [100.0, 103.0],
+        ),
+    ] {
+        let accept = |face: &str, value: f64| {
+            format!(
+                "accept_limit(p, '{name}', kind='{kind}', side='beside'{face}, value={value}, reason='meant')\n"
+            )
+        };
+        let named = accept(&format!(", face='{meant}'"), 2.0);
+        for accepted in ["", &accept("", 2.0), &named] {
+            let source = |shape: &str| format!("{shape}{accepted}");
+            let after = report(&source(&mild));
+            let walls: Vec<_> = (after.issues.iter())
+                .filter(|issue| issue.kind == kind)
+                .collect();
+            assert_eq!(
+                walls.len(),
+                if accepted.is_empty() { 2 } else { 1 },
+                "{walls:#?}"
+            );
+            let wall = (walls.iter())
+                .find(|wall| wall.message.contains(&format!("its sides {other};")))
+                .unwrap_or_else(|| panic!("{walls:#?}"));
+            let start = format!("{name} in plate: 3 mm");
+            assert!(wall.message.starts_with(&start), "{wall:?}");
+            let (low, high) = wall.where_mm.unwrap();
+            assert_eq!([low[0], high[0]], x);
+            assert!(
+                wall.hint.contains(&format!("face=\"{other}\", value=3")),
+                "{wall:?}"
+            );
+            assert_eq!(after.bom.limits_missed[kind].len(), walls.len());
+            if let [one] = after.bom.limits_accepted.as_slice() {
+                assert_eq!(one.measured_mm, 2.0);
+                let face = one.accepted.face.as_ref().or(one.wall_to.as_ref());
+                assert_eq!(face.map(String::as_str), Some(meant));
+            } else {
+                assert!(accepted.is_empty(), "{:?}", after.bom.limits_accepted);
+            }
+            for (before, after, change, was, is) in [
+                (&clear, &mild, ChangeKind::Added, "", "3 mm"),
+                (&mild, &thin, ChangeKind::Changed, "3 mm", "2.5 mm"),
+                (&thin, &mild, ChangeKind::Changed, "2.5 mm", "3 mm"),
+                (&mild, &clear, ChangeKind::Removed, "3 mm", ""),
+            ] {
+                let changes = between(&source(before), &source(after));
+                let rows = told(&changes, kind);
+                let [(told, old, new)] = rows.as_slice() else {
+                    panic!("{accepted}: {changes:#?}");
+                };
+                assert_eq!(*told, change);
+                assert!(old.contains(was) && new.contains(is), "{rows:#?}");
+                assert_eq!(changes.incomplete, Vec::<&str>::new());
+            }
+        }
+        // Both are meant.
+        let both = format!("{mild}{named}{}", accept(&format!(", face='{other}'"), 3.0));
+        let bom = report(&both).bom;
+        assert!(bom.limits_missed.is_empty(), "{:?}", bom.limits_missed);
+        assert_eq!(bom.limits_accepted.len(), 2);
+    }
+}
+
 /// What became of one hole's wall is not told as what became of another's.
 #[test]
 fn a_wall_put_right_is_not_paired_with_one_that_got_worse() {
