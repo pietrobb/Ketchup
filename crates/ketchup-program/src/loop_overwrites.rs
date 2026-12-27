@@ -5,10 +5,12 @@ use crate::SourceLines;
 use crate::validate::{Issue, Severity};
 use serde::{Deserialize, Serialize};
 use starlark::codemap::{CodeMap, Span};
+use starlark::syntax::AstModule;
 use starlark_syntax::syntax::ast::{
     AssignTargetP, AstAssignTargetP, AstExpr, AstNoPayload, AstStmt, ClauseP, DefP, ExprP,
     ForClauseP, StmtP,
 };
+use starlark_syntax::syntax::module::AstModuleFields;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Issue kind of a variable a loop overwrote.
@@ -63,15 +65,15 @@ pub(crate) fn issues(overwrites: &[LoopOverwrite]) -> impl Iterator<Item = Issue
 }
 
 /// The variables the loops of `program` overwrite, in the order they are used after it.
-pub(crate) fn loop_overwrites(codemap: &CodeMap, program: &AstStmt) -> Vec<LoopOverwrite> {
+pub(crate) fn loop_overwrites(program: &AstModule) -> Vec<LoopOverwrite> {
     let mut walk = Walk {
-        codemap,
+        codemap: program.codemap(),
         variables: BTreeMap::new(),
         functions: BTreeMap::new(),
         in_loop: None,
         found: Vec::new(),
     };
-    walk.statement(program);
+    walk.statement(program.statement());
     walk.found
 }
 
@@ -199,9 +201,9 @@ impl Walk<'_> {
         let variables = (self.in_loop.is_none()).then(|| self.variables.clone());
         let set = set_in_pass(self);
         self.statement(then);
-        let after_then = (variables)
-            .map(|variables| std::mem::replace(&mut self.variables, variables))
-            .unwrap_or_default();
+        let after_then = variables.map_or_else(BTreeMap::new, |variables| {
+            std::mem::replace(&mut self.variables, variables)
+        });
         let set_by_then = set_in_pass(self);
         if let (Some(each), Some(set)) = (&mut self.in_loop, set) {
             each.set_in_pass = set;
@@ -462,12 +464,11 @@ fn free_names(expression: &AstExpr, own: &BTreeSet<String>, told: &mut dyn FnMut
 #[cfg(test)]
 mod tests {
     use super::*;
-    use starlark_syntax::syntax::module::AstModuleFields;
 
     /// Each variable told, with its lines: set, loop, overwritten, used.
     fn told(source: &str) -> Vec<(String, [usize; 4])> {
         let ast = crate::source_edit::parsed("p.star", source).expect("the program parses");
-        loop_overwrites(ast.codemap(), ast.statement())
+        loop_overwrites(&ast)
             .into_iter()
             .map(|found| {
                 let lines = [

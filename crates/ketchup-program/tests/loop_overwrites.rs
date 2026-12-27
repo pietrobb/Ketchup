@@ -95,7 +95,8 @@ fn an_edit_tells_the_warning_it_brings_and_not_one_whose_lines_it_only_moved() {
 
 /// None of the programs shipped with Ketchup, and not its library, is told wrongly.
 #[test]
-fn the_example_programs_overwrite_no_variable() {
+#[ignore = "large-house: runs in full suite"]
+fn large_house_and_the_other_example_programs_overwrite_no_variable() {
     let programs = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/programs");
     let mut seen = 0;
     for entry in std::fs::read_dir(programs).unwrap() {
