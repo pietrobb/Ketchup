@@ -172,9 +172,7 @@ impl Picked<'_> {
 
     /// The two faces the picked edge lies between.
     fn edge_faces(&self) -> Option<&[u32]> {
-        (self.package.edge_evidence().iter())
-            .find(|evidence| evidence.edge_ordinal == self.ordinal)
-            .map(|evidence| evidence.adjacent_face_ordinals.as_slice())
+        faces_of_edge(self.package, self.ordinal)
     }
 }
 
@@ -187,22 +185,40 @@ fn picked<'a>(
 ) -> Option<Picked<'a>> {
     let program = app.document.current_rule_program()?;
     let name = part_name(snapshot, instance_path)?;
-    let occurrence = snapshot.resolve_instance_path(instance_path).ok()?;
     // Only the parts' geometry is read, from the window's kept evaluation. A
     // bridge request waits for it; Fillet/Chamfer asks only once it is ready.
     let model = app.program_evaluations.get_blocking(program).ok()?;
-    let package = (app.exact.topology_results).get_render(snapshot, occurrence.definition_id)?;
-    let alike = (package.topological_references().iter())
-        .filter(|candidate| candidate.kind == reference.kind);
-    let (ordinal, _) = (0_u32..)
-        .zip(alike)
-        .find(|(_, found)| *found == reference)?;
+    let (package, ordinal) = picked_element(app, snapshot, instance_path, reference)?;
     Some(Picked {
         model,
         name,
         package,
         ordinal,
     })
+}
+
+/// The solid of the picked part and which of its faces or edges is picked.
+fn picked_element<'a>(
+    app: &'a KetchupApp,
+    snapshot: &'a Snapshot,
+    instance_path: &InstancePath,
+    reference: &TopologicalElementRef,
+) -> Option<(&'a ExactBodyPackage, u32)> {
+    let occurrence = snapshot.resolve_instance_path(instance_path).ok()?;
+    let package = (app.exact.topology_results).get_render(snapshot, occurrence.definition_id)?;
+    let alike = (package.topological_references().iter())
+        .filter(|candidate| candidate.kind == reference.kind);
+    let (ordinal, _) = (0_u32..)
+        .zip(alike)
+        .find(|(_, found)| *found == reference)?;
+    Some((package, ordinal))
+}
+
+/// The two faces the edge `ordinal` lies between.
+fn faces_of_edge(package: &ExactBodyPackage, ordinal: u32) -> Option<&[u32]> {
+    (package.edge_evidence().iter())
+        .find(|evidence| evidence.edge_ordinal == ordinal)
+        .map(|evidence| evidence.adjacent_face_ordinals.as_slice())
 }
 
 /// The two program face names of a picked edge, or `None` when the edge
@@ -241,29 +257,31 @@ pub(crate) fn face_name(
     Some(faces.own_name(picked.ordinal)?.to_owned())
 }
 
-/// The described body the picked face comes from, or an edge when both faces beside it do.
-pub(crate) fn feature<T>(
+/// The described body of `part` the picked face comes from, or an edge when both faces beside
+/// it do. `as_built` is false when the solid was changed since the program made it.
+pub(crate) fn feature<'a>(
     app: &KetchupApp,
     snapshot: &Snapshot,
     instance_path: &InstancePath,
     reference: &TopologicalElementRef,
-    read: impl FnOnce(&Part) -> T,
-) -> Option<T> {
-    let picked = picked(app, snapshot, instance_path, reference)?;
+    part: &'a Part,
+    as_built: bool,
+) -> Option<&'a Part> {
+    let (package, ordinal) = picked_element(app, snapshot, instance_path, reference)?;
     let sides = match reference.kind {
-        TopologicalElementKind::Face => std::slice::from_ref(&picked.ordinal),
-        TopologicalElementKind::Edge => picked.edge_faces()?,
+        TopologicalElementKind::Face => std::slice::from_ref(&ordinal),
+        TopologicalElementKind::Edge => faces_of_edge(package, ordinal)?,
         TopologicalElementKind::Vertex => return None,
     };
-    let samples = face_samples(picked.package);
+    let samples = face_samples(package);
     let sides = (sides.iter())
         .map(|side| samples.get(mesh_index(*side)).cloned())
         .collect::<Option<Vec<_>>>()?;
-    let mut features = picked.part()?.face_features(&sides).into_iter();
+    let mut features = part.face_features(&sides, as_built).into_iter();
     let first = features.next()??;
     features
         .all(|other| other.is_some_and(|other| std::ptr::eq(first, other)))
-        .then(|| read(first))
+        .then_some(first)
 }
 
 /// The program's view of the one picked face or edge, or `None` when no

@@ -1,5 +1,7 @@
 //! What the clicked face belongs to: the described body that was cut out of the part or
-//! joined to it. A face of the part itself, or of several bodies at once, has none.
+//! joined to it. A face of the part itself, or of several bodies at once, has none. They stay
+//! when an edit detaches the program.
+use super::kept_cards::CardsUnread;
 use crate::app_state::ExactCacheKey;
 use crate::live_bridge::program_pick;
 use crate::program_evaluation::Lookup;
@@ -32,10 +34,12 @@ impl KetchupApp {
             (None, _) => return None,
         };
         let snapshot = self.document.current();
-        let Lookup::Ready(Ok(_)) =
-            (self.program_evaluations).try_get(self.document.current_rule_program()?)
-        else {
-            return None;
+        let evaluated = match self.document.current_rule_program() {
+            Some(program) => match self.program_evaluations.try_get(program) {
+                Lookup::Ready(Ok(evaluated)) => Some(evaluated),
+                Lookup::Ready(Err(_)) | Lookup::Pending => return None,
+            },
+            None => None,
         };
         let target = face.target();
         let exact = (
@@ -51,16 +55,28 @@ impl KetchupApp {
         {
             return held.card.clone();
         }
-        let card = program_pick::feature(
-            self,
-            &snapshot,
-            &target.instance_path,
-            &target.reference,
-            |body| FeatureCard {
-                name: body.title().unwrap_or(&body.name).to_owned(),
-                note: body.note().map(str::to_owned),
-            },
-        );
+        let path = &target.instance_path;
+        let read = |part: &ketchup_program::model::Part, as_built| {
+            program_pick::feature(self, &snapshot, path, &target.reference, part, as_built).map(
+                |body| FeatureCard {
+                    name: body.title().unwrap_or(&body.name).to_owned(),
+                    note: body.note().map(str::to_owned),
+                },
+            )
+        };
+        let card = match &evaluated {
+            Some(evaluated) => program_pick::part_name(&snapshot, path)
+                .and_then(|name| read(evaluated.model.part(&name)?, true)),
+            // The part card says why when they cannot be told.
+            None => {
+                let kept = match self.detached_features() {
+                    Ok(kept) => kept,
+                    Err(CardsUnread::Pending | CardsUnread::Failed) => return None,
+                };
+                (kept.of(&snapshot, path, target.reference.definition_id))
+                    .and_then(|(part, as_built)| read(part, as_built))
+            }
+        };
         *cache = Some(FeatureCache {
             key: (
                 exact,
@@ -354,5 +370,172 @@ union(lid, lever)
         let locator = face(&app, [25.0, 20.0, 5.0], [0.0, 1.0, 0.0]);
         assert!(app.select_topological_locator(locator));
         assert_eq!(shown(&mut app), [SLOT[0]]);
+    }
+
+    /// Scales the part named `name` by hand, which no program can write.
+    fn scale(app: &mut KetchupApp, name: &str) {
+        let snapshot = app.document.current();
+        let part = (snapshot.occurrences()).find(|part| part.name() == name);
+        let part = part.expect("part to scale");
+        let (id, transform) = (part.id(), part.transform());
+        let twice = Transform::from_matrix([
+            2.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ])
+        .expect("scale");
+        app.apply_batch_with_work_recovery(&CommandBatch::new(vec![
+            CanonicalCommand::SetOccurrenceTransform {
+                id,
+                transform: transform.compose(twice),
+            },
+        ]))
+        .expect("scaled");
+    }
+
+    /// Clicks a wall of the slot, the top of the lever, its tooth and the lid itself.
+    fn assert_told(app: &mut KetchupApp, when: &str) {
+        let snapshot = app.document.current();
+        let lid = (snapshot.scene_query().into_iter())
+            .find(|part| {
+                (snapshot.occurrence(part.instance_path.root_occurrence()))
+                    .is_some_and(|root| root.name() == "kryt")
+            })
+            .expect("lid");
+        for (point, normal, expected) in [
+            ([25.0, 20.0, 5.0], [0.0, 1.0, 0.0], vec![SLOT[0]]),
+            ([80.0, 15.0, 25.0], [0.0, 0.0, 1.0], vec![LEVER[0]]),
+            ([94.0, 15.0, 20.5], [1.0, 0.0, 0.0], vec![HOOK[0]]),
+            ([50.0, 60.0, 5.0], [0.0, 1.0, 0.0], vec![]),
+        ] {
+            let locator = face_of(app, &lid, point, normal);
+            assert!(app.select_topological_locator(locator), "{when}: {point:?}");
+            assert_eq!(shown(app), expected, "{when}: {point:?}");
+        }
+    }
+
+    #[test]
+    fn the_features_stay_told_when_an_edit_of_another_part_detaches_the_program() {
+        let mut app = app(&format!(
+            "{PROGRAM}box(\"plain\", (20, 30, 40), at=(200, 0, 0))\n"
+        ));
+        assert_told(&mut app, "owned by the program");
+        scale(&mut app, "plain");
+        assert!(app.document.current_rule_program().is_none());
+        evaluate_exact(&mut app);
+        assert_told(&mut app, "after the edit");
+        // More edits than Undo steps back over: the program is out of the history.
+        for _ in 0..=ketchup_model::tolerance::limits::UNDO_REVISIONS {
+            scale(&mut app, "plain");
+        }
+        assert!(app.document.detached_rule_program().is_none());
+        evaluate_exact(&mut app);
+        assert_told(&mut app, "after many edits");
+
+        let folder = tempfile::tempdir().expect("folder");
+        let path = folder.path().join("card.ketchup");
+        assert!(app.save_document_to(&path), "{}", app.digest);
+        drop(app);
+        let mut opened = KetchupApp::new();
+        assert!(opened.open_document_from(&path), "{}", opened.digest);
+        evaluate_exact(&mut opened);
+        assert_told(&mut opened, "after opening the file");
+    }
+
+    /// The slot stays told in a lid drilled by hand; the hole is nobody's, though the sloping
+    /// cut has walls of its own on no surface the program names.
+    #[test]
+    fn a_hole_drilled_by_hand_takes_over_no_feature_and_takes_none_away() {
+        let mut app = app(&format!(
+            r#"
+lid = box("kryt", (100, 60, 10))
+slot = box("strbina", (30, 6, 20), at=(10, 20, -5), tool=True)
+describe(slot, title="{}", note="{}")
+subtract(lid, slot)
+funnel = loft("lievik", sections=[([(0, 0), (10, 0), (10, 10), (0, 10)], 0), ([(-5, -5), (15, -5), (15, 15), (-5, 15)], 20)], tool=True, at=(70, 25, -5))
+describe(funnel, title="{}", note="{}")
+subtract(lid, funnel)
+box("plain", (20, 30, 40), at=(200, 0, 0))
+"#,
+            SLOT[0], SLOT[1], CABLE[0], CABLE[1]
+        ));
+        scale(&mut app, "plain");
+        evaluate_exact(&mut app);
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 800.0));
+        let click = app.project(Vec3::new(30.0, 50.0, 10.0), rect);
+        app.dispatch_command(AppCommand::Hole);
+        app.value_box.input = "6".to_owned();
+        assert!(app.drill_hole_at_screen(click, rect), "{}", app.digest);
+        app.finish_window_edit();
+        assert_eq!(app.digest, app.catalog.text("digest-hole-created"));
+        app.cancel_or_deselect(false);
+        evaluate_exact(&mut app);
+
+        let slot = face(&app, [25.0, 20.0, 5.0], [0.0, 1.0, 0.0]);
+        assert!(app.select_topological_locator(slot));
+        assert_eq!(shown(&mut app), [SLOT[0]]);
+
+        let snapshot = app.document.current();
+        let lid = snapshot.scene_query().into_iter().next().expect("lid");
+        let package = (app.exact.topology_results)
+            .get_render(&snapshot, lid.definition_id)
+            .expect("exact solid");
+        let producer_feature_id = package.producer_feature_id();
+        let walls = (package.face_evidence().iter())
+            .filter(|face| {
+                let [x, y, z] = face.centroid_mm;
+                (x - 30.0).abs() < 4.0 && (y - 50.0).abs() < 4.0 && (1.0..9.0).contains(&z)
+            })
+            .map(|face| face.face_ordinal)
+            .collect::<Vec<_>>();
+        assert!(!walls.is_empty(), "the wall of the drilled hole");
+        for ordinal in walls {
+            assert!(app.select_topological_locator(TopologicalPickLocator {
+                instance_path: lid.instance_path.clone(),
+                producer_feature_id,
+                kind: ketchup_model::topology::TopologicalElementKind::Face,
+                ordinal,
+            }));
+            assert_eq!(shown(&mut app), Vec::<&str>::new());
+        }
+    }
+
+    #[test]
+    fn a_part_drawn_under_the_id_of_a_deleted_one_has_none_of_its_features() {
+        let mut app = app(&format!(
+            "{PROGRAM}box(\"plain\", (20, 30, 40), at=(200, 0, 0))\n"
+        ));
+        let snapshot = app.document.current();
+        let named = |name: &str| {
+            let mut parts = snapshot.occurrences();
+            let part = parts.find(|part| part.name() == name).expect("part");
+            (part.id(), part.definition_id(), part.transform())
+        };
+        let (id, ..) = named("kryt");
+        let (_, definition_id, transform) = named("plain");
+        let path = InstancePath::root(id);
+        let told = |app: &KetchupApp| {
+            let kept = app.detached_features().expect("read");
+            kept.of(&app.document.current(), &path, definition_id)
+                .is_some()
+        };
+        scale(&mut app, "plain");
+        assert!(told(&app));
+        for command in [
+            CanonicalCommand::DeleteOccurrence { id },
+            CanonicalCommand::CreateOccurrence {
+                id,
+                definition_id,
+                name: "druhy".to_owned(),
+                transform,
+                parent: None,
+                tags: BTreeSet::new(),
+                visible: true,
+            },
+        ] {
+            app.apply_batch_with_work_recovery(&CommandBatch::new(vec![command]))
+                .expect("edit");
+        }
+        assert!(!told(&app));
+        assert!(app.undo() && app.undo());
+        assert!(told(&app));
     }
 }

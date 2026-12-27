@@ -17,9 +17,10 @@ fn alike<'a>(mut found: impl Iterator<Item = Option<&'a Part>>) -> Option<&'a Pa
 impl Part {
     /// For each of `faces`, the described body of the boolean that made it, the innermost one
     /// where that body was itself made of others. `None` for a face of the part itself or of a
-    /// body `describe()` says nothing of, and where several bodies share the face.
+    /// body `describe()` says nothing of, and where several bodies share the face. With
+    /// `as_built` false the solid was changed since, so a face on no known surface may be new.
     #[must_use]
-    pub fn face_features(&self, faces: &[FaceSample<'_>]) -> Vec<Option<&Self>> {
+    pub fn face_features(&self, faces: &[FaceSample<'_>], as_built: bool) -> Vec<Option<&Self>> {
         if !self.is_solid() || self.booleans().next().is_none() {
             return vec![None; faces.len()];
         }
@@ -32,7 +33,7 @@ impl Part {
         (faces.iter())
             .map(|face| match face.label {
                 Some(label) => self.feature_of_face(label),
-                None => self.feature_of_surface(&frames, face, slack),
+                None => self.feature_of_surface(&frames, face, slack, as_built),
             })
             .collect()
     }
@@ -44,12 +45,16 @@ impl Part {
         frames: &[FaceFrame],
         face: &FaceSample<'_>,
         slack: f64,
+        as_built: bool,
     ) -> Option<&Self> {
         let owner = |frame: &FaceFrame| self.feature_of_face(&frame.name);
         if lying_on(frames, face, slack).next().is_some() {
             return alike(lying_on(frames, face, slack).map(owner));
         }
         if on_surface(frames, face).next().is_none() {
+            if !as_built {
+                return None;
+            }
             // On none of the known surfaces: of the one body that has others, if there is one.
             let mut unknown = Vec::new();
             self.owners_of_unknown_surfaces(None, &mut unknown);
@@ -102,6 +107,13 @@ impl Part {
 
     fn is_described(&self) -> bool {
         self.title().is_some() || self.note().is_some()
+    }
+
+    /// Whether [`Part::face_features`] has any body to tell.
+    #[must_use]
+    pub fn has_described_features(&self) -> bool {
+        self.booleans()
+            .any(|boolean| boolean.tool.is_described() || boolean.tool.has_described_features())
     }
 
     /// The described body the face called `name` comes from; `name` is the program's or the
