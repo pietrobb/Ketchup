@@ -99,6 +99,7 @@ pub fn verify_rule_program_assembly(
             timeout.saturating_sub(started.elapsed()),
             Arc::clone(&cancelled),
         );
+        motion_program::summarize_pairs(&mut check);
         check["step"] = json!(index);
         check["scope"] = json!("inserting_members_against_already_present_solids");
         let passed = check["state"] == "passed" && check["complete"] == true;
