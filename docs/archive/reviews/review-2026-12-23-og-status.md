@@ -1,7 +1,7 @@
 # Review 2026-12-23 (og): stav opráv
 
 Review (`docs/archive/reviews/review-2026-12-23-og.md`) bol robený na `7cdbf6d6` (0.6.7).
-Opravené sú všetky kroky 1 až 10 z jeho §8. Opravy sú na vetve spolu s review a na `main` ešte nie sú.
+Opravené sú všetky kroky 1 až 10 z jeho §8. Kroky 1 až 9 a väčšina kroku 10 sú v PR #515, zvyšok kroku 10 (PP-11, návrhy 9 a 10) v PR #521.
 Každá má test; čo sa bez opravy pred ňou nevidelo zlyhať, je v riadku napísané.
 
 Stavy: **opravené**, **čiastočne** (v riadku je, čo ostáva), **otvorené** (nezačaté).
