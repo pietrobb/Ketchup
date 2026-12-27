@@ -780,9 +780,26 @@ p = extrude('plate', profile = [['a', (0, 0), (200, 0)], ['b', (200, 0), (200, 4
             json!({"count": 1, "accepted": [{
                 "part": "panel", "operations": ["window"], "kind": "wall_too_thin",
                 "side": "under", "value_mm": 2.0, "reason": "light shines through",
-                "measured_mm": 2.0, "limit_mm": 4.0,
+                "measured_mm": 2.0, "wall_to": "z-", "limit_mm": 4.0,
             }]})
         );
+
+        // Nor is a second wall beside a pocket with the first (review run 1803).
+        let beside = |right: f64| {
+            format!(
+                "pocket(panel, 'z+', rect = (1, 30, {right}, 70), depth = 10, id = 'window')\n{}",
+                accept
+                    .replace("'under'", "'beside'")
+                    .replace("value = 2", "value = 1")
+            )
+        };
+        assert_eq!(summarized(&beside(180.0)).0["state"], "passed");
+        let (failed, kinds) = summarized(&beside(198.5));
+        assert_eq!(kinds, ["wall_too_thin"]);
+        assert_eq!(failed["state"], "failed", "{failed:#}");
+        let tools = &failed["workshop_tools"];
+        assert_eq!(tools["limits_missed"]["parts"], json!(["panel"]));
+        assert_eq!(tools["limits_accepted"]["accepted"][0]["wall_to"], "x-");
 
         // The same floor in the other part was not accepted.
         let (failed, _) = summarized(&format!("{meant}{accept}{}", window("other", 16.0)));

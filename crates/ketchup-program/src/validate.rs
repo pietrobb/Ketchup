@@ -853,11 +853,12 @@ pub(crate) fn part_holes(
                 kind: HOLE_WALL_TOO_THIN,
                 operations: vec![hole.id.clone()],
                 side: None,
+                face: None,
                 measured_mm: thickness - hole.depth_mm,
                 limit_mm: Some(least),
                 assumes: None,
             };
-            let Some(note) = exceptions.missed(&part.name, &miss) else {
+            let Some(note) = exceptions.missed(&part.name, &miss, None) else {
                 continue;
             };
             issues.push(Issue {

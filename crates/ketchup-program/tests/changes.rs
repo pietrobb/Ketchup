@@ -1683,6 +1683,87 @@ fn a_milder_thin_wall_that_an_edit_changes_is_told_with_both_values() {
     assert!(rows[0].1.starts_with("b in plate: 3 mm"), "{rows:#?}");
 }
 
+/// Review run 1803: of the thin walls beside one operation only the thinnest was
+/// told. An edit that left another one said nothing of it, and once the first was
+/// accepted the check passed.
+#[test]
+fn a_second_thin_wall_beside_one_operation_is_told_and_not_accepted_with_the_first() {
+    let kind = "wall_too_thin";
+    let accept = |id: &str, face: &str, value: f64| {
+        format!(
+            "accept_limit(p, '{id}', kind='{kind}', side='beside'{face}, value={value}, reason='meant')\n"
+        )
+    };
+    // 1 mm to the left edge all along; 20, 1.5 and 3 mm to the right one.
+    let pocket = |right: f64| {
+        format!(
+            "workshop(cutters=[(8, 20)], corner_radius=4, min_wall=4)\n\
+             p = box('plate', (200, 100, 18), grounded=True)\n\
+             pocket(p, 'z+', rect=(1, 30, {right}, 70), depth=10, id='win')\n"
+        )
+    };
+    // 1 mm to the front edge of a strip; 5, 1.5 and 3 mm to the back one.
+    let hole = |width: f64| {
+        format!(
+            "workshop(min_wall=4)\np = box('plate', (200, {width}, 18), grounded=True)\n\
+             hole(p, 'z+', at=(50, 5), diameter=8, depth=10, id='win')\n"
+        )
+    };
+    for ([clear, thin, mild], [meant, other]) in [
+        ([180.0, 198.5, 197.0].map(pocket), ["x-", "x+"]),
+        ([14.0, 10.5, 12.0].map(hole), ["y-", "y+"]),
+    ] {
+        let named = accept("win", &format!(", face='{meant}'"), 1.0);
+        for accepted in ["", &accept("win", "", 1.0), &named] {
+            let source = |machining: &str| format!("{machining}{accepted}");
+            let after = report(&source(&thin));
+            let walls: Vec<_> = (after.issues.iter())
+                .filter(|issue| issue.kind == kind)
+                .collect();
+            assert_eq!(walls.len(), if accepted.is_empty() { 2 } else { 1 });
+            let wall = (walls.iter())
+                .find(|wall| wall.message.contains(&format!("to face {other};")))
+                .unwrap_or_else(|| panic!("{walls:#?}"));
+            assert!(wall.message.starts_with("win in plate: 1.5 mm"), "{wall:?}");
+            assert!(
+                wall.hint.contains(&format!("face=\"{other}\", value=1.5")),
+                "{wall:?}"
+            );
+            assert_eq!(after.bom.limits_missed[kind].len(), walls.len());
+            if let [one] = after.bom.limits_accepted.as_slice() {
+                assert_eq!(one.measured_mm, 1.0);
+                let face = one.accepted.face.as_ref().or(one.wall_to.as_ref());
+                assert_eq!(face.map(String::as_str), Some(meant));
+            } else {
+                assert!(accepted.is_empty(), "{:?}", after.bom.limits_accepted);
+            }
+            for (before, after, change, was, is) in [
+                (&clear, &thin, ChangeKind::Added, "", "1.5 mm"),
+                (&thin, &mild, ChangeKind::Changed, "1.5 mm", "3 mm"),
+                (&mild, &thin, ChangeKind::Changed, "3 mm", "1.5 mm"),
+                (&thin, &clear, ChangeKind::Removed, "1.5 mm", ""),
+            ] {
+                let changes = between(&source(before), &source(after));
+                let rows = told(&changes, kind);
+                let [(told, old, new)] = rows.as_slice() else {
+                    panic!("{accepted}: {changes:#?}");
+                };
+                assert_eq!(*told, change);
+                assert!(old.contains(was) && new.contains(is), "{rows:#?}");
+                assert_eq!(changes.incomplete, Vec::<&str>::new());
+            }
+        }
+        // Both are meant.
+        let both = format!(
+            "{thin}{named}{}",
+            accept("win", &format!(", face='{other}'"), 1.5)
+        );
+        let bom = report(&both).bom;
+        assert!(bom.limits_missed.is_empty(), "{:?}", bom.limits_missed);
+        assert_eq!(bom.limits_accepted.len(), 2);
+    }
+}
+
 /// What became of one hole's wall is not told as what became of another's.
 #[test]
 fn a_wall_put_right_is_not_paired_with_one_that_got_worse() {

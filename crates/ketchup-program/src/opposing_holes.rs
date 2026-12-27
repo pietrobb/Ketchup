@@ -76,6 +76,7 @@ pub(crate) fn issues(
                 kind: WALL_TOO_THIN,
                 operations: vec![a.id.clone(), b.id.clone()],
                 side: None,
+                face: None,
                 measured_mm: clearance,
                 limit_mm: Some(least),
                 assumes: None,
@@ -83,7 +84,7 @@ pub(crate) fn issues(
             let (note, offer) = if meeting {
                 (String::new(), String::new())
             } else {
-                let Some(note) = exceptions.missed(&part.name, &miss) else {
+                let Some(note) = exceptions.missed(&part.name, &miss, None) else {
                     continue;
                 };
                 (note, miss.offer(&part.name))

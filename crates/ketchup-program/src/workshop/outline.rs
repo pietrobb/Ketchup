@@ -8,6 +8,7 @@
 //! is listed as unverified, not as wrong. An outline that only bulges out lets
 //! any cutter by and is not judged.
 
+use super::walls::OWN_SIDE;
 use super::{Drawn, Finding, Recess, ShopTool, WallSide, Workshop, prism_recess, thin, width};
 use crate::faces::profile_outline;
 use crate::model::{Part, ProgramOperation, ProgramPartBody, ProgramProfileSegment};
@@ -123,8 +124,15 @@ pub(super) fn wall(
         outline.opening.at(found.from),
         outline.deep(outline.opening.at(found.to), 1.0),
     ];
-    (found.width < least - CONTACT_FIT_MM)
-        .then(|| thin(Some(WallSide::Beside), &[NAME], found.width, least, place))
+    (found.width < least - CONTACT_FIT_MM).then(|| {
+        thin(
+            Some((WallSide::Beside, OWN_SIDE)),
+            &[NAME],
+            found.width,
+            least,
+            place,
+        )
+    })
 }
 
 /// The chamfers and fillets of `part`, when one on either side of the thinnest

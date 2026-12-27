@@ -28,6 +28,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod accepted;
 mod bores;
+mod faces_met;
 mod finishes;
 mod outline;
 mod walls;
@@ -301,9 +302,10 @@ pub(crate) fn issues(
             }
         }
         // Before like findings are joined: accepting one hides no other.
+        let mut notes = notes(&part.name, &found, exceptions).into_iter();
         let mut open = false;
         found.retain_mut(|finding| {
-            let note = exceptions.missed(&part.name, &finding.miss);
+            let note = notes.next().flatten();
             if !finding.follows {
                 open = note.is_some();
             } else if open {
@@ -317,6 +319,28 @@ pub(crate) fn issues(
         });
         report(part, found, issues);
     }
+}
+
+/// What `Exceptions::missed` says of each finding in `part`. An acceptance that
+/// names no face is of the thinnest wall there without one of its own, and of
+/// that alone: the others are still told (review run 1803).
+fn notes(part: &str, found: &[Finding], exceptions: &mut Exceptions<'_>) -> Vec<Option<String>> {
+    let mut thinnest: BTreeMap<String, usize> = BTreeMap::new();
+    for (index, Finding { miss, .. }) in found.iter().enumerate() {
+        if miss.face.is_some() && !exceptions.names_face(part, miss) {
+            let kept = thinnest.entry(miss.place()).or_insert(index);
+            if miss.measured_mm < found[*kept].miss.measured_mm {
+                *kept = index;
+            }
+        }
+    }
+    (found.iter().enumerate())
+        .map(|(index, Finding { miss, .. })| {
+            let faceless = thinnest.get(&miss.place()) == Some(&index);
+            let face = miss.face.as_deref().filter(|_| !faceless);
+            exceptions.missed(part, miss, face)
+        })
+        .collect()
 }
 
 /// What the machining does not keep to of the declared workshops: by issue
@@ -349,8 +373,8 @@ pub fn limits(model: &ProgramModel) -> (BTreeMap<String, Vec<String>>, Vec<Limit
 }
 
 /// One issue for the like findings of a part, at the worst of them. Of the thin
-/// walls only those read more than once are alike, those of the same operations
-/// and side: joined with others, all but the thinnest would go unsaid, and so
+/// walls only those read more than once are alike, those of the same operations,
+/// side and face: joined with others, all but the thinnest would go unsaid, and so
 /// would an edit that thins them (review run 1802).
 fn report(part: &Part, found: Vec<Finding>, issues: &mut Vec<Issue>) {
     let mut groups: Vec<Vec<Finding>> = Vec::new();
@@ -456,6 +480,7 @@ fn drilled(
         kind,
         operations: vec![hole.id.clone()],
         side: None,
+        face: None,
         measured_mm,
         limit_mm,
         assumes,
@@ -948,6 +973,7 @@ fn milled(
                 kind,
                 operations: vec![recess.name.to_owned()],
                 side: None,
+                face: None,
                 measured_mm,
                 limit_mm: Some(limit_mm),
                 assumes,
@@ -1073,24 +1099,26 @@ fn milled(
     }
 }
 
-/// A thin wall beside or under one operation, or between two (no `side`).
+/// A thin wall beside or under one operation, to the face named, or between two
+/// (no `side`).
 fn thin(
-    side: Option<WallSide>,
+    side: Option<(WallSide, &str)>,
     operations: &[&str],
     wall: f64,
     least: f64,
     where_mm: [[f64; 3]; 2],
 ) -> Finding {
     let stands = match side {
-        Some(WallSide::Beside) => "beside it",
-        Some(WallSide::Under) => "under it",
-        None => "between them",
+        Some((side, walls::OWN_SIDE)) => format!("{} it, between two of its sides", side.name()),
+        Some((side, face)) => format!("{} it to face {face}", side.name()),
+        None => "between them".to_owned(),
     };
     Finding {
         miss: Miss {
             kind: WALL_TOO_THIN,
             operations: operations.iter().map(ToString::to_string).collect(),
-            side,
+            side: side.map(|(side, _)| side),
+            face: side.map(|(_, face)| face.to_owned()),
             measured_mm: wall,
             limit_mm: Some(least),
             assumes: None,
@@ -1108,19 +1136,19 @@ fn thin(
     }
 }
 
-/// The thinnest of the walls to the outside of `stock` met from `starts`; one
-/// that starts outside the material is open, not thin.
-fn thinnest(
+/// The walls to the outside of `stock` met from `starts` that are thinner than
+/// `least`; one that starts outside the material is open, not thin.
+fn thin_from(
     material: &impl Fn([f64; 3]) -> bool,
     stock: &impl Fn([f64; 3]) -> bool,
     starts: impl Iterator<Item = ([f64; 3], [f64; 3])>,
     least: f64,
-) -> Option<(f64, [f64; 3], [f64; 3])> {
+) -> impl Iterator<Item = walls::Gap> {
     starts
-        .map(|(from, out)| (leaves(material, from, out, 0.0, least + 1.0), from, out))
-        .filter(|(wall, ..)| *wall > PROBE_MM && *wall < least - CONTACT_FIT_MM)
+        .map(move |(from, out)| (leaves(material, from, out, 0.0, least + 1.0), from, out))
+        .filter(move |(wall, ..)| *wall > PROBE_MM && *wall < least - CONTACT_FIT_MM)
         .filter(|(wall, from, out)| !stock(add(*from, scale(*out, wall + PROBE_MM))))
-        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(wall, from, out)| (wall, from, add(from, scale(out, wall))))
 }
 
 /// The corners of the finished part's outline across its z.
@@ -1150,7 +1178,9 @@ fn hole_walls(
         return;
     };
     let corners = outline_corners(part);
-    let body = walls::body(part);
+    let (Some(body), Some(faces)) = (walls::body(part), faces_met::Faces::of(part)) else {
+        return;
+    };
     for (index, (hole, (entry, inward))) in holes.iter().enumerate() {
         let radius = hole.diameter_mm / 2.0;
         let world = crate::frame::apply(&part.rotation, *inward);
@@ -1175,21 +1205,32 @@ fn hole_walls(
             );
         }
         let depths = &depths;
-        let rim = (0..RIM_LINES).flat_map(|line| {
+        let round = (0..RIM_LINES).map(|line| {
             let angle = std::f64::consts::TAU * f64::from(line) / f64::from(RIM_LINES);
-            let out = add(scale(u, angle.cos()), scale(v, angle.sin()));
+            add(scale(u, angle.cos()), scale(v, angle.sin()))
+        });
+        // And straight at the nearest place of each side of the outline.
+        let aimed = if inward[2].abs() > 0.5 {
+            faces.towards([entry[0], entry[1]], radius + least)
+        } else {
+            Vec::new()
+        };
+        let rim = round.chain(aimed).flat_map(|out| {
             depths.iter().map(move |down| {
                 let down = scale(*inward, *down);
                 (add(add(*entry, down), scale(out, radius)), out)
             })
         });
-        let beside = thinnest(material, &stock, rim, least)
-            .map(|(wall, from, out)| (wall, from, add(from, scale(out, wall))));
-        let past = (body.as_ref())
-            .and_then(|body| bores[index].past_end(part, hole, body, material, least));
-        let least_wall = (beside.into_iter().chain(past)).min_by(|a, b| a.0.total_cmp(&b.0));
-        if let Some((wall, from, to)) = least_wall {
-            let side = Some(WallSide::Beside);
+        let past = bores[index].past_end(part, hole, &body, material, least);
+        let mut beside = BTreeMap::new();
+        for gap in thin_from(material, &stock, rim, least).chain(past) {
+            if let Some(face) = faces.met(&gap) {
+                faces_met::keep(&mut beside, face, gap);
+            }
+        }
+        let beside = faces.own_walls(beside, |corner| bores[index].off(corner));
+        for (face, (wall, from, to)) in beside {
+            let side = Some((WallSide::Beside, faces.name(face)));
             found.push(thin(side, &[&hole.id], wall, least, [from, to]));
         }
         // opposing_holes checks the holes from opposite sides.

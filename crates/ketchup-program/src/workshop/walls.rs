@@ -5,6 +5,7 @@
 //! 2 mm left where two grooves cross fell between the places). A chamfered or
 //! rounded edge is a shape taken away too (`finishes`).
 
+use super::faces_met::{Faces, keep};
 use super::finishes::{self, Prism};
 use super::{Finding, PROBE_MM, RIM_LINES, Recess, WallSide, outline_corners, thin};
 use crate::contact::polygon::{Rings, area, boolean, contains, edges, on_boundary};
@@ -29,9 +30,13 @@ const OPEN_END: f64 = 0.02;
 // not a tolerance: about 6 degrees.
 const LEAN: f64 = 0.1;
 /// The cosine of the greatest turn over which a side carries that opening on,
-/// and the lean past a rounded corner that turned no further.
+/// and the lean past a rounded corner that turned no further; also of that over
+/// which a wall to one face carries on along the next.
 // not a tolerance: about 45 degrees, more than between the pieces of an arc.
-const CARRIES_ON: f64 = 0.7;
+pub(super) const CARRIES_ON: f64 = 0.7;
+
+/// What a wall to another side of the same cut is said to stand to.
+pub(super) const OWN_SIDE: &str = "itself";
 
 /// A wall's thickness and the two places it stands between.
 pub(super) type Gap = (f64, [f64; 3], [f64; 3]);
@@ -524,9 +529,15 @@ impl Bore {
         })
     }
 
-    /// The thinnest wall past the end of the hole to the outline of the part,
-    /// as to an inner corner aside of it, when `validate` does not report one
-    /// as thin straight behind the hole.
+    /// How far the hole is from a corner of the part's outline across z.
+    pub fn off(&self, corner: Point) -> f64 {
+        let ends = [self.entry, self.end()].map(|at| [at[0], at[1]]);
+        point_segment_distance2(corner, ends[0], ends[1]) - self.radius
+    }
+
+    /// The walls past the end of the hole to the outline of the part, as to an
+    /// inner corner aside of it, that are thinner than `least` where `validate`
+    /// does not report one as thin straight behind the hole.
     pub fn past_end(
         &self,
         part: &Part,
@@ -534,18 +545,20 @@ impl Bore {
         (outline, z): &(Rings, [f64; 2]),
         material: &impl Fn([f64; 3]) -> bool,
         least: f64,
-    ) -> Option<Gap> {
+    ) -> Vec<Gap> {
         if hole.through || self.inward[2].abs() > 0.5 {
-            return None;
+            return Vec::new();
         }
         let sides = self.walls_across_to(outline, *z, self.depth + PROBE_MM);
         let mut walls: Vec<_> = sides.into_iter().flatten().collect();
         walls.retain(|((wall, ..), _)| *wall < least - CONTACT_FIT_MM);
         if walls.is_empty() {
-            return None;
+            return Vec::new();
         }
         let (reported, _) = self.reported(part, hole, least);
-        first_standing(material, self.untold(walls, reported, least))
+        let mut walls = self.untold(walls, reported, least);
+        walls.retain(|gap| stands(material, gap));
+        walls
     }
 
     /// Of the walls to one thing, those thinner than `least` that the wall
@@ -667,7 +680,7 @@ pub(super) fn find(
     least: f64,
     found: &mut Vec<Finding>,
 ) {
-    let Some((body, body_z)) = body(part) else {
+    let (Some((body, body_z)), Some(faces)) = (body(part), Faces::of(part)) else {
         return;
     };
     let shapes = shapes(recesses, &body, body_z);
@@ -697,15 +710,23 @@ pub(super) fn find(
         }
         let others: Vec<(usize, &Shape<'_>)> =
             near(index).map(|other| (other, &shapes[other])).collect();
-        for ((other, under), (wall, from, to)) in
-            outward(shape, &others, &body, body_z, material, least)
+        for ((met, under), (wall, from, to)) in
+            outward(shape, &others, (&body, body_z), &faces, material, least)
         {
-            let (side, names) = match other {
-                Some(other) => (None, pair(index, other).to_vec()),
-                None if under => (Some(WallSide::Under), vec![shape.name]),
-                None => (Some(WallSide::Beside), vec![shape.name]),
+            let side = if under {
+                WallSide::Under
+            } else {
+                WallSide::Beside
             };
-            found.push(thin(side, &names, wall, least, [from, to]));
+            let place = [from, to];
+            found.push(match met {
+                Met::Recess(other) => thin(None, &pair(index, other), wall, least, place),
+                Met::Own => thin(Some((side, OWN_SIDE)), &[shape.name], wall, least, place),
+                Met::Face(face) => {
+                    let at = Some((side, faces.name(face)));
+                    thin(at, &[shape.name], wall, least, place)
+                }
+            });
         }
     }
     for (hole, placed) in part.finished_holes() {
@@ -732,23 +753,34 @@ pub(super) fn find(
     }
 }
 
-/// The thinnest walls out of the sides, corners and ends of `shape`: to the
-/// outside or itself (`None`, and whether it lies under the recess), or to
-/// another recess. A side is read at its ends and where a corner of the part
+/// What a wall out of a recess ends at.
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum Met {
+    Recess(usize),
+    /// Another side of the same recess.
+    Own,
+    Face(usize),
+}
+
+/// The thinnest walls out of the sides, corners and ends of `shape`, one to
+/// each thing met, with whether it lies under the recess. A side is read at its ends and where a corner of the part
 /// or of a recess stands before it, so nothing between can be thinner.
 fn outward(
     shape: &Shape<'_>,
     others: &[(usize, &Shape<'_>)],
-    body: &Rings,
-    body_z: [f64; 2],
+    (body, body_z): (&Rings, [f64; 2]),
+    faces: &Faces<'_>,
     material: &impl Fn([f64; 3]) -> bool,
     least: f64,
-) -> BTreeMap<(Option<usize>, bool), Gap> {
-    let mut thinnest: BTreeMap<(Option<usize>, bool), Gap> = BTreeMap::new();
-    let mut keep = |key, gap: Gap| {
-        let kept = thinnest.entry(key).or_insert(gap);
-        if gap.0 < kept.0 {
-            *kept = gap;
+) -> BTreeMap<(Met, bool), Gap> {
+    let mut thinnest: BTreeMap<(Met, bool), Gap> = BTreeMap::new();
+    // To the faces: beside the recess, and under it.
+    let mut outside = [BTreeMap::new(), BTreeMap::new()];
+    let mut keep_outside = |gap: Gap| {
+        let along = scale(sub(gap.2, gap.1), 1.0 / gap.0);
+        if let Some(face) = faces.met(&gap) {
+            let under = usize::from(dot(along, shape.down) > 0.9);
+            keep(&mut outside[under], face, gap);
         }
     };
     let all: Vec<&Shape<'_>> = others.iter().map(|(_, other)| *other).collect();
@@ -812,8 +844,14 @@ fn outward(
                 if wedge {
                     continue;
                 }
-                let under = met.is_none() && dot(out, shape.down) > 0.9;
-                keep((met.map(|(index, _)| *index), under), (wall, from, to));
+                let gap = (wall, from, to);
+                if let Some((index, _)) = met {
+                    keep(&mut thinnest, (Met::Recess(*index), false), gap);
+                } else if contains(&shape.outline, [past[0], past[1]]) {
+                    keep(&mut thinnest, (Met::Own, false), gap);
+                } else {
+                    keep_outside(gap);
+                }
             }
         }
     }
@@ -823,7 +861,6 @@ fn outward(
             .any(|corner| point_segment_distance2(*corner, *a, *b) <= CONTACT_FIT_MM)
     };
     let rims: Vec<(Point, Point)> = edges(body).filter(|edge| !touched(edge)).collect();
-    let mut gaps = Vec::new();
     for corner in shape.outline.iter().flatten() {
         if on_boundary(body, *corner, CONTACT_FIT_MM) {
             continue;
@@ -833,15 +870,14 @@ fn outward(
             let wall = sub2(to, *corner);
             let wall = wall[0].hypot(wall[1]);
             if wall > PROBE_MM && wall < least - CONTACT_FIT_MM {
-                gaps.extend(heights.iter().map(|z| (wall, at(*corner, *z), at(to, *z))));
+                (heights.iter())
+                    .map(|z| (wall, at(*corner, *z), at(to, *z)))
+                    .filter(|gap| stands(material, gap))
+                    .for_each(&mut keep_outside);
             }
         }
     }
-    if let Some(gap) = first_standing(material, gaps) {
-        let along = scale(sub(gap.2, gap.1), 1.0 / gap.0);
-        keep((None, dot(along, shape.down) > 0.9), gap);
-    }
-    for (end, face, out) in [(shape.z[0], body_z[0], -1.0), (shape.z[1], body_z[1], 1.0)] {
+    for (end, face) in [(shape.z[0], body_z[0]), (shape.z[1], body_z[1])] {
         let wall = (face - end).abs();
         if wall <= PROBE_MM || wall >= least - CONTACT_FIT_MM {
             continue;
@@ -855,11 +891,21 @@ fn outward(
             });
         if area(&left) > PROBE_MM * PROBE_MM {
             let [min, max] = bounds(&left);
-            keep(
-                (None, out * shape.down[2] > 0.9),
-                (wall, at(min, span[0]), at(max, span[1])),
-            );
+            let under = usize::from((face - end).signum() * shape.down[2] > 0.9);
+            if let Some(met) = faces.met(&(wall, at(min, end), at(min, face))) {
+                let gap = (wall, at(min, span[0]), at(max, span[1]));
+                keep(&mut outside[under], met, gap);
+            }
         }
+    }
+    let off = |corner: Point| {
+        edges(&shape.outline)
+            .map(|(start, end)| point_segment_distance2(corner, start, end))
+            .fold(f64::INFINITY, f64::min)
+    };
+    for (under, walls) in [false, true].into_iter().zip(outside) {
+        let own = faces.own_walls(walls, off).into_iter();
+        thinnest.extend(own.map(|(face, gap)| ((Met::Face(face), under), gap)));
     }
     thinnest
 }

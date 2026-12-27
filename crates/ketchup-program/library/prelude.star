@@ -3834,8 +3834,8 @@ def sheet_stock(material, sheets, kerf = 4, trim = 10, grain = False):
 #     wall_too_thin: less than min_wall is left beside machining, under a pocket or cut,
 #       between two pockets or cuts, between one and a hole (where they come nearest),
 #       between two holes from one side or at an angle, or between any of them and a chamfered
-#       or rounded edge. One warning for each operation and side, or each two a wall stands
-#       between, with the thinnest place there. Without min_wall no such wall is judged: the validation then names the machined
+#       or rounded edge. One warning for each operation, side and face of the part the wall
+#       ends at, or each two a wall stands between, with the thinnest place there. Without min_wall no such wall is judged: the validation then names the machined
 #       parts in workshop_tools.walls and does not pass. Nor does it when a finish is on an
 #       edge the wall is not measured to (beside a curved side along z, or ending at an
 #       earlier finish it runs on round), or machining runs out over the finished edge at a
@@ -3845,13 +3845,16 @@ def sheet_stock(material, sheets, kerf = 4, trim = 10, grain = False):
 #       (no limit of the workshop): how thick the part is there is not known; never a pass.
 #   They block no edit, but the validation is then failed, with the issues counted by kind in
 #     workshop_tools.limits_missed (of the last two only those under the min_wall given).
-#   accept_limit(part, operations, kind=, value=, reason=, side=None)  (builtin)
+#   accept_limit(part, operations, kind=, value=, reason=, side=None, face=None)  (builtin)
 #     states one such miss as meant, so that the limit stays for everything else. The
 #       warning's hint gives the call. operations: the operation's id or name, or the two a
 #       wall stands between. kind: the warning. value: the worst accepted value in mm: the wall
 #       left, the depth, the width, the hole's diameter, or the radius left in the corners.
-#       side: "beside" or "under", for a wall_too_thin at one operation; beside means all
-#       round it. A worse value is a warning again. In a part of a component() it holds for
+#       side: "beside" or "under", for a wall_too_thin at one operation. face: the face of the
+#       part that wall ends at, as the warning names it; without it only the thinnest wall on
+#       that side is accepted, the others are still warnings. For two operations it holds for
+#       every wall between them, and face="itself" for every one between two sides of one cut.
+#       A worse value is a warning again. In a part of a component() it holds for
 #       every instance() too. A missing drill or cutter that is accepted is taken for one of
 #       the hole's or recess's width that reaches its floor, a short cutter for a longer one of
 #       its diameter: "assumes" in the list names it, and inner corners it leaves too round are
@@ -3875,8 +3878,8 @@ def sheet_stock(material, sheets, kerf = 4, trim = 10, grain = False):
 #   Example:
 #     workshop(drills = [(5, 60), (8, 80), (35, 15)], cutters = [(8, 25), (12, 45)],
 #              corner_radius = 4, min_wall = 3)
-#     accept_limit("panel", "window", kind = "wall_too_thin", side = "under", value = 2,
-#                  reason = "light shines through")
+#     accept_limit("panel", "window", kind = "wall_too_thin", side = "under", face = "z-",
+#                  value = 2, reason = "light shines through")
 
 #@topic quote: Prices and the quote
 #

@@ -56,6 +56,9 @@ pub struct AcceptedLimit {
     /// Of a `wall_too_thin` at one operation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub side: Option<WallSide>,
+    /// The face of the part that wall ends at; without it the thinnest is meant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face: Option<String>,
     /// The worst measured value that is still accepted.
     pub value_mm: f64,
     pub reason: String,
@@ -70,6 +73,9 @@ pub struct LimitAccepted {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub also_in: BTreeSet<String>,
     pub measured_mm: f64,
+    /// The face the accepted wall ends at, where the declaration names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wall_to: Option<String>,
     /// What the workshop keeps or reaches; a missing drill has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit_mm: Option<f64>,
@@ -85,14 +91,26 @@ pub(crate) struct Miss {
     pub kind: &'static str,
     pub operations: Vec<String>,
     pub side: Option<WallSide>,
+    /// What a wall beside or under one operation ends at.
+    pub face: Option<String>,
     pub measured_mm: f64,
     pub limit_mm: Option<f64>,
     pub assumes: Option<String>,
 }
 
+fn to_face(face: Option<&str>) -> String {
+    face.map_or_else(String::new, |face| format!(" to {face}"))
+}
+
 impl Miss {
-    /// The operations and the side it is at, whatever was measured there.
+    /// The operations, the side and the face it is at, whatever was measured
+    /// there.
     pub fn subject(&self) -> String {
+        self.place() + &to_face(self.face.as_deref())
+    }
+
+    /// The operations and the side it is at.
+    pub fn place(&self) -> String {
         let mut operations = self.operations.clone();
         operations.sort_unstable();
         let side = (self.side).map_or_else(String::new, |side| format!(" {}", side.name()));
@@ -106,8 +124,9 @@ impl Miss {
             more => format!("{more:?}"),
         };
         let side = (self.side).map_or_else(String::new, |side| format!(", side={:?}", side.name()));
+        let face = (self.face.as_ref()).map_or_else(String::new, |face| format!(", face={face:?}"));
         format!(
-            " If it is meant, state it with accept_limit({part:?}, {operations}, kind={:?}{side}, value={}, reason=…).",
+            " If it is meant, state it with accept_limit({part:?}, {operations}, kind={:?}{side}{face}, value={}, reason=…).",
             self.kind,
             text(self.measured_mm)
         )
@@ -175,15 +194,32 @@ impl<'a> Exceptions<'a> {
         (self.accepted.iter()).any(|one| Self::is(&self.repeated, part, &one.part))
     }
 
-    /// `None` when the program accepts `miss` in `part`; else what its message
-    /// adds: the value that was accepted, when it is worse than that.
-    pub fn missed(&mut self, part: &str, miss: &Miss) -> Option<String> {
+    /// Whether `one` is about `miss` in `part`, at whatever face.
+    fn about(
+        repeated: &BTreeMap<String, &str>,
+        one: &AcceptedLimit,
+        part: &str,
+        miss: &Miss,
+    ) -> bool {
+        one.kind == miss.kind
+            && one.side == miss.side
+            && one.operations.len() == miss.operations.len()
+            && (miss.operations.iter()).all(|name| one.operations.contains(name))
+            && Self::is(repeated, part, &one.part)
+    }
+
+    /// Whether a declaration names the face `miss` is at.
+    pub fn names_face(&self, part: &str, miss: &Miss) -> bool {
+        (self.accepted.iter())
+            .any(|one| one.face == miss.face && Self::about(&self.repeated, one, part, miss))
+    }
+
+    /// `None` when the program accepts `miss` in `part` by a declaration for
+    /// `face`; else what its message adds: the value that was accepted, when it
+    /// is worse than that.
+    pub fn missed(&mut self, part: &str, miss: &Miss, face: Option<&str>) -> Option<String> {
         let matching = self.accepted.iter().zip(&mut self.seen).find(|(one, _)| {
-            one.kind == miss.kind
-                && one.side == miss.side
-                && one.operations.len() == miss.operations.len()
-                && (miss.operations.iter()).all(|name| one.operations.contains(name))
-                && Self::is(&self.repeated, part, &one.part)
+            one.face.as_deref() == face && Self::about(&self.repeated, one, part, miss)
         });
         let Some((one, seen)) = matching else {
             return Some(String::new());
@@ -213,6 +249,7 @@ impl<'a> Exceptions<'a> {
                 Some(LimitAccepted {
                     accepted: one.clone(),
                     also_in: seen.also_in,
+                    wall_to: worst.face.filter(|_| one.face.is_none()),
                     measured_mm: round(worst.measured_mm),
                     limit_mm: worst.limit_mm.map(round),
                     assumes: worst.assumes,
@@ -240,7 +277,8 @@ impl<'a> Exceptions<'a> {
                 .map(String::as_str)
                 .collect::<Vec<_>>()
                 .join(" and ");
-            let side = (one.side).map_or_else(String::new, |side| format!(" {} it", side.name()));
+            let side = (one.side).map_or_else(String::new, |side| format!(" {} it", side.name()))
+                + &to_face(one.face.as_deref());
             issues.push(Issue {
                 source_lines: Vec::new(),
                 subject: None,
@@ -254,7 +292,7 @@ impl<'a> Exceptions<'a> {
                     one.kind
                 ),
                 where_mm: None,
-                hint: "Remove it when the part keeps the limit now; else correct the operations, kind or side to those the warning names."
+                hint: "Remove it when the part keeps the limit now; else correct the operations, kind, side or face to those the warning names."
                     .to_owned(),
             });
         }

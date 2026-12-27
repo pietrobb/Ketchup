@@ -1591,6 +1591,111 @@ fn a_wall_to_another_leg_of_a_cut_the_hole_meets_is_told() {
     }
 }
 
+/// The walls beside one operation, by the face each stands to. One that runs on
+/// round a corner, or along a side drawn in pieces, is one wall.
+#[test]
+fn the_walls_beside_one_operation_are_told_by_face() {
+    let walls = |machining: &str| {
+        let source = format!("workshop(min_wall=4)\n{machining}");
+        let mut told: Vec<String> = (report(&source).0.iter())
+            .map(|issue| {
+                let (wall, face) = issue
+                    .message
+                    .split_once(" mm of material is left ")
+                    .unwrap();
+                let wall = wall.split_once(": ").unwrap().1;
+                format!("{wall} {}", face.split_once(';').unwrap().0)
+            })
+            .collect();
+        told.sort();
+        told
+    };
+    let bore =
+        |face: &str, at: &str| format!("hole(p,'{face}',at=({at}),diameter=8,depth=10,id='h')\n");
+    let rounded = "p=extrude('plate',profile=round_corners([(0,0),(200,0),(200,100),(0,100)],6),distance=18)\n";
+    let split =
+        "p=extrude('plate',profile=[(0,0),(60,0),(120,0),(200,0),(200,100),(0,100)],distance=18)\n";
+    let ell = "p=extrude('plate',profile=[(0,0),(200,0),(200,40),(60,40),(60,100),(0,100)],distance=18)\n";
+    let thin = "p=box('plate',(200,100,14))\n";
+    for turned in ["", "mirror(p,axis='x')\n"] {
+        for (machining, expected) in [
+            // At a sharp corner, and through the thickness.
+            (
+                format!("{PLATE}{}", bore("z+", "6,7")),
+                vec!["2 beside it to face x-", "3 beside it to face y-"],
+            ),
+            (
+                format!("{thin}{}", bore("x-", "50,7")),
+                vec!["3 beside it to face z+", "3 beside it to face z-"],
+            ),
+            (
+                format!("{PLATE}pocket(p,'z+',rect=(1,30,60,70),depth=16,id='s')\n"),
+                vec!["1 beside it to face x-", "2 under it to face z-"],
+            ),
+            // At a rounded one: round its middle it is one wall all along.
+            (
+                format!("{rounded}{}", bore("end", "6,6")),
+                vec!["1.999 beside it to face corner1"],
+            ),
+            (
+                format!("{rounded}{}", bore("end", "5.5,7")),
+                vec![
+                    "1.5 beside it to face segment4",
+                    "3.021 beside it to face segment1",
+                ],
+            ),
+            // One wall along a side in three pieces, and one to an inner corner.
+            (
+                format!("{split}pocket(p,'end',rect=(20,2,180,50),depth=9,id='s')\n"),
+                vec!["2 beside it to face segment1"],
+            ),
+            (
+                format!("{ell}{}", bore("end", "56,36")),
+                vec!["1.657 beside it to face segment4"],
+            ),
+        ] {
+            assert_eq!(
+                walls(&format!("{machining}{turned}")),
+                expected,
+                "{machining}"
+            );
+        }
+    }
+    // Between two sides of one cut there is no face, but it is accepted alike.
+    let fin = format!(
+        "{PLATE}cut(p,profile=[(20,20),(60,20),(60,80),(50,80),(50,30),(48,30),(48,80),(20,80)],\
+         depth=9,name='u')\n"
+    );
+    assert_eq!(walls(&fin), ["2 beside it, between two of its sides"]);
+    let accept =
+        "accept_limit(p,'u',kind='wall_too_thin',side='beside',face='itself',value=2,reason='x')\n";
+    assert_eq!(walls(&format!("{fin}{accept}")), Vec::<String>::new());
+}
+
+/// An acceptance for one face is of no other, and says so once it is not needed.
+#[test]
+fn an_accepted_wall_to_a_face_that_keeps_the_limit_is_unused() {
+    let source = format!(
+        "workshop(min_wall=4)\n{PLATE}hole(p,'z+',at=(6,50),diameter=8,depth=10,id='h')\n\
+         accept_limit(p,'h',kind='wall_too_thin',side='beside',face='x+',value=2,reason='x')\n"
+    );
+    let issues = run("workshop.star", &source, &BTreeMap::new())
+        .unwrap()
+        .1
+        .issues;
+    let of = |kind: &str| issues.iter().find(|issue| issue.kind == kind).unwrap();
+    says(
+        of("wall_too_thin"),
+        "wall_too_thin",
+        &["2 mm", "to face x-"],
+    );
+    says(
+        of("accepted_limit_unused"),
+        "accepted_limit_unused",
+        &["no wall_too_thin beside it to x+"],
+    );
+}
+
 /// An instance is its component's part once more, and cannot be edited apart.
 #[test]
 fn an_accepted_limit_holds_in_every_instance_and_no_copy() {
@@ -1623,6 +1728,10 @@ fn an_accepted_limit_names_what_it_accepts() {
         (
             "accept_limit(p,'a',kind='wall_too_thin',value=1,reason='x')",
             "side=",
+        ),
+        (
+            "accept_limit(p,['a','b'],kind='wall_too_thin',face='x+',value=1,reason='x')",
+            "face=",
         ),
         (
             "accept_limit(p,['a','b'],kind='drill_missing',value=1,reason='x')",

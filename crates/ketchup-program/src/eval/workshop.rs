@@ -92,7 +92,7 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
     /// operation of `part` it names, or at the two a wall stands between.
     /// `value` is the worst measured value accepted, in mm; a worse one is
     /// reported again. `side` tells a wall "beside" one operation from one
-    /// "under" it.
+    /// "under" it, and `face` names the face of the part that wall ends at.
     fn accept_limit<'v>(
         #[starlark(require = pos)] part: Value<'v>,
         #[starlark(require = pos)] operations: Value<'v>,
@@ -100,6 +100,7 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
         #[starlark(require = named)] value: Value<'v>,
         #[starlark(require = named)] reason: &str,
         #[starlark(require = named)] side: Option<Value<'v>>,
+        #[starlark(require = named)] face: Option<Value<'v>>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<NoneType> {
         use crate::workshop::{KINDS, WALL_TOO_THIN, WallSide};
@@ -150,6 +151,10 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
         if side.is_some() && kind != WALL_TOO_THIN {
             anyhow::bail!("accept_limit({part:?}): side= is only for {WALL_TOO_THIN}");
         }
+        let face = text(face, "accept_limit face")?;
+        if face.is_some() && side.is_none() {
+            anyhow::bail!("accept_limit({part:?}): face= is only for a wall with side=");
+        }
         let value_mm = number(value, "accept_limit value")?;
         if !value_mm.is_finite() || value_mm <= 0.0 {
             anyhow::bail!("accept_limit({part:?}): value must be positive mm, got {value_mm}");
@@ -158,6 +163,7 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
             operations,
             kind: kind.to_owned(),
             side,
+            face,
             value_mm,
             reason: reason.trim().to_owned(),
             part,
@@ -177,6 +183,7 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
             earlier.part == accepted.part
                 && earlier.kind == accepted.kind
                 && earlier.side == accepted.side
+                && earlier.face == accepted.face
                 && earlier.operations == accepted.operations
         }) {
             anyhow::bail!(
