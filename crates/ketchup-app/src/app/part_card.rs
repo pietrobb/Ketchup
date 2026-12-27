@@ -1,6 +1,7 @@
 //! What the selected part is and what it is for: the readable title and the note the
 //! program gives it with `describe()`, and the notes typed for the Viewer. The Viewer
-//! package carries the same ones.
+//! package carries the same ones. They stay when an edit detaches the program.
+use super::kept_cards::CardsUnread;
 use crate::program_evaluation::Lookup;
 use crate::*;
 
@@ -19,11 +20,16 @@ pub(crate) struct PartCard {
 }
 
 impl KetchupApp {
-    /// What the evaluated program says about the part at `path`; nothing while it is
-    /// still being evaluated.
+    /// What the evaluated program says about the part at `path`, or said before an edit
+    /// detached it; nothing while it is still being evaluated.
     pub(crate) fn program_card(&self, path: &InstancePath) -> ProgramCard {
         let Some(program) = self.document.current_rule_program() else {
-            return ProgramCard::default();
+            return match self.detached_cards() {
+                Ok(cards) => cards
+                    .get(path)
+                    .map_or_else(ProgramCard::default, Clone::clone),
+                Err(CardsUnread::Pending | CardsUnread::Failed) => ProgramCard::default(),
+            };
         };
         let Lookup::Ready(Ok(evaluated)) = self.program_evaluations.try_get(program) else {
             return ProgramCard::default();
@@ -42,6 +48,7 @@ impl KetchupApp {
     /// said to be so.
     pub(crate) fn part_card(&self, path: &InstancePath) -> PartCard {
         let ProgramCard { title, note } = self.program_card(path);
+        let note = note.or_else(|| self.unread_program_card());
         let Some(settings) = self.stored_viewer_settings().ok() else {
             let unreadable = self.catalog.text("viewer-notes-unreadable");
             return PartCard {
@@ -63,6 +70,19 @@ impl KetchupApp {
             title,
             notes: typed.or(note).into_iter().chain(shared).collect(),
         }
+    }
+
+    /// Says that the descriptions of a program an edit detached are not read yet or
+    /// cannot be, so that a part does not look as if it had none.
+    fn unread_program_card(&self) -> Option<String> {
+        if self.document.current_rule_program().is_some() {
+            return None;
+        }
+        let key = match self.detached_cards().err()? {
+            CardsUnread::Pending => "part-card-pending",
+            CardsUnread::Failed => "part-card-failed",
+        };
+        Some(self.catalog.text(key))
     }
 
     /// The title and notes under the name on the selection card, whole and wrapped.
@@ -272,6 +292,161 @@ mod tests {
         let card = app.part_card(&root(&app, "zapadka_1"));
         assert_eq!(card.title.as_deref(), Some(TITLE));
         assert_eq!(card.notes, [NOTE.to_owned(), unreadable]);
+    }
+
+    /// Scales the part named `name` by hand, which no program can write.
+    fn scale(app: &mut KetchupApp, name: &str) {
+        let id = root(app, name).root_occurrence();
+        let snapshot = app.document.current();
+        let transform = snapshot.occurrence(id).expect(name).transform();
+        let twice = Transform::from_matrix([
+            2.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ])
+        .expect("scale");
+        app.apply_batch_with_work_recovery(&CommandBatch::new(vec![
+            CanonicalCommand::SetOccurrenceTransform {
+                id,
+                transform: transform.compose(twice),
+            },
+        ]))
+        .expect("scaled");
+    }
+
+    #[test]
+    fn a_part_keeps_its_title_and_note_when_an_edit_of_another_detaches_the_program() {
+        let mut app = described("box(\"plain\", (20, 30, 40), at=(100, 0, 0))\n");
+        let part = root(&app, "zapadka_1");
+        let card = PartCard {
+            title: Some(TITLE.to_owned()),
+            notes: vec![NOTE.to_owned()],
+        };
+        assert_eq!(app.part_card(&part), card);
+        scale(&mut app, "plain");
+        assert!(app.document.current_rule_program().is_none());
+        assert_eq!(root(&app, "zapadka_1"), part);
+        assert_eq!(app.part_card(&part), card, "after the edit");
+        let exported = |app: &KetchupApp| {
+            let viewport = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+            let paths = [part.clone(), root(app, "plain")];
+            let data = app.viewer_source_data(&paths, &[], viewport);
+            let mut occurrences = data.expect("source data").occurrences;
+            let item = occurrences.remove(&part).expect("described part");
+            assert!(occurrences.is_empty(), "nothing is said of the other part");
+            (item.title, item.note)
+        };
+        let told = (Some(TITLE.to_owned()), Some(NOTE.to_owned()));
+        assert_eq!(exported(&app), told);
+
+        // More edits than Undo steps back over: the program is out of the history.
+        for _ in 0..=ketchup_model::tolerance::limits::UNDO_REVISIONS {
+            scale(&mut app, "plain");
+        }
+        assert!(app.document.detached_rule_program().is_none());
+        assert_eq!(app.part_card(&part), card, "after many edits");
+
+        let folder = tempfile::tempdir().expect("folder");
+        let path = folder.path().join("card.ketchup");
+        assert!(app.save_document_to(&path), "{}", app.digest);
+        drop(app);
+        let mut opened = KetchupApp::new();
+        assert!(opened.open_document_from(&path), "{}", opened.digest);
+        assert!(opened.document.current_rule_program().is_none());
+        assert_eq!(opened.part_card(&part), card, "after opening the file");
+        assert_eq!(exported(&opened), told);
+        assert!(opened.set_viewer_occurrence_note(&part, "Len táto"));
+        assert_eq!(opened.part_card(&part).notes, ["Len táto"]);
+    }
+
+    #[test]
+    fn a_file_saved_right_after_the_detaching_edit_keeps_the_titles() {
+        let mut app = described("box(\"plain\", (20, 30, 40), at=(100, 0, 0))\n");
+        let part = root(&app, "zapadka_1");
+        scale(&mut app, "plain");
+        let folder = tempfile::tempdir().expect("folder");
+        let path = folder.path().join("card.ketchup");
+        assert!(app.save_document_to(&path), "{}", app.digest);
+        drop(app);
+        let mut opened = KetchupApp::new();
+        assert!(opened.open_document_from(&path), "{}", opened.digest);
+        assert!(opened.part_cards_to_read().is_none(), "nothing to evaluate");
+        assert_eq!(opened.part_card(&part).title.as_deref(), Some(TITLE));
+    }
+
+    #[test]
+    fn the_card_says_that_a_detached_program_is_still_being_read() {
+        let mut app = described("box(\"plain\", (20, 30, 40), at=(100, 0, 0))\n");
+        let part = root(&app, "zapadka_1");
+        let program = app
+            .document
+            .current_rule_program()
+            .expect("program")
+            .clone();
+        let evaluation = crate::program_evaluation::ProgramEvaluations::evaluate_for_test(&program);
+        let held = app.program_evaluations.hold(&program);
+        scale(&mut app, "plain");
+        let pending = app.catalog.text("part-card-pending");
+        assert_eq!(app.part_card(&part).title, None);
+        assert_eq!(app.part_card(&part).notes, [pending]);
+        held.send(evaluation).expect("evaluation");
+        assert_eq!(app.part_card(&part).title.as_deref(), Some(TITLE));
+        assert_eq!(app.part_card(&part).notes, [NOTE]);
+    }
+
+    #[test]
+    fn a_program_applied_again_replaces_the_kept_titles() {
+        let mut app = described("box(\"plain\", (20, 30, 40), at=(100, 0, 0))\n");
+        let part = root(&app, "zapadka_1");
+        let mut program = app
+            .document
+            .current_rule_program()
+            .expect("program")
+            .clone();
+        scale(&mut app, "plain");
+        assert_eq!(app.part_card(&part).title.as_deref(), Some(TITLE));
+        assert!(app.undo());
+        program.source = program.source.replace(TITLE, "Nová západka");
+        app.apply_program_source(program, true).expect("renamed");
+        scale(&mut app, "plain");
+        assert_eq!(root(&app, "zapadka_1"), part);
+        assert_eq!(app.part_card(&part).title.as_deref(), Some("Nová západka"));
+    }
+
+    #[test]
+    fn a_part_drawn_under_the_id_of_a_deleted_one_does_not_take_over_its_title() {
+        let mut app = app(&format!(
+            "box(\"plain\", (20, 30, 40), at=(100, 0, 0))\n\
+             describe(box(\"zapadka_1\", (20, 30, 40)), title=\"{TITLE}\")\n"
+        ));
+        let part = root(&app, "zapadka_1");
+        let id = part.root_occurrence();
+        scale(&mut app, "plain");
+        let title = |app: &KetchupApp| app.part_card(&part).title;
+        assert_eq!(title(&app).as_deref(), Some(TITLE));
+        let edit = |app: &mut KetchupApp, command| {
+            app.apply_batch_with_work_recovery(&CommandBatch::new(vec![command]))
+                .expect("edit");
+        };
+        edit(&mut app, CanonicalCommand::DeleteOccurrence { id });
+        let snapshot = app.document.current();
+        let plain = snapshot.occurrences().next().expect("plain");
+        edit(
+            &mut app,
+            CanonicalCommand::CreateOccurrence {
+                id,
+                definition_id: plain.definition_id(),
+                name: "druhy".to_owned(),
+                transform: plain.transform(),
+                parent: None,
+                tags: BTreeSet::new(),
+                visible: true,
+            },
+        );
+        assert_eq!(root(&app, "druhy"), part);
+        assert_eq!(title(&app), None);
+        assert!(app.undo() && app.undo());
+        assert_eq!(title(&app).as_deref(), Some(TITLE));
+        assert!(app.redo() && app.redo());
+        assert_eq!(title(&app), None);
     }
 
     #[test]
