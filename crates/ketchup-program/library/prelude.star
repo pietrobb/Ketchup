@@ -3864,6 +3864,10 @@ def sheet_stock(material, sheets, kerf = 4, trim = 10, grain = False):
 #     every such place in it: use cut() to accept one alone. Where no cutter reaches along
 #     the extrusion (a rebate along a bar) the part stays not_verified: make it with pocket()
 #     in the side it is milled from. An outline that only bulges out is not checked.
+#   An inner corner is read as fillet() or chamfer() leaves it. Not worked out, so
+#     not_verified: such a finish beside a curve, of one piece (name#1) of a side, or as large
+#     as the side is long, which cannot be built (the round end of a slot): draw the arc in
+#     the profile, as round_corners() does.
 #   A part changed by subtract(), intersect(), union(), shell() or push_pull(), or whose body
 #     is no extrusion (revolve(), sweep(), loft()), stays not_verified: make recesses with
 #     hole(), pocket() or cut() to have them checked.

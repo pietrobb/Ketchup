@@ -643,22 +643,25 @@ fn to_finishes<'a>(
 }
 
 /// The finished edges of `part` that a wall thinner than `least` may be left
-/// at without `find` telling it.
+/// at without `find` telling it. `given` is the part before `finishes::drawn`.
 pub(super) fn unsure<'a>(
-    part: &'a Part,
+    part: &Part,
+    given: &'a Part,
     recesses: &[Recess<'_>],
     material: &impl Fn([f64; 3]) -> bool,
     least: f64,
 ) -> BTreeSet<&'a str> {
     body(part).map_or_else(BTreeSet::new, |(outline, z)| {
-        to_finishes(part, &shapes(recesses, &outline, z), material, least).1
+        to_finishes(given, &shapes(recesses, &outline, z), material, least).1
     })
 }
 
 /// The walls thinner than `least` that the recesses of `part` leave, and those
-/// its holes leave to recesses and finished edges.
+/// its holes leave to recesses and finished edges. `given` is the part before
+/// `finishes::drawn`.
 pub(super) fn find(
     part: &Part,
+    given: &Part,
     recesses: &[Recess<'_>],
     material: &impl Fn([f64; 3]) -> bool,
     least: f64,
@@ -676,7 +679,7 @@ pub(super) fn find(
             .filter(move |other| boxes_apart(around[index], around[*other]) < least)
     };
     let pair = |a: usize, b: usize| [shapes[a.min(b)].name, shapes[a.max(b)].name];
-    found.extend(to_finishes(part, &shapes, material, least).0);
+    found.extend(to_finishes(given, &shapes, material, least).0);
     for (index, shape) in shapes.iter().enumerate() {
         for other in near(index).filter(|other| *other > index) {
             if apart(shape.z, shapes[other].z) >= least - CONTACT_FIT_MM {

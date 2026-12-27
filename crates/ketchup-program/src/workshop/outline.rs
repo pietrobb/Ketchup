@@ -8,7 +8,7 @@
 //! is listed as unverified, not as wrong. An outline that only bulges out lets
 //! any cutter by and is not judged.
 
-use super::{Finding, Recess, ShopTool, WallSide, Workshop, prism_recess, thin, width};
+use super::{Drawn, Finding, Recess, ShopTool, WallSide, Workshop, prism_recess, thin, width};
 use crate::faces::profile_outline;
 use crate::model::{Part, ProgramOperation, ProgramPartBody, ProgramProfileSegment};
 use ketchup_geometry::linalg::{CubicBezier, cross2, sub2};
@@ -22,7 +22,8 @@ const NAME: &str = "own outline";
 const PLACES: u32 = 256;
 
 /// What is outside the outline of `part`, if that turns inwards anywhere.
-pub(super) fn recess(part: &Part) -> Option<Recess<'static>> {
+pub(super) fn recess(drawn: &Drawn<'_>) -> Option<Recess<'static>> {
+    let part = &*drawn.part;
     let ProgramPartBody::Extrusion {
         segments,
         distance_mm,
@@ -35,7 +36,13 @@ pub(super) fn recess(part: &Part) -> Option<Recess<'static>> {
         return None;
     }
     let z = [distance_mm.min(0.0), distance_mm.max(0.0)];
-    Some(prism_recess(part, (NAME, 0), segments, z, true))
+    Some(prism_recess(
+        part,
+        (NAME, 0),
+        (segments, &drawn.open("")),
+        z,
+        true,
+    ))
 }
 
 fn turns_inwards(segments: &[ProgramProfileSegment]) -> bool {
@@ -130,7 +137,8 @@ pub(super) fn finishes_near<'a>(
 ) -> BTreeSet<&'a str> {
     let finishes = || {
         (part.operations.iter()).filter_map(|operation| match operation {
-            ProgramOperation::Finish(finish) => Some(finish),
+            // One without edges is drawn into the outline.
+            ProgramOperation::Finish(finish) if !finish.edges.is_empty() => Some(finish),
             _ => None,
         })
     };

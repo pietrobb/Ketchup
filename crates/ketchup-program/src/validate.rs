@@ -731,6 +731,8 @@ pub(crate) fn part_holes(
     // Only the faces' spans are read; trimming every hole out of every
     // face first made a part with n holes cost O(n²) polygon booleans.
     let faces = part.holes().next().map(|_| part.face_spans());
+    // A rounded inner corner has material behind a hole that a sharp one lacks.
+    let finished = crate::workshop::drawn(part).part;
     let mut unverified: Vec<(&str, [f64; 3])> = Vec::new();
     for (hole, (local_entry, local_inward)) in part.finished_holes() {
         let radius = hole.diameter_mm / 2.0;
@@ -773,13 +775,14 @@ pub(crate) fn part_holes(
         // settle a hole on its own.
         let thickness = if !hole.through {
             let limit = span.min(depth + least + 1.0);
-            part.behind_blind(local_entry, local_inward, rim, depth, limit)
+            finished
+                .behind_blind(local_entry, local_inward, rim, depth, limit)
                 .map(|(material, _)| material)
                 .or_else(|| (span - depth < least - CONTACT_FIT_MM).then_some(span))
         } else if depth >= span - CONTACT_FIT_MM {
             Some(span)
         } else {
-            part.last_material(local_entry, local_inward, rim, depth, span)
+            finished.last_material(local_entry, local_inward, rim, depth, span)
         };
         if let Some((false, at, face)) = fit {
             issues.push(Issue {

@@ -6,6 +6,11 @@
 //! The exact kernel carries a finish on through every smooth joint of an edge,
 //! so one named side of a rounded outline is finished all round (review run
 //! 1724). A corner is also smooth once an earlier finish has rounded it.
+//!
+//! A finish of an inner corner leaves material there. It is drawn into the
+//! outline (`drawn`), so that corners, widths and walls are read as if the
+//! profile had it (review run 1798: a corner rounded to the cutter's radius was
+//! told as sharp).
 
 use super::walls::Gap;
 use super::{CORNER_SINE, PROBE_MM, travel};
@@ -21,6 +26,7 @@ use ketchup_geometry::linalg::{
     sub2,
 };
 use ketchup_model::tolerance::CONTACT_FIT_MM;
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 /// Straight pieces a rounded edge's section is drawn with: 0.003 mm off at a
@@ -345,6 +351,174 @@ fn smooth([sine, cosine]: [f64; 2]) -> Option<bool> {
     (cosine > 0.0 && over < -CORNER_SINE_UNSURE).then_some(true)
 }
 
+/// The outline `segments` with the corner after each side given finished;
+/// `None` when that is not worked out.
+fn eased(
+    segments: &[ProgramProfileSegment],
+    corners: &[(usize, &ProgramEdgeFillet)],
+) -> Option<Vec<ProgramProfileSegment>> {
+    let mut outline = segments.to_vec();
+    let mut added = Vec::new();
+    for (index, finish) in corners {
+        let on_index = (index + 1) % segments.len();
+        let (this, next) = (&segments[*index], &segments[on_index]);
+        let [sine, cosine] = turn(this, next);
+        if !this.is_line() || !next.is_line() || smooth([sine, cosine]) != Some(false) {
+            return None;
+        }
+        let size = finish.radius_mm;
+        let reach = match finish.kind {
+            ProgramEdgeFinishKind::Chamfer => size,
+            ProgramEdgeFinishKind::Fillet => size * (sine.abs().atan2(cosine) / 2.0).tan(),
+        };
+        let corner = this.end_mm;
+        let (along, on) = (travel(this, 1.0), travel(next, 0.0));
+        let from = [corner[0] - along[0] * reach, corner[1] - along[1] * reach];
+        let to = [corner[0] + on[0] * reach, corner[1] + on[1] * reach];
+        let mut side = ProgramProfileSegment::line("", from, to);
+        if finish.kind == ProgramEdgeFinishKind::Fillet {
+            let toward = size * sine.signum();
+            side.arc = Some(ProgramArc {
+                center_mm: [from[0] - along[1] * toward, from[1] + along[0] * toward],
+                clockwise: sine < 0.0,
+            });
+        }
+        outline[*index].end_mm = from;
+        outline[on_index].start_mm = to;
+        added.push((*index, side));
+    }
+    let kept = |(was, now): (&ProgramProfileSegment, &ProgramProfileSegment)| {
+        let [was, now] = [was, now].map(|segment| sub2(segment.end_mm, segment.start_mm));
+        was == now || dot2(was, now) > 0.0
+    };
+    if !segments.iter().zip(&outline).all(kept) {
+        return None;
+    }
+    added.sort_by_key(|(index, _)| std::cmp::Reverse(*index));
+    for (index, side) in added {
+        outline.insert(index + 1, side);
+    }
+    Some(outline)
+}
+
+/// A part with the finishes of its inner corners drawn into its outlines.
+pub(crate) struct Drawn<'a> {
+    pub part: Cow<'a, Part>,
+    /// The finished inner corners not worked out, which stay sharp in `part`:
+    /// the cut each is in, empty for the body, and its place in the profile.
+    open: Vec<(&'a str, Point)>,
+}
+
+impl Drawn<'_> {
+    pub fn open(&self, cut: &str) -> Vec<Point> {
+        (self.open.iter())
+            .filter(|(of, _)| *of == cut)
+            .map(|(_, at)| *at)
+            .collect()
+    }
+
+    pub fn all_known(&self) -> bool {
+        self.open.is_empty()
+    }
+}
+
+/// The finished inner corners of one outline.
+struct Inner<'a> {
+    cut: &'a str,
+    segments: &'a [ProgramProfileSegment],
+    /// The side before each corner, and what finishes it.
+    corners: Vec<(usize, &'a ProgramEdgeFillet)>,
+    /// The edges they are named by, with the finish's place among the operations.
+    edges: Vec<(usize, &'a [String; 2])>,
+    known: bool,
+}
+
+fn inner_corners(part: &Part) -> Vec<Inner<'_>> {
+    let mut all: Vec<Inner<'_>> = Vec::new();
+    for (at, finish) in finishes(part) {
+        for names in &finish.edges {
+            // `a#2` is one piece of the side `a`, so maybe not the whole corner.
+            let whole = names.each_ref().map(|name| {
+                (name.rsplit_once('#'))
+                    .filter(|(_, piece)| piece.bytes().all(|byte| byte.is_ascii_digit()))
+                    .map_or(name.as_str(), |(side, _)| side)
+            });
+            let [Some(Face::Side(a)), Some(Face::Side(b))] = whole.map(|name| face(part, name))
+            else {
+                continue;
+            };
+            if a.cut != b.cut {
+                continue;
+            }
+            let count = a.segments.len();
+            let joints = match a.joint(&b) {
+                Some((this, _)) => vec![this.index],
+                // Two sides meet twice.
+                None if count < 3 => (0..count).collect(),
+                None => continue,
+            };
+            for joint in joints {
+                let [sine, _] = turn(&a.segments[joint], &a.segments[(joint + 1) % count]);
+                if sine * a.sense > CORNER_SINE_UNSURE - CORNER_SINE {
+                    continue;
+                }
+                let index =
+                    (all.iter().position(|inner| inner.cut == a.cut)).unwrap_or_else(|| {
+                        all.push(Inner {
+                            cut: a.cut,
+                            segments: a.segments,
+                            corners: Vec::new(),
+                            edges: Vec::new(),
+                            known: true,
+                        });
+                        all.len() - 1
+                    });
+                let inner = &mut all[index];
+                inner.corners.push((joint, finish));
+                inner.edges.push((at, names));
+                inner.known &= count >= 3 && whole == names.each_ref().map(String::as_str);
+            }
+        }
+    }
+    all
+}
+
+pub(crate) fn drawn(part: &Part) -> Drawn<'_> {
+    let mut drawn = Drawn {
+        part: Cow::Borrowed(part),
+        open: Vec::new(),
+    };
+    for inner in inner_corners(part) {
+        let outline = (inner.known).then(|| eased(inner.segments, &inner.corners));
+        let Some(outline) = outline.flatten() else {
+            let at = |(index, _): &(usize, _)| (inner.cut, inner.segments[*index].end_mm);
+            drawn.open.extend(inner.corners.iter().map(at));
+            continue;
+        };
+        let part = drawn.part.to_mut();
+        for (at, names) in inner.edges {
+            if let ProgramOperation::Finish(finish) = &mut part.operations[at] {
+                finish.edges.retain(|edge| edge != names);
+            }
+        }
+        if inner.cut.is_empty() {
+            if let ProgramPartBody::Extrusion { segments, .. } = &mut part.body {
+                *segments = outline;
+            }
+            continue;
+        }
+        for operation in &mut part.operations {
+            match operation {
+                ProgramOperation::Cut(cut) if cut.name == inner.cut => {
+                    cut.segments.clone_from(&outline);
+                }
+                _ => {}
+            }
+        }
+    }
+    drawn
+}
+
 /// The sides one finish along an end or a floor runs over.
 struct Run {
     segments: Vec<ProgramProfileSegment>,
@@ -376,7 +550,6 @@ impl Side<'_> {
     /// The outline as the finishes before operation `index` left its corners;
     /// `None` when one of them is not worked out.
     fn outline(&self, part: &Part, index: usize) -> Option<Vec<ProgramProfileSegment>> {
-        let mut outline = self.segments.to_vec();
         let mut corners = Vec::new();
         for (_, finish, faces) in before(part, index) {
             let [Face::Side(a), Face::Side(b)] = faces else {
@@ -385,47 +558,9 @@ impl Side<'_> {
             if a.cut != self.cut || b.cut != self.cut {
                 continue;
             }
-            let (this, next) = a.joint(&b)?;
-            let [sine, cosine] = turn(this.segment(), next.segment());
-            if !this.segment().is_line()
-                || !next.segment().is_line()
-                || smooth([sine, cosine]) != Some(false)
-            {
-                return None;
-            }
-            let size = finish.radius_mm;
-            let reach = match finish.kind {
-                ProgramEdgeFinishKind::Chamfer => size,
-                ProgramEdgeFinishKind::Fillet => size * (sine.abs().atan2(cosine) / 2.0).tan(),
-            };
-            let corner = this.segment().end_mm;
-            let (along, on) = (travel(this.segment(), 1.0), travel(next.segment(), 0.0));
-            let from = [corner[0] - along[0] * reach, corner[1] - along[1] * reach];
-            let to = [corner[0] + on[0] * reach, corner[1] + on[1] * reach];
-            let mut eased = ProgramProfileSegment::line("", from, to);
-            if finish.kind == ProgramEdgeFinishKind::Fillet {
-                let toward = size * sine.signum();
-                eased.arc = Some(ProgramArc {
-                    center_mm: [from[0] - along[1] * toward, from[1] + along[0] * toward],
-                    clockwise: sine < 0.0,
-                });
-            }
-            outline[this.index].end_mm = from;
-            outline[next.index].start_mm = to;
-            corners.push((this.index, eased));
+            corners.push((a.joint(&b)?.0.index, finish));
         }
-        let kept = |(was, now): (&ProgramProfileSegment, &ProgramProfileSegment)| {
-            let [was, now] = [was, now].map(|segment| sub2(segment.end_mm, segment.start_mm));
-            was == now || dot2(was, now) > 0.0
-        };
-        if !self.segments.iter().zip(&outline).all(kept) {
-            return None;
-        }
-        corners.sort_by_key(|(index, _)| std::cmp::Reverse(*index));
-        for (index, eased) in corners {
-            outline.insert(index + 1, eased);
-        }
-        Some(outline)
+        eased(self.segments, &corners)
     }
 
     /// What a finish along this side, made as operation `index`, runs over.

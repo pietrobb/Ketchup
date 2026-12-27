@@ -35,6 +35,7 @@ mod width;
 
 pub use accepted::{ACCEPTED_LIMIT_UNUSED, AcceptedLimit, LimitAccepted, WallSide};
 pub(crate) use accepted::{Exceptions, KINDS, Miss};
+pub(crate) use finishes::{Drawn, drawn};
 
 /// No declared drill or cutter makes a hole of this diameter.
 pub const DRILL_MISSING: &str = "drill_missing";
@@ -178,7 +179,9 @@ pub fn unverified_parts(model: &ProgramModel) -> Vec<String> {
             if unjudged(part) {
                 return true;
             }
-            let outline = outline::recess(part);
+            let drawn = drawn(part);
+            let part = &*drawn.part;
+            let outline = outline::recess(&drawn);
             if !machined(part) && outline.is_none() {
                 return false;
             }
@@ -196,7 +199,13 @@ pub fn unverified_parts(model: &ProgramModel) -> Vec<String> {
                 (part.material_test(true))
                     .is_some_and(|material| outline::too_long(part, shop, &outline, &material))
             };
+            // Whether a finish not worked out leaves a corner the cutter's radius
+            // only matters where some cutter leaves more than is accepted.
+            let rounder = |cutter: &ShopTool| {
+                cutter.diameter_mm / 2.0 > shop.corner_radius_mm + CONTACT_FIT_MM
+            };
             part.holes().next().is_some() && shop.drills.is_empty()
+                || !drawn.all_known() && shop.cutters.iter().any(rounder)
                 || milled && shop.cutters.is_empty()
                 || (milled || shop.min_wall_mm.is_some()) && part.material_test(true).is_none()
                 || outline.is_some_and(short)
@@ -214,7 +223,7 @@ pub fn walls_unverified(model: &ProgramModel) -> Vec<String> {
         .iter()
         .filter(|part| part.made() && model.in_production(part))
         .filter(|part| shop_of(model, part).is_some_and(|shop| shop.min_wall_mm.is_none()))
-        .filter(|part| machined(part) || outline::recess(part).is_some())
+        .filter(|part| machined(part) || outline::recess(&drawn(part)).is_some())
         .map(|part| part.name.clone())
         .collect()
 }
@@ -229,22 +238,24 @@ pub fn finishes_unverified(model: &ProgramModel) -> Vec<String> {
         .filter(|part| part.made() && model.in_production(part))
         .filter_map(|part| {
             let least = shop_of(model, part)?.min_wall_mm?;
-            let material = part.material_test(true)?;
-            let mut open: BTreeSet<&str> = outline::recess(part)
+            let drawn = drawn(part);
+            let material = drawn.part.material_test(true)?;
+            let mut open: BTreeSet<&str> = outline::recess(&drawn)
                 .map_or_else(BTreeSet::new, |outline| {
-                    outline::finishes_near(part, &outline, &material, least)
+                    outline::finishes_near(&drawn.part, &outline, &material, least)
                 });
             if machined(part) {
-                let unsure = walls::unsure(part, &recesses(part), &material, least);
+                let unsure = walls::unsure(&drawn.part, part, &recesses(&drawn), &material, least);
                 open.extend(finishes::unmeasured(part, &unsure).map(|finish| finish.name.as_str()));
             }
-            Some((part, open))
+            let named = open.into_iter();
+            Some(
+                named
+                    .map(|finish| format!("{finish} in {}", part.name))
+                    .collect::<Vec<_>>(),
+            )
         })
-        .flat_map(|(part, open)| {
-            (open.into_iter())
-                .map(|finish| format!("{finish} in {}", part.name))
-                .collect::<Vec<_>>()
-        })
+        .flatten()
         .collect()
 }
 
@@ -263,23 +274,26 @@ pub(crate) fn issues(
         let Some(shop) = shop_of(model, part) else {
             continue;
         };
-        let outline = outline::recess(part);
+        let drawn = drawn(part);
+        let outline = outline::recess(&drawn);
         if !machined(part) && outline.is_none() {
             continue;
         }
+        // The part as given is read only for what its finishes take away.
+        let (given, part) = (part, &*drawn.part);
         let mut found = Vec::new();
         for (hole, (entry, inward)) in part.finished_holes() {
             drilled(part, shop, hole, entry, inward, &mut found);
         }
         if let Some(material) = part.material_test(true) {
-            let recesses = recesses(part);
+            let recesses = recesses(&drawn);
             if !shop.cutters.is_empty() {
                 for recess in recesses.iter().chain(&outline) {
                     milled(part, shop, recess, &material, &mut found);
                 }
             }
             if let Some(least) = shop.min_wall_mm {
-                walls::find(part, &recesses, &material, least, &mut found);
+                walls::find(part, given, &recesses, &material, least, &mut found);
                 hole_walls(part, &material, least, &mut found);
                 if let Some(outline) = &outline {
                     found.extend(outline::wall(part, outline, &material, least));
@@ -490,6 +504,8 @@ struct Corner {
     /// Unit directions from the corner out through each of its two walls.
     out: [[f64; 3]; 2],
     radius_mm: f64,
+    /// Whether a finish of it was not worked out: then neither is its radius.
+    open: bool,
 }
 
 /// One wall of a recess: its ends and middle places at the top, and the unit
@@ -509,6 +525,8 @@ struct Recess<'a> {
     /// The short side of the rectangle around it as it is drawn. What a cutter
     /// must pass is `narrowest`.
     width_mm: f64,
+    /// Whether that rectangle is a square.
+    square: bool,
     walls: Vec<Wall>,
     corners: Vec<Corner>,
     bounds: [[f64; 3]; 2],
@@ -563,7 +581,8 @@ impl Opening {
     }
 }
 
-fn recesses(part: &Part) -> Vec<Recess<'_>> {
+fn recesses<'a>(drawn: &'a Drawn<'_>) -> Vec<Recess<'a>> {
+    let part = &*drawn.part;
     let mut all: Vec<Recess<'_>> = part
         .finished_pockets()
         .filter_map(|(pocket, corners)| {
@@ -589,6 +608,7 @@ fn recesses(part: &Part) -> Vec<Recess<'_>> {
                 at: corners[index],
                 out,
                 radius_mm: 0.0,
+                open: false,
             };
             Some(Recess {
                 outside: false,
@@ -596,6 +616,7 @@ fn recesses(part: &Part) -> Vec<Recess<'_>> {
                 down,
                 depth_mm: pocket.depth_mm.min(span),
                 width_mm: length(sides[0]).min(length(sides[1])),
+                square: (length(sides[0]) - length(sides[1])).abs() <= CONTACT_FIT_MM,
                 walls: vec![
                     wall(0, 2, back(u)),
                     wall(1, 3, u),
@@ -643,7 +664,7 @@ fn recesses(part: &Part) -> Vec<Recess<'_>> {
                 all.push(prism_recess(
                     part,
                     (&cut.name, index + 1),
-                    &cut.segments,
+                    (&cut.segments, &drawn.open(&cut.name)),
                     [floor, z[1]],
                     false,
                 ));
@@ -678,11 +699,12 @@ fn travel(segment: &ProgramProfileSegment, t: f64) -> [f64; 2] {
 }
 
 /// What `segments` take away between the heights `floor` and `top` of `part`,
-/// inside them or `outside`, carried on by its operations from `first` on.
+/// inside them or `outside`, carried on by its operations from `first` on. The
+/// radius of the corners at the places `open` is not known.
 fn prism_recess<'a>(
     part: &Part,
     (name, first): (&'a str, usize),
-    segments: &[ProgramProfileSegment],
+    (segments, open): (&[ProgramProfileSegment], &[[f64; 2]]),
     [floor, top]: [f64; 2],
     outside: bool,
 ) -> Recess<'a> {
@@ -705,6 +727,7 @@ fn prism_recess<'a>(
                 at: point(at),
                 out: [turned(at, outward(before)), turned(at, outward(after))],
                 radius_mm: 0.0,
+                open: open.contains(&segment.end_mm),
             });
         }
         if let Some(arc) = segment.arc
@@ -716,6 +739,7 @@ fn prism_recess<'a>(
                 at: point(lift(at)),
                 out: [out, out],
                 radius_mm: (at[0] - arc.center_mm[0]).hypot(at[1] - arc.center_mm[1]),
+                open: false,
             });
         }
         if let Some((t, radius_mm)) = outline::tightest(segment, sense) {
@@ -725,6 +749,7 @@ fn prism_recess<'a>(
                 at: point(at),
                 out: [out, out],
                 radius_mm,
+                open: false,
             });
         }
         walls.push(Wall {
@@ -753,6 +778,7 @@ fn prism_recess<'a>(
         } else {
             widths[0].min(widths[1])
         },
+        square: (widths[0] - widths[1]).abs() <= CONTACT_FIT_MM,
         walls,
         corners,
         bounds: [point([min[0], min[1], floor]), point([max[0], max[1], top])],
@@ -894,8 +920,9 @@ fn milled(
                 && drill.reach_mm >= depth - CONTACT_FIT_MM
         })
     };
-    // A round cut is a hole: a drill of its diameter makes it.
-    if !recess.corners.is_empty()
+    // A round cut is a hole: a drill of its diameter makes it, but no slot.
+    if recess.square
+        && !recess.corners.is_empty()
         && (recess.corners.iter())
             .all(|c| (2.0 * c.radius_mm - recess.width_mm).abs() <= CONTACT_FIT_MM)
         && drilled(recess.width_mm / 2.0)
@@ -984,7 +1011,8 @@ fn milled(
     }
     let tight: Vec<&Corner> = (recess.corners.iter())
         .filter(|corner| {
-            left > corner.radius_mm.max(shop.corner_radius_mm) + CONTACT_FIT_MM
+            !corner.open
+                && left > corner.radius_mm.max(shop.corner_radius_mm) + CONTACT_FIT_MM
                 && recess.closed(corner, material)
                 && !(corner.radius_mm > 0.0 && drilled(corner.radius_mm))
         })

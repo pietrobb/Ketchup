@@ -89,7 +89,7 @@ fn tools_state(report: &Report) -> Value {
     let missing = if open.is_empty() {
         "The checks of the program have not finished."
     } else {
-        "Declare the tools these parts are made with: workshop(drills=[(diameter, reach)], cutters=[(diameter, reach)]). A part changed by subtract(), intersect(), union(), shell() or push_pull() stays unverified: make its recesses with hole(), pocket() or cut(). So does one whose body is no extrusion, and one whose own outline turns inwards along more than the cutters reach: make that rebate or groove with pocket() in the side it is milled from."
+        "Declare the tools these parts are made with: workshop(drills=[(diameter, reach)], cutters=[(diameter, reach)]). A part changed by subtract(), intersect(), union(), shell() or push_pull() stays unverified: make its recesses with hole(), pocket() or cut(). So does one whose body is no extrusion, and one whose own outline turns inwards along more than the cutters reach: make that rebate or groove with pocket() in the side it is milled from. So does one with a fillet() or chamfer() of an inner corner beside a curve, of one piece (name#1) of a side, or too large for its sides: draw the arc in the profile instead."
     };
     json!({
         "state": if report.checks_pending() { "pending" } else { "not_verified" },
@@ -519,6 +519,44 @@ mod tests {
         assert_eq!(open["state"], "incomplete", "{open:#}");
         assert_eq!(open["workshop_tools"]["state"], "not_verified");
         assert_eq!(open["workshop_tools"]["parts"], json!(["plate"]));
+    }
+
+    /// Review run 1798: an inner corner rounded to the cutter's radius with
+    /// `fillet()` failed, and passed when the same arc was drawn in the profile.
+    #[test]
+    fn a_filleted_inner_corner_gets_the_verdict_of_the_same_arc() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let summarized = |corner: &str, finish: &str| {
+            let source = format!(
+                "workshop(drills = [(5, 40)], cutters = [(8, 40)], min_wall = 4)
+p = extrude('plate', profile = [['a', (0, 0), (200, 0)], ['b', (200, 0), (200, 40)], {corner}, ['e', (60, 100), (0, 100)], ['f', (0, 100), (0, 0)]], distance = 18, grounded = True)
+{finish}"
+            );
+            let (evaluated, report) =
+                ketchup_program::run("corner.star", &source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.issues);
+            summary(&report, &evaluated.model, Some(&exact))
+        };
+        let sharp = "['c', (200, 40), (60, 40)], ['d', (60, 40), (60, 100)]";
+        let drawn = "['c', (200, 40), (64, 40)], ['r', (64, 40), (60, 44), {'center': (64, 44), 'clockwise': True}], ['d', (60, 44), (60, 100)]";
+        let fillet =
+            |radius: u32| format!("fillet(p, edges = [['c', 'd']], radius = {radius}, name = 'i')");
+        for (corner, finish) in [(drawn, String::new()), (sharp, fillet(4))] {
+            let passed = summarized(corner, &finish);
+            assert_eq!(passed["state"], "passed", "{passed:#}");
+            assert_eq!(passed["workshop_tools"]["state"], "checked");
+        }
+        for finish in [String::new(), fillet(2)] {
+            let failed = summarized(sharp, &finish);
+            assert_eq!(failed["state"], "failed", "{failed:#}");
+            assert_eq!(
+                failed["workshop_tools"]["limits_missed"]["issues"],
+                json!({"inner_corner_too_tight": 1})
+            );
+        }
+        let open = summarized(sharp, &fillet(4).replace("'c'", "'c#1'"));
+        assert_eq!(open["state"], "incomplete", "{open:#}");
+        assert_eq!(open["workshop_tools"]["state"], "not_verified");
     }
 
     /// Review run 1722: with tools but no `min_wall`, 0.5 mm left under a

@@ -188,6 +188,9 @@ fn a_cut_is_judged_by_its_corners_arcs_and_width() {
         ))
     };
     assert_eq!(report(&slot(5.0)).0, []);
+    // A drill as wide as a slot makes a hole of it, not the slot.
+    let drill = slot(5.0).replace("(30,20)],cutters=[(8,20),", "(10,20)],cutters=[");
+    says(&only(&drill), "cutter_too_wide", &["10 mm wide", "(d12)"]);
     says(&only(&slot(3.0)), "cutter_too_wide", &["6 mm wide"]);
     let round = "[['a',[65,50],[35,50],{'center':(50,50),'clockwise':False}],\
                   ['b',[35,50],[65,50],{'center':(50,50),'clockwise':False}]]";
@@ -1762,6 +1765,107 @@ fn an_outline_that_turns_inwards_is_judged_as_the_same_cut_is() {
         let source = format!("{}{}", shop(""), drawn(profile, 900));
         assert_eq!(report(&source), (vec![], vec![]), "{profile}");
     }
+}
+
+/// Review run 1798: an inner corner rounded with `fillet()` was told as sharp,
+/// and the walls beside it as if the fillet left nothing there.
+#[test]
+fn a_finished_inner_corner_is_judged_as_the_same_one_drawn() {
+    let shop = "workshop(drills=[(5,40)],cutters=[(8,40)],min_wall=4)\n";
+    let ell = "p=extrude('plate',profile=[['a',(0,0),(200,0)],['b',(200,0),(200,40)],['c',(200,40),(60,40)],\
+               ['d',(60,40),(60,100)],['e',(60,100),(0,100)],['f',(0,100),(0,0)]],distance=18)\n";
+    let corner = |finish: &str| format!("{shop}{ell}{finish},name='inner')\n");
+    let clean = (vec![], vec![]);
+    let round = corner("fillet(p,edges=[['c','d']],radius=4");
+    for source in [round.clone(), format!("{round}mirror(p,axis='z')\n")] {
+        assert_eq!(report(&source), clean, "{source}");
+    }
+    for (finish, words) in [
+        // Too small a radius is told as it is; a bevel leaves two sharp corners.
+        (
+            "fillet(p,edges=[['d','c']],radius=2",
+            "1 inner corner of radius 2 mm",
+        ),
+        (
+            "chamfer(p,edges=[['c','d']],distance=4",
+            "2 inner corners of radius 0 mm",
+        ),
+        // An outer corner is not the inner one.
+        (
+            "fillet(p,edges=[['d','e']],radius=4",
+            "1 inner corner of radius 0 mm",
+        ),
+    ] {
+        let issue = only(&corner(finish));
+        says(&issue, "inner_corner_too_tight", &["own outline", words]);
+    }
+
+    let window = |name: &str, [x0, y0, x1, y1]: [u32; 4]| {
+        format!(
+            "cut(p,profile=[['a',({x0},{y0}),({x1},{y0})],['b',({x1},{y0}),({x1},{y1})],\
+             ['c',({x1},{y1}),({x0},{y1})],['d',({x0},{y1}),({x0},{y0})]],through=True,name='{name}')\n"
+        )
+    };
+    let rounded = |name: &str, corners: &[&str]| {
+        let edges: Vec<String> = (corners.iter())
+            .map(|pair| format!("['{name}.{}','{name}.{}']", &pair[..1], &pair[1..]))
+            .collect();
+        format!(
+            "fillet(p,edges=[{}],radius=4,name='f{name}')\n",
+            edges.join(",")
+        )
+    };
+    let all = ["ab", "bc", "cd", "da"];
+    let one = format!("{shop}{PLATE}{}", window("win", [50, 20, 110, 60]));
+    assert_eq!(report(&format!("{one}{}", rounded("win", &all))), clean);
+    says(
+        &only(&format!("{one}{}", rounded("win", &all[..3]))),
+        "inner_corner_too_tight",
+        &["win", "1 inner corner of radius 0 mm"],
+    );
+    // 2.828 mm apart at sharp corners, more than 4 mm at the rounded ones.
+    let two = format!(
+        "{shop}{PLATE}{}{}",
+        window("low", [30, 20, 80, 48]),
+        window("high", [82, 50, 130, 80])
+    );
+    let thin = report(&two).0;
+    assert!((thin.iter()).any(|issue| issue.kind == "wall_too_thin"));
+    let both = format!("{two}{}{}", rounded("low", &all), rounded("high", &all));
+    assert_eq!(report(&both), clean);
+
+    // The fillet is behind a blind hole too: 4.6 mm are left, 1 mm at a sharp corner.
+    let bore = "hole(p,'a',at=(66,9),diameter=5,depth=39,id='bore')\n";
+    let kinds = |finish: &str| {
+        let source = format!("{}{bore}", corner(finish));
+        let found = run("bore.star", &source, &BTreeMap::new())
+            .unwrap()
+            .1
+            .issues;
+        (found.iter())
+            .filter(|issue| issue.kind.starts_with("hole_"))
+            .map(|issue| issue.kind)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        kinds("fillet(p,edges=[['c','d']],radius=20"),
+        Vec::<&str>::new()
+    );
+    assert_eq!(
+        kinds("fillet(p,edges=[['d','e']],radius=20"),
+        ["hole_wall_too_thin"]
+    );
+
+    // Beside a curve, or of one piece of a side, the corner is not worked out:
+    // neither right nor wrong, unless a sharp one is accepted.
+    let open = (vec![], vec!["plate".to_owned()]);
+    let bow = "cut(p,profile=[['bow',(110,30),(50,30),{'center':(80,30),'clockwise':False}],['flat',(50,30),(110,30)]],through=True,name='win')\n\
+               fillet(p,edges=[['win.bow','win.flat']],radius=4)\n";
+    assert_eq!(report(&format!("{shop}{PLATE}{bow}")), open);
+    let accepted = shop.replace("min_wall", "corner_radius=4,min_wall");
+    assert_eq!(report(&format!("{accepted}{PLATE}{bow}")), clean);
+    let piece = round.replace("['c','d']", "['c#1','d']");
+    assert_eq!(report(&piece), open);
 }
 
 /// A sharp notch narrower at its mouth than the cutter was silent once the

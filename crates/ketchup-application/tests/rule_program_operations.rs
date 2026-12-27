@@ -116,6 +116,42 @@ fn fillet_after_subtracting_a_hole_rounds_its_rim() {
     }
 }
 
+/// The workshop check of `ketchup-program` draws these finishes into the profile
+/// (review run 1798): the solid must be the one with the profile drawn so.
+#[test]
+fn a_finish_of_an_inner_corner_adds_what_the_profile_would_have_there() {
+    let mut worker = worker();
+    let ell = "p=extrude('plate',profile=[['a',(0,0),(200,0)],['b',(200,0),(200,40)],['c',(200,40),(60,40)],\
+               ['d',(60,40),(60,100)],['e',(60,100),(0,100)],['f',(0,100),(0,0)]],distance=18)\n";
+    let drawn = ell.replace(
+        "(60,40)],['d',(60,40)",
+        "(64,40)],['r',(64,40),(60,44),{'center':(64,44),'clockwise':True}],['d',(60,44)",
+    );
+    let sharp = 11_600.0 * 18.0;
+    let round = sharp + fillet_loss(4.0, 18.0);
+    let corner = "edges=[['c','d']]";
+    for (program, expected) in [
+        (ell.to_owned(), sharp),
+        (drawn, round),
+        (format!("{ell}fillet(p,{corner},radius=4)"), round),
+        (
+            format!("{ell}chamfer(p,{corner},distance=4)"),
+            sharp + 8.0 * 18.0,
+        ),
+    ] {
+        assert_volume(volume(&mut worker, &program, "plate"), expected);
+    }
+
+    // The corners of a window cut through, all rounded at once.
+    let window = "p=box('plate',(200,100,18))\n\
+                  cut(p,profile=[['a',(50,20),(110,20)],['b',(110,20),(110,60)],['c',(110,60),(50,60)],['d',(50,60),(50,20)]],through=True,name='win')\n\
+                  fillet(p,edges=[['win.a','win.b'],['win.b','win.c'],['win.c','win.d'],['win.d','win.a']],radius=4)";
+    assert_volume(
+        volume(&mut worker, window, "plate"),
+        (20_000.0 - 2_400.0) * 18.0 + 4.0 * fillet_loss(4.0, 18.0),
+    );
+}
+
 #[test]
 fn operations_apply_in_the_order_they_are_written() {
     let mut worker = worker();
