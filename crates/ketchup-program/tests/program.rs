@@ -125,6 +125,47 @@ fn a_hole_a_pocket_and_a_cut_are_described_by_what_they_return() {
     assert_eq!(table(&model), table(&plain));
 }
 
+/// The helpers built on hole(), pocket(), subtract() and union() pass on what is said of
+/// their feature, never of the whole part.
+#[test]
+fn a_feature_made_by_a_library_helper_is_described_and_the_part_is_not() {
+    let square = "[(40,20),(50,20),(50,30),(40,30)]";
+    let model = eval(&format!(
+        "a = box(\"a\", (100,60,20), material=\"oak\")\n\
+         describe(groove(a, \"z+\", along=\"x\", width=4, depth=5, offset=50), title=\"groove\")\n\
+         describe(rabbet(a, \"z+\", \"v-\", width=4, depth=5), title=\"rabbet\")\n\
+         for h in hole_row(a, \"z+\", start=(10,10), step=10, count=2, diameter=3, depth=5):\n    \
+             describe(h, title=\"pin\")\n\
+         pocket_shape(a, \"z+\", {square}, 5, title=\"slot\", note=\"Lets the heat out.\")\n\
+         boss(a, \"x+\", [(5,5),(15,5),(15,15),(5,15)], 8, title=\"lever\")\n\
+         countersunk_hole(a, \"z+\", (80,30), 4, 10, 8, note=\"Holds the lid.\")\n\
+         pocket_shape(a, \"y-\", {square}, 1, name=\"plain\")\n"
+    ));
+    let part = model.part("a").unwrap();
+    assert_eq!((part.title(), part.note()), (None, None));
+    let mut told = (part.with_described_machining().booleans())
+        .filter_map(|boolean| {
+            let text = [boolean.tool.title(), boolean.tool.note()];
+            text.iter()
+                .any(Option::is_some)
+                .then(|| text.map(|text| text.unwrap_or("-").to_owned()))
+        })
+        .collect::<Vec<_>>();
+    told.sort();
+    assert_eq!(
+        told,
+        [
+            ["-", "Holds the lid."],
+            ["groove", "-"],
+            ["lever", "-"],
+            ["pin", "-"],
+            ["pin", "-"],
+            ["rabbet", "-"],
+            ["slot", "Lets the heat out."],
+        ]
+    );
+}
+
 #[test]
 fn a_member_joins_a_group_declared_before_it() {
     let base = "a = box(\"a\", (10,20,30))\ng = group(\"g\", [a])\n\

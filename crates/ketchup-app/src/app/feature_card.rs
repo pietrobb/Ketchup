@@ -435,6 +435,38 @@ hole(lid, "z+", at=(90, 50), diameter=4, depth=10, through=True, id="bez_popisu"
         }
     }
 
+    /// What the library mills and joins is told like the rest, also under a name with a `+`,
+    /// which the kernel puts between the names of faces that became one.
+    #[test]
+    fn a_click_in_a_feature_made_by_a_library_helper_names_it() {
+        for finish in ["", "fillet(lid, edges=[(\"x-\", \"y-\")], radius=3)\n"] {
+            let mut app = app(&format!(
+                r#"
+lid = box("kryt", (100, 60, 10))
+describe(lid, title="{LID}")
+pocket_shape(lid, "z+", [(40, 20), (50, 20), (50, 30), (40, 30)], 4, title="{}", note="{}")
+countersunk_hole(lid, "z+", (80, 30), 4, 6, 8, title="{}", note="{}")
+boss(lid, "x+", [(20, 2), (30, 2), (30, 8), (20, 8)], 8, name="A+B", title="{}", note="{}")
+describe(groove(lid, "z+", along="y", width=4, depth=3, offset=10, margin=5), title="{}", note="{}")
+{finish}"#,
+                SLOT[0], SLOT[1], CABLE[0], CABLE[1], LEVER[0], LEVER[1], HOOK[0], HOOK[1]
+            ));
+            for (min, max, count, expected) in [
+                ([39.9, 19.9, 5.0], [50.1, 30.1, 9.5], 5, SLOT[0]),
+                ([75.9, 25.9, 3.0], [84.1, 34.1, 9.9], 3, CABLE[0]),
+                ([100.1, 19.9, 1.9], [108.1, 30.1, 8.1], 5, LEVER[0]),
+                ([9.9, 4.9, 6.0], [14.1, 55.1, 9.5], 5, HOOK[0]),
+            ] {
+                let faces = faces_within(&app, min, max);
+                assert!(faces.len() >= count, "{expected}: {}", faces.len());
+                for face in faces {
+                    assert!(app.select_topological_locator(face), "{expected}");
+                    assert_eq!(shown(&mut app), [expected], "{finish}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn described_machining_stays_told_when_an_edit_detaches_the_program() {
         let mut app = app(&machined("box(\"plain\", (20, 30, 40), at=(200, 0, 0))\n"));
