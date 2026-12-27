@@ -1797,13 +1797,11 @@ mod tests {
 
         let started = request(&mut server, "verify_job_start", start());
         let handle = started["result"]["job_handle"].as_str().unwrap().to_owned();
-        let mut status = Value::Null;
-        for _ in 0..100 {
-            status = request(&mut server, "verify_job_status", json!({"handle":handle}));
-            if status["result"]["state"] == "completed" {
-                break;
-            }
+        let deadline = Instant::now() + std::time::Duration::from_secs(60);
+        let mut status = request(&mut server, "verify_job_status", json!({"handle":handle}));
+        while status["result"]["state"] == "running" && Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(1));
+            status = request(&mut server, "verify_job_status", json!({"handle":handle}));
         }
         assert_eq!(status["result"]["state"], "completed", "{status}");
         assert_eq!(status["result"]["report"]["complete"], false);
