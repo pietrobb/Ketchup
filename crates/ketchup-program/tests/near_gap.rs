@@ -115,6 +115,56 @@ fn many_equal_slips_are_listed_up_to_a_limit_that_says_so() {
     );
 }
 
+/// A pair 0.3 mm apart shared as the component `unit`; `stated` comes before it.
+fn unit(stated: &str, more: &str) -> Vec<Vec<String>> {
+    let source = format!(
+        "left=box('left',(100,20,300),grounded=True)\nright=box('right',(100,20,300),at=(100.3,0,0),grounded=True)\n{stated}\nunit=component('unit',[left,right],grounded=True)\n{more}"
+    );
+    let (_, report) = run("unit.star", &source, &Default::default()).unwrap();
+    gaps(report.issues)
+        .into_iter()
+        .map(|issue| issue.parts)
+        .collect()
+}
+
+/// An instance is the same rigid geometry (capability review 1810).
+#[test]
+fn a_gap_stated_in_a_component_is_meant_in_every_instance() {
+    let two = "instance('two',unit,at=(0,1000,0))\n";
+    let gap = "expect_gap(left,right,0.3)";
+    assert_eq!(
+        unit("", two),
+        [["left", "right"], ["two/left", "two/right"]]
+    );
+    for stated in [gap, "joint(left,right,kind='pin',max_gap=1)"] {
+        assert!(unit(stated, two).is_empty(), "{stated}");
+    }
+    assert!(unit("", &format!("{two}{gap}\n")).is_empty());
+    // An instance in a component of its own, and a slash in an instance's name.
+    let nested = "inner=instance('row/1',unit,at=(0,1000,0))\nouter=component('outer',[inner],grounded=True)\ninstance('far',outer,at=(0,1000,0))\n";
+    assert!(unit(gap, nested).is_empty());
+    assert_eq!(unit("", nested).len(), 3);
+    // A slip declared after many instances is still named.
+    let many = "for i in range(1,102):\n    instance('unit '+str(i),unit,at=(0,1000*i,0))\nbox('slip a',(100,20,300),at=(5000,0,0))\nbox('slip b',(100,20,300),at=(5100.3,0,0))\n";
+    assert_eq!(unit(gap, many), [["slip a", "slip b"]]);
+}
+
+/// What a component says of its own members says nothing of its neighbours.
+#[test]
+fn a_gap_stated_in_a_component_says_nothing_of_the_parts_around_it() {
+    let gap = "expect_gap(left,right,0.3)";
+    let side_by_side =
+        "instance('two',unit,at=(200.6,0,0))\ninstance('three',unit,at=(401.2,0,0))\n";
+    assert_eq!(
+        unit(gap, side_by_side),
+        [["right", "two/left"], ["two/right", "three/left"]]
+    );
+    // Named as if it were of the instance, but no member of the component.
+    let outsider =
+        "instance('two',unit,at=(0,1000,0))\nbox('two/right side',(50,20,300),at=(0,1020.3,0))\n";
+    assert_eq!(unit(gap, outsider), [["two/left", "two/right side"]]);
+}
+
 #[test]
 fn solids_that_are_not_their_boxes_are_measured_before_the_gap_is_named() {
     // The box of the slanted plate is 0.4 mm from the post.

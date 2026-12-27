@@ -4,7 +4,9 @@
 //! or another condition that [`states_gap`] checks it, and a joint of the pair
 //! whose `max_gap` is itself no wider than [`NEAR_GAP_MM`] checks it against that.
 //! A wider limit (a door across its reveal) or two gaps only compared with each
-//! other say nothing of a hair of one (capability reviews 1777 and 1779). A part
+//! other say nothing of a hair of one (capability reviews 1777 and 1779). What is
+//! stated of two members of a component holds in every instance of it, the same
+//! rigid geometry (capability review 1810). A part
 //! standing snugly between two opposite walls of the other (a pin in its bore, a
 //! tongue in its groove) is a fit, not a gap, and is left alone, whichever
 //! operation made the walls. Other parts whose
@@ -20,7 +22,7 @@ use crate::near_pairs::near_pairs;
 use crate::validate::{Issue, Severity};
 use ketchup_geometry::linalg::dot;
 use ketchup_model::tolerance::{CONTACT_FIT_MM, NEAR_GAP_MM};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 
 /// Issue kind of two parts that almost touch.
@@ -73,6 +75,20 @@ fn states_gap(expectation: &Expectation) -> Option<(&str, &str)> {
     settled.then_some((a, b))
 }
 
+/// The parts instances added, by name: the index of the instance and the name of
+/// the component's member each is a copy of.
+fn instance_members(model: &ProgramModel) -> BTreeMap<String, (usize, &str)> {
+    let mut members = BTreeMap::new();
+    for (index, instance) in model.instances.iter().enumerate() {
+        let component = (model.components.iter()).find(|item| item.name == instance.component);
+        for part in component.into_iter().flat_map(|item| &item.parts) {
+            let name = format!("{}/{}", instance.name, part.name);
+            members.insert(name, (index, part.name.as_str()));
+        }
+    }
+    members
+}
+
 /// The pairs that may almost touch without the program saying so, in model
 /// order; those whose boxes meet, short of a whole contact fit apart, only when
 /// `meeting`.
@@ -113,6 +129,20 @@ fn unstated(model: &ProgramModel, meeting: bool) -> Vec<Near<'_>> {
         )
         .flat_map(|(a, b)| [(a, b), (b, a)])
         .collect();
+    let members = instance_members(model);
+    // An instance may be of a component that itself holds instances.
+    let is_stated = |a: &str, b: &str| {
+        let mut pair = Some((a, b));
+        while let Some((a, b)) = pair {
+            if stated.contains(&(a, b)) {
+                return true;
+            }
+            pair = (members.get(a).zip(members.get(b)))
+                .filter(|((in_a, _), (in_b, _))| in_a == in_b)
+                .map(|((_, a), (_, b))| (*a, *b));
+        }
+        false
+    };
     found
         .into_iter()
         .map(|(a, b, boxes_mm)| Near {
@@ -121,7 +151,7 @@ fn unstated(model: &ProgramModel, meeting: bool) -> Vec<Near<'_>> {
             boxes_mm,
         })
         .filter(|Near { a, b, .. }| {
-            !stated.contains(&(a.name.as_str(), b.name.as_str()))
+            !is_stated(&a.name, &b.name)
                 && !model.are_alternatives(a, b)
                 && !same_assembly_placement(a, b)
         })

@@ -2614,7 +2614,8 @@ def slot_profile(name, designation, length, section = None, section_source = Non
 #     the gap is meant (a wider max_gap, a hinge(), or an expect() that a
 #     slip also meets, as "<=" 3 or two equal reveals, does not); a part
 #     snug between two opposite walls of the other (pin in its bore, panel in
-#     its groove) is a fit, not asked; one near a single wall is
+#     its groove) is a fit, not asked; one near a single wall is. Stated of two
+#     members of a component(), the gap is meant in every instance() of it too
 #   expect_flush(part, target, face, tolerance=0.1)  level with target's face
 #   expect_symmetric(a, b, about, axis="x", tolerance=0.1)  a and b mirror
 #     each other about the middle of `about` across its own axis
