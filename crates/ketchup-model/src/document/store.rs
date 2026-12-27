@@ -367,13 +367,17 @@ impl DocumentStore {
     /// owns the document or when none ever did. Undo back to it restores it.
     #[must_use]
     pub fn detached_rule_program(&self) -> Option<&RuleProgramSource> {
+        self.detached_rule_program_revision()?.rule_program()
+    }
+
+    /// The last revision [`Self::detached_rule_program`] owned.
+    #[must_use]
+    pub fn detached_rule_program_revision(&self) -> Option<&Arc<Revision>> {
         if self.current_rule_program().is_some() {
             return None;
         }
-        self.revisions[..self.cursor]
-            .iter()
-            .rev()
-            .find_map(|revision| revision.rule_program())
+        (self.revisions[..self.cursor].iter().rev())
+            .find(|revision| revision.rule_program().is_some())
     }
 
     fn validate_rule_program_source(source: &RuleProgramSource) -> Result<(), RuleProgramError> {
