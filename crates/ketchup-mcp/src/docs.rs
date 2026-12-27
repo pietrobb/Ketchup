@@ -194,7 +194,7 @@ mod tests {
         for call in ["describe(hole(", "describe(pocket(", "describe(cut("] {
             assert!(basics.contains(call), "basics: {call}");
         }
-        let (profiles, machining) = (text("profiles"), text("machining"));
+        let (profiles, machining, joinery) = (text("profiles"), text("machining"), text("joinery"));
         for (topic, helper) in [
             (&profiles, "cut"),
             (&machining, "hole"),
@@ -205,6 +205,8 @@ mod tests {
             (&machining, "rabbet"),
             (&machining, "hole_row"),
             (&machining, "countersunk_hole"),
+            (&joinery, "dowels"),
+            (&joinery, "hinge"),
         ] {
             let start = topic.find(&format!("\n  {helper}(")).expect(helper) + 1;
             let entry = topic[start..]
