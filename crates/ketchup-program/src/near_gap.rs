@@ -213,11 +213,14 @@ fn fitted(a: &Part, b: &Part) -> bool {
 /// that made the void: a groove is the same milled, subtracted or drawn in the
 /// profile, and a corner has one wall only. The walls are looked for from the
 /// middle of the piece and near the ends of what it shares with the box, where
-/// a tube has them.
+/// a tube has them. Where a solid is not followed (`None`), it is no wall: a
+/// hollow one may be anywhere around the piece (capability review 1820). Only
+/// where a hole or cut-out in it ends has it a wall, and as a guest it reaches
+/// the sides of its own box.
 fn snug(
-    host: &impl Fn([f64; 3]) -> bool,
+    host: &impl Fn([f64; 3]) -> Option<bool>,
     host_box: &Obb,
-    guest: &impl Fn([f64; 3]) -> bool,
+    guest: &impl Fn([f64; 3]) -> Option<bool>,
     piece: &Obb,
 ) -> bool {
     // not a tolerance: how finely the play is walked.
@@ -262,10 +265,15 @@ fn snug(
                 // From the guest's own surface, which a round one has at its
                 // box only in the middle, out to the wall.
                 let play = |side: f64, out: f64| {
+                    let end = dot(piece.centre, piece.axes[across]) + out * piece.half[across];
+                    let own_side = (side - end).abs() <= CONTACT_FIT_MM;
                     let surface = walk()
                         .map(|depth| side - out * depth)
-                        .find(|u| guest(at(*u)))?;
-                    walk().find(|play| host(at(surface + out * play)))
+                        .find(|u| guest(at(*u)).unwrap_or(own_side))?;
+                    let (play, wall) = walk()
+                        .map(|play| (play, host(at(surface + out * play))))
+                        .find(|(_, wall)| *wall != Some(false))?;
+                    (wall == Some(true) || play > 0.0).then_some(play)
                 };
                 play(low, -1.0)
                     .zip(play(high, 1.0))
