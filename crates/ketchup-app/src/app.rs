@@ -136,6 +136,7 @@ mod ortho_tests;
 pub(crate) mod outline_offset;
 mod outliner;
 pub(crate) mod overlay_edges;
+mod part_card;
 pub(crate) mod patterns;
 pub(crate) mod pdm_activity;
 pub(crate) mod picked_face;

@@ -185,12 +185,15 @@ impl KetchupApp {
                     "Shared component occurrences have conflicting authored dimensions.",
                 ));
             }
+            let mut attributes = part.attributes.clone();
+            attributes.retain(|key, _| !key.starts_with(ketchup_program::model::CARD_NAMESPACE));
             data.occurrences.insert(
                 path.clone(),
                 OccurrenceMetadata {
+                    title: part.title().map(str::to_owned),
+                    note: part.note().map(str::to_owned),
                     material: part.material.clone(),
-                    attributes: part.attributes.clone(),
-                    ..OccurrenceMetadata::default()
+                    attributes,
                 },
             );
         }
@@ -281,7 +284,8 @@ impl ViewerExportInput {
 }
 
 /// Notes of exported definitions and paths only; the exporter ignores notes of
-/// components that are not in the package.
+/// components that are not in the package. A note typed for one occurrence replaces the
+/// program's, as on the selection card ([`KetchupApp::part_card`]).
 fn apply_author_notes(settings: &ViewerSettings, data: &mut ViewerExportData) {
     for (&id, note) in &settings.definition_notes {
         data.definitions.entry(DefinitionId(id)).or_default().note = Some(note.clone());

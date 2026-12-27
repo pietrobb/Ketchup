@@ -40,6 +40,43 @@ fn groups_preserve_part_frames_and_reject_ambiguous_membership() {
 }
 
 #[test]
+fn a_part_is_described_beside_its_name_and_the_cut_list_does_not_change() {
+    let base = "a = box(\"a\", (10,20,30), material=\"oak\")\n";
+    let described = format!(
+        "{base}describe(a, title=\"Leg\")\ndescribe(\"a\", note=\" Holds the top.\\nFront left. \")\n\
+         k = component(\"k\", [a])\ninstance(\"k2\", k, at=(500,0,0))\n"
+    );
+    let model = eval(&described);
+    for name in ["a", "k2/a"] {
+        let part = model.part(name).unwrap();
+        assert_eq!(part.title(), Some("Leg"), "{name}");
+        assert_eq!(part.note(), Some("Holds the top.\nFront left."), "{name}");
+    }
+    let table = |model: &ProgramModel| {
+        ketchup_program::cut_list::cut_list_table(model, |name| name == "a")
+            .csv(ketchup_program::table::DecimalSeparator::Point)
+    };
+    assert_eq!(table(&model), table(&eval(base)));
+    for (suffix, message) in [
+        ("describe(a)", "give title=, note= or both"),
+        ("describe(a, title=\" \")", "describe() title"),
+        ("describe(a, note=\" \")", "note must be"),
+        ("describe(\"b\", note=\"x\")", "unknown part \"b\""),
+        (
+            "box(\"b\", (1,1,1), attributes={\"card:note\": \"x\"})",
+            "describe(part, title=, note=)",
+        ),
+        (
+            "component(\"k\", [a])\ndescribe(a, note=\"x\")",
+            "changed after component()",
+        ),
+    ] {
+        let error = run("card.star", &format!("{base}{suffix}"), &BTreeMap::new()).unwrap_err();
+        assert!(error.message.contains(message), "{error}");
+    }
+}
+
+#[test]
 fn a_member_joins_a_group_declared_before_it() {
     let base = "a = box(\"a\", (10,20,30))\ng = group(\"g\", [a])\n\
                 b = box(\"b\", (10,20,30), at=(10,0,0))\n";
