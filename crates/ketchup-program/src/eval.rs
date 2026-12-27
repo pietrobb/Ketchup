@@ -1053,12 +1053,7 @@ impl Look {
                 })?;
                 dict.iter()
                     .map(|(key, value)| {
-                        let key = key.unpack_str().map(ToOwned::to_owned).ok_or_else(|| {
-                            anyhow::anyhow!(
-                                "attribute names must be strings, got {}",
-                                key.get_type()
-                            )
-                        })?;
+                        let key = card::attribute_name(key)?;
                         let value = owned_text(Some(value), &format!("attribute {key:?}"))?;
                         bracing::attribute(key, value)
                     })
@@ -1587,6 +1582,7 @@ fn path_builtins(builder: &mut GlobalsBuilder) {
 mod annotations;
 mod assemblies;
 mod bracing;
+mod card;
 mod conditions;
 mod continuity;
 mod error_location;
@@ -2499,6 +2495,7 @@ fn documented_builtins(builder: &mut GlobalsBuilder) {
     assemblies::builtins(builder);
     conditions::builtins(builder);
     bracing::builtins(builder);
+    card::builtins(builder);
     pricing::builtins(builder);
     continuity::builtins(builder);
     joints::builtins(builder);

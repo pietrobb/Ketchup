@@ -29,6 +29,8 @@ pub struct DefinitionMetadata {
 /// Author-side data of one occurrence, keyed by its instance path.
 #[derive(Clone, Debug, Default)]
 pub struct OccurrenceMetadata {
+    /// Shown as the component's name instead of its identity in the model.
+    pub title: Option<String>,
     pub note: Option<String>,
     pub material: Option<String>,
     pub attributes: BTreeMap<String, String>,
@@ -97,6 +99,9 @@ pub fn model_viewer_export(
         }
         let mut occurrence = occurrence;
         if let Some(metadata) = data.occurrences.get(path) {
+            if let Some(title) = &metadata.title {
+                occurrence.name.clone_from(title);
+            }
             occurrence.note.clone_from(&metadata.note);
             occurrence.material.clone_from(&metadata.material);
             occurrence.attributes.clone_from(&metadata.attributes);
