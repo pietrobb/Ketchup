@@ -451,6 +451,8 @@ pub(crate) struct ExactState {
     pub(crate) topology_by_definition: std::cell::RefCell<Option<TopologyByDefinition>>,
     /// Where the dimensions on the model are, asked for in every frame that shows one.
     pub(crate) followed: std::cell::RefCell<Option<crate::app::followed_dimensions::FollowedCache>>,
+    /// What the clicked face belongs to, asked for in every frame that shows it.
+    pub(crate) clicked_feature: std::cell::RefCell<Option<crate::app::feature_card::FeatureCache>>,
     /// A box face the user clicked in the viewport before that body's exact
     /// result was shown; the selection moves to the exact face once it is.
     pub(crate) clicked_box_face: Option<ketchup_interaction::SelectionId>,

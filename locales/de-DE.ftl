@@ -729,6 +729,7 @@ selection-card-empty = Nichts ausgewählt. Klicken Sie in der Ansicht oder in de
 selection-measures-title = Auswahl
 selection-measures-parts = Ausgewählte Teile: { $count }
 selection-clicked-part = Angeklicktes Teil: { $name }
+selection-clicked-feature = Angeklicktes Merkmal: { $name }
 selection-measures-size = Größe X × Y × Z: { $size } mm
 selection-measures-own-size = Eigene Größe (Drehteil): { $size } mm
 selection-measures-world-box = Umgebungsquader X × Y × Z: { $size } mm

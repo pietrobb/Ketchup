@@ -732,6 +732,7 @@ selection-card-empty = Nu este selectat nimic. Faceți clic pe o piesă în vede
 selection-measures-title = Selecție
 selection-measures-parts = Piese selectate: { $count }
 selection-clicked-part = Piesa pe care s-a făcut clic: { $name }
+selection-clicked-feature = Elementul pe care s-a făcut clic: { $name }
 selection-measures-size = Dimensiune X × Y × Z: { $size } mm
 selection-measures-own-size = Dimensiune proprie (piesă strunjită): { $size } mm
 selection-measures-world-box = Casetă de încadrare X × Y × Z: { $size } mm

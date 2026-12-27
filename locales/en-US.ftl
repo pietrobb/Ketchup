@@ -729,6 +729,7 @@ selection-card-empty = Nothing is selected. Click a part in the view or in the l
 selection-measures-title = Selection
 selection-measures-parts = Selected parts: { $count }
 selection-clicked-part = Clicked part: { $name }
+selection-clicked-feature = Clicked feature: { $name }
 selection-measures-size = Size X × Y × Z: { $size } mm
 selection-measures-own-size = Own size (turned part): { $size } mm
 selection-measures-world-box = Bounding box X × Y × Z: { $size } mm

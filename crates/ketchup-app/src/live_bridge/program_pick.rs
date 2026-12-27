@@ -33,40 +33,46 @@ struct PickedFaces<'a> {
     names: Vec<Option<String>>,
 }
 
+/// The faces of a solid in the part's own frame, by ordinal.
+fn face_samples(package: &ExactBodyPackage) -> Vec<FaceSample<'_>> {
+    let mut samples = (package.topological_references().iter())
+        .filter(|reference| reference.kind == TopologicalElementKind::Face)
+        .map(|face| FaceSample {
+            corners: Vec::new(),
+            point: [0.0; 3],
+            normal: [0.0; 3],
+            // A label stands for the face in every feature: both names are it.
+            label: (face.source_element_id == face.producer_element_id)
+                .then_some(face.producer_element_id.as_str()),
+        })
+        .collect::<Vec<_>>();
+    let mut largest = vec![ROUNDING; samples.len()];
+    for (index, triangle) in package.triangles().iter().enumerate() {
+        let Some(face) = (package.triangle_face_ordinal(index)).map(mesh_index) else {
+            continue;
+        };
+        let Some(sample) = samples.get_mut(face) else {
+            continue;
+        };
+        let corners = (triangle.vertex_indices)
+            .map(|vertex| package.vertices()[mesh_index(vertex)].position_mm);
+        sample.corners.extend(corners);
+        let [a, b, c] = corners;
+        let across = |to: [f64; 3]| std::array::from_fn(|i| to[i] - a[i]);
+        let normal = cross(across(b), across(c));
+        let area = dot(normal, normal).sqrt();
+        if area > largest[face] {
+            largest[face] = area;
+            sample.point = std::array::from_fn(|i| (a[i] + b[i] + c[i]) / 3.0);
+            sample.normal = normal.map(|value| value / area);
+        }
+    }
+    samples
+}
+
 impl<'a> PickedFaces<'a> {
     fn of(part: &Part, package: &'a ExactBodyPackage) -> Self {
-        let mut samples = (package.topological_references().iter())
-            .filter(|reference| reference.kind == TopologicalElementKind::Face)
-            .map(|face| FaceSample {
-                corners: Vec::new(),
-                point: [0.0; 3],
-                normal: [0.0; 3],
-                // A label stands for the face in every feature: both names are it.
-                label: (face.source_element_id == face.producer_element_id)
-                    .then_some(face.producer_element_id.as_str()),
-            })
-            .collect::<Vec<_>>();
-        let mut largest = vec![ROUNDING; samples.len()];
-        for (index, triangle) in package.triangles().iter().enumerate() {
-            let Some(face) = (package.triangle_face_ordinal(index)).map(mesh_index) else {
-                continue;
-            };
-            let Some(sample) = samples.get_mut(face) else {
-                continue;
-            };
-            let corners = (triangle.vertex_indices)
-                .map(|vertex| package.vertices()[mesh_index(vertex)].position_mm);
-            sample.corners.extend(corners);
-            let [a, b, c] = corners;
-            let across = |to: [f64; 3]| std::array::from_fn(|i| to[i] - a[i]);
-            let normal = cross(across(b), across(c));
-            let area = dot(normal, normal).sqrt();
-            if area > largest[face] {
-                largest[face] = area;
-                sample.point = std::array::from_fn(|i| (a[i] + b[i] + c[i]) / 3.0);
-                sample.normal = normal.map(|value| value / area);
-            }
-        }
+        let samples = face_samples(package);
         let mut names = part.face_names(&samples);
         // The pieces are numbered after each operation: with a second one the numbers here
         // could be those of other pieces.
@@ -233,6 +239,31 @@ pub(crate) fn face_name(
     let picked = picked(app, snapshot, instance_path, reference)?;
     let faces = PickedFaces::of(picked.part()?, picked.package);
     Some(faces.own_name(picked.ordinal)?.to_owned())
+}
+
+/// The described body the picked face comes from, or an edge when both faces beside it do.
+pub(crate) fn feature<T>(
+    app: &KetchupApp,
+    snapshot: &Snapshot,
+    instance_path: &InstancePath,
+    reference: &TopologicalElementRef,
+    read: impl FnOnce(&Part) -> T,
+) -> Option<T> {
+    let picked = picked(app, snapshot, instance_path, reference)?;
+    let sides = match reference.kind {
+        TopologicalElementKind::Face => std::slice::from_ref(&picked.ordinal),
+        TopologicalElementKind::Edge => picked.edge_faces()?,
+        TopologicalElementKind::Vertex => return None,
+    };
+    let samples = face_samples(picked.package);
+    let sides = (sides.iter())
+        .map(|side| samples.get(mesh_index(*side)).cloned())
+        .collect::<Option<Vec<_>>>()?;
+    let mut features = picked.part()?.face_features(&sides).into_iter();
+    let first = features.next()??;
+    features
+        .all(|other| other.is_some_and(|other| std::ptr::eq(first, other)))
+        .then(|| read(first))
 }
 
 /// The program's view of the one picked face or edge, or `None` when no

@@ -61,6 +61,8 @@ def sheet_feature_control_frame(name, sheet, view, line, characteristic, toleran
 #     A readable name and what the part is for, in the user's language: shown when the user
 #     clicks the part and in the Viewer. The part's name and ID stay. Describe every part
 #     whose purpose its name does not say; shared parts before component().
+#     Describe a cutting tool or a joined body (slot, cable opening, lever, latch tooth)
+#     too, before its subtract()/union(): a click on its faces shows what it is for.
 #   Every body (box, extrude, revolve, sweep, loft) takes material=, color=
 #   (0-255 channels), attributes= (a dict of strings), tags= and grounded=False.
 #   tags= names document tags (layers), one name or a list, e.g. tags=["concept", "roof"].

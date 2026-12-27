@@ -732,6 +732,7 @@ selection-card-empty = Nič nie je vybrané. Kliknite na diel v pohľade alebo v
 selection-measures-title = Výber
 selection-measures-parts = Vybraté dielce: { $count }
 selection-clicked-part = Kliknutý dielec: { $name }
+selection-clicked-feature = Kliknutý prvok: { $name }
 selection-measures-size = Rozmery X × Y × Z: { $size } mm
 selection-measures-own-size = Vlastné rozmery (otočený dielec): { $size } mm
 selection-measures-world-box = Obalový kváder X × Y × Z: { $size } mm

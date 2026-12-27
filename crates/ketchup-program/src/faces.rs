@@ -574,7 +574,7 @@ fn revolve_faces(
 
 impl Part {
     /// Frames of the body's faces before any operation.
-    fn body_face_frames(&self) -> Vec<FaceFrame> {
+    pub(crate) fn body_face_frames(&self) -> Vec<FaceFrame> {
         match &self.body {
             ProgramPartBody::Extrusion {
                 segments,

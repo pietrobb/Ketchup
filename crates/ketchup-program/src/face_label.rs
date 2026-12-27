@@ -7,28 +7,35 @@ use crate::model::{
 };
 
 /// `<face>#<n>` taken apart; the `#` of a face inside `fillet(...)` is that face's.
-fn split_suffix(name: &str) -> Option<(&str, &str)> {
+pub(crate) fn split_suffix(name: &str) -> Option<(&str, &str)> {
     let own = name.rfind(')').map_or(0, |at| at + 1);
     let at = own + name[own..].rfind('#')?;
     Some((&name[..at], &name[at + 1..]))
 }
 
-/// The faces between the parentheses of `fillet(...)` or `chamfer(...)`; one of them can be
-/// a finish itself.
-fn finish_neighbours(faces: &str) -> Vec<&str> {
+/// `fillet(<faces>)` or `chamfer(<faces>)` taken apart.
+pub(crate) fn finish_faces(name: &str) -> Option<(FinishKind, &str)> {
+    [FinishKind::Fillet, FinishKind::Chamfer]
+        .into_iter()
+        .find_map(|kind| Some((kind, name.strip_prefix(kind.prefix())?.strip_suffix(')')?)))
+}
+
+/// `names` split at every `separator` outside parentheses: one of the faces of `fillet(...)`
+/// can be a finish itself.
+pub(crate) fn split_outside(names: &str, separator: char) -> Vec<&str> {
     let (mut depth, mut from, mut found) = (0_usize, 0, Vec::new());
-    for (at, character) in faces.char_indices() {
+    for (at, character) in names.char_indices() {
         match character {
             '(' => depth += 1,
             ')' => depth = depth.saturating_sub(1),
-            ',' if depth == 0 => {
-                found.push(&faces[from..at]);
-                from = at + 1;
+            _ if character == separator && depth == 0 => {
+                found.push(&names[from..at]);
+                from = at + character.len_utf8();
             }
             _ => {}
         }
     }
-    found.push(&faces[from..]);
+    found.push(&names[from..]);
     found
 }
 
@@ -67,7 +74,7 @@ impl Part {
                     name: name.to_owned(),
                     kind,
                 })?;
-            let mut labels = finish_neighbours(faces)
+            let mut labels = split_outside(faces, ',')
                 .into_iter()
                 .map(|face| self.exact_face_label(face.trim()))
                 .collect::<Result<Vec<_>, _>>()?;
@@ -178,11 +185,8 @@ impl Part {
         if let Some((base, suffix)) = split_suffix(label) {
             return Some(format!("{}#{suffix}", self.name_of_label(base)?));
         }
-        if let Some((kind, faces)) = [FinishKind::Fillet, FinishKind::Chamfer]
-            .into_iter()
-            .find_map(|kind| Some((kind, label.strip_prefix(kind.prefix())?.strip_suffix(')')?)))
-        {
-            let names = (finish_neighbours(faces).into_iter())
+        if let Some((kind, faces)) = finish_faces(label) {
+            let names = (split_outside(faces, ',').into_iter())
                 .map(|face| self.name_of_label(face))
                 .collect::<Option<Vec<_>>>()?;
             return Some(format!("{}{})", kind.prefix(), names.join(",")));

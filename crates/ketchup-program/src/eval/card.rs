@@ -25,7 +25,8 @@ pub(super) fn attribute_name(key: Value<'_>) -> anyhow::Result<String> {
 pub(super) fn builtins(builder: &mut GlobalsBuilder) {
     /// Gives a part a readable `title` and a `note` saying what it is for, shown when it
     /// is selected and in the Viewer. The part's name, its identity, does not change; what
-    /// is not given stays as it was, and a copy made afterwards carries both.
+    /// is not given stays as it was, and a copy made afterwards carries both. A body
+    /// described before `subtract()` or `union()` is shown when a face it left is clicked.
     fn describe<'v>(
         #[starlark(require = pos)] part: Value<'v>,
         #[starlark(require = named)] title: Option<Value<'v>>,
