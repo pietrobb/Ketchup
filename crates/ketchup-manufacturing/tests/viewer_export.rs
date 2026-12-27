@@ -277,6 +277,7 @@ fn authored_definition_and_instance_notes_scenes_and_units_survive_export() {
     data.occurrences.insert(
         source_path(10),
         OccurrenceMetadata {
+            title: Some("Left door".into()),
             note: Some("Only this instance".into()),
             material: Some("Painted HPL".into()),
             attributes: BTreeMap::from([("texture_axis".into(), "z".into())]),
@@ -347,6 +348,8 @@ fn authored_definition_and_instance_notes_scenes_and_units_survive_export() {
         .iter()
         .find(|item| item.path == view_path(11))
         .unwrap();
+    assert_eq!(first.name, "Left door");
+    assert_ne!(second.name, "Left door");
     assert_eq!(first.note.as_deref(), Some("Only this instance"));
     assert_eq!(first.material.as_deref(), Some("Painted HPL"));
     assert_eq!(

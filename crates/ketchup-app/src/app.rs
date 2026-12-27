@@ -105,6 +105,7 @@ pub(crate) mod joints_ui;
 #[cfg(test)]
 #[path = "app/joints_ui_tests.rs"]
 mod joints_ui_tests;
+mod kept_cards;
 pub(crate) mod lineweights;
 #[cfg(test)]
 #[path = "app/lineweights_tests.rs"]
@@ -136,6 +137,7 @@ mod ortho_tests;
 pub(crate) mod outline_offset;
 mod outliner;
 pub(crate) mod overlay_edges;
+mod part_card;
 pub(crate) mod patterns;
 pub(crate) mod pdm_activity;
 pub(crate) mod picked_face;

@@ -60,6 +60,27 @@ fn moving_one_part_names_the_pairs_it_changed_with_both_numbers() {
     );
 }
 
+/// Review run 1826: numbers rounded to 0.1 mm hid that an edit changed a fit.
+#[test]
+fn a_change_of_hundredths_is_told() {
+    let at = |x: &str| SHELF.replace("(2015, 0, 0)", &format!("({x}, 0, 0)"));
+    let numbers = |before: &str, after: &str| {
+        let changes = between(&at(before), &at(after));
+        let pair = of(&changes.relations, &["far", "near"]);
+        assert_eq!(pair.change, ChangeKind::Changed);
+        (pair.before.clone().unwrap(), pair.after.clone().unwrap())
+    };
+    let gap = |mm: f64| json!({"kind": "gap", "gap_mm": mm});
+    assert_eq!(numbers("2012", "2012.04"), (gap(2.0), gap(2.04)));
+    assert_eq!(numbers("2010.2", "2010.16"), (gap(0.2), gap(0.16)));
+    assert_eq!(numbers("2010.04", "2010.02"), (gap(0.04), gap(0.02)));
+    let (before, after) = numbers("2009.96", "2009.94");
+    assert_eq!(
+        (&before["depth_mm"], &after["depth_mm"]),
+        (&json!(0.04), &json!(0.06))
+    );
+}
+
 #[test]
 fn a_mere_number_keeps_only_what_differs_and_a_gone_neighbour_has_no_after() {
     let narrower = between(SHELF, &SHELF.replace("(2015, 0, 0)", "(2012, 0, 0)"));

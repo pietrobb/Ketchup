@@ -488,8 +488,10 @@ impl KetchupApp {
                 let label = self.catalog.text("viewer-note-occurrence");
                 ui.label(&label);
                 let mut text = settings.occurrence_note(&path).to_owned();
+                let program = self.program_card(&path);
                 let field = ui.add(
                     egui::TextEdit::multiline(&mut text)
+                        .hint_text(program.note.as_deref().unwrap_or("").to_owned())
                         .desired_rows(2)
                         .char_limit(MAX_VIEWER_NOTE_BYTES / 4),
                 );

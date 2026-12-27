@@ -1658,6 +1658,11 @@ impl KetchupApp {
         self.poll_style_library_saving(false);
         if let Some(program) = self.document.current_rule_program() {
             self.program_evaluations.warm(program, context);
+        } else if let Some(program) =
+            (self.part_cards_to_read().as_ref()).and_then(|r| r.rule_program())
+        {
+            self.program_evaluations.warm(program, context);
+            self.keep_part_cards();
         } else {
             self.program_evaluations.forget();
         }

@@ -122,9 +122,7 @@ fn a_pair_at_the_gap_limit_is_measured_and_kept_and_one_beyond_dropped() {
         );
         if listed {
             assert_eq!(relations[0].kind, RelationKind::Gap);
-            // gap_mm is rounded to 0.1 mm; 19.95 may be built as 19.9499…
-            let measured = relations[0].gap_mm.expect("a gap is measured");
-            assert!((measured - gap).abs() <= 0.05 + 1e-9, "{gap}: {measured}");
+            assert_eq!(relations[0].gap_mm, Some(gap));
         }
     }
 }

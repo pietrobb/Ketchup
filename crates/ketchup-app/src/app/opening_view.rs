@@ -33,7 +33,9 @@ fn usable(camera: &SavedCamera) -> bool {
 
 impl KetchupApp {
     /// Before a save: what is shown now becomes the view the file opens in.
+    /// The file keeps what a detached program said about its parts too.
     pub(super) fn keep_opening_view(&mut self) {
+        self.keep_part_cards();
         let view = OpeningView {
             camera: self.saved_camera(),
             style: self.view_style(),

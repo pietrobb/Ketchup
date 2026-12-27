@@ -113,12 +113,14 @@ pub struct Relation {
     pub approx: bool,
 }
 
-fn round1(value: f64) -> f64 {
-    (value * 10.0).round() / 10.0 + 0.0
+/// Three decimals, as the measured values of the issues: coarser ones hide
+/// from [`crate::changes`] that an edit changed a fit (review run 1826).
+fn round3(value: f64) -> f64 {
+    (value * 1000.0).round() / 1000.0 + 0.0
 }
 
 fn round_direction(direction: [f64; 3]) -> [f64; 3] {
-    direction.map(|value| (value * 1000.0).round() / 1000.0 + 0.0)
+    direction.map(round3)
 }
 
 pub(crate) fn polygon_area(points: &[[f64; 3]]) -> f64 {
@@ -288,7 +290,7 @@ fn relate<'a>(
         if gap > GAP_LIMIT_MM && joint.is_none() {
             return None;
         }
-        relation.gap_mm = Some(round1(gap));
+        relation.gap_mm = Some(round3(gap));
         relation.approx = !validate::boxes_settle(a, b);
     } else if separation >= -CONTACT_FIT_MM {
         match faces.contact(a, b) {
@@ -313,10 +315,10 @@ fn relate<'a>(
             let (depth, axis) = insertion(inserted, &vertices);
             let towards: [f64; 3] = std::array::from_fn(|i| ob.centre[i] - oa.centre[i]);
             let sign = if dot(axis, towards) < 0.0 { -1.0 } else { 1.0 };
-            relation.depth_mm = Some(round1(depth));
+            relation.depth_mm = Some(round3(depth));
             relation.direction = round_direction(axis.map(|value| value * sign));
         } else {
-            relation.depth_mm = Some(round1(-separation));
+            relation.depth_mm = Some(round3(-separation));
         }
         relation.cut_in = cut_in;
     }
@@ -368,7 +370,7 @@ fn exact_relation(a: &Part, b: &Part, mut relation: Relation, pair: ExactPair) -
         relation.kind = RelationKind::Touch;
     } else {
         relation.kind = RelationKind::Gap;
-        relation.gap_mm = pair.distance_mm.map(round1);
+        relation.gap_mm = pair.distance_mm.map(round3);
         if let (None, (Some(_), _)) = (relation.gap_mm, on_boxes) {
             (relation.gap_mm, relation.approx) = on_boxes;
         }

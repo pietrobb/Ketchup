@@ -1,0 +1,466 @@
+//! What the selected part is and what it is for: the readable title and the note the
+//! program gives it with `describe()`, and the notes typed for the Viewer. The Viewer
+//! package carries the same ones. They stay when an edit detaches the program.
+use super::kept_cards::CardsUnread;
+use crate::program_evaluation::Lookup;
+use crate::*;
+
+/// What `describe()` says about one part.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ProgramCard {
+    pub(crate) title: Option<String>,
+    pub(crate) note: Option<String>,
+}
+
+/// The title and the notes shown for one part, the most particular note first.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PartCard {
+    pub(crate) title: Option<String>,
+    pub(crate) notes: Vec<String>,
+}
+
+impl KetchupApp {
+    /// What the evaluated program says about the part at `path`, or said before an edit
+    /// detached it; nothing while it is still being evaluated.
+    pub(crate) fn program_card(&self, path: &InstancePath) -> ProgramCard {
+        let Some(program) = self.document.current_rule_program() else {
+            return match self.detached_cards() {
+                Ok(cards) => cards
+                    .get(path)
+                    .map_or_else(ProgramCard::default, Clone::clone),
+                Err(CardsUnread::Pending | CardsUnread::Failed) => ProgramCard::default(),
+            };
+        };
+        let Lookup::Ready(Ok(evaluated)) = self.program_evaluations.try_get(program) else {
+            return ProgramCard::default();
+        };
+        let snapshot = self.document.current();
+        ketchup_application::rule_program_part_name(&snapshot, path)
+            .and_then(|name| evaluated.model.part(&name))
+            .map_or_else(ProgramCard::default, |part| ProgramCard {
+                title: part.title().map(str::to_owned),
+                note: part.note().map(str::to_owned),
+            })
+    }
+
+    /// The card of the part at `path`. A note typed for this one occurrence replaces the
+    /// program's; the note of its component follows. Typed notes that cannot be read are
+    /// said to be so.
+    pub(crate) fn part_card(&self, path: &InstancePath) -> PartCard {
+        let ProgramCard { title, note } = self.program_card(path);
+        let note = note.or_else(|| self.unread_program_card());
+        let Some(settings) = self.stored_viewer_settings().ok() else {
+            let unreadable = self.catalog.text("viewer-notes-unreadable");
+            return PartCard {
+                title,
+                notes: note.into_iter().chain([unreadable]).collect(),
+            };
+        };
+        let typed = Some(settings.occurrence_note(path))
+            .filter(|note| !note.is_empty())
+            .map(str::to_owned);
+        let shared = self
+            .document
+            .current()
+            .resolve_instance_path(path)
+            .ok()
+            .map(|resolved| settings.definition_note(resolved.definition_id).to_owned())
+            .filter(|note| !note.is_empty());
+        PartCard {
+            title,
+            notes: typed.or(note).into_iter().chain(shared).collect(),
+        }
+    }
+
+    /// Says that the descriptions of a program an edit detached are not read yet or
+    /// cannot be, so that a part does not look as if it had none.
+    fn unread_program_card(&self) -> Option<String> {
+        if self.document.current_rule_program().is_some() {
+            return None;
+        }
+        let key = match self.detached_cards().err()? {
+            CardsUnread::Pending => "part-card-pending",
+            CardsUnread::Failed => "part-card-failed",
+        };
+        Some(self.catalog.text(key))
+    }
+
+    /// The title and notes under the name on the selection card, whole and wrapped.
+    pub(super) fn show_part_card(&self, ui: &mut egui::Ui, path: &InstancePath) {
+        let card = self.part_card(path);
+        if let Some(title) = &card.title {
+            ui.add(egui::Label::new(egui::RichText::new(title).strong()).wrap());
+        }
+        for note in &card.notes {
+            ui.add(egui::Label::new(note).wrap());
+        }
+    }
+
+    /// The part a click on a group or component landed on, by name, with its title and
+    /// notes: the whole object is selected, the question is about that part.
+    pub(super) fn show_clicked_part_card(&self, ui: &mut egui::Ui) {
+        let Some((clicked, _)) = &self.selection.clicked else {
+            return;
+        };
+        let path = &clicked.instance_path;
+        let name = ketchup_application::rule_program_part_name(&self.document.current(), path)
+            .unwrap_or_else(|| self.object_name(&PickedObject::Occurrence(path.clone())));
+        let line = self
+            .catalog
+            .format("selection-clicked-part", &BTreeMap::from([("name", name)]));
+        ui.add(egui::Label::new(line).wrap());
+        self.show_part_card(ui, path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::viewer_settings_tests::install_geometry;
+    use egui_kittest::{Harness, kittest::Queryable as _};
+    use ketchup_model::document::RuleProgramSource;
+
+    const TITLE: &str = "Západka dosky";
+    const NOTE: &str = "Drží dosku plošných spojov, aby nevypadla.";
+
+    fn app(source: &str) -> KetchupApp {
+        let mut app = KetchupApp::new();
+        app.apply_program_source(
+            RuleProgramSource {
+                variants: Default::default(),
+                file_name: "card.star".into(),
+                source: source.into(),
+                overrides: BTreeMap::new(),
+            },
+            true,
+        )
+        .expect("program");
+        app
+    }
+
+    fn described(more: &str) -> KetchupApp {
+        app(&format!(
+            "a = box(\"zapadka_1\", (20, 30, 40), attributes={{\"grain\": \"x\"}})\n\
+             describe(a, title=\"{TITLE}\", note=\"{NOTE}\")\n{more}"
+        ))
+    }
+
+    fn root(app: &KetchupApp, name: &str) -> InstancePath {
+        let snapshot = app.document.current();
+        let mut parts = snapshot.occurrences();
+        InstancePath::root(parts.find(|part| part.name() == name).expect(name).id())
+    }
+
+    #[test]
+    fn a_click_on_a_part_shows_its_title_and_note_on_every_tab() {
+        let mut app = described("box(\"plain\", (20, 30, 40), at=(100, 0, 0))\n");
+        let (part, plain) = (root(&app, "zapadka_1"), root(&app, "plain"));
+        app.selection
+            .select_occurrence(part.root_occurrence(), false);
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(1600.0, 1000.0))
+            .build_state(|context, app: &mut KetchupApp| app.ui(context), app);
+        for tab in DockTab::ALL {
+            harness.state_mut().window.dock_tab = Some(tab);
+            harness.run_steps(3);
+            assert!(harness.query_by_label(TITLE).is_some(), "title on {tab:?}");
+            assert!(harness.query_by_label(NOTE).is_some(), "note on {tab:?}");
+        }
+        harness
+            .state_mut()
+            .selection
+            .select_occurrence(plain.root_occurrence(), false);
+        harness.run_steps(3);
+        assert!(harness.query_by_label(TITLE).is_none());
+        assert!(harness.query_by_label(NOTE).is_none());
+    }
+
+    fn clicked(name: &str) -> String {
+        KetchupApp::new().catalog.format(
+            "selection-clicked-part",
+            &BTreeMap::from([("name", name.to_owned())]),
+        )
+    }
+
+    /// Clicks the part named `name` in the viewport and gives what the card then shows.
+    fn click<'a>(app: &'a mut KetchupApp, name: &str) -> Harness<'a, &'a mut KetchupApp> {
+        let snapshot = app.document.current();
+        let part = (snapshot.scene_query().into_iter())
+            .find(|part| {
+                ketchup_application::rule_program_part_name(&snapshot, &part.instance_path)
+                    .as_deref()
+                    == Some(name)
+            })
+            .expect(name);
+        let target = SelectionId {
+            definition_id: part.definition_id,
+            instance_path: part.instance_path.clone(),
+            element: ElementId::Face {
+                axis: Axis::Z,
+                side: Side::Maximum,
+            },
+        };
+        app.select_from_viewport(Some(target), false);
+        let (clicked, _) = app.selection.clicked.as_ref().expect("a part of an object");
+        assert_eq!(clicked.instance_path, part.instance_path);
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(1600.0, 1000.0))
+            .build_state(|context, app: &mut &mut KetchupApp| app.ui(context), app);
+        harness.run_steps(3);
+        harness
+    }
+
+    #[test]
+    fn a_click_on_a_part_of_a_group_shows_its_title_and_note() {
+        let mut app = described(
+            "b = box(\"plain\", (20, 30, 40), at=(20, 0, 0))\ngroup(\"celok\", [a, b])\n",
+        );
+        let harness = click(&mut app, "zapadka_1");
+        let group = harness.state().selection.single_group().expect("group");
+        assert!(harness.query_by_label(&clicked("zapadka_1")).is_some());
+        assert!(harness.query_by_label(TITLE).is_some());
+        assert!(harness.query_by_label(NOTE).is_some());
+        drop(harness);
+        let mut harness = click(&mut app, "plain");
+        assert!(harness.query_by_label(&clicked("plain")).is_some());
+        assert!(harness.query_by_label(TITLE).is_none());
+        assert!(harness.query_by_label(NOTE).is_none());
+        // Selected from the list, no one part of the group was pointed at.
+        harness.state_mut().select_group(group);
+        harness.run_steps(3);
+        assert!(harness.query_by_label(&clicked("plain")).is_none());
+    }
+
+    #[test]
+    fn a_click_on_a_part_of_a_component_shows_its_title_and_note() {
+        let mut app = described(
+            "b = box(\"plain\", (20, 30, 40), at=(20, 0, 0))\n\
+             component(\"celok\", [a, b])\ninstance(\"druhy\", \"celok\", at=(100, 0, 0))\n",
+        );
+        let harness = click(&mut app, "druhy/zapadka_1");
+        assert!(
+            harness
+                .query_by_label(&clicked("druhy/zapadka_1"))
+                .is_some()
+        );
+        assert!(harness.query_by_label(TITLE).is_some());
+        assert!(harness.query_by_label(NOTE).is_some());
+        drop(harness);
+        let harness = click(&mut app, "druhy/plain");
+        assert!(harness.query_by_label(TITLE).is_none());
+    }
+
+    #[test]
+    fn the_viewer_gets_the_title_and_note_of_the_card_and_a_typed_note_replaces_the_program_s() {
+        let mut app = described("");
+        // The fixture holds the geometry of one component.
+        install_geometry(&mut app);
+        let scene = app.save_view("Front").expect("scene");
+        let part = root(&app, "zapadka_1");
+        let exported = |app: &KetchupApp| {
+            let viewport = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+            let package = app
+                .current_model_viewer_export(&[scene], viewport)
+                .expect("export")
+                .package;
+            let mut parts = package.manifest.occurrences.into_iter();
+            parts.find(|item| item.name == TITLE).expect("titled part")
+        };
+        let item = exported(&app);
+        assert_eq!(item.note.as_deref(), Some(NOTE));
+        assert_eq!(item.attributes.keys().collect::<Vec<_>>(), ["grain"]);
+        assert_eq!(app.part_card(&part).notes, [NOTE]);
+
+        assert!(app.set_viewer_occurrence_note(&part, "Len táto"));
+        assert_eq!(app.part_card(&part).notes, ["Len táto"]);
+        assert_eq!(exported(&app).note.as_deref(), Some("Len táto"));
+    }
+
+    #[test]
+    fn typed_notes_that_cannot_be_read_are_said_to_be_so_beside_the_program_s() {
+        let mut app = described("");
+        app.file.container_data.set_extension(
+            ketchup_model::persistence::ExtensionEntry::new(
+                "org.ketchup.viewer",
+                "sharing-v1.json",
+                false,
+                b"{\"definition_notes\": 7".to_vec(),
+            )
+            .expect("entry"),
+        );
+        let unreadable = app.catalog.text("viewer-notes-unreadable");
+        let card = app.part_card(&root(&app, "zapadka_1"));
+        assert_eq!(card.title.as_deref(), Some(TITLE));
+        assert_eq!(card.notes, [NOTE.to_owned(), unreadable]);
+    }
+
+    /// Scales the part named `name` by hand, which no program can write.
+    fn scale(app: &mut KetchupApp, name: &str) {
+        let id = root(app, name).root_occurrence();
+        let snapshot = app.document.current();
+        let transform = snapshot.occurrence(id).expect(name).transform();
+        let twice = Transform::from_matrix([
+            2.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ])
+        .expect("scale");
+        app.apply_batch_with_work_recovery(&CommandBatch::new(vec![
+            CanonicalCommand::SetOccurrenceTransform {
+                id,
+                transform: transform.compose(twice),
+            },
+        ]))
+        .expect("scaled");
+    }
+
+    #[test]
+    fn a_part_keeps_its_title_and_note_when_an_edit_of_another_detaches_the_program() {
+        let mut app = described("box(\"plain\", (20, 30, 40), at=(100, 0, 0))\n");
+        let part = root(&app, "zapadka_1");
+        let card = PartCard {
+            title: Some(TITLE.to_owned()),
+            notes: vec![NOTE.to_owned()],
+        };
+        assert_eq!(app.part_card(&part), card);
+        scale(&mut app, "plain");
+        assert!(app.document.current_rule_program().is_none());
+        assert_eq!(root(&app, "zapadka_1"), part);
+        assert_eq!(app.part_card(&part), card, "after the edit");
+        let exported = |app: &KetchupApp| {
+            let viewport = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+            let paths = [part.clone(), root(app, "plain")];
+            let data = app.viewer_source_data(&paths, &[], viewport);
+            let mut occurrences = data.expect("source data").occurrences;
+            let item = occurrences.remove(&part).expect("described part");
+            assert!(occurrences.is_empty(), "nothing is said of the other part");
+            (item.title, item.note)
+        };
+        let told = (Some(TITLE.to_owned()), Some(NOTE.to_owned()));
+        assert_eq!(exported(&app), told);
+
+        // More edits than Undo steps back over: the program is out of the history.
+        for _ in 0..=ketchup_model::tolerance::limits::UNDO_REVISIONS {
+            scale(&mut app, "plain");
+        }
+        assert!(app.document.detached_rule_program().is_none());
+        assert_eq!(app.part_card(&part), card, "after many edits");
+
+        let folder = tempfile::tempdir().expect("folder");
+        let path = folder.path().join("card.ketchup");
+        assert!(app.save_document_to(&path), "{}", app.digest);
+        drop(app);
+        let mut opened = KetchupApp::new();
+        assert!(opened.open_document_from(&path), "{}", opened.digest);
+        assert!(opened.document.current_rule_program().is_none());
+        assert_eq!(opened.part_card(&part), card, "after opening the file");
+        assert_eq!(exported(&opened), told);
+        assert!(opened.set_viewer_occurrence_note(&part, "Len táto"));
+        assert_eq!(opened.part_card(&part).notes, ["Len táto"]);
+    }
+
+    #[test]
+    fn a_file_saved_right_after_the_detaching_edit_keeps_the_titles() {
+        let mut app = described("box(\"plain\", (20, 30, 40), at=(100, 0, 0))\n");
+        let part = root(&app, "zapadka_1");
+        scale(&mut app, "plain");
+        let folder = tempfile::tempdir().expect("folder");
+        let path = folder.path().join("card.ketchup");
+        assert!(app.save_document_to(&path), "{}", app.digest);
+        drop(app);
+        let mut opened = KetchupApp::new();
+        assert!(opened.open_document_from(&path), "{}", opened.digest);
+        assert!(opened.part_cards_to_read().is_none(), "nothing to evaluate");
+        assert_eq!(opened.part_card(&part).title.as_deref(), Some(TITLE));
+    }
+
+    #[test]
+    fn the_card_says_that_a_detached_program_is_still_being_read() {
+        let mut app = described("box(\"plain\", (20, 30, 40), at=(100, 0, 0))\n");
+        let part = root(&app, "zapadka_1");
+        let program = app
+            .document
+            .current_rule_program()
+            .expect("program")
+            .clone();
+        let evaluation = crate::program_evaluation::ProgramEvaluations::evaluate_for_test(&program);
+        let held = app.program_evaluations.hold(&program);
+        scale(&mut app, "plain");
+        let pending = app.catalog.text("part-card-pending");
+        assert_eq!(app.part_card(&part).title, None);
+        assert_eq!(app.part_card(&part).notes, [pending]);
+        held.send(evaluation).expect("evaluation");
+        assert_eq!(app.part_card(&part).title.as_deref(), Some(TITLE));
+        assert_eq!(app.part_card(&part).notes, [NOTE]);
+    }
+
+    #[test]
+    fn a_program_applied_again_replaces_the_kept_titles() {
+        let mut app = described("box(\"plain\", (20, 30, 40), at=(100, 0, 0))\n");
+        let part = root(&app, "zapadka_1");
+        let mut program = app
+            .document
+            .current_rule_program()
+            .expect("program")
+            .clone();
+        scale(&mut app, "plain");
+        assert_eq!(app.part_card(&part).title.as_deref(), Some(TITLE));
+        assert!(app.undo());
+        program.source = program.source.replace(TITLE, "Nová západka");
+        app.apply_program_source(program, true).expect("renamed");
+        scale(&mut app, "plain");
+        assert_eq!(root(&app, "zapadka_1"), part);
+        assert_eq!(app.part_card(&part).title.as_deref(), Some("Nová západka"));
+    }
+
+    #[test]
+    fn a_part_drawn_under_the_id_of_a_deleted_one_does_not_take_over_its_title() {
+        let mut app = app(&format!(
+            "box(\"plain\", (20, 30, 40), at=(100, 0, 0))\n\
+             describe(box(\"zapadka_1\", (20, 30, 40)), title=\"{TITLE}\")\n"
+        ));
+        let part = root(&app, "zapadka_1");
+        let id = part.root_occurrence();
+        scale(&mut app, "plain");
+        let title = |app: &KetchupApp| app.part_card(&part).title;
+        assert_eq!(title(&app).as_deref(), Some(TITLE));
+        let edit = |app: &mut KetchupApp, command| {
+            app.apply_batch_with_work_recovery(&CommandBatch::new(vec![command]))
+                .expect("edit");
+        };
+        edit(&mut app, CanonicalCommand::DeleteOccurrence { id });
+        let snapshot = app.document.current();
+        let plain = snapshot.occurrences().next().expect("plain");
+        edit(
+            &mut app,
+            CanonicalCommand::CreateOccurrence {
+                id,
+                definition_id: plain.definition_id(),
+                name: "druhy".to_owned(),
+                transform: plain.transform(),
+                parent: None,
+                tags: BTreeSet::new(),
+                visible: true,
+            },
+        );
+        assert_eq!(root(&app, "druhy"), part);
+        assert_eq!(title(&app), None);
+        assert!(app.undo() && app.undo());
+        assert_eq!(title(&app).as_deref(), Some(TITLE));
+        assert!(app.redo() && app.redo());
+        assert_eq!(title(&app), None);
+    }
+
+    #[test]
+    fn describing_a_part_later_keeps_its_id() {
+        let mut app = app("box(\"a\", (20, 30, 40))\n");
+        let before = root(&app, "a");
+        let mut source = app
+            .document
+            .current_rule_program()
+            .expect("program")
+            .clone();
+        source.source.push_str("describe(\"a\", title=\"Noha\")\n");
+        app.apply_program_source(source, true).expect("described");
+        assert_eq!(root(&app, "a"), before);
+        assert_eq!(app.part_card(&before).title.as_deref(), Some("Noha"));
+    }
+}

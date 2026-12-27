@@ -1564,7 +1564,7 @@ mod tests {
             .map(|issue| issue["kind"].clone())
             .collect();
         assert_eq!(kinds, [json!("floating_part")], "{checked}");
-        assert_eq!(checked["relations"][0]["gap_mm"], 19.7, "{checked}");
+        assert_eq!(checked["relations"][0]["gap_mm"], 19.706, "{checked}");
         // The check left the session's document alone.
         assert!(server.session.snapshot().definitions().next().is_none());
         let built = request(&mut server, "program_apply", json!({"source": source}));

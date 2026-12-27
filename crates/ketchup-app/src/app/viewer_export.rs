@@ -1,6 +1,8 @@
 //! File > Export for Viewer: collects the current model, the author's Viewer
 //! settings and the shared scenes, then writes the package and its loss report.
 
+use super::kept_cards::CardsUnread;
+use super::part_card::ProgramCard;
 use super::viewer_settings::ViewerSettings;
 use crate::program_evaluation::Lookup;
 use crate::*;
@@ -88,6 +90,7 @@ impl KetchupApp {
             results: self.exact.results.clone(),
             annotations: self.annotations_to_export()?,
             evaluated,
+            detached: self.viewer_detached_cards()?,
             saved_views: saved_views.to_vec(),
             viewport,
             settings,
@@ -107,10 +110,27 @@ impl KetchupApp {
             &snapshot,
             self.exact_results_for_snapshot(&snapshot),
             evaluated.as_deref(),
+            &self.viewer_detached_cards()?,
             paths,
             saved_views,
             viewport,
         )
+    }
+
+    /// The titles and notes of the parts of a program an edit detached. One that no longer
+    /// evaluates does not stop the export of the model drawn on by hand since.
+    fn viewer_detached_cards(&self) -> Result<BTreeMap<InstancePath, ProgramCard>, Rejection> {
+        if self.document.current_rule_program().is_some() {
+            return Ok(BTreeMap::new());
+        }
+        match self.detached_cards() {
+            Ok(cards) => Ok(cards),
+            Err(CardsUnread::Failed) => Ok(BTreeMap::new()),
+            Err(CardsUnread::Pending) => Err(source_error(
+                "program",
+                "The descriptions of the detached program's parts are still being read.",
+            )),
+        }
     }
 
     fn viewer_program_metadata(
@@ -137,6 +157,7 @@ impl KetchupApp {
         snapshot: &Snapshot,
         results: Option<&ExactResultRegistry>,
         evaluated: Option<&ketchup_program::Evaluated>,
+        detached: &BTreeMap<InstancePath, ProgramCard>,
         paths: &[InstancePath],
         saved_views: &[SavedViewId],
         viewport: Rect,
@@ -161,6 +182,16 @@ impl KetchupApp {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let Some(evaluated) = evaluated else {
+            for (path, _) in resolved {
+                if let Some(card) = detached.get(path) {
+                    let metadata = OccurrenceMetadata {
+                        title: card.title.clone(),
+                        note: card.note.clone(),
+                        ..OccurrenceMetadata::default()
+                    };
+                    data.occurrences.insert(path.clone(), metadata);
+                }
+            }
             return Ok(data);
         };
         let parts = evaluated.model.parts_by_name();
@@ -185,12 +216,15 @@ impl KetchupApp {
                     "Shared component occurrences have conflicting authored dimensions.",
                 ));
             }
+            let mut attributes = part.attributes.clone();
+            attributes.retain(|key, _| !key.starts_with(ketchup_program::model::CARD_NAMESPACE));
             data.occurrences.insert(
                 path.clone(),
                 OccurrenceMetadata {
+                    title: part.title().map(str::to_owned),
+                    note: part.note().map(str::to_owned),
                     material: part.material.clone(),
-                    attributes: part.attributes.clone(),
-                    ..OccurrenceMetadata::default()
+                    attributes,
                 },
             );
         }
@@ -204,6 +238,7 @@ pub(super) struct ViewerExportInput {
     results: ExactResultRegistry,
     annotations: Arc<FollowedAnnotations>,
     evaluated: Option<Arc<ketchup_program::Evaluated>>,
+    detached: BTreeMap<InstancePath, ProgramCard>,
     saved_views: Vec<SavedViewId>,
     viewport: Rect,
 }
@@ -241,6 +276,7 @@ impl ViewerExportInput {
             &self.snapshot,
             Some(&self.results),
             self.evaluated.as_deref(),
+            &self.detached,
             &paths,
             &self.saved_views,
             self.viewport,
@@ -281,7 +317,8 @@ impl ViewerExportInput {
 }
 
 /// Notes of exported definitions and paths only; the exporter ignores notes of
-/// components that are not in the package.
+/// components that are not in the package. A note typed for one occurrence replaces the
+/// program's, as on the selection card ([`KetchupApp::part_card`]).
 fn apply_author_notes(settings: &ViewerSettings, data: &mut ViewerExportData) {
     for (&id, note) in &settings.definition_notes {
         data.definitions.entry(DefinitionId(id)).or_default().note = Some(note.clone());
