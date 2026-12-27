@@ -325,6 +325,76 @@ fn a_slip_inside_the_box_of_an_angle_is_named_and_the_clearance_of_a_fit_is_not(
     }
 }
 
+/// Review run 1820: the hollow of a part whose solid is not followed counted as
+/// material, so what stood in it near one wall passed for a fit.
+#[test]
+fn a_slip_inside_a_hollow_part_is_named_whichever_operation_hollowed_it() {
+    let _turn = crate::integration_support::file_turn();
+    let tray = "tray=box('tray',(200,200,100),grounded=True)\n";
+    let block = "block=box('block',(50,50,50),at=(5.3,75,20),grounded=True)\n";
+    let shelled = format!("{tray}shell(tray,thickness=5,open=['z+'])\n{block}");
+    let pocketed = format!("{tray}pocket(tray,'z+',rect=(5,5,195,195),depth=95)\n{block}");
+    let half = "tray=revolve('tray',profile=[(100,0),(105,0),(105,100),(100,100)],axis=[(0,0),(0,1)],angle=180,grounded=True)\n";
+    let turned = format!("{half}block=box('block',(20,40,20),at=(79.197,30,-10),grounded=True)\n");
+    // Right through the hollow, out at both ends (review run 1822): the ends of
+    // the box of a solid that is not followed are no walls to a bar in them.
+    let through =
+        format!("{half}block=box('block',(20,120,20),at=(79.197,-10,-10),grounded=True)\n");
+    let through_whole = through.replace("angle=180", "angle=360");
+    let channel = "channel=sweep('channel',profile=[(0,0),(50,0),(50,40),(45,40),(45,5),(5,5),(5,40),(0,40)],path=[(0,0,0),(0,0,200)],grounded=True)\n\
+                   rail=box('rail',(20,20,220),at=(-25.3,10,-10),grounded=True)\n"
+        .to_owned();
+    // Fits: a lid's lip between the walls of the hollow, and a peg in a slot
+    // through a wall, also of a solid that is not followed.
+    let lip = format!(
+        "{tray}shell(tray,thickness=5,open=['z+'])\n\
+         lip=box('lip',(189.4,189.4,10),at=(5.3,5.3,88),grounded=True)\n"
+    );
+    let peg = format!(
+        "{tray}shell(tray,thickness=5,open=['z+'])\n\
+         slot=box('slot',(10,10,10),at=(-2,95,45),tool=True)\nsubtract(tray,slot)\n\
+         peg=box('peg',(30,9.4,9.4),at=(-10,95.3,45.3),grounded=True)\n"
+    );
+    let turned_peg = format!(
+        "{half}slot=box('slot',(20,10,60),at=(95,45,-30),tool=True)\nsubtract(tray,slot)\n\
+         peg=box('peg',(30,9.4,9.4),at=(90,45.3,-4.7),grounded=True)\n"
+    );
+    let swept = "board=box('board',(100,100,18),grounded=True)\n\
+                 pocket(board,'z+',rect=(45,45,55,55),depth=18)\n\
+                 bar=sweep('bar',profile=[(-4.7,-4.7),(4.7,-4.7),(4.7,4.7),(-4.7,4.7)],path=[(50,50,-20),(50,50,60)],grounded=True)\n"
+        .to_owned();
+    for (source, named) in [
+        (&pocketed, true),
+        (&shelled, true),
+        (&turned, true),
+        (&through_whole, true),
+        (&through, true),
+        (&channel, true),
+        (&lip, false),
+        (&peg, false),
+        (&turned_peg, false),
+        (&swept, false),
+    ] {
+        let (report, exact) = checked(source.clone());
+        let near: Vec<_> = (report.issues.iter())
+            .filter(|issue| issue.kind.starts_with("near_gap"))
+            .collect();
+        assert_eq!(exact["state"], "verified", "{source}: {exact}");
+        // The fits are as near: silent because they are fits.
+        let gap = report.relations.iter().find_map(|r| r.gap_mm);
+        assert!(
+            gap.is_some_and(|mm| (mm - 0.3).abs() < 0.001),
+            "{source}: {gap:?}"
+        );
+        assert_eq!(near.len(), usize::from(named), "{source}: {near:?}");
+        assert!(
+            near.iter()
+                .all(|issue| issue.kind == "near_gap" && issue.message.contains("0.3 mm apart")),
+            "{near:?}"
+        );
+    }
+}
+
 /// Review run 1751: with a layer hidden, a measured collision of shaped parts
 /// on it became `collision_unverified`, a stated gap stayed unmeasured, and the
 /// advice to validate again could not help.
