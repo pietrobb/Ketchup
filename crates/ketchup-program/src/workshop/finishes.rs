@@ -82,6 +82,17 @@ impl Prism {
         self.place(foot, height.clamp(0.0, self.height))
     }
 
+    /// The edge it lies along, at its start or its `far` end.
+    pub fn end(&self, far: bool) -> [f64; 3] {
+        self.place([0.0; 2], if far { self.height } else { 0.0 })
+    }
+
+    /// Whether `point` lies across that end.
+    pub fn ends_at(&self, point: [f64; 3], far: bool) -> bool {
+        let end = if far { self.height } else { 0.0 };
+        (self.local(point).1 - end).abs() <= PROBE_MM
+    }
+
     fn corners(&self) -> Vec<[f64; 3]> {
         (self.section.iter().flatten())
             .flat_map(|at| [0.0, self.height].map(|height| self.place(*at, height)))
@@ -178,11 +189,19 @@ fn near(a: [[f64; 3]; 2], b: [[f64; 3]; 2], reach: f64) -> bool {
     (0..3).all(|i| a[0][i] - b[1][i] < reach && b[0][i] - a[1][i] < reach)
 }
 
+/// What a straight piece of a finished edge takes away.
+pub(super) struct Piece {
+    pub prism: Prism,
+    /// The two faces the edge lies between there, as `chamfer()` names them.
+    pub edge: String,
+    bounds: [[f64; 3]; 2],
+}
+
 /// What one finished edge takes away: a prism for each straight piece of it,
 /// in their order along the edge.
 pub(super) struct Taken<'a> {
     pub name: &'a str,
-    pieces: Vec<(Prism, [[f64; 3]; 2])>,
+    pub pieces: Vec<Piece>,
     /// Whether the last piece runs into the first.
     closed: bool,
 }
@@ -190,7 +209,8 @@ pub(super) struct Taken<'a> {
 /// The gaps between machining and a finish that are thinner than asked for.
 #[derive(Default)]
 pub(super) struct Walls {
-    pub thin: Vec<Gap>,
+    /// Each with the piece of the finish it is to.
+    pub thin: Vec<(usize, Gap)>,
     /// Those not told from the gap opening out where the two meet.
     pub unsure: Vec<Gap>,
 }
@@ -202,23 +222,26 @@ impl Taken<'_> {
         let thinner = |gaps: Vec<Gap>| {
             (gaps.into_iter()).filter(move |(wall, ..)| *wall < least - CONTACT_FIT_MM)
         };
-        let apart: Option<Vec<_>> = (self.pieces.iter())
-            .filter(|(_, bounds)| near(*bounds, around, least))
-            .map(|(piece, _)| machined.gaps(piece, least))
+        let apart: Option<Vec<_>> = (self.pieces.iter().enumerate())
+            .filter(|(_, piece)| near(piece.bounds, around, least))
+            .map(|(index, piece)| Some((index, machined.gaps(&piece.prism, least)?)))
             .collect();
         if let Some(gaps) = apart {
             return Walls {
-                thin: thinner(gaps.concat()).collect(),
+                thin: (gaps.into_iter())
+                    .flat_map(|(index, gaps)| thinner(gaps).map(move |gap| (index, gap)))
+                    .collect(),
                 unsure: Vec::new(),
             };
         }
         // The two meet, and are one shape there. The rest of the edge can still
         // come near the machining (review run 1725): it is read piece by piece.
         let mut walls = Walls::default();
-        for (index, (piece, bounds)) in self.pieces.iter().enumerate() {
-            if !near(*bounds, around, least) {
+        for (index, piece) in self.pieces.iter().enumerate() {
+            if !near(piece.bounds, around, least) {
                 continue;
             }
+            let piece = &piece.prism;
             let mut to = 0.0;
             while to < piece.height {
                 let from = to;
@@ -234,20 +257,25 @@ impl Taken<'_> {
                 let Some(gaps) = machined.gaps(&slice, least) else {
                     continue;
                 };
-                let Some((wall, start, end)) =
-                    (gaps.iter().copied()).min_by(|a, b| a.0.total_cmp(&b.0))
+                let Some(nearest) = (gaps.iter().copied()).min_by(|a, b| a.0.total_cmp(&b.0))
                 else {
                     continue;
                 };
                 // Where the line across leans along the edge, a neighbouring
                 // piece is nearer yet, unless the edge ends here.
-                let lean = dot(sub(end, start), slice.axes[2]) / wall;
+                let lean = |(wall, start, end): &Gap| dot(sub(*end, *start), slice.axes[2]) / wall;
                 let first = index == 0 && from <= 0.0;
                 let last = index + 1 == self.pieces.len() && to >= piece.height;
-                let ends = !self.closed && (first && lean > 0.0 || last && lean < 0.0);
-                if ends || lean.abs() <= LEANS[0] {
-                    walls.thin.extend(thinner(gaps));
-                } else if lean.abs() < LEANS[1] {
+                let across = |gap: &Gap| {
+                    let lean = lean(gap);
+                    let ends = !self.closed && (first && lean > 0.0 || last && lean < 0.0);
+                    ends || lean.abs() <= LEANS[0]
+                };
+                if across(&nearest) {
+                    // Not those along the edge from another side of the machining.
+                    let gaps = thinner(gaps).filter(across);
+                    walls.thin.extend(gaps.map(|gap| (index, gap)));
+                } else if lean(&nearest).abs() < LEANS[1] {
                     walls.unsure.extend(thinner(gaps));
                 }
             }
@@ -528,6 +556,24 @@ struct Run {
     touched: Vec<String>,
 }
 
+impl Run {
+    /// What each of the sides is called; one an earlier finish put in a corner
+    /// has no name of its own.
+    fn names(&self) -> Vec<String> {
+        let first = usize::from(self.ends.is_some());
+        let count = self.touched.len();
+        (first..first + self.segments.len())
+            .map(|index| {
+                if self.touched[index].is_empty() {
+                    format!("corner after {}", self.touched[(index + count - 1) % count])
+                } else {
+                    self.touched[index].clone()
+                }
+            })
+            .collect()
+    }
+}
+
 impl Side<'_> {
     fn segment(&self) -> &ProgramProfileSegment {
         &self.segments[self.index]
@@ -611,9 +657,9 @@ impl Side<'_> {
     fn end_edge(
         &self,
         part: &Part,
-        (z, inward): (f64, f64),
+        (z, inward, end): (f64, f64, &str),
         (index, finish): (usize, &ProgramEdgeFillet),
-    ) -> Option<Vec<Prism>> {
+    ) -> Option<Vec<(Prism, String)>> {
         let reaches = self.z.iter().any(|own| {
             (self.carried(part, [0.0; 2], *own, [0.0; 2]).0[2] - z).abs() <= CONTACT_FIT_MM
         });
@@ -634,6 +680,11 @@ impl Side<'_> {
         let mut points = profile_outline(&run.segments);
         points.extend(run.segments.last().map(|segment| segment.end_mm));
         let last = points.len() - 2;
+        let cut = if self.cut.is_empty() { "" } else { "." };
+        let names = (run.names().into_iter().zip(&run.segments)).flat_map(|(name, segment)| {
+            let pieces = profile_outline(std::slice::from_ref(segment)).len();
+            std::iter::repeat_n(format!("{end}/{}{cut}{name}", self.cut), pieces)
+        });
         let pieces = points.windows(2).enumerate().map(|(index, pair)| {
             let step = sub2(pair[1], pair[0]);
             let size = step[0].hypot(step[1]);
@@ -651,7 +702,7 @@ impl Side<'_> {
                 section: section(finish, std::f64::consts::FRAC_PI_2),
             }
         });
-        Some(pieces.collect())
+        Some(pieces.zip(names).collect())
     }
 
     /// Along the edge with `other` of the same outline.
@@ -762,11 +813,13 @@ fn runs_off(
     Some(false)
 }
 
+/// What `finish` takes along the edge between two faces, by the faces each
+/// piece of it lies between.
 fn edge(
     part: &Part,
     (index, finish): (usize, &ProgramEdgeFillet),
     names: &[String; 2],
-) -> Option<Vec<Prism>> {
+) -> Option<Vec<(Prism, String)>> {
     let stays = |side: &Side, across: &dyn Fn(&Face) -> bool, touched: &[String]| {
         runs_off(part, index, side, across, touched).filter(|off| !off)
     };
@@ -776,12 +829,14 @@ fn edge(
             let same =
                 |face: &Face| matches!(face, Face::End { inward: other, .. } if *other == inward);
             stays(&side, &same, &side.run(part, index)?.touched)?;
-            side.end_edge(part, (z, inward), (index, finish))
+            let end = usize::from(matches!(face(part, &names[1])?, Face::End { .. }));
+            side.end_edge(part, (z, inward, &names[end]), (index, finish))
         }
         (Face::Side(a), Face::Side(b)) => {
             let touched = [&a, &b].map(|side| side.segment().name.clone());
             stays(&a, &|_| true, &touched)?;
-            a.upright(part, &b, finish)
+            let pieces = a.upright(part, &b, finish)?.into_iter();
+            Some(pieces.map(|piece| (piece, names.join("/"))).collect())
         }
         // Along the floor of a cut a finish adds material.
         (Face::Floor(floor), Face::Side(side)) | (Face::Side(side), Face::Floor(floor))
@@ -803,17 +858,18 @@ pub(super) fn taken(part: &Part) -> Vec<Taken<'_>> {
         })
         .filter_map(|(finish, names)| {
             let pieces = edge(part, finish, names)?;
-            let closed = (pieces.first().zip(pieces.last())).is_some_and(|(first, last)| {
-                let end = last.place([0.0; 2], last.height);
-                length(sub(end, first.origin)) <= CONTACT_FIT_MM
-            });
+            let closed =
+                (pieces.first().zip(pieces.last())).is_some_and(|((first, _), (last, _))| {
+                    length(sub(last.end(true), first.origin)) <= CONTACT_FIT_MM
+                });
             Some(Taken {
                 name: &finish.1.name,
                 closed,
                 pieces: (pieces.into_iter())
-                    .map(|prism| {
-                        let bounds = prism.bounds();
-                        (prism, bounds)
+                    .map(|(prism, edge)| Piece {
+                        bounds: prism.bounds(),
+                        prism,
+                        edge,
                     })
                     .collect(),
             })

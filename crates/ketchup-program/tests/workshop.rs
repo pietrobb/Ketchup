@@ -1763,6 +1763,124 @@ fn the_walls_between_the_sides_of_one_profile_are_told_by_the_sides() {
     }
 }
 
+/// Review run 1807: the walls between two operations, by the sides of each they
+/// stand between. One that runs on along the next side is one wall.
+#[test]
+fn the_walls_between_two_operations_are_told_by_their_sides() {
+    let walls = |machining: &str| {
+        let source = format!("workshop(min_wall=4)\n{machining}");
+        let mut told: Vec<String> = (report(&source).0.iter())
+            .map(|issue| {
+                let (wall, sides) = issue
+                    .message
+                    .split_once(" mm of material is left between them, at ")
+                    .unwrap_or_else(|| panic!("{issue:?}"));
+                let wall = wall.split_once(": ").unwrap().1;
+                format!("{wall}: {}", sides.split_once(';').unwrap().0)
+            })
+            .collect();
+        told.sort();
+        told
+    };
+    let pocket = |id: &str, face: &str, rect: &str, depth: f64| {
+        format!("pocket(p,'{face}',rect=({rect}),depth={depth},id='{id}')\n")
+    };
+    let cut =
+        |name: &str, profile: &str| format!("cut(p,profile={profile},depth=9,name='{name}')\n");
+    let legs = "[(20,20),(100,20),(100,80),(80,80),(80,40),(40,40),(40,80),(20,80)]";
+    let u = cut("u", legs);
+    let ring =
+        "[['a',(60,30),(60,70),{'through':(80,50)}],['b',(60,70),(60,30),{'through':(40,50)}]]";
+    let bevel = |edges: &str| format!("chamfer(p,edges=[{edges}],distance=3,name='ends')\n");
+    for turned in ["", "mirror(p,axis='x')\n", "mirror(p,axis='z')\n"] {
+        for (machining, expected) in [
+            // Beside both legs and the base; as thick round a corner it is one.
+            (
+                u.clone() + &pocket("b", "z+", "42,43,77.5,80", 9.0),
+                vec![
+                    "2.5: b.u_max and u.segment4",
+                    "2: b.u_min and u.segment6",
+                    "3: b.v_min and u.segment5",
+                ],
+            ),
+            (
+                u.clone() + &pocket("b", "z+", "42,42,78,80", 9.0),
+                vec!["2: b.u_min and u.segment6"],
+            ),
+            // From the back: over one leg, and aside of the other; aside of both.
+            (
+                u.clone() + &pocket("b", "z-", "30,50,79,80", 7.0),
+                vec!["2.236: b.u_max and u.segment4", "2: b.floor and u.start"],
+            ),
+            (
+                u.clone() + &pocket("b", "z-", "41,50,78,80", 7.0),
+                vec![
+                    "2.236: b.u_min and u.segment6",
+                    "2.828: b.u_max and u.segment4",
+                ],
+            ),
+            // A slanted groove over a straight one is over it alone.
+            (
+                pocket("a", "z-", "-1,30,201,40", 7.0)
+                    + &cut("b", "[(60,28),(75,28),(80,42),(65,42)]"),
+                vec!["2: a.floor and b.start"],
+            ),
+            // A hole between the legs, and one near the corner of them.
+            (
+                u.clone() + "hole(p,'z+',at=(60,60),diameter=35,depth=9,id='h')\n",
+                vec!["2.5: u.segment4", "2.5: u.segment5", "2.5: u.segment6"],
+            ),
+            (
+                u.clone() + "hole(p,'z+',at=(47,48),diameter=10,depth=9,id='h')\n",
+                vec!["2: u.segment6", "3: u.segment5"],
+            ),
+            // Drilled from the edge under both legs, it is one wall to the floor.
+            (
+                u.clone() + "hole(p,'x-',at=(60,5.5),diameter=3,depth=100,id='h')\n",
+                vec!["2: u.start"],
+            ),
+            // Beside a round cut, wherever its two halves join.
+            (
+                cut("r", ring) + &pocket("b", "z+", "82,45,120,55", 9.0),
+                vec!["2: b.u_min and r.a"],
+            ),
+            (
+                cut("r", ring) + &pocket("b", "z+", "55,72,65,90", 9.0),
+                vec!["2: b.v_min and r.a"],
+            ),
+            // Two edges of one finish, and the same edge at two ends of a pocket.
+            (
+                bevel("['z+','x-'],['z+','x+']") + &pocket("b", "z+", "5,30,194,70", 9.0),
+                vec!["2: b.u_min and ends.z+/x-", "3: b.u_max and ends.z+/x+"],
+            ),
+            (
+                bevel("['z+','x-'],['z+','y-']")
+                    + "hole(p,'z+',at=(9,10),diameter=8,depth=9,id='h')\n",
+                vec!["2: ends.z+/x-", "3: ends.z+/y-"],
+            ),
+        ] {
+            assert_eq!(
+                walls(&format!("{PLATE}{machining}{turned}")),
+                expected,
+                "{machining}{turned}"
+            );
+        }
+    }
+    // A finish that runs on round a whole outline is told by its sides too.
+    let rounded = "p=extrude('plate',profile=round_corners([(0,0),(200,0),(200,100),(0,100)],20),distance=18)\n\
+                   chamfer(p,edges=[['end','segment1']],distance=3,name='ease')\n";
+    assert_eq!(
+        walls(&format!(
+            "{rounded}{}",
+            pocket("b", "end", "5,45,194,55", 9.0)
+        )),
+        [
+            "2: b.u_min and ease.end/segment4",
+            "3: b.u_max and ease.end/segment2",
+        ]
+    );
+}
+
 /// An acceptance for one face is of no other, and says so once it is not needed.
 #[test]
 fn an_accepted_wall_to_a_face_that_keeps_the_limit_is_unused() {
@@ -1821,7 +1939,7 @@ fn an_accepted_limit_names_what_it_accepts() {
             "side=",
         ),
         (
-            "accept_limit(p,['a','b'],kind='wall_too_thin',face='x+',value=1,reason='x')",
+            "accept_limit(p,['a','b'],kind='opposing_holes_wall_too_thin',face='x+',value=1,reason='x')",
             "face=",
         ),
         (

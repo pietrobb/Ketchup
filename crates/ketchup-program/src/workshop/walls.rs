@@ -5,9 +5,12 @@
 //! 2 mm left where two grooves cross fell between the places). A chamfered or
 //! rounded edge is a shape taken away too (`finishes`).
 
+use super::between_two::{self, Edges, Ends, ROUND, Sides, Wall};
 use super::faces_met::{Faces, keep};
-use super::finishes::{self, Prism};
-use super::{Finding, PROBE_MM, RIM_LINES, Recess, Stands, WallSide, outline_corners, thin};
+use super::finishes::{self, Prism, Taken};
+use super::{
+    Finding, PROBE_MM, RIM_LINES, Recess, Stands, WallSide, outline_corners, thin, thin_between,
+};
 use crate::contact::polygon::{Rings, area, boolean, contains, edges, on_boundary};
 use crate::material::leaves;
 use crate::model::{Hole, Part, ProgramPartBody};
@@ -38,22 +41,28 @@ pub(super) const CARRIES_ON: f64 = 0.7;
 /// A wall's thickness and the two places it stands between.
 pub(super) type Gap = (f64, [f64; 3], [f64; 3]);
 
-/// The walls from a hole to each side of an outline, in its order, each with
+/// The walls from a hole to each edge of an outline, in its order, each with
 /// whether it lies past the hole's end.
-type Sides = Vec<Vec<(Gap, bool)>>;
+type ToEdges = Vec<Vec<(Gap, bool)>>;
 
 /// A recess inside the part: its outline across z, filled on the left of every
 /// edge, and the heights it spans.
-struct Shape<'a> {
+pub(super) struct Shape<'a> {
     name: &'a str,
-    outline: Rings,
+    pub outline: Rings,
+    pub sides: Sides,
     /// The curve of the recess's profile each side is a piece of, if any.
     curves: Vec<Option<usize>>,
-    z: [f64; 2],
+    pub z: [f64; 2],
     down: [f64; 3],
 }
 
 impl Shape<'_> {
+    /// What `side` is called, as the edges of a finish are named by it.
+    fn side(&self, side: usize) -> String {
+        format!("{}.{}", self.name, self.sides.names[side])
+    }
+
     fn prism(&self) -> Prism {
         Prism {
             origin: [0.0, 0.0, self.z[0]],
@@ -153,7 +162,7 @@ fn closed(material: &impl Fn([f64; 3]) -> bool, gap: &Gap) -> bool {
 /// left where the two meet: not those to a side the hole runs into, nor to one
 /// the gap only opens out along from there. The rest of the outline can still
 /// come near the hole (review run 1735).
-fn past_contact(shape: &Shape<'_>, sides: Sides) -> Vec<(Gap, bool)> {
+fn past_contact(shape: &Shape<'_>, sides: ToEdges) -> Vec<(Gap, bool)> {
     let nearest: Vec<Option<Gap>> = (sides.iter())
         .map(|walls| {
             (walls.iter())
@@ -267,21 +276,27 @@ fn rim(outline: &Rings, near: &[&Shape<'_>], reach: f64) -> Vec<Point> {
     points
 }
 
-/// The wall between two recesses, when it is thinner than `least`. Two that
-/// meet are one shape.
-fn between(
-    a: &Shape<'_>,
-    b: &Shape<'_>,
-    others: &[&Shape<'_>],
-    material: &impl Fn([f64; 3]) -> bool,
-    least: f64,
-) -> Option<Gap> {
+/// The gaps between two recesses that are thinner than `least`.
+#[derive(Default)]
+struct Between {
+    /// Where one lies over the other.
+    over: Option<Gap>,
+    /// Where they are aside of each other, from the first to the second.
+    aside: Vec<Gap>,
+    /// Those met straight out of a side of either, by the sides.
+    met: Vec<(Ends, Gap)>,
+}
+
+/// The gaps between `a` and `b`. Two that meet are one shape and have none.
+fn between(a: &Shape<'_>, b: &Shape<'_>, others: &[&Shape<'_>], least: f64) -> Between {
     let lift = apart(a.z, b.z);
     let faces = facing(a.z, b.z);
+    let mut found = Between::default();
     let mut shared = boolean(&a.outline, &b.outline, false);
-    if area(&shared) > PROBE_MM * PROBE_MM {
+    let overlaps = area(&shared) > PROBE_MM * PROBE_MM;
+    if overlaps {
         if lift <= PROBE_MM {
-            return None;
+            return found;
         }
         let low = [faces[0].min(faces[1]), faces[0].max(faces[1])];
         for other in others {
@@ -289,13 +304,14 @@ fn between(
                 shared = boolean(&shared, &other.outline, true);
             }
         }
-        let ring = shared
-            .into_iter()
+        found.over = (shared.into_iter())
             .map(|ring| vec![ring])
             .max_by(|a, b| area(a).total_cmp(&area(b)))
-            .filter(|ring| area(ring) > PROBE_MM * PROBE_MM)?;
-        let [min, max] = bounds(&ring);
-        return Some((lift, at(min, low[0]), at(max, low[1])));
+            .filter(|ring| area(ring) > PROBE_MM * PROBE_MM)
+            .map(|ring| {
+                let [min, max] = bounds(&ring);
+                (lift, at(min, low[0]), at(max, low[1]))
+            });
     }
     let heights: Vec<[f64; 2]> = if lift > 0.0 {
         vec![faces]
@@ -305,26 +321,25 @@ fn between(
             .map(|z| [z, z])
             .collect()
     };
-    let mut gaps = Vec::new();
     for (one, two, turned) in [(a, b, false), (b, a, true)] {
         for p in rim(&one.outline, others, least) {
             for (start, end) in edges(&two.outline) {
                 let q = nearest(p, start, end);
                 let aside = sub2(q, p);
-                let wall = aside[0].hypot(aside[1]).hypot(lift);
+                let aside = aside[0].hypot(aside[1]);
+                let wall = aside.hypot(lift);
                 if wall <= PROBE_MM {
-                    return None;
+                    return Between::default();
                 }
-                if wall < least - CONTACT_FIT_MM {
-                    gaps.extend(heights.iter().map(|z| {
-                        let z = if turned { [z[1], z[0]] } else { *z };
-                        (wall, at(p, z[0]), at(q, z[1]))
-                    }));
+                if wall < least - CONTACT_FIT_MM && !(overlaps && aside <= PROBE_MM) {
+                    let [p, q] = if turned { [q, p] } else { [p, q] };
+                    let gaps = heights.iter().map(|z| (wall, at(p, z[0]), at(q, z[1])));
+                    found.aside.extend(gaps);
                 }
             }
         }
     }
-    first_standing(material, gaps)
+    found
 }
 
 /// A hole on the finished part.
@@ -407,7 +422,7 @@ impl Bore {
 
     /// Of a hole along z, which is a prism as the recess is: to each side of
     /// the recess, and to its floor when the hole is over it.
-    fn walls_along(&self, shape: &Shape<'_>, others: &[&Shape<'_>]) -> (Sides, Vec<(Gap, bool)>) {
+    fn walls_along(&self, shape: &Shape<'_>, others: &[&Shape<'_>]) -> (ToEdges, Vec<(Gap, bool)>) {
         let centre = [self.entry[0], self.entry[1]];
         let ends = [self.entry[2], self.end()[2]];
         let z = [ends[0].min(ends[1]), ends[0].max(ends[1])];
@@ -437,7 +452,7 @@ impl Bore {
         (sides, inside.into_iter().flat_map(wall_to).collect())
     }
 
-    fn walls_across(&self, shape: &Shape<'_>) -> (Sides, Vec<(Gap, bool)>) {
+    fn walls_across(&self, shape: &Shape<'_>) -> (ToEdges, Vec<(Gap, bool)>) {
         let middle = add(self.entry, scale(self.inward, self.depth / 2.0));
         let sides = self.walls_across_to(&shape.outline, shape.z, -ROUNDING);
         let inside = contains(&shape.outline, [middle[0], middle[1]])
@@ -470,7 +485,7 @@ impl Bore {
     /// a depth of the hole on: it is nearest at a corner, beside the hole's
     /// axis, where it comes past the hole's rim or end, or square to the rim of
     /// the end.
-    fn walls_across_to(&self, outline: &Rings, z: [f64; 2], from: f64) -> Sides {
+    fn walls_across_to(&self, outline: &Rings, z: [f64; 2], from: f64) -> ToEdges {
         let along = [self.inward[0], self.inward[1]];
         let side = [-along[1], along[0]];
         let entry = [self.entry[0], self.entry[1]];
@@ -524,6 +539,22 @@ impl Bore {
         .map_or((false, false), |(material, crosses)| {
             (material - depth < least - CONTACT_FIT_MM, crosses)
         })
+    }
+
+    /// How thick the wall is to the line along z through `at` over the heights
+    /// `z`; none where they meet.
+    pub fn wall_to(&self, at: Point, z: [f64; 2]) -> f64 {
+        let from = sub2(at, [self.entry[0], self.entry[1]]);
+        if self.inward[2].abs() > 0.5 {
+            let ends = [self.entry[2], self.end()[2]];
+            let lift = apart([ends[0].min(ends[1]), ends[0].max(ends[1])], z);
+            return (from[0].hypot(from[1]) - self.radius).max(0.0).hypot(lift);
+        }
+        let along = [self.inward[0], self.inward[1]];
+        let side = [-along[1], along[0]];
+        self.wall_across(z, [dot2(from, along), dot2(from, side)])
+            .0
+            .0
     }
 
     /// How far the hole is from a corner of the part's outline across z.
@@ -594,6 +625,7 @@ fn shapes<'a>(recesses: &[Recess<'a>], body: &Rings, body_z: [f64; 2]) -> Vec<Sh
                 .collect();
             Shape {
                 name: recess.name,
+                sides: recess.sides.left(&whole, &outline),
                 outline,
                 curves,
                 z: [recess.z[0].max(body_z[0]), recess.z[1].min(body_z[1])],
@@ -630,22 +662,65 @@ fn to_finishes<'a>(
     if taken.is_empty() {
         return (found, unsure);
     }
-    let holes = (part.finished_holes())
-        .map(|(hole, placed)| (hole.id.as_str(), Bore::new(part, hole, placed).prism()));
-    for (name, machined) in (shapes.iter().map(|shape| (shape.name, shape.prism()))).chain(holes) {
-        for finish in &taken {
-            let walls = finish.walls(&machined, least);
-            let thinnest = first_standing(material, walls.thin);
-            let told = thinnest.map_or(f64::INFINITY, |(wall, ..)| wall);
-            if let Some((wall, from, to)) = thinnest {
-                let names = [name, finish.name];
-                found.push(thin(Stands::BetweenTwo, &names, wall, least, [from, to]));
+    let mut named: Vec<(&str, Vec<&Taken<'_>>)> = Vec::new();
+    for edge in &taken {
+        match named.iter_mut().find(|(name, _)| *name == edge.name) {
+            Some((_, edges)) => edges.push(edge),
+            None => named.push((edge.name, vec![edge])),
+        }
+    }
+    let named: Vec<_> = (named.into_iter())
+        .map(|(name, taken)| (name, Edges::of(&taken), taken))
+        .collect();
+    let holes = (part.finished_holes()).map(|(hole, placed)| {
+        (
+            hole.id.as_str(),
+            Bore::new(part, hole, placed).prism(),
+            None,
+        )
+    });
+    let shapes = (shapes.iter()).map(|shape| (shape.name, shape.prism(), Some(shape)));
+    for (name, machined, shape) in shapes.chain(holes) {
+        for (finish, edges, taken) in &named {
+            // Each with the number of the piece it is to.
+            let mut gaps: Vec<(usize, Gap)> = Vec::new();
+            let mut first = 0;
+            for taken in taken {
+                let walls = taken.walls(&machined, least);
+                let thin = walls.thin.iter().map(|(_, gap)| *gap).collect();
+                let told = first_standing(material, thin).map_or(f64::INFINITY, |(wall, ..)| wall);
+                gaps.extend((walls.thin.into_iter()).map(|(piece, gap)| (first + piece, gap)));
+                first += taken.pieces.len();
+                // Under a wall that is told, or accepted, only a thinner one counts.
+                if first_standing(material, walls.unsure)
+                    .is_some_and(|(wall, ..)| wall < told - CONTACT_FIT_MM)
+                {
+                    unsure.insert(*finish);
+                }
             }
-            // Under a wall that is told, or accepted, only a thinner one counts.
-            if first_standing(material, walls.unsure)
-                .is_some_and(|(wall, ..)| wall < told - CONTACT_FIT_MM)
-            {
-                unsure.insert(finish.name);
+            let walls = between_two::sorted(
+                material,
+                None,
+                &gaps,
+                |(piece, (_, from, to))| {
+                    let side = match shape {
+                        Some(shape) => shape.left_at(*from, sub(*to, *from))?,
+                        None => ROUND,
+                    };
+                    Some([side, edges.edge(*piece)])
+                },
+                |(piece, (_, from, _))| {
+                    let side = shape.map_or(Some(ROUND), |shape| shape.nearest_side(*from))?;
+                    Some([side, edges.edge(*piece)])
+                },
+            );
+            for Wall { ends, gap } in between_two::of_finish(walls, shape, edges, &gaps) {
+                let edge = format!("{finish}.{}", edges.names[ends[1]]);
+                let ends = match shape {
+                    Some(shape) => format!("{} and {edge}", shape.side(ends[0])),
+                    None => edge,
+                };
+                found.push(thin_between([name, finish], Some(&ends), gap, least));
             }
         }
     }
@@ -688,8 +763,9 @@ pub(super) fn find(
             .filter(move |other| *other != index)
             .filter(move |other| boxes_apart(around[index], around[*other]) < least)
     };
-    let pair = |a: usize, b: usize| [shapes[a.min(b)].name, shapes[a.max(b)].name];
     found.extend(to_finishes(given, &shapes, material, least).0);
+    // The gaps between each two recesses, from the first to the second.
+    let mut pairs: BTreeMap<[usize; 2], Between> = BTreeMap::new();
     for (index, shape) in shapes.iter().enumerate() {
         for other in near(index).filter(|other| *other > index) {
             if apart(shape.z, shapes[other].z) >= least - CONTACT_FIT_MM {
@@ -699,32 +775,62 @@ pub(super) fn find(
                 .filter(|third| *third != index && *third != other)
                 .map(|third| &shapes[third])
                 .collect();
-            if let Some((wall, from, to)) = between(shape, &shapes[other], &others, material, least)
-            {
-                let names = pair(index, other);
-                found.push(thin(Stands::BetweenTwo, &names, wall, least, [from, to]));
-            }
+            let gaps = between(shape, &shapes[other], &others, least);
+            let pair = pairs.entry([index, other]).or_default();
+            (pair.over, pair.aside) = (gaps.over, gaps.aside);
         }
         let others: Vec<(usize, &Shape<'_>)> =
             near(index).map(|other| (other, &shapes[other])).collect();
-        for ((met, under), (wall, from, to)) in
-            outward(shape, &others, (&body, body_z), &faces, material, least)
-        {
+        let (faced, met) = outward(shape, &others, (&body, body_z), &faces, material, least);
+        for ((other, [from, to]), (wall, start, end)) in met {
+            let (pair, met) = if index < other {
+                ([index, other], ([from, to], (wall, start, end)))
+            } else {
+                ([other, index], ([to, from], (wall, end, start)))
+            };
+            pairs.entry(pair).or_default().met.push(met);
+        }
+        for ((face, under), (wall, from, to)) in faced {
             let side = if under {
                 WallSide::Under
             } else {
                 WallSide::Beside
             };
-            let place = [from, to];
-            found.push(match met {
-                Met::Recess(other) => {
-                    thin(Stands::BetweenTwo, &pair(index, other), wall, least, place)
-                }
-                Met::Face(face) => {
-                    let at = Stands::Face(side, faces.name(face));
-                    thin(at, &[shape.name], wall, least, place)
-                }
-            });
+            let stands = Stands::Face(side, faces.name(face));
+            found.push(thin(stands, &[shape.name], wall, least, [from, to]));
+        }
+    }
+    for (pair, Between { over, aside, met }) in pairs {
+        let [a, b] = pair.map(|index| &shapes[index]);
+        let over = over.map(|gap| {
+            let above = usize::from(a.z[0] < b.z[0]);
+            Wall {
+                ends: [a.sides.ends[above], b.sides.ends[1 - above]],
+                gap,
+            }
+        });
+        let gaps: Vec<(Option<Ends>, Gap)> = (aside.into_iter().map(|gap| (None, gap)))
+            .chain(met.into_iter().map(|(ends, gap)| (Some(ends), gap)))
+            .collect();
+        let walls = between_two::sorted(
+            material,
+            over,
+            &gaps,
+            |(ends, (_, from, to))| {
+                ends.or_else(|| {
+                    Some([
+                        a.left_at(*from, sub(*to, *from))?,
+                        b.left_at(*to, sub(*from, *to))?,
+                    ])
+                })
+            },
+            |(ends, (_, from, to))| {
+                ends.or_else(|| Some([a.nearest_side(*from)?, b.nearest_side(*to)?]))
+            },
+        );
+        for Wall { ends, gap } in between_two::of_recesses(walls, [a, b], apart(a.z, b.z)) {
+            let ends = format!("{} and {}", a.side(ends[0]), b.side(ends[1]));
+            found.push(thin_between([a.name, b.name], Some(&ends), gap, least));
         }
     }
     for (hole, placed) in part.finished_holes() {
@@ -743,23 +849,32 @@ pub(super) fn find(
                 .collect();
             let walls = bore.walls(shape, &others, material);
             let gaps = bore.untold(walls, reported && !crosses, least);
-            if let Some((wall, from, to)) = first_standing(material, gaps) {
-                let names = [hole.id.as_str(), shape.name];
-                found.push(thin(Stands::BetweenTwo, &names, wall, least, [from, to]));
+            let walls = between_two::sorted(
+                material,
+                None,
+                &gaps,
+                |(_, from, to)| Some([ROUND, shape.left_at(*to, sub(*from, *to))?]),
+                |(.., to)| Some([ROUND, shape.nearest_side(*to)?]),
+            );
+            for Wall { ends, gap } in between_two::of_bore(walls, &bore, shape) {
+                let side = shape.side(ends[1]);
+                found.push(thin_between(
+                    [&hole.id, shape.name],
+                    Some(&side),
+                    gap,
+                    least,
+                ));
             }
         }
     }
 }
 
-/// What a wall out of a recess ends at.
-#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
-enum Met {
-    Recess(usize),
-    Face(usize),
-}
+/// The walls out of one recess: to the faces of the part, with whether it lies
+/// under the recess, and to the sides of other recesses from its own.
+type Outward = (BTreeMap<(usize, bool), Gap>, BTreeMap<(usize, Ends), Gap>);
 
 /// The thinnest walls out of the sides, corners and ends of `shape`, one to
-/// each thing met, with whether it lies under the recess. A side is read at its ends and where a corner of the part
+/// each thing met. A side is read at its ends and where a corner of the part
 /// or of a recess stands before it, so nothing between can be thinner.
 fn outward(
     shape: &Shape<'_>,
@@ -768,8 +883,8 @@ fn outward(
     faces: &Faces,
     material: &impl Fn([f64; 3]) -> bool,
     least: f64,
-) -> BTreeMap<(Met, bool), Gap> {
-    let mut thinnest: BTreeMap<(Met, bool), Gap> = BTreeMap::new();
+) -> Outward {
+    let mut to_recesses = BTreeMap::new();
     // To the faces: beside the recess, and under it.
     let mut outside = [BTreeMap::new(), BTreeMap::new()];
     let mut keep_outside = |gap: Gap| {
@@ -786,7 +901,7 @@ fn outward(
         .flatten()
         .copied()
         .collect();
-    for (start, end) in edges(&shape.outline) {
+    for (edge, (start, end)) in edges(&shape.outline).enumerate() {
         let step = sub2(end, start);
         let size = step[0].hypot(step[1]);
         let along = [step[0] / size, step[1] / size];
@@ -841,8 +956,13 @@ fn outward(
                     continue;
                 }
                 let gap = (wall, from, to);
-                if let Some((index, _)) = met {
-                    keep(&mut thinnest, (Met::Recess(*index), false), gap);
+                if let Some((index, other)) = met {
+                    let reached =
+                        (other.left_at(to, scale(out, -1.0))).or_else(|| other.nearest_side(to));
+                    if let Some(reached) = reached {
+                        let ends = [shape.sides.edges[edge], reached];
+                        keep(&mut to_recesses, (*index, ends), gap);
+                    }
                 } else if !contains(&shape.outline, [past[0], past[1]]) {
                     // The walls to another side of the recess are `between_sides`'.
                     keep_outside(gap);
@@ -898,9 +1018,10 @@ fn outward(
             .map(|(start, end)| point_segment_distance2(corner, start, end))
             .fold(f64::INFINITY, f64::min)
     };
+    let mut to_faces = BTreeMap::new();
     for (under, walls) in [false, true].into_iter().zip(outside) {
         let own = faces.own_walls(walls, off).into_iter();
-        thinnest.extend(own.map(|(face, gap)| ((Met::Face(face), under), gap)));
+        to_faces.extend(own.map(|(face, gap)| ((face, under), gap)));
     }
-    thinnest
+    (to_faces, to_recesses)
 }

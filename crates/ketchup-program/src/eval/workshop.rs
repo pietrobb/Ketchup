@@ -92,8 +92,8 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
     /// operation of `part` it names, or at the two a wall stands between.
     /// `value` is the worst measured value accepted, in mm; a worse one is
     /// reported again. `side` tells a wall "beside" one operation from one
-    /// "under" it, and `face` names the face of the part that wall ends at, or
-    /// the two sides of the operation it stands between, as the warning does.
+    /// "under" it, and `face` names the face of the part a wall ends at, or the
+    /// sides it stands between, as the warning does.
     fn accept_limit<'v>(
         #[starlark(require = pos)] part: Value<'v>,
         #[starlark(require = pos)] operations: Value<'v>,
@@ -153,8 +153,8 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
             anyhow::bail!("accept_limit({part:?}): side= is only for {WALL_TOO_THIN}");
         }
         let face = text(face, "accept_limit face")?;
-        if face.is_some() && side.is_none() {
-            anyhow::bail!("accept_limit({part:?}): face= is only for a wall with side=");
+        if face.is_some() && kind != WALL_TOO_THIN {
+            anyhow::bail!("accept_limit({part:?}): face= is only for {WALL_TOO_THIN}");
         }
         let value_mm = number(value, "accept_limit value")?;
         if !value_mm.is_finite() || value_mm <= 0.0 {

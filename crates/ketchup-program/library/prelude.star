@@ -3835,12 +3835,15 @@ def sheet_stock(material, sheets, kerf = 4, trim = 10, grain = False):
 #       between two pockets or cuts, between one and a hole (where they come nearest),
 #       between two holes from one side or at an angle, or between any of them and a chamfered
 #       or rounded edge. One warning for each operation, side and face of the part the wall
-#       ends at, for each two sides of one cut a wall stands between, or for each two
-#       operations, with the thinnest place there. Without min_wall no such wall is judged: the
-#       validation then names the machined parts in workshop_tools.walls and does not pass. Nor does it when a finish is on an
-#       edge the wall is not measured to (beside a curved side along z, or ending at an
-#       earlier finish it runs on round), or machining runs out over the finished edge at a
-#       slant below 30 degrees: walls.finishes.
+#       ends at, for each two sides of one cut a wall stands between, or for each side of one
+#       operation and side of another, with the thinnest place there. Those sides are named
+#       "u.low" (of a cut; its floor "u.start"), "b.u_min", "b.v_min", "b.u_max", "b.v_max" (of
+#       a pocket, after its rect=; its floor "b.floor") and "bevel.z+/x-" (the edge of a
+#       finish); a hole has none. Without min_wall no such wall is judged: the validation then
+#       names the machined parts in workshop_tools.walls and does not pass. Nor does it when a
+#       finish is on an edge the wall is not measured to (beside a curved side along z, or
+#       ending at an earlier finish it runs on round), or machining runs out over the finished
+#       edge at a slant below 30 degrees: walls.finishes.
 #     hole_wall_too_thin, opposing_holes_wall_too_thin: less than min_wall, and never less than
 #       3 mm, is left behind a blind hole or between holes from opposite sides. hole_unverified
 #       (no limit of the workshop): how thick the part is there is not known; never a pass.
@@ -3852,11 +3855,11 @@ def sheet_stock(material, sheets, kerf = 4, trim = 10, grain = False):
 #       wall stands between. kind: the warning. value: the worst accepted value in mm: the wall
 #       left, the depth, the width, the hole's diameter, or the radius left in the corners.
 #       side: "beside" or "under", for a wall_too_thin at one operation. face: the face of the
-#       part that wall ends at, or the two sides of the cut it stands between ("a and b"), as
-#       the warning names them; without it only the thinnest wall on that side is accepted, the
-#       others are still warnings. Name the sides of such a profile: unnamed ones are numbered,
-#       so one added before them moves the numbers. For two operations it holds for every wall
-#       between them.
+#       part that wall ends at, or the sides it stands between, of one cut ("a and b") or of
+#       two operations ("b.u_max and u.low"), as the warning names them; without it only the
+#       thinnest wall on that side or between those two is accepted, the others are still
+#       warnings. Name the sides of such a profile: unnamed ones are numbered, so one added
+#       before them moves the numbers.
 #       A worse value is a warning again. In a part of a component() it holds for
 #       every instance() too. A missing drill or cutter that is accepted is taken for one of
 #       the hole's or recess's width that reaches its floor, a short cutter for a longer one of

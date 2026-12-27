@@ -56,8 +56,8 @@ pub struct AcceptedLimit {
     /// Of a `wall_too_thin` at one operation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub side: Option<WallSide>,
-    /// The face of the part that wall ends at, or the two sides of the operation
-    /// it stands between; without it the thinnest is meant.
+    /// Of a `wall_too_thin` the face of the part it ends at, or the two sides it
+    /// stands between; without it the thinnest is meant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub face: Option<String>,
     /// The worst measured value that is still accepted.
@@ -74,7 +74,7 @@ pub struct LimitAccepted {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub also_in: BTreeSet<String>,
     pub measured_mm: f64,
-    /// The face the accepted wall ends at, where the declaration names none.
+    /// The face the accepted wall ends at or the sides it stands between, where the declaration names none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wall_to: Option<String>,
     /// What the workshop keeps or reaches; a missing drill has none.
@@ -92,7 +92,7 @@ pub(crate) struct Miss {
     pub kind: &'static str,
     pub operations: Vec<String>,
     pub side: Option<WallSide>,
-    /// What a wall beside or under one operation ends at or stands between.
+    /// What a wall ends at or stands between; none between two holes.
     pub face: Option<String>,
     pub measured_mm: f64,
     pub limit_mm: Option<f64>,

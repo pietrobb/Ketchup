@@ -28,6 +28,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod accepted;
 mod between_sides;
+mod between_two;
 mod bores;
 mod faces_met;
 mod finishes;
@@ -573,6 +574,7 @@ struct Recess<'a> {
     /// The curve of the profile each side of the outline is a piece of; none
     /// for a straight side.
     curves: Vec<Option<usize>>,
+    sides: between_two::Sides,
     z: [f64; 2],
     opening: Opening,
 }
@@ -650,6 +652,7 @@ fn recesses<'a>(drawn: &'a Drawn<'_>) -> Vec<Recess<'a>> {
                 radius_mm: 0.0,
                 open: false,
             };
+            let (outline, named) = footprint(&corners);
             Some(Recess {
                 outside: false,
                 name: &pocket.id,
@@ -670,8 +673,9 @@ fn recesses<'a>(drawn: &'a Drawn<'_>) -> Vec<Recess<'a>> {
                     corner(3, [u, v]),
                 ],
                 bounds: [corners[0], corners[7]],
-                outline: footprint(&corners),
+                outline,
                 curves: vec![None; 4],
+                sides: named,
                 z: [
                     corners[0][2].min(corners[7][2]),
                     corners[0][2].max(corners[7][2]),
@@ -716,16 +720,27 @@ fn recesses<'a>(drawn: &'a Drawn<'_>) -> Vec<Recess<'a>> {
     all
 }
 
-/// The outline across z of a block with an edge along it: every flat face of
-/// an extrusion lies across z or along it.
-fn footprint(corners: &[[f64; 3]; 8]) -> Vec<[f64; 2]> {
+/// What the sides of a pocket are called: after the values of its `rect=`, two
+/// along each axis of its corners, then where it opens and its floor.
+const POCKET_SIDES: [&str; 6] = ["u_min", "u_max", "v_min", "v_max", "opening", "floor"];
+
+/// The outline across z of a pocket with an edge along it, and its sides: every
+/// flat face of an extrusion lies across z or along it.
+fn footprint(corners: &[[f64; 3]; 8]) -> (Vec<[f64; 2]>, between_two::Sides) {
     let rise = |bit: usize| (corners[1 << bit][2] - corners[0][2]).abs();
     let up = usize::from(rise(1) > rise(0));
     let up = if rise(2) > rise(up) { 2 } else { up };
-    let (a, b) = (1 << ((up + 1) % 3), 1 << ((up + 2) % 3));
-    [0, a, a | b, b]
+    let (a, b) = ((up + 1) % 3, (up + 2) % 3);
+    let outline = [0, 1 << a, 1 << a | 1 << b, 1 << b]
         .map(|index| [corners[index][0], corners[index][1]])
-        .to_vec()
+        .to_vec();
+    let low = usize::from(corners[1 << up][2] < corners[0][2]);
+    let sides = between_two::Sides {
+        names: POCKET_SIDES.map(ToOwned::to_owned).to_vec(),
+        edges: vec![2 * b, 2 * a + 1, 2 * b + 1, 2 * a],
+        ends: [2 * up + low, 2 * up + 1 - low],
+    };
+    (outline, sides)
 }
 
 /// What the sides of a profile are called; the one a finish put in a corner
@@ -819,15 +834,36 @@ fn prism_recess<'a>(
     }
     let (_, widths) = smallest_enclosing_rectangle(segments);
     let (min, max) = crate::model::profile_bounds(segments);
-    let ends = [floor, top].map(|z| point([min[0], min[1], z])[2]);
+    let heights = [floor, top].map(|z| point([min[0], min[1], z])[2]);
     let outline: Vec<[f64; 2]> = (profile_outline(segments).into_iter())
         .map(|at| point(lift(at)))
         .map(|at| [at[0], at[1]])
         .collect();
+    let down = turned(lift(min), [0.0, 0.0, -1.0]);
+    let pieces: Vec<usize> = (segments.iter().enumerate())
+        .flat_map(|(index, segment)| {
+            let pieces = profile_outline(std::slice::from_ref(segment)).len();
+            std::iter::repeat_n(index, pieces)
+        })
+        .collect();
+    let names = side_names(segments);
+    // The floor of a cut and where it opens, as its faces are named.
+    let (start, end) = (names.len(), names.len() + 1);
+    let sides = between_two::Sides {
+        names: (names.iter().cloned())
+            .chain(["start", "end"].map(ToOwned::to_owned))
+            .collect(),
+        edges: pieces.clone(),
+        ends: if down[2] < 0.0 {
+            [start, end]
+        } else {
+            [end, start]
+        },
+    };
     Recess {
         outside,
         name,
-        down: turned(lift(min), [0.0, 0.0, -1.0]),
+        down,
         depth_mm: top - floor,
         width_mm: if outside {
             f64::INFINITY
@@ -846,18 +882,14 @@ fn prism_recess<'a>(
                 std::iter::repeat_n(curved.then_some(index), pieces)
             })
             .collect(),
-        z: [ends[0].min(ends[1]), ends[0].max(ends[1])],
+        sides,
+        z: [heights[0].min(heights[1]), heights[0].max(heights[1])],
         opening: Opening {
-            origin: [0.0, 0.0, ends[1]],
+            origin: [0.0, 0.0, heights[1]],
             axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
             points: outline,
-            pieces: (segments.iter().enumerate())
-                .flat_map(|(index, segment)| {
-                    let pieces = profile_outline(std::slice::from_ref(segment)).len();
-                    std::iter::repeat_n(index, pieces)
-                })
-                .collect(),
-            names: side_names(segments),
+            pieces,
+            names,
         },
     }
 }
@@ -1124,8 +1156,8 @@ fn milled(
 /// Where a thin wall stands.
 #[derive(Clone, Copy)]
 enum Stands<'a> {
-    /// Between two operations.
-    BetweenTwo,
+    /// Between two operations, at the sides of them named; two holes have none.
+    BetweenTwo(Option<&'a str>),
     /// Beside or under one, to the face of the part named.
     Face(WallSide, &'a str),
     /// Beside one, between the two sides of it named.
@@ -1140,7 +1172,8 @@ fn thin(
     where_mm: [[f64; 3]; 2],
 ) -> Finding {
     let (side, face, stands) = match stands {
-        Stands::BetweenTwo => (None, None, "between them".to_owned()),
+        Stands::BetweenTwo(None) => (None, None, "between them".to_owned()),
+        Stands::BetweenTwo(Some(sides)) => (None, Some(sides), format!("between them, at {sides}")),
         Stands::Face(side, face) => {
             let stands = format!("{} it to face {face}", side.name());
             (Some(side), Some(face), stands)
@@ -1171,6 +1204,17 @@ fn thin(
             .to_owned(),
         follows: false,
     }
+}
+
+/// The wall `gap` between two operations, at the `sides` of them named.
+fn thin_between(
+    operations: [&str; 2],
+    sides: Option<&str>,
+    (wall, from, to): walls::Gap,
+    least: f64,
+) -> Finding {
+    let stands = Stands::BetweenTwo(sides);
+    thin(stands, &operations, wall, least, [from, to])
 }
 
 /// The walls to the outside of `stock` met from `starts` that are thinner than
@@ -1279,9 +1323,7 @@ fn hole_walls(
             let names = [hole.id.as_str(), other.id.as_str()];
             if dot(*inward, *other_inward) < 1.0 - ROUNDING {
                 let gap = bores::between(&bores[index], &bores[next], material, least);
-                if let Some((wall, from, to)) = gap {
-                    found.push(thin(Stands::BetweenTwo, &names, wall, least, [from, to]));
-                }
+                found.extend(gap.map(|gap| thin_between(names, None, gap, least)));
                 continue;
             }
             let delta = sub(*other_entry, *entry);
@@ -1294,9 +1336,7 @@ fn hole_walls(
             if along >= depth || along + other.depth_mm <= 0.0 {
                 if wall > PROBE_MM {
                     let gap = bores::between(&bores[index], &bores[next], material, least);
-                    if let Some((wall, from, to)) = gap {
-                        found.push(thin(Stands::BetweenTwo, &names, wall, least, [from, to]));
-                    }
+                    found.extend(gap.map(|gap| thin_between(names, None, gap, least)));
                 }
                 continue;
             }
@@ -1309,8 +1349,8 @@ fn hole_walls(
                 add(*entry, scale(*inward, along.max(0.0))),
                 scale(out, radius),
             );
-            let place = [from, add(from, scale(out, wall))];
-            found.push(thin(Stands::BetweenTwo, &names, wall, least, place));
+            let gap = (wall, from, add(from, scale(out, wall)));
+            found.push(thin_between(names, None, gap, least));
         }
     }
 }
