@@ -64,7 +64,7 @@ pub(super) fn workshop_tools(report: &Report) -> Value {
         walls["part_count"] = json!(open.len());
         walls["parts"] = json!(open.iter().take(8).collect::<Vec<_>>());
         walls["missing"] = json!(
-            "No limit was given for the walls left beside, under and between the holes, pockets and cuts of these parts, so a thin one is not reported: give the workshop() that makes them min_wall=."
+            "No limit was given for the walls left beside, under and between the holes, pockets, cuts and inward outlines of these parts, so a thin one is not reported: give the workshop() that makes them min_wall=."
         );
     }
     if !finishes.is_empty() {
@@ -84,12 +84,12 @@ fn tools_state(report: &Report) -> Value {
         (report.issues.iter()).any(|issue| issue.kind == ketchup_program::CHECKS_UNVERIFIED);
     if open.is_empty() && !stopped && !report.checks_pending() {
         return json!({"state": "checked",
-            "not_covered": "A part's own outline and the radius of free curves."});
+            "not_covered": "An outline of a part that only bulges out: how it is sawn or rounded."});
     }
     let missing = if open.is_empty() {
         "The checks of the program have not finished."
     } else {
-        "Declare the tools these parts are made with: workshop(drills=[(diameter, reach)], cutters=[(diameter, reach)]). A part changed by subtract(), intersect(), union(), shell() or push_pull() stays unverified: make its recesses with hole(), pocket() or cut()."
+        "Declare the tools these parts are made with: workshop(drills=[(diameter, reach)], cutters=[(diameter, reach)]). A part changed by subtract(), intersect(), union(), shell() or push_pull() stays unverified: make its recesses with hole(), pocket() or cut(). So does one whose body is no extrusion, and one whose own outline turns inwards along more than the cutters reach: make that rebate or groove with pocket() in the side it is milled from."
     };
     json!({
         "state": if report.checks_pending() { "pending" } else { "not_verified" },
@@ -475,6 +475,50 @@ mod tests {
         assert_eq!(unasked["workshop_tools"], Value::Null);
         let left = unasked["not_assessed"].as_array().unwrap();
         assert!(left.contains(&json!("workshop_tools")), "{unasked:#}");
+    }
+
+    /// Review run 1796: a slot too narrow for every cutter failed when `cut()`
+    /// made it, and passed when it was drawn in the outline.
+    #[test]
+    fn a_slot_in_the_outline_gets_the_verdict_of_the_same_cut() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let summarized = |part: &str| {
+            let source = format!(
+                "workshop(drills = [(5, 40)], cutters = [(8, 40)], corner_radius = 4, min_wall = 4)\n{part}"
+            );
+            let (evaluated, report) =
+                ketchup_program::run("slot.star", &source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.issues);
+            summary(&report, &evaluated.model, Some(&exact))
+        };
+        let plate = "p = box('plate', (200, 100, 18), grounded = True)\n";
+        let cut = format!(
+            "{plate}cut(p, profile = [(97, 60), (103, 60), (103, 101), (97, 101)], through = True, name = 'slot')\n"
+        );
+        let drawn = |distance: u32, right: u32| {
+            format!(
+                "extrude('plate', profile = [(0, 0), (200, 0), (200, 100), ({right}, 100), ({right}, 60), (97, 60), (97, 100), (0, 100)], distance = {distance}, grounded = True)\n"
+            )
+        };
+        for source in [cut, drawn(18, 103)] {
+            let failed = summarized(&source);
+            assert_eq!(failed["state"], "failed", "{failed:#}");
+            let tools = &failed["workshop_tools"];
+            assert_eq!(
+                tools["limits_missed"]["issues"],
+                json!({"cutter_too_wide": 1})
+            );
+        }
+        for source in [plate.to_owned(), drawn(18, 105)] {
+            let passed = summarized(&source);
+            assert_eq!(passed["state"], "passed", "{passed:#}");
+            assert_eq!(passed["workshop_tools"]["state"], "checked");
+        }
+        // Longer than the cutter reaches: not known how it is made, so no pass.
+        let open = summarized(&drawn(900, 105));
+        assert_eq!(open["state"], "incomplete", "{open:#}");
+        assert_eq!(open["workshop_tools"]["state"], "not_verified");
+        assert_eq!(open["workshop_tools"]["parts"], json!(["plate"]));
     }
 
     /// Review run 1722: with tools but no `min_wall`, 0.5 mm left under a

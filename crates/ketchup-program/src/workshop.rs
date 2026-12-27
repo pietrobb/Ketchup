@@ -5,9 +5,11 @@
 //!
 //! A hole is made by a drill of its diameter or milled by a cutter no wider
 //! than it. A cutter must pass the narrowest place of a recess (`width`) and
-//! leaves its radius in every inner corner. A part changed by
-//! a boolean, a shell or a pushed face is listed as unverified; the outline of
-//! a part and the radius of free curves are not checked. Without `min_wall` the
+//! leaves its radius in every inner corner. Where a part's own outline turns
+//! inwards it is judged as a cut is (`outline`). A part changed by
+//! a boolean, a shell or a pushed face, or whose body is no extrusion, is
+//! listed as unverified; an outline that only bulges out is not checked.
+//! Without `min_wall` the
 //! walls are not measured against a limit, and the machined parts are listed
 //! for that; so are the edge finishes the walls are not measured to.
 
@@ -15,7 +17,7 @@ use crate::eval::number_text;
 use crate::faces::profile_outline;
 use crate::material::leaves;
 use crate::model::{
-    Hole, Part, ProgramCut, ProgramModel, ProgramOperation, ProgramPartBody, ProgramProfileSegment,
+    Hole, Part, ProgramModel, ProgramOperation, ProgramPartBody, ProgramProfileSegment,
     smallest_enclosing_rectangle,
 };
 use crate::validate::{Issue, Severity, THIN_WALL_MM};
@@ -27,6 +29,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod accepted;
 mod bores;
 mod finishes;
+mod outline;
 mod walls;
 mod width;
 
@@ -148,58 +151,70 @@ fn machined(part: &Part) -> bool {
 }
 
 /// Whether `part` was given a shape by an operation the tools are not checked
-/// against, so that a recess in it can go unseen.
+/// against, or is no extrusion, so that a recess in it can go unseen.
 fn unjudged(part: &Part) -> bool {
-    part.operations.iter().any(|operation| {
-        matches!(
-            operation,
-            ProgramOperation::Boolean(_)
-                | ProgramOperation::Shell(_)
-                | ProgramOperation::FaceOffset(_)
-        )
-    })
+    !matches!(part.body, ProgramPartBody::Extrusion { .. })
+        || part.operations.iter().any(|operation| {
+            matches!(
+                operation,
+                ProgramOperation::Boolean(_)
+                    | ProgramOperation::Shell(_)
+                    | ProgramOperation::FaceOffset(_)
+            )
+        })
 }
 
 /// The made parts whose machining was not all checked: it was made by an
 /// operation not judged here, no workshop is declared for the part or lists no
-/// such tools, or the material around the machining is not known.
+/// such tools, the material around the machining is not known, or no cutter
+/// reaches along the whole of an outline that turns inwards.
 #[must_use]
 pub fn unverified_parts(model: &ProgramModel) -> Vec<String> {
     model
         .parts
         .iter()
         .filter(|part| part.made() && model.in_production(part))
-        .filter(|part| machined(part) || unjudged(part))
         .filter(|part| {
             if unjudged(part) {
                 return true;
             }
+            let outline = outline::recess(part);
+            if !machined(part) && outline.is_none() {
+                return false;
+            }
             let Some(shop) = shop_of(model, part) else {
                 return true;
             };
-            let milled = part.operations.iter().any(|operation| {
-                matches!(
-                    operation,
-                    ProgramOperation::Pocket(_) | ProgramOperation::Cut(_)
-                )
-            });
+            let milled = outline.is_some()
+                || part.operations.iter().any(|operation| {
+                    matches!(
+                        operation,
+                        ProgramOperation::Pocket(_) | ProgramOperation::Cut(_)
+                    )
+                });
+            let short = |outline: Recess<'_>| {
+                (part.material_test(true))
+                    .is_some_and(|material| outline::too_long(part, shop, &outline, &material))
+            };
             part.holes().next().is_some() && shop.drills.is_empty()
                 || milled && shop.cutters.is_empty()
                 || (milled || shop.min_wall_mm.is_some()) && part.material_test(true).is_none()
+                || outline.is_some_and(short)
         })
         .map(|part| part.name.clone())
         .collect()
 }
 
-/// The made parts with holes, pockets or cuts whose workshop declares no
-/// `min_wall`: how thin a wall may be left in them was not said.
+/// The made parts with holes, pockets, cuts or an outline that turns inwards
+/// whose workshop declares no `min_wall`: how thin a wall may be left in them was not said.
 #[must_use]
 pub fn walls_unverified(model: &ProgramModel) -> Vec<String> {
     model
         .parts
         .iter()
-        .filter(|part| part.made() && model.in_production(part) && machined(part))
+        .filter(|part| part.made() && model.in_production(part))
         .filter(|part| shop_of(model, part).is_some_and(|shop| shop.min_wall_mm.is_none()))
+        .filter(|part| machined(part) || outline::recess(part).is_some())
         .map(|part| part.name.clone())
         .collect()
 }
@@ -211,16 +226,23 @@ pub fn finishes_unverified(model: &ProgramModel) -> Vec<String> {
     model
         .parts
         .iter()
-        .filter(|part| part.made() && model.in_production(part) && machined(part))
+        .filter(|part| part.made() && model.in_production(part))
         .filter_map(|part| {
             let least = shop_of(model, part)?.min_wall_mm?;
             let material = part.material_test(true)?;
-            let unsure = walls::unsure(part, &recesses(part), &material, least);
-            Some((part, unsure))
+            let mut open: BTreeSet<&str> = outline::recess(part)
+                .map_or_else(BTreeSet::new, |outline| {
+                    outline::finishes_near(part, &outline, &material, least)
+                });
+            if machined(part) {
+                let unsure = walls::unsure(part, &recesses(part), &material, least);
+                open.extend(finishes::unmeasured(part, &unsure).map(|finish| finish.name.as_str()));
+            }
+            Some((part, open))
         })
-        .flat_map(|(part, unsure)| {
-            finishes::unmeasured(part, &unsure)
-                .map(|finish| format!("{} in {}", finish.name, part.name))
+        .flat_map(|(part, open)| {
+            (open.into_iter())
+                .map(|finish| format!("{finish} in {}", part.name))
                 .collect::<Vec<_>>()
         })
         .collect()
@@ -235,12 +257,16 @@ pub(crate) fn issues(
         return;
     }
     for part in &model.parts {
-        if !part.made() || !model.in_production(part) || !machined(part) {
+        if !part.made() || !model.in_production(part) {
             continue;
         }
         let Some(shop) = shop_of(model, part) else {
             continue;
         };
+        let outline = outline::recess(part);
+        if !machined(part) && outline.is_none() {
+            continue;
+        }
         let mut found = Vec::new();
         for (hole, (entry, inward)) in part.finished_holes() {
             drilled(part, shop, hole, entry, inward, &mut found);
@@ -248,13 +274,16 @@ pub(crate) fn issues(
         if let Some(material) = part.material_test(true) {
             let recesses = recesses(part);
             if !shop.cutters.is_empty() {
-                for recess in &recesses {
+                for recess in recesses.iter().chain(&outline) {
                     milled(part, shop, recess, &material, &mut found);
                 }
             }
             if let Some(least) = shop.min_wall_mm {
                 walls::find(part, &recesses, &material, least, &mut found);
                 hole_walls(part, &material, least, &mut found);
+                if let Some(outline) = &outline {
+                    found.extend(outline::wall(part, outline, &material, least));
+                }
             }
         }
         // Before like findings are joined: accepting one hides no other.
@@ -469,8 +498,10 @@ struct Wall {
     places: Vec<([f64; 3], [f64; 3])>,
 }
 
-/// A pocket or cut on the finished part.
+/// A pocket or cut on the finished part, or all that is outside its outline.
 struct Recess<'a> {
+    /// Whether it is what is outside the part's own outline.
+    outside: bool,
     name: &'a str,
     /// Unit direction from its top to its floor, and the depth in the part.
     down: [f64; 3],
@@ -560,6 +591,7 @@ fn recesses(part: &Part) -> Vec<Recess<'_>> {
                 radius_mm: 0.0,
             };
             Some(Recess {
+                outside: false,
                 name: &pocket.id,
                 down,
                 depth_mm: pocket.depth_mm.min(span),
@@ -605,7 +637,17 @@ fn recesses(part: &Part) -> Vec<Recess<'_>> {
                 z = z.map(|value| 2.0 * mirror.center_mm - value);
                 z.sort_by(f64::total_cmp);
             }
-            ProgramOperation::Cut(cut) => all.push(cut_recess(part, index, cut, z)),
+            ProgramOperation::Cut(cut) => {
+                let floor = cut.depth_mm.map_or(z[0], |depth| (z[1] - depth).max(z[0]));
+                // Mirrors written after the cut carry it on.
+                all.push(prism_recess(
+                    part,
+                    (&cut.name, index + 1),
+                    &cut.segments,
+                    [floor, z[1]],
+                    false,
+                ));
+            }
             _ => {}
         }
     }
@@ -635,17 +677,22 @@ fn travel(segment: &ProgramProfileSegment, t: f64) -> [f64; 2] {
     [step[0] / size, step[1] / size]
 }
 
-/// The cut `index` of `part`, made while the body stood between the heights `z`.
-fn cut_recess<'a>(part: &Part, index: usize, cut: &'a ProgramCut, z: [f64; 2]) -> Recess<'a> {
-    // Mirrors written after the cut carry it on.
-    let point = |at: [f64; 3]| part.bounds_after(index + 1, (at, at)).0;
+/// What `segments` take away between the heights `floor` and `top` of `part`,
+/// inside them or `outside`, carried on by its operations from `first` on.
+fn prism_recess<'a>(
+    part: &Part,
+    (name, first): (&'a str, usize),
+    segments: &[ProgramProfileSegment],
+    [floor, top]: [f64; 2],
+    outside: bool,
+) -> Recess<'a> {
+    let point = |at: [f64; 3]| part.bounds_after(first, (at, at)).0;
     let turned = |at: [f64; 3], direction: [f64; 3]| sub(point(add(at, direction)), point(at));
-    let depth_mm = cut.depth_mm.unwrap_or(z[1] - z[0]).min(z[1] - z[0]);
-    let segments = &cut.segments;
-    let sense = ProgramProfileSegment::doubled_signed_area(segments).signum();
+    let sense = ProgramProfileSegment::doubled_signed_area(segments).signum()
+        * if outside { -1.0 } else { 1.0 };
     // Out of the removed region: to the right of a counter-clockwise loop.
     let outward = |step: [f64; 2]| [step[1] * sense, -step[0] * sense, 0.0];
-    let lift = |at: [f64; 2]| [at[0], at[1], z[1]];
+    let lift = |at: [f64; 2]| [at[0], at[1], top];
     let mut corners = Vec::new();
     let mut walls = Vec::new();
     for (number, segment) in segments.iter().enumerate() {
@@ -671,6 +718,15 @@ fn cut_recess<'a>(part: &Part, index: usize, cut: &'a ProgramCut, z: [f64; 2]) -
                 radius_mm: (at[0] - arc.center_mm[0]).hypot(at[1] - arc.center_mm[1]),
             });
         }
+        if let Some((t, radius_mm)) = outline::tightest(segment, sense) {
+            let at = lift(segment.point_at(t));
+            let out = turned(at, outward(travel(segment, t)));
+            corners.push(Corner {
+                at: point(at),
+                out: [out, out],
+                radius_mm,
+            });
+        }
         walls.push(Wall {
             places: ALONG
                 .map(|t| {
@@ -682,22 +738,24 @@ fn cut_recess<'a>(part: &Part, index: usize, cut: &'a ProgramCut, z: [f64; 2]) -
     }
     let (_, widths) = smallest_enclosing_rectangle(segments);
     let (min, max) = crate::model::profile_bounds(segments);
-    let ends = [z[1] - depth_mm, z[1]].map(|z| point([min[0], min[1], z])[2]);
+    let ends = [floor, top].map(|z| point([min[0], min[1], z])[2]);
     let outline: Vec<[f64; 2]> = (profile_outline(segments).into_iter())
         .map(|at| point(lift(at)))
         .map(|at| [at[0], at[1]])
         .collect();
     Recess {
-        name: &cut.name,
+        outside,
+        name,
         down: turned(lift(min), [0.0, 0.0, -1.0]),
-        depth_mm,
-        width_mm: widths[0].min(widths[1]),
+        depth_mm: top - floor,
+        width_mm: if outside {
+            f64::INFINITY
+        } else {
+            widths[0].min(widths[1])
+        },
         walls,
         corners,
-        bounds: [
-            point([min[0], min[1], z[1] - depth_mm]),
-            point([max[0], max[1], z[1]]),
-        ],
+        bounds: [point([min[0], min[1], floor]), point([max[0], max[1], top])],
         outline: outline.clone(),
         curves: (segments.iter().enumerate())
             .flat_map(|(index, segment)| {
@@ -727,11 +785,16 @@ impl Recess<'_> {
         add(at, scale(self.down, self.depth_mm * share))
     }
 
+    /// The shares of the depth its walls are looked for at: near the floor, but
+    /// a part's outline stands wherever other machining leaves some of it.
+    fn looks(&self) -> &'static [f64] {
+        if self.outside { &DOWN } else { &[0.9] }
+    }
+
     /// Whether material stands behind both walls of `corner`.
     fn closed(&self, corner: &Corner, material: &impl Fn([f64; 3]) -> bool) -> bool {
-        let at = self.deep(corner.at, 0.9);
         let [a, b] = corner.out;
-        let beside = |out: [f64; 3], other: [f64; 3]| {
+        let beside = |at: [f64; 3], out: [f64; 3], other: [f64; 3]| {
             let into = if dot(out, other) > 1.0 - ROUNDING {
                 [0.0; 3]
             } else {
@@ -739,7 +802,9 @@ impl Recess<'_> {
             };
             material(add(add(at, scale(out, PROBE_MM)), into))
         };
-        beside(a, b) && beside(b, a)
+        (self.looks().iter())
+            .map(|share| self.deep(corner.at, *share))
+            .any(|at| beside(at, a, b) && beside(at, b, a))
     }
 
     /// Whether a cutter cannot come in from the side: every wall stands.
@@ -753,16 +818,33 @@ impl Recess<'_> {
             .any(|(at, out)| material(add(self.deep(*at, 0.9), scale(*out, PROBE_MM))))
     }
 
+    /// `outline` with its sides parted where the material behind them ends.
+    fn standing(
+        &self,
+        outline: width::Outline,
+        part: &Part,
+        material: &impl Fn([f64; 3]) -> bool,
+    ) -> width::Outline {
+        let lines = (self.opening).body_lines(part, scale(self.down, self.depth_mm * 0.9));
+        outline.standing(&lines, |at| {
+            (self.looks().iter()).any(|share| material(self.deep(self.opening.at(at), *share)))
+        })
+    }
+
     /// The narrowest place a cutter must pass: between two sides that stand,
     /// or, closed all round, the largest disc in it. None when a cutter of any
     /// width comes in from the side.
     fn narrowest(&self, part: &Part, material: &impl Fn([f64; 3]) -> bool) -> Option<Narrowest> {
         let opening = &self.opening;
-        let outline = || width::Outline::new(&opening.points, &opening.pieces);
-        let lines = opening.body_lines(part, scale(self.down, self.depth_mm * 0.9));
-        let passage = outline()
-            .standing(&lines, |at| material(self.deep(opening.at(at), 0.9)))
-            .narrowest();
+        let outline = || {
+            let outline = width::Outline::new(&opening.points, &opening.pieces);
+            if self.outside {
+                outline.outside()
+            } else {
+                outline
+            }
+        };
+        let passage = self.standing(outline(), part, material).narrowest();
         if let Some(found) = passage {
             return Some(Narrowest {
                 width: found.width,
@@ -770,7 +852,7 @@ impl Recess<'_> {
                 end: found.end,
             });
         }
-        self.enclosed(material).then(|| Narrowest {
+        (!self.outside && self.enclosed(material)).then(|| Narrowest {
             width: outline().widest(),
             place: self.bounds,
             end: false,
@@ -875,6 +957,9 @@ fn milled(
                 .to_owned(),
             taken.clone(),
         );
+    } else if left.is_infinite() && recess.outside {
+        // It may be made from another side: `unverified_parts` lists the part.
+        return;
     } else if left.is_infinite() {
         let reach = narrow.iter().map(|tool| tool.reach_mm).fold(0.0, f64::max);
         // The one that comes nearest to the floor, a longer one of its kind.
@@ -932,6 +1017,18 @@ fn milled(
         );
         if let Some(corners) = found.last_mut() {
             corners.follows = taken.is_some();
+            if recess.outside {
+                // Its bounds are the whole part's: these corners alone.
+                let first = tight[0].at;
+                corners.where_mm = (tight.iter())
+                    .flat_map(|corner| [corner.at, recess.deep(corner.at, 1.0)])
+                    .fold([first; 2], |[low, high], at| {
+                        [
+                            std::array::from_fn(|i| low[i].min(at[i])),
+                            std::array::from_fn(|i| high[i].max(at[i])),
+                        ]
+                    });
+            }
         }
     }
 }

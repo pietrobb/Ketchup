@@ -1685,3 +1685,148 @@ fn a_wall_past_a_holes_end_is_told_whatever_it_stands_to() {
     assert_eq!(found.len(), 1, "{found:?}");
     says(&found[0], "wall_too_thin", &["bore", "3.182 mm", "beside"]);
 }
+
+/// Review run 1796: a slot drawn in the outline of `extrude()` passed, though the
+/// same one made with `cut()` was too narrow for every cutter.
+#[test]
+fn an_outline_that_turns_inwards_is_judged_as_the_same_cut_is() {
+    let shop = |rest: &str| format!("workshop(drills=[(5,40)],cutters=[(8,40)]{rest})\n");
+    let meant = shop(",corner_radius=4,min_wall=4");
+    let drawn = |profile: &str, length: u32| {
+        format!("p=extrude('plate',profile={profile},distance={length})\n")
+    };
+    let slot = "[(0,0),(200,0),(200,100),(103,100),(103,60),(97,60),(97,100),(0,100)]";
+    let turned = "[(0,100),(97,100),(97,60),(103,60),(103,100),(200,100),(200,0),(0,0)]";
+    let too_wide = ["own outline", "6 mm wide at its narrowest", "(d8)"];
+    for source in [
+        drawn(slot, 18),
+        drawn(turned, 18),
+        format!("{}mirror(p,axis='z')\n", drawn(slot, 18)),
+    ] {
+        let issue = only(&format!("{meant}{source}"));
+        says(&issue, "cutter_too_wide", &too_wide);
+        let (low, high) = issue.where_mm.unwrap();
+        assert_eq!([low[0], high[0], low[2], high[2]], [97., 103., 0., 18.]);
+        assert!(low[1] >= 60. && high[1] <= 100., "{low:?} {high:?}");
+        assert!(
+            issue
+                .hint
+                .contains("accept_limit(\"plate\", \"own outline\"")
+        );
+    }
+    let accepted = "accept_limit(p,'own outline',kind='cutter_too_wide',value=6,reason='sawn')\n";
+    let cut_away = "cut(p,profile=[(90,55),(110,55),(110,101),(90,101)],through=True,name='w')\n";
+    for rest in [accepted, cut_away] {
+        let source = format!("{meant}{}{rest}", drawn(slot, 18));
+        assert_eq!(report(&source), (vec![], vec![]), "{rest}");
+    }
+
+    // An inner corner, sharp or of a curve, at its own place, as in a cut.
+    let ell = "[(0,0),(200,0),(200,40),(60,40),(60,100),(0,100)]";
+    let sharp = only(&format!("{}{}", shop(",min_wall=4"), drawn(ell, 18)));
+    let words = ["own outline", "1 inner corner of radius 0", "leaves 4 mm"];
+    says(&sharp, "inner_corner_too_tight", &words);
+    assert_eq!(sharp.where_mm, Some(([60., 40., 0.], [60., 40., 18.])));
+    let free = "['f',(120,100),(80,100),{'controls':((104,20),(96,20))}]";
+    let dent = format!(
+        "[['a',(0,0),(200,0)],['b',(200,0),(200,100)],['c',(200,100),(120,100)],{free},\
+         ['d',(80,100),(0,100)],['e',(0,100),(0,0)]]"
+    );
+    let cut = format!(
+        "p=box('plate',(200,100,18))\ncut(p,profile=[{free},['g',(80,100),(120,100)]],through=True,name='dent')\n"
+    );
+    let wide = "workshop(cutters=[(16,40)],corner_radius=1,min_wall=4)\n";
+    for source in [drawn(&dent, 18), cut] {
+        let issue = only(&format!("{wide}{source}"));
+        says(&issue, "inner_corner_too_tight", &["leaves 8 mm"]);
+        assert!(!issue.message.contains("radius 0 mm"), "{issue:?}");
+    }
+
+    // The wall between two sides of the outline.
+    let fin = "[(0,0),(200,0),(200,100),(12,100),(12,20),(2,20),(2,100),(0,100)]";
+    let thin = only(&format!("{meant}{}", drawn(fin, 18)));
+    says(&thin, "wall_too_thin", &["own outline", "2 mm of material"]);
+    let bevel = "chamfer(p,edges=[['end','segment1']],distance=2,name='bevel')\n";
+    let near = "[(0,0),(200,0),(200,100),(16,100),(16,20),(6,20),(6,100),(0,100)]";
+    for (profile, open) in [(near, vec!["bevel in plate"]), (ell, vec![])] {
+        let source = format!("{meant}{}{bevel}", drawn(profile, 18));
+        let bom = run("fin.star", &source, &BTreeMap::new()).unwrap().1.bom;
+        assert_eq!(bom.finishes_unverified, open, "{profile}");
+    }
+
+    // An outline that only bulges out has nothing to check.
+    for profile in [
+        "[(0,0),(200,0),(150,100),(0,100)]",
+        "round_corners([(0,0),(200,0),(200,100),(0,100)],20)",
+    ] {
+        let source = format!("{}{}", shop(""), drawn(profile, 900));
+        assert_eq!(report(&source), (vec![], vec![]), "{profile}");
+    }
+}
+
+/// A sharp notch narrower at its mouth than the cutter was silent once the
+/// radius that cutter leaves in a corner was accepted.
+#[test]
+fn a_cutter_must_get_into_a_sharp_notch() {
+    let shop = "workshop(cutters=[(8,40)],corner_radius=4,min_wall=4)\n";
+    let cut = |notch: &str| {
+        format!("p=box('plate',(200,100,18))\ncut(p,profile=[{notch}],through=True,name='win')\n")
+    };
+    let drawn = |notch: &str| {
+        format!(
+            "p=extrude('plate',profile=[(0,0),(200,0),(200,100),{notch},(0,100)],distance=18)\n"
+        )
+    };
+    for notch in [
+        "(102,100),(100,85),(98,100)",
+        "(103.95,100),(100,70),(96.05,100)",
+    ] {
+        for source in [cut(notch), drawn(notch)] {
+            says(
+                &only(&format!("{shop}{source}")),
+                "cutter_too_wide",
+                &["(d8)"],
+            );
+        }
+    }
+    for notch in [
+        "(104.1,100),(100,70),(95.9,100)",
+        "(120,100),(100,40),(80,100)",
+    ] {
+        for source in [cut(notch), drawn(notch)] {
+            assert_eq!(report(&format!("{shop}{source}")).0, [], "{source}");
+        }
+    }
+}
+
+/// What the outline check cannot tell is listed, not passed.
+#[test]
+fn an_outline_not_judged_leaves_its_part_unverified() {
+    let shop = "workshop(drills=[(5,40)],cutters=[(8,40)],corner_radius=4,min_wall=4)\n";
+    let ell = |length: u32| {
+        format!(
+            "p=extrude('plate',profile=[(0,0),(40,0),(40,9),(20,9),(20,18),(0,18)],distance={length})\n"
+        )
+    };
+    let open = vec!["plate".to_owned()];
+    // A rebate along a bar may be milled from the side.
+    assert_eq!(
+        report(&format!("{shop}{}", ell(900))),
+        (vec![], open.clone())
+    );
+    assert_eq!(report(&format!("{shop}{}", ell(40))), (vec![], vec![]));
+    // No tools for it, and no limit for its walls.
+    assert_eq!(report(&ell(40)), (vec![], open.clone()));
+    let drills = "workshop(drills=[(5,40)],min_wall=4)\n";
+    assert_eq!(
+        report(&format!("{drills}{}", ell(40))),
+        (vec![], open.clone())
+    );
+    let source = format!("{}{}", shop.replace(",min_wall=4", ""), ell(40));
+    let bom = run("ell.star", &source, &BTreeMap::new()).unwrap().1.bom;
+    assert_eq!(bom.walls_unverified, open);
+    // A body that is no extrusion.
+    let leg =
+        "revolve('plate',profile=[(0,0),(20,0),(20,300),(0,300)],axis=((0,0),(0,300)),angle=360)\n";
+    assert_eq!(report(&format!("{shop}{leg}")), (vec![], open));
+}

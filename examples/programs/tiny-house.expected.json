@@ -79,6 +79,9 @@
       }
     ],
     "machining": [],
+    "tools_unverified": {
+      "count": 105
+    },
     "total_parts": 754
   },
   "design": {

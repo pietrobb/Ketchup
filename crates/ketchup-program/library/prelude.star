@@ -3858,9 +3858,15 @@ def sheet_stock(material, sheets, kerf = 4, trim = 10, grain = False):
 #       measured value, the limit and the reason in workshop_tools.limits_accepted; one that
 #       matches nothing any more is an accepted_limit_unused warning. Use it only for what
 #       the user wants so, not to clear a warning.
-#   Not checked: the part's own outline and the radius of free curves. A part changed by
-#     subtract(), intersect(), union(), shell() or push_pull() stays not_verified: make its
-#     recesses with hole(), pocket() or cut() to have them checked.
+#   A slot, notch or inner corner drawn in the part's own outline (the profile of extrude())
+#     is checked as the same cut() is, through the whole extrusion; the warnings and
+#     accept_limit() call all of the outline "own outline", so an accepted value holds for
+#     every such place in it: use cut() to accept one alone. Where no cutter reaches along
+#     the extrusion (a rebate along a bar) the part stays not_verified: make it with pocket()
+#     in the side it is milled from. An outline that only bulges out is not checked.
+#   A part changed by subtract(), intersect(), union(), shell() or push_pull(), or whose body
+#     is no extrusion (revolve(), sweep(), loft()), stays not_verified: make recesses with
+#     hole(), pocket() or cut() to have them checked.
 #   Example:
 #     workshop(drills = [(5, 60), (8, 80), (35, 15)], cutters = [(8, 25), (12, 45)],
 #              corner_radius = 4, min_wall = 3)

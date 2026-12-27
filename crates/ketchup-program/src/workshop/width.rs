@@ -80,6 +80,8 @@ fn moved(from: Point, along: Point, by: f64) -> Point {
 
 pub(super) struct Outline {
     sides: Vec<Side>,
+    /// How far to the left of a side its material is looked for.
+    behind: f64,
 }
 
 impl Outline {
@@ -111,7 +113,27 @@ impl Outline {
         if turned {
             sides.reverse();
         }
-        Self { sides }
+        Self {
+            sides,
+            behind: -PROBE_MM,
+        }
+    }
+
+    /// All that is outside the same outline.
+    pub fn outside(mut self) -> Self {
+        for side in &mut self.sides {
+            side.start = side.at(1.0);
+            side.along = side.along.map(|value| -value);
+        }
+        self.sides.reverse();
+        self
+    }
+
+    /// The same outline as that of the material, not of what is removed: its
+    /// passages are walls.
+    pub fn of_material(mut self) -> Self {
+        self.behind = PROBE_MM;
+        self
     }
 
     /// The same outline with its sides parted where the material behind them
@@ -120,7 +142,7 @@ impl Outline {
     pub fn standing(self, body: &[(Point, f64)], material: impl Fn(Point) -> bool) -> Self {
         let mut sides = Vec::new();
         for side in self.sides {
-            let stands = |t: f64| material(moved(side.at(t), side.inner(), -PROBE_MM));
+            let stands = |t: f64| material(moved(side.at(t), side.inner(), self.behind));
             let looks = if side.straight { PLACES } else { 1 };
             let mut ends: Vec<f64> = (0..=looks)
                 .map(|place| f64::from(place) / f64::from(looks))
@@ -170,7 +192,10 @@ impl Outline {
             }
             part(1.0, read.last().is_some_and(|(_, stands)| *stands));
         }
-        Self { sides }
+        Self {
+            sides,
+            behind: self.behind,
+        }
     }
 
     fn next(&self, side: usize) -> usize {
@@ -264,6 +289,22 @@ impl Outline {
         })
     }
 
+    /// The widest disc that gets between `side` and the one it meets in a sharp
+    /// corner, where the two are farthest apart: a wider one stays out of it.
+    fn corner_mouth(&self, side: usize) -> Option<f64> {
+        let ends = [
+            (ROUNDING, self.before(side)),
+            (1.0 - ROUNDING, self.next(side)),
+        ];
+        let (t, beyond, disc) = (ends.into_iter())
+            .filter_map(|(t, beyond)| Some((t, beyond, self.on(side, t)?)))
+            .max_by(|a, b| a.2.diameter.total_cmp(&b.2.diameter))?;
+        // Led on by a smooth joint it widens there.
+        let [this, next] = [side, beyond].map(|side| &self.sides[side]);
+        let led_on = next.stands && cross2(this.along, next.along).abs() <= super::CORNER_SINE;
+        (disc.facing && !led_on && self.wedge(side, t, &disc)).then_some(disc.diameter)
+    }
+
     /// Whether `side` is the end of a notch, between two sides that face each
     /// other: a cutter wider than the notch may still reach it, if it is shallow.
     fn ends_notch(&self, side: usize) -> bool {
@@ -325,6 +366,9 @@ impl Outline {
                     }
                 }
                 across.1.iter().for_each(|disc| keep(across.0, *disc));
+            }
+            if side.straight {
+                reaching.extend(self.corner_mouth(index).map(|widest| (widest, index)));
             }
             // Nothing in its way: no limit to a disc there.
             let size = |disc: Option<Disc>| disc.map_or(f64::INFINITY, |disc| disc.diameter);
@@ -437,9 +481,12 @@ impl Outline {
         self.discs().2
     }
 
-    /// The narrowest passage between two sides that both stand.
-    pub fn narrowest(&self) -> Option<Passage> {
-        let (mut discs, reaching, _) = self.discs();
+    /// The narrowest place straight across, between two sides that both stand.
+    pub fn across(&self) -> Option<Passage> {
+        Self::least(self.discs().0)
+    }
+
+    fn least(mut discs: Vec<Disc>) -> Option<Passage> {
         discs.sort_by(|a, b| a.diameter.total_cmp(&b.diameter));
         // Of like readings the one straight across: the chords of a curve read a
         // little off.
@@ -452,12 +499,18 @@ impl Outline {
                     best
                 }
             });
-        let across = like.map(|disc| Passage {
+        like.map(|disc| Passage {
             width: disc.diameter,
             from: disc.from,
             to: disc.to,
             end: false,
-        });
+        })
+    }
+
+    /// The narrowest passage between two sides that both stand.
+    pub fn narrowest(&self) -> Option<Passage> {
+        let (discs, reaching, _) = self.discs();
+        let across = Self::least(discs);
         let end = (reaching.into_iter())
             .filter(|(width, _)| width.is_finite())
             .min_by(|a, b| a.0.total_cmp(&b.0))
