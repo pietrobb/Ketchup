@@ -1622,3 +1622,137 @@ fn a_cut_list_of_collisions_is_told_and_other_kinds_are_still_compared() {
         ("near_gap", ChangeKind::Added)
     );
 }
+
+/// `(change, before, after)` of the issues of one kind.
+fn told(changes: &ReportChanges, kind: &str) -> Vec<(ChangeKind, String, String)> {
+    let text = |side: &Option<serde_json::Value>| {
+        (side.as_ref()).map_or_else(String::new, |said| said.as_str().unwrap().to_owned())
+    };
+    (changes.issues.iter())
+        .filter(|change| change.about == kind)
+        .map(|change| (change.change, text(&change.before), text(&change.after)))
+        .collect()
+}
+
+/// Review run 1802: the thin walls of a part were one issue with the value of
+/// the thinnest, so an edit that thinned another one changed nothing.
+#[test]
+fn a_milder_thin_wall_that_an_edit_changes_is_told_with_both_values() {
+    let plate = |holes: &[(&str, f64)]| {
+        let holes: String = (holes.iter())
+            .map(|(id, x)| {
+                format!("hole(p, 'z+', at=({x}, 50), diameter=8, depth=10, id='{id}')\n")
+            })
+            .collect();
+        format!("workshop(min_wall=4)\np = box('plate', (200, 100, 18), grounded=True)\n{holes}")
+    };
+    let kind = "wall_too_thin";
+    // 1 mm beside a; 3, 2 and 5 mm beside b.
+    let [mild, worse, clear] = [193.0, 194.0, 191.0].map(|x| plate(&[("a", 5.0), ("b", x)]));
+    let walls: Vec<_> = (report(&mild).issues.into_iter())
+        .filter(|issue| issue.kind == kind)
+        .collect();
+    assert_eq!(walls.len(), 2, "{walls:#?}");
+    for (wall, start, x, value) in [
+        (&walls[0], "a in plate: 1 mm", [0.0, 1.0], "value=1,"),
+        (&walls[1], "b in plate: 3 mm", [197.0, 200.0], "value=3,"),
+    ] {
+        assert!(wall.message.starts_with(start), "{wall:#?}");
+        let (low, high) = wall.where_mm.unwrap();
+        assert_eq!([low[0], high[0]], x);
+        assert!(wall.hint.contains(value), "{wall:#?}");
+    }
+
+    for (before, after, was, is) in [
+        (&mild, &worse, "3 mm", "2 mm"),
+        (&worse, &mild, "2 mm", "3 mm"),
+    ] {
+        let changes = between(before, after);
+        let rows = told(&changes, kind);
+        let [(change, old, new)] = rows.as_slice() else {
+            panic!("{changes:#?}");
+        };
+        assert_eq!(*change, ChangeKind::Changed);
+        assert!(old.starts_with(&format!("b in plate: {was}")), "{old}");
+        assert!(new.starts_with(&format!("b in plate: {is}")), "{new}");
+        assert_eq!(changes.incomplete, Vec::<&str>::new());
+    }
+    let rows = told(&between(&mild, &clear), kind);
+    assert_eq!(rows.len(), 1, "{rows:#?}");
+    assert_eq!(rows[0].0, ChangeKind::Removed);
+    assert!(rows[0].1.starts_with("b in plate: 3 mm"), "{rows:#?}");
+}
+
+/// What became of one hole's wall is not told as what became of another's.
+#[test]
+fn a_wall_put_right_is_not_paired_with_one_that_got_worse() {
+    let source = |shop: &str, name: &str, holes: [(f64, f64); 2]| {
+        let [a, b] = holes.map(|(x, depth)| format!("at=({x}, 50), diameter=8, depth={depth}"));
+        format!("{shop}p = {name}\nhole(p, 'z+', {a}, id='a')\nhole(p, 'z+', {b}, id='b')\n")
+    };
+    let plate = "box('plate', (200, 100, 18), grounded=True)";
+    let board = "continue_part(box('board', (200, 100, 18), grounded=True), was='plate')";
+    let shop = "workshop(min_wall=4)\n";
+    let drills = "workshop(drills=[(8, 12)])\n";
+    for (kind, shop, before, after) in [
+        (
+            "wall_too_thin",
+            shop,
+            [(5.0, 10.0), (193.0, 10.0)],
+            [(20.0, 10.0), (194.0, 10.0)],
+        ),
+        (
+            "hole_wall_too_thin",
+            "",
+            [(50.0, 16.0), (90.0, 15.5)],
+            [(50.0, 10.0), (90.0, 16.5)],
+        ),
+        // Like holes are one warning, these two are not alike.
+        (
+            "tool_too_short",
+            drills,
+            [(50.0, 14.0), (90.0, 13.0)],
+            [(50.0, 10.0), (90.0, 15.0)],
+        ),
+    ] {
+        for name in [plate, board] {
+            let (evaluated, after) =
+                run("changes.star", &source(shop, name, after), &BTreeMap::new()).unwrap();
+            let renames = renamed_by(Renames::new(), &evaluated.model);
+            let before = report(&source(shop, plate, before));
+            let changes = ReportChanges::between(&before, &renames, &after);
+            let rows = told(&changes, kind);
+            assert_eq!(rows.len(), 2, "{rows:#?}");
+            for (change, old, new) in &rows {
+                let about = |text: &str, id: &str| {
+                    text.starts_with(&format!("{id} in "))
+                        || text.starts_with(&format!("hole {id} "))
+                };
+                match change {
+                    ChangeKind::Changed => assert!(about(old, "b") && about(new, "b"), "{rows:#?}"),
+                    ChangeKind::Removed => assert!(about(old, "a"), "{rows:#?}"),
+                    _ => panic!("{rows:#?}"),
+                }
+            }
+        }
+    }
+}
+
+/// The open check of a part's holes names no single one, and stands for each.
+#[test]
+fn a_thin_wall_behind_a_hole_the_other_report_left_open_is_not_blamed_on_the_edit() {
+    let source = |shaped: &str| {
+        format!(
+            "p = box('plate', (200, 100, 18), grounded=True)\npocket(p, 'z-', rect=(30, 30, 70, 70), depth=4)\n{shaped}hole(p, 'z+', at=(50, 50), diameter=8, depth=12, id='a')\n"
+        )
+    };
+    let (open, settled) = (source("shell(p, thickness=5, open=['z-'])\n"), source(""));
+    for (before, after) in [(&open, &settled), (&settled, &open)] {
+        let changes = between(before, after);
+        let rows = told(&changes, "hole_wall_too_thin");
+        assert_eq!(rows.len(), 1, "{changes:#?}");
+        assert_eq!(rows[0].0, ChangeKind::NotComparable, "{rows:#?}");
+        assert!(!rows[0].1.is_empty() && !rows[0].2.is_empty(), "{rows:#?}");
+        assert_eq!(told(&changes, "hole_unverified"), []);
+    }
+}

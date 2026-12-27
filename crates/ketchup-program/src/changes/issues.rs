@@ -9,10 +9,14 @@ use crate::connectivity::{DISCONNECTED_GROUP, GROUP_CONTACT_UNVERIFIED};
 use crate::expect::EXPECTATION_UNVERIFIED;
 use crate::motion::{MOTION_BLOCKED, MOTION_UNVERIFIED};
 use crate::near_gap::{NEAR_GAP, NEAR_GAP_UNVERIFIED};
+use crate::opposing_holes::WALL_TOO_THIN as OPPOSING_WALL_TOO_THIN;
 use crate::relations::{Relation, RelationKind};
 use crate::validate::{
     COLLISION_UNVERIFIED, HOLE_UNVERIFIED, HOLE_WALL_TOO_THIN, Issue, JOINT_UNVERIFIED,
     PURCHASED_ASSEMBLY_CONTACT, Severity,
+};
+use crate::workshop::{
+    CUTTER_TOO_WIDE, DRILL_MISSING, INNER_CORNER_TOO_TIGHT, TOOL_TOO_SHORT, WALL_TOO_THIN,
 };
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,9 +37,7 @@ fn open_kinds(kind: &str) -> &'static [&'static str] {
         MOTION_BLOCKED => &[MOTION_UNVERIFIED],
         FREE_SPACE_OCCUPIED => &[FREE_SPACE_UNVERIFIED],
         DISCONNECTED_GROUP => &[GROUP_CONTACT_UNVERIFIED],
-        "hole_breaks_through" | "through_hole_too_shallow" | HOLE_WALL_TOO_THIN => {
-            &[HOLE_UNVERIFIED]
-        }
+        _ if OF_ONE_HOLE.contains(&kind) => &[HOLE_UNVERIFIED],
         _ => &[],
     }
 }
@@ -57,8 +59,34 @@ fn is_open(issue: &Issue) -> bool {
         || (issue.kind == MEMBER_NOT_CARRIED && issue.severity == Severity::Warning)
 }
 
+/// The kinds that are about one hole, whose open check names all of a part.
+const OF_ONE_HOLE: [&str; 3] = [
+    "hole_breaks_through",
+    "through_hole_too_shallow",
+    HOLE_WALL_TOO_THIN,
+];
+
+/// Whether a subject tells issues of `kind` apart, where a part was `renamed`
+/// too: the name of a condition may hold the part's. Like holes are one issue,
+/// which stays that issue when one of them goes.
+fn told_apart(kind: &str, renamed: bool) -> bool {
+    const JOINED: [&str; 4] = [
+        DRILL_MISSING,
+        TOOL_TOO_SHORT,
+        CUTTER_TOO_WIDE,
+        INNER_CORNER_TOO_TIGHT,
+    ];
+    let own = [
+        MOTION_BLOCKED,
+        MOTION_UNVERIFIED,
+        WALL_TOO_THIN,
+        OPPOSING_WALL_TOO_THIN,
+    ];
+    !JOINED.contains(&kind) && (!renamed || own.contains(&kind) || OF_ONE_HOLE.contains(&kind))
+}
+
 /// What an issue is about: its parts by the names they have now, and its
-/// subject unless a part was renamed, whose name that of a condition may hold.
+/// subject where that tells it apart.
 #[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
 struct About<'a> {
     parts: Vec<&'a str>,
@@ -98,9 +126,8 @@ fn differing<'a>(before: &'a Report, renames: &'a Renames, after: &'a Report) ->
                 .map(|part| if side == 0 { now(renames, part) } else { part })
                 .collect();
             parts.sort_unstable();
-            let known = [MOTION_BLOCKED, MOTION_UNVERIFIED].contains(&issue.kind)
-                || !parts.iter().any(|part| renamed.contains(part));
-            let subject = issue.subject.as_deref().filter(|_| known);
+            let renamed = parts.iter().any(|part| renamed.contains(part));
+            let subject = (issue.subject.as_deref()).filter(|_| told_apart(issue.kind, renamed));
             let about = About { parts, subject };
             listed.entry((issue.kind, about)).or_default()[side].push(issue);
         }
@@ -113,6 +140,18 @@ fn differing<'a>(before: &'a Report, renames: &'a Renames, after: &'a Report) ->
                 .position(|old| old.message == issue.message && old.severity == issue.severity);
             same.map(|index| was.remove(index)).is_none()
         });
+        // Those of the same operations are one row, the rest as they come.
+        let mut paired = Vec::new();
+        is.retain(|issue| {
+            let like =
+                (was.iter()).position(|old| old.subject.is_some() && old.subject == issue.subject);
+            like.map(|index| paired.push([was.remove(index), *issue]))
+                .is_none()
+        });
+        rows.extend(paired.into_iter().map(|sides| Row {
+            about: about.clone(),
+            sides: sides.map(Some),
+        }));
         rows.extend((0..was.len().max(is.len())).map(|index| Row {
             about: about.clone(),
             sides: [was.get(index).copied(), is.get(index).copied()],
@@ -122,9 +161,11 @@ fn differing<'a>(before: &'a Report, renames: &'a Renames, after: &'a Report) ->
 }
 
 /// Whether both are about one check. A motion is blocked by a pair of parts,
-/// while its open check names those the motion joins.
+/// while its open check names those the motion joins; that of the holes is one
+/// for all of a part.
 fn same_check(kind: &str, a: &About<'_>, b: &About<'_>) -> bool {
-    a.subject == b.subject && (kind == MOTION_BLOCKED || a.parts == b.parts)
+    (a.subject == b.subject || OF_ONE_HOLE.contains(&kind))
+        && (kind == MOTION_BLOCKED || a.parts == b.parts)
 }
 
 /// `cut`: the kinds each report lists only in part. One missing from such a

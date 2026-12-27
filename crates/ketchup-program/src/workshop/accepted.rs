@@ -91,6 +91,14 @@ pub(crate) struct Miss {
 }
 
 impl Miss {
+    /// The operations and the side it is at, whatever was measured there.
+    pub fn subject(&self) -> String {
+        let mut operations = self.operations.clone();
+        operations.sort_unstable();
+        let side = (self.side).map_or_else(String::new, |side| format!(" {}", side.name()));
+        operations.join(" and ") + &side
+    }
+
     /// The declaration that accepts this one, for its hint.
     pub fn offer(&self, part: &str) -> String {
         let operations = match self.operations.as_slice() {

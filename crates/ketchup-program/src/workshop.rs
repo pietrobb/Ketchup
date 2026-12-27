@@ -348,13 +348,20 @@ pub fn limits(model: &ProgramModel) -> (BTreeMap<String, Vec<String>>, Vec<Limit
     (missed, exceptions.found())
 }
 
-/// One issue for the like findings of a part, at the worst of them.
+/// One issue for the like findings of a part, at the worst of them. Of the thin
+/// walls only those read more than once are alike, those of the same operations
+/// and side: joined with others, all but the thinnest would go unsaid, and so
+/// would an edit that thins them (review run 1802).
 fn report(part: &Part, found: Vec<Finding>, issues: &mut Vec<Issue>) {
     let mut groups: Vec<Vec<Finding>> = Vec::new();
     for finding in found {
         let like = groups.iter_mut().find(|group| {
             group[0].miss.kind == finding.miss.kind
-                && (finding.miss.kind == WALL_TOO_THIN || group[0].detail == finding.detail)
+                && if finding.miss.kind == WALL_TOO_THIN {
+                    group[0].miss.subject() == finding.miss.subject()
+                } else {
+                    group[0].detail == finding.detail
+                }
         });
         match like {
             Some(group) => group.push(finding),
@@ -371,6 +378,11 @@ fn report(part: &Part, found: Vec<Finding>, issues: &mut Vec<Issue>) {
                 names.push(name);
             }
         }
+        let subject = if worst.miss.kind == WALL_TOO_THIN {
+            worst.miss.subject()
+        } else {
+            names.join(", ")
+        };
         let more = names.len().saturating_sub(MAX_NAMED);
         names.truncate(MAX_NAMED);
         let mut named = names.join(", ");
@@ -381,7 +393,7 @@ fn report(part: &Part, found: Vec<Finding>, issues: &mut Vec<Issue>) {
         let round = |value: f64| (value * 1000.0).round() / 1000.0 + 0.0;
         issues.push(Issue {
             source_lines: Vec::new(),
-            subject: None,
+            subject: Some(subject),
             severity: Severity::Warning,
             kind: worst.miss.kind,
             parts: vec![part.name.clone()],

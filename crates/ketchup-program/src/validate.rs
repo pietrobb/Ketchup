@@ -124,7 +124,8 @@ pub struct Issue {
     pub where_mm: Option<([f64; 3], [f64; 3])>,
     pub hint: String,
     /// The name of the condition, motion or free space the issue is about, the
-    /// same whether its check found something or was left open.
+    /// same whether its check found something or was left open; or the
+    /// operations of the part it is about, whatever was measured there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subject: Option<String>,
     /// The program lines that define the issue's parts.
@@ -787,7 +788,7 @@ pub(crate) fn part_holes(
         if let Some((false, at, face)) = fit {
             issues.push(Issue {
                 source_lines: Vec::new(),
-                subject: None,
+                subject: Some(hole.id.clone()),
                 severity: Severity::Error,
                 kind: "hole_outside_face",
                 parts: vec![part.name.clone()],
@@ -813,7 +814,7 @@ pub(crate) fn part_holes(
         if hole.through && hole.depth_mm < thickness - CONTACT_FIT_MM {
             issues.push(Issue {
                 source_lines: Vec::new(),
-                subject: None,
+                subject: Some(hole.id.clone()),
                 severity: Severity::Error,
                 kind: "through_hole_too_shallow",
                 parts: vec![part.name.clone()],
@@ -831,7 +832,7 @@ pub(crate) fn part_holes(
         } else if !hole.through && hole.depth_mm >= thickness - CONTACT_FIT_MM {
             issues.push(Issue {
                 source_lines: Vec::new(),
-                subject: None,
+                subject: Some(hole.id.clone()),
                 severity: Severity::Error,
                 kind: "hole_breaks_through",
                 parts: vec![part.name.clone()],
@@ -861,7 +862,7 @@ pub(crate) fn part_holes(
             };
             issues.push(Issue {
                 source_lines: Vec::new(),
-                subject: None,
+                subject: Some(miss.subject()),
                 severity: Severity::Warning,
                 kind: HOLE_WALL_TOO_THIN,
                 parts: vec![part.name.clone()],
