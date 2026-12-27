@@ -39,6 +39,46 @@ fn groups_preserve_part_frames_and_reject_ambiguous_membership() {
     }
 }
 
+#[test]
+fn a_member_joins_a_group_declared_before_it() {
+    let base = "a = box(\"a\", (10,20,30))\ng = group(\"g\", [a])\n\
+                b = box(\"b\", (10,20,30), at=(10,0,0))\n";
+    let model = eval(&format!(
+        "{base}h = group(\"h\", [b])\nadd_to_group(g, [h])\n\
+         c = box(\"c\", (1,1,1), at=(20,0,0))\nadd_to_group(\"h\", [c])\n\
+         k = component(\"k\", [g])\ninstance(\"k2\", k, at=(0,500,0))"
+    ));
+    let members = |name: &str| {
+        let group = model.groups.iter().find(|group| group.name == name);
+        group.unwrap().members.clone()
+    };
+    assert_eq!(members("g"), ["a", "h"]);
+    assert_eq!(members("h"), ["b", "c"]);
+    assert_eq!(members("k2/h"), ["k2/b", "k2/c"]);
+    for (suffix, message) in [
+        ("add_to_group(\"nope\", [b])", "unknown group \"nope\""),
+        ("add_to_group(g, [\"nope\"])", "unknown member \"nope\""),
+        ("add_to_group(g, [a])", "only one parent"),
+        ("add_to_group(g, [b, b])", "only one parent"),
+        ("add_to_group(g, [g])", "cannot lie in itself"),
+        (
+            "h = group(\"h\", [g])\nadd_to_group(g, [h])",
+            "cannot lie in itself",
+        ),
+        (
+            "component(\"k\", [g])\nadd_to_group(g, [b])",
+            "belongs to component(\"k\")",
+        ),
+        (
+            "instance(\"i\", component(\"k\", [g]), at=(0,500,0))\nadd_to_group(\"i\", [b])",
+            "belongs to instance(\"i\")",
+        ),
+    ] {
+        let error = run("groups.star", &format!("{base}{suffix}"), &BTreeMap::new()).unwrap_err();
+        assert!(error.message.contains(message), "{suffix}: {error}");
+    }
+}
+
 fn kinds(source: &str) -> Vec<&'static str> {
     validate(&eval(source))
         .into_iter()

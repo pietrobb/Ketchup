@@ -42,13 +42,34 @@ impl KetchupApp {
         else {
             return self.catalog.text("hover-none");
         };
-        let snapshot = self.document.current();
-        let Some(occurrence) = snapshot.occurrence(hovered.instance_path.root_occurrence()) else {
+        if matches!(hovered.element, ElementId::Underlay { .. }) {
             return self.catalog.text("hover-none");
-        };
-        let Some(definition) = snapshot.definition(occurrence.definition_id()) else {
+        }
+        let (overlap, overlap_count) = self.hovered_overlap_choice().unwrap_or((0, 0));
+        if let Some(object) = &self.hover.object {
+            let mut arguments = BTreeMap::from([("name", self.object_name(object))]);
+            let key = match object {
+                PickedObject::Occurrence(_) => "hover-component",
+                _ => "hover-group",
+            };
+            if overlap_count < 2 {
+                return self.catalog.format(key, &arguments);
+            }
+            arguments = BTreeMap::from([
+                ("name", self.catalog.format(key, &arguments)),
+                ("index", (overlap + 1).to_string()),
+                ("count", overlap_count.to_string()),
+            ]);
+            return self.catalog.format("hover-object-choice", &arguments);
+        }
+        let name = self.object_name(&PickedObject::Occurrence(hovered.instance_path.clone()));
+        if name.is_empty() {
             return self.catalog.text("hover-none");
-        };
+        }
+        if matches!(hovered.element, ElementId::Edge(_)) {
+            let name = BTreeMap::from([("name", name)]);
+            return self.catalog.format("hover-edge", &name);
+        }
         let face = self.catalog.text(match hovered.element {
             ElementId::Face {
                 axis: Axis::Z,
@@ -60,18 +81,13 @@ impl KetchupApp {
             } => "face-bottom",
             _ => "face-side",
         });
-        let overlap_count = self
-            .hover
-            .pick
-            .as_ref()
-            .map_or(0, |pick| pick.overlapping.len());
         if let Some(snap) = self.hover.snap.as_ref()
             && (snap.kind != SnapKind::Face || overlap_count > 1)
         {
             return self.catalog.format(
                 "hover-inference",
                 &BTreeMap::from([
-                    ("name", definition.name().to_owned()),
+                    ("name", name),
                     ("face", face),
                     (
                         "snap",
@@ -85,14 +101,14 @@ impl KetchupApp {
                             SnapKind::Face => "snap-face",
                         }),
                     ),
-                    ("index", (self.hover.overlap_index + 1).to_string()),
+                    ("index", (overlap + 1).to_string()),
                     ("count", overlap_count.to_string()),
                 ]),
             );
         }
         self.catalog.format(
             "hover-face",
-            &BTreeMap::from([("name", definition.name().to_owned()), ("face", face)]),
+            &BTreeMap::from([("name", name), ("face", face)]),
         )
     }
 }

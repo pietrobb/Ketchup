@@ -36,6 +36,10 @@ impl KetchupApp {
             return;
         }
         if context.input(|input| input.viewport().close_requested()) {
+            if self.wait_with_close() {
+                context.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                return;
+            }
             // eframe delivers our Close command as a new Close event. Consent is
             // single-use and only covers the work visible when it was granted.
             let approved = self.close_guard.approved.take();

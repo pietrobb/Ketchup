@@ -354,6 +354,7 @@ impl LiveBridge {
             replace,
             snapshot: app.document.current(),
             results: app.exact.results.clone(),
+            annotations: app.followed_annotations(),
             words: app.parts_list_words(),
             written: app.written_drawings(),
         })
@@ -567,6 +568,7 @@ pub(super) struct SheetExport {
     replace: bool,
     snapshot: ketchup_model::document::Snapshot,
     results: ketchup_model::exact_product::ExactResultRegistry,
+    annotations: std::sync::Arc<ketchup_model::annotation::follow::FollowedAnnotations>,
     words: ketchup_model::drawing::PartsListWords,
     /// The drawing files the document wrote, by their key.
     written: std::collections::BTreeMap<String, String>,
@@ -604,9 +606,15 @@ impl SheetExport {
         }) {
             return Err(SheetRefusal::NotItsOwn);
         }
-        let (exported, bytes) =
-            drawing_sheet_bytes(&self.snapshot, &self.results, &self.words, id, format)
-                .map_err(SheetRefusal::Failed)?;
+        let (exported, bytes) = drawing_sheet_bytes(
+            &self.snapshot,
+            &self.results,
+            &self.annotations,
+            &self.words,
+            id,
+            format,
+        )
+        .map_err(SheetRefusal::Failed)?;
         if !gate.begin_publish() {
             return Err(SheetRefusal::Cancelled);
         }
@@ -682,7 +690,8 @@ const NAMED_CURVES: usize = 100;
 
 /// The plan annotations the sheet's top views drew, by kind, and those left
 /// out: all of them without a top view, a dimension straight up or down, and by
-/// name one that would reach past the border.
+/// name one that would reach past the border and one written as `?` because what it
+/// measured is gone.
 fn sheet_annotations(annotations: &SheetAnnotations) -> Value {
     json!({
         "texts": annotations.texts,
@@ -693,6 +702,8 @@ fn sheet_annotations(annotations: &SheetAnnotations) -> Value {
         "outside_plan": annotations.outside_plan,
         "off_sheet": annotations.off_sheet.iter().take(NAMED_CURVES).collect::<Vec<_>>(),
         "off_sheet_count": annotations.off_sheet.len(),
+        "lost": annotations.lost.iter().take(NAMED_CURVES).collect::<Vec<_>>(),
+        "lost_count": annotations.lost.len(),
     })
 }
 

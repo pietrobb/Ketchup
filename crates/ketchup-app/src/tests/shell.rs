@@ -1,6 +1,7 @@
 //! Opening and saving documents, commands, dialogs, tools and keys.
 
 use super::*;
+use crate::rename::PendingOccurrenceRename;
 
 /// Steps the shell until `done` holds, polling between frames, and fails once
 /// `within` has passed, naming `what` and the status line. Unit tests wait on
@@ -437,10 +438,10 @@ fn command_registry_exposes_only_complete_modeling_tools() {
 
     app.dispatch_command(AppCommand::Rectangle);
     assert_eq!(app.active_tool, ActiveTool::Rectangle);
-    assert!(app.gesture.sketch.armed);
+    assert!(app.draws_shape());
     app.dispatch_command(AppCommand::PushPull);
     assert_eq!(app.active_tool, ActiveTool::PushPull);
-    assert!(!app.gesture.sketch.armed);
+    assert!(!app.draws_shape());
 }
 
 #[test]
@@ -663,6 +664,7 @@ fn starting_a_pointer_drag_ends_the_one_that_was_running() {
         start: viewport.center(),
         cursor: viewport.right_bottom(),
         additive: false,
+        pressed: None,
     });
     assert!(app.gesture.drag.get::<ZoomWindowDrag>().is_none());
     assert!(app.gesture.drag.get::<SelectionWindowDrag>().is_some());
@@ -780,4 +782,22 @@ fn the_shell_state_stays_grouped_into_a_few_owned_parts() {
         })
         .count();
     assert!(fields <= 60, "KetchupApp has {fields} fields");
+}
+
+/// The value box said mm behind an angle, a factor and a number of sides (R1223og-MV-11).
+#[test]
+fn the_value_box_names_the_unit_of_its_tool() {
+    let mut app = KetchupApp::new();
+    for (tool, unit) in [
+        (ActiveTool::Rotate, "°"),
+        (ActiveTool::Revolve, "°"),
+        (ActiveTool::Draft, "°"),
+        (ActiveTool::Scale, "×"),
+        (ActiveTool::Polygon, ""),
+        (ActiveTool::Move, "mm"),
+        (ActiveTool::PushPull, "mm"),
+    ] {
+        app.active_tool = tool;
+        assert_eq!(app.value_unit(), unit, "{tool:?}");
+    }
 }

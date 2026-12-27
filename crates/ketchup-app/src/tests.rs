@@ -3,7 +3,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
 use ketchup_assistant::sidecar::AssistantCadLoftSection;
 use ketchup_geometry::sketch::{FeatureExtent, PadOperation, PadProfile, PadSpec};
-use ketchup_model::document::{EdgeRef, FaceRef, InstancePathStep, SpatialPathSegment};
+use ketchup_model::document::{EdgeRef, FaceRef, SpatialPathSegment};
 use ketchup_model::exact_brep_graph::{EXACT_BREP_GRAPH_SCHEMA_V12, ExactBRepOperation};
 
 #[path = "planning_topology_tests.rs"]
@@ -27,6 +27,11 @@ pub(crate) fn run_frame(
 ) {
     let painted = context.run(input, ui);
     drop(painted);
+}
+
+/// The part of the document with `id`, picked as an object of its own.
+fn root_part(id: u64) -> PickedObject {
+    PickedObject::Occurrence(InstancePath::root(OccurrenceId(id)))
 }
 
 fn select_initial_top_face(app: &mut KetchupApp) {

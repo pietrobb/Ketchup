@@ -106,4 +106,10 @@ fn the_dock_shows_the_mass_once_the_program_and_solids_are_ready() {
             ),
         ]
     );
+
+    // The reason is in the language of the window.
+    app.catalog = LocaleCatalog::slovak();
+    app.selection.select_occurrence(bare, false);
+    let lines = mass_lines(app);
+    assert!(lines[1].ends_with("diel nemá materiál"), "{lines:?}");
 }

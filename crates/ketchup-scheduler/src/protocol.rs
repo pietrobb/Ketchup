@@ -795,6 +795,11 @@ pub struct MeshReceipt {
     pub triangle_count: u32,
     pub smooth_side_count: u32,
     pub sha256: String,
+    /// The faces and edges measured on an imported body.
+    #[serde(default)]
+    pub faces: Vec<crate::WorkerExactBRepGraphFaceEvidence>,
+    #[serde(default)]
+    pub edges: Vec<crate::WorkerExactBRepGraphEdgeEvidence>,
 }
 
 /// Describes a volume mesh written to the requested file.

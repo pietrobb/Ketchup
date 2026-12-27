@@ -115,13 +115,13 @@ model-default-polygon = Sokszög-{ $number }
 model-polygon-profile = Sokszög
 model-default-ellipse = Ellipszis-{ $number }
 model-ellipse-profile = Ellipszis
+model-default-offset = Eltolás-{ $number }
 model-default-spline = Spline-{ $number }
 model-spline-curve = Spline
 model-default-arc = Ív-{ $number }
 model-arc-profile = Ív
 model-default-extrusion = Kihúzás
 model-default-occurrence = { $name } #1
-model-copy-occurrence = { $name } #{ $number }
 tool-sketch = Téglalaptest
 field-sketch-height = Magasság (mm)
 action-rectangle-solid = Téglalap rajzolása
@@ -132,6 +132,7 @@ help-move = A kijelölt objektum mozgatása milliméterben
 action-move = Mozgatás
 action-rotate-90 = Forgatás 90°-kal
 action-delete = Törlés
+command-delete-guides = Segédvonalak törlése
 tool-push-pull = Nyomd/húzd
 help-push-pull = Jelölj ki egy lapot, majd húzd, vagy add meg a pontos kiterjedését.
 action-push-pull-preview = A kijelölt lap kiterjedésének módosítása
@@ -167,7 +168,7 @@ status-object-copied = A megosztott előfordulás lemásolva
 status-object-rotated = A kijelölt objektum elforgatva 90°-kal
 status-object-scaled = A kijelölt objektum méretezve
 status-object-deleted = A kijelölt objektum törölve
-status-measure-first-point = Kattints az első mérendő pontra · tartsd lenyomva a Ctrl billentyűt egy él fölött a hosszának leolvasásához
+status-measure-first-point = Kattints az első mérendő pontra · élről vagy sarokból húzva segédvonal marad · tartsd lenyomva a Ctrl billentyűt egy él fölött a hosszának leolvasásához
 status-measure-second-point = Kattints a második mérendő pontra
 status-fit-underlay-first-line = Kattints az alátétrajz egy vonalának első pontjára
 status-trim-boundaries = Jelöld ki a vágóéleket, majd Enter vagy jobb kattintás. Kijelölés nélkül az Enter az összes élt használja.
@@ -191,11 +192,11 @@ status-underlay-elevation-datum = Kattints a ±0,000 szint egy pontjára
 status-underlay-elevation-point = Kattints minden jelölendő szintre; az Esc befejezi
 status-underlay-leader-tip = Kattints arra a pontra, amelyre a mutatóvonal mutat
 status-underlay-leader-next = Kattints minden töréspontra, az utolsóra ott, ahol a szöveg kezdődik; írd be a szöveget (a | új sort kezd), és nyomj Entert
-status-underlay-quick-dimension-line = Kattints oda, ahová a méretvonal kerül (az objektumok fölé vagy alá: X mentén, melléjük: Y mentén)
+status-underlay-quick-dimension-line = Kattints oda, ahová a méretvonal kerül (az objektumok fölé vagy alá: X mentén, melléjük: Y mentén), vagy írd be a távolságát a pontoktól
 status-underlay-dimension-next = Kattints a következő pontra, amelyig a méretlánc folytatódik; az Esc befejezi
 status-underlay-dimension-second = Kattints a második pontra
-status-underlay-dimension-line = Kattints oda, ahová a méretvonal kerül (a pontok fölé vagy alá: vízszintesen, melléjük: függőlegesen)
-status-underlay-aligned-dimension-line = Kattints oda, ahová a méretvonal kerül, a két pont mellé
+status-underlay-dimension-line = Kattints oda, ahová a méretvonal kerül (a pontok fölé vagy alá: vízszintesen, melléjük: függőlegesen), vagy írd be a távolságát a pontoktól
+status-underlay-aligned-dimension-line = Kattints oda, ahová a méretvonal kerül, a két pont mellé, vagy írd be a távolságát a pontoktól
 status-underlay-hatch = Kattints a rajz egy zárt területén belülre a sraffozáshoz
 status-underlay-offset-side = Kattints az oldalra, vagy írd be a távolságot, és kattints az oldalra
 status-underlay-extrude = Írd be a magasságot, majd kattints a rajz egy zárt területén belülre
@@ -210,7 +211,7 @@ status-sketch-created = Téglalaptest létrehozva
 status-line-start = Kattints a vonal kezdőpontjára
 status-line-end = Kattints a vonal végpontjára, vagy írd be a pontos hosszt
 status-line-created = Pontos nyitott vonal létrehozva
-status-line-closed = Zárt vonalprofil létrehozva
+status-line-closed = Körvonal bezárva
 status-circle-center = Kattints a kör középpontjára
 status-circle-radius = Kattints egy sugárpontra, vagy írd be a pontos sugarat
 status-circle-created = Pontos körprofil létrehozva
@@ -229,9 +230,9 @@ status-mirror-face = Kattints arra a lapra, amelynek síkja tükrözi a kijelöl
 status-hole-face = Írd be a furatot (6, 6 10 vagy M8 12), majd kattints arra a lapra, ahová kerül
 status-draft-neutral = Jelöld ki a ferdeséggel ellátandó lapokat, írd be a szöget, majd kattints a semleges lapra
 status-arc-start = Kattints az ív kezdő végpontjára
-status-arc-end = Kattints az ív záró végpontjára
+status-arc-end = Kattints az ív záró végpontjára, vagy írd be a pontos távolságát
 status-arc-bulge = Kattints a kidudorodás pontjára, vagy írd be a pontos kidudorodást
-status-arc-created = Pontos ívprofil létrehozva
+status-arc-created = Ív megrajzolva
 status-pocket-created = Zseb létrehozva
 status-revolve-axis-start = Kattints az első tengelypontra a kijelölt profil síkjában
 status-revolve-axis-end = Kattints egy másik, eltérő második tengelypontra
@@ -249,13 +250,22 @@ status-solid-tool-tool = Kattints a szerszámszilárdtestre; a Ctrl megtartja
 status-solid-split-tool = Kattints a vágó szilárdtestre; ez mindig megmarad
 status-solid-tool-preview = Szilárdtest-eszköz előnézete — a rögzítéshez nyomj Entert, a megszakításhoz Esc-t
 status-exact-pending = Pontos eredmény számítása…
+status-exact-calculating = A pontos alak számítása… Az Esc megszakítja
 action-smart-push-pull-height = A(z) { $feature } magasságának módosítása { $from } mm-ről { $to } mm-re
 error-push-pull-selection-required = Jelölj ki egy lapot az intelligens Nyomd/húzd használata előtt
+error-push-pull-outside-context = Ez az alakzat a megnyitott csoporton vagy komponensen kívül van. Lépj ki az Esc billentyűvel, majd nyomd vagy húzd az alakzatot
+error-push-pull-hidden = Ez az alkatrész rejtett. Jelenítsd meg, majd nyomd vagy húzd
+error-push-pull-several-faces = Több lap van kijelölve. Kattints arra az egyre, amelyet nyomni vagy húzni szeretnél
+error-push-pull-not-supported = A Nyomd/húzd nem tudja mozgatni ezt a lapot. Kattints egy alkatrész sík lapjára vagy egy zárt rajzolt alakzatra
+error-part-inside-component = Ez az alkatrész egy komponensben van. Nyisd meg a komponenst dupla kattintással, majd dolgozz az alkatrészen
+error-part-outside-context = Ez az alkatrész a megnyitott csoporton vagy komponensen kívül van. Lépj ki az Esc billentyűvel, majd dolgozz az alkatrészen
 error-preview-stale = A modell megváltozott; indítsd újra az előnézetet
-error-drawn-shape-curve = A rajzolt görbe még nem nyomható programalkatrésszé; rajzold meg vonalakkal és ívekkel
+error-drawn-shape-spline = Az egyetlen spline-ként tárolt körvonalból, amilyen a régebbi fájlokban van, nem készíthető tömör test; rajzold meg újra a Spline eszközzel
 error-drawn-shape-tool-length = Nem készíthető { $length } hosszú szerszám
 error-drawn-shape-not-buildable = A rajzolt alakzat még nem vágható bele a(z) { $part } alkatrészbe
 error-drawn-shape-program-fails = A program nem értékelhető ki: { $reason }
+error-drawn-shape-part-outside-context = Az alakzat a(z) { $part } alkatrészen fekszik, amely a megnyitott csoporton kívül van. Lépj ki a csoportból az Esc billentyűvel, majd nyomd be az alakzatot
+error-drawn-shape-part-stretched = A(z) { $part } alkatrész olyan csoportban van, amely az egyik tengely mentén jobban nyújtott, mint a másikon, ezért az alakzat nem vágható bele. Előbb adj a csoportnak minden tengely mentén azonos léptéket
 part-authoring-title = PARAMETRIKUS ALKATRÉSZKÉSZÍTÉS
 part-authoring-plate-dimensions = Lemez hossza, szélessége, magassága (mm)
 part-authoring-pocket-dimensions = Zseb szélessége, mélysége (mm)
@@ -648,6 +658,8 @@ document-untitled = Névtelen.ketchup
 document-title-clean = { $name }
 document-title-dirty = { $name } *
 unit-mm = mm
+unit-degree = °
+unit-factor = ×
 theme-light = Világos
 theme-graphite = Grafit
 theme-paper = Papír
@@ -671,6 +683,7 @@ view-zoom-in = Nagyítás
 view-zoom-out = Kicsinyítés
 view-grid = Rács
 view-axes = Tengelyek
+view-guides = Segédvonalak
 view-white-background = Fehér háttér
 view-background-brightness = Háttér világosabb / sötétebb
 view-thin-black-edges = Vékony fekete élek (1 px)
@@ -707,14 +720,19 @@ selection-source-hint = Sorok megjelenítése a programban
 selection-size-w = Sz
 selection-size-d = Mé
 selection-size-h = Ma
+selection-card-empty = Nincs kijelölve semmi. Kattints egy alkatrészre a nézetben vagy a listában.
 selection-measures-title = Kijelölés
 selection-measures-parts = Kijelölt alkatrészek: { $count }
 selection-measures-size = Méret X × Y × Z: { $size } mm
 selection-measures-own-size = Saját méret (elforgatott alkatrész): { $size } mm
 selection-measures-world-box = Befoglaló doboz X × Y × Z: { $size } mm
-selection-measures-position = Legalsó sarok: X { $x }, Y { $y }, Z { $z } mm
+selection-position-title = Legalsó sarok (mm)
+selection-position-hint = A kijelölést befoglaló doboz legalsó sarka. Írj be egy koordinátát, és nyomj Entert: a teljes kijelölés oda kerül. Az Esc meghagyja.
+selection-position-axis = Legalsó sarok { $axis }
 selection-measures-volume = Térfogat: { $litres } dm³ ({ $cubic } m³)
 selection-measures-volume-pending = Térfogat: számítás alatt…
+selection-measures-volume-none = Térfogat: nincs, a vonal vagy a körvonal nem test
+selection-measures-volume-mesh = Térfogat: nincs mérve, az alkatrész háló
 selection-measures-volume-refused = Térfogat: nincs mérve, a(z) { $occurrence } előfordulás elhelyezése skálázza vagy nyírja az alkatrészt; az elhelyezések csak mozgathatnak és forgathatnak
 selection-mass = Tömeg: { $kg } kg
 selection-mass-partial = Tömeg (hiányos, { $counted } / { $total } alkatrész): { $kg } kg
@@ -723,6 +741,13 @@ selection-mass-unknown = Tömeg: nem határozható meg
 selection-mass-centre = Tömegközéppont: X { $x }, Y { $y }, Z { $z } mm
 selection-mass-inertia = Fő tehetetlenségi nyomatékok: { $moments } kg·m²
 selection-mass-missing = Tömeg nélkül: { $name } – { $reason }
+selection-mass-hidden = az alkatrész rejtett; jelenítsd meg a méréséhez
+selection-mass-no-solid = a teste még nincs kiszámítva
+selection-mass-imported = az importált testnek nincs mért tömege
+selection-mass-mesh = a hálónak nincs mért tömege
+selection-mass-not-closed = a teste nem zárt
+selection-mass-no-material = az alkatrésznek nincs anyaga
+selection-mass-no-density = az anyaga sűrűsége nem ismert
 selection-mass-more-missing = …és még { $count ->
         [one] { $count } alkatrész
        *[other] { $count } alkatrész
@@ -753,6 +778,7 @@ view-projection-parallel = Párhuzamos
 menu-file = Fájl
 menu-edit = Szerkesztés
 menu-view = Nézet
+menu-display = Megjelenítés
 menu-draw = Rajzolás
 menu-tools = Eszközök
 menu-model = Modell
@@ -773,6 +799,12 @@ plugins-published = A bővítmény egy visszavonási lépésként módosította 
 plugins-unchanged = A bővítmény a modell módosítása nélkül fejeződött be.
 command-search = Parancskeresés
 command-search-placeholder = Parancsok keresése…
+search-words-push-pull = extrudálás, kihúzás, vastagítás
+search-words-delete = radír, eltávolítás, kitörlés
+search-words-guides = segédvonal, szerkesztővonal, vezetővonal, segédpont, mérőszalag
+search-words-measure = mérőszalag, vonalzó, távolság, hossz
+search-words-ungroup = csoport felbontása, szétszedés, csoportbontás
+search-words-section = metszet, vágás, szelet
 command-search-empty = Nincs megfelelő parancs
 command-unavailable-nothing-to-undo = Most nem érhető el: nincs mit visszavonni.
 command-unavailable-nothing-to-redo = Most nem érhető el: nincs mit újra végrehajtani.
@@ -782,9 +814,43 @@ command-unavailable-zoom-limit = Most nem érhető el: a nagyítás elérte a ha
 command-unavailable-nothing-hidden = Most nem érhető el: semmi sincs elrejtve.
 command-unavailable-already-shaded = Most nem érhető el: a nézet már árnyékolt.
 command-unavailable-nothing-unused = Most nem érhető el: semmi sincs használaton kívül.
-command-unavailable-two-solids = Most nem érhető el: előbb válassz ki két tömör testet.
-command-unavailable-selection = Most nem érhető el: előbb válaszd ki, amin a parancs dolgozik.
-command-unavailable-open-group = Megnyitott csoportban nem érhető el: előbb lépj ki belőle az Esc billentyűvel.
+command-unavailable-no-guides = Most nem érhető el: a dokumentumban nincs segédvonal.
+command-unavailable-two-solids = Most nem érhető el: a modellben legalább két pontos test kell.
+command-unavailable-pick-object = Most nem érhető el: előbb jelölj ki egy alkatrészt, csoportot vagy komponenst.
+command-unavailable-pick-two-objects = Most nem érhető el: előbb jelölj ki legalább két alkatrészt, csoportot vagy komponenst.
+command-unavailable-pick-one-object = Most nem érhető el: előbb jelölj ki egyetlen alkatrészt, csoportot vagy komponenst.
+command-unavailable-pick-one-part = Most nem érhető el: előbb jelölj ki egyetlen alkatrészt.
+command-unavailable-pick-same-parts = Most nem érhető el: előbb jelölj ki egy alkatrészt vagy ugyanannak az alkatrésznek több másolatát.
+command-unavailable-pick-mesh = Most nem érhető el: előbb jelölj ki egy hálóként importált alkatrészt.
+command-unavailable-no-solid = Most nem érhető el: a modellben még nincs test.
+command-unavailable-pick-outline = Most nem érhető el: előbb jelölj ki egy, a rajzeszközökkel rajzolt zárt körvonalat.
+command-unavailable-pick-hidden = Most nem érhető el: előbb jelölj ki egy elrejtett alkatrészt a „Csoportok és komponensek” listában.
+command-unavailable-pick-drawing = Most nem érhető el: előbb kattints arra a rajzra, amelyikre gondolsz.
+command-unavailable-pick-drawing-objects = Most nem érhető el: előbb jelölj ki a rajzon olyan objektumokat, amelyeknek legalább két mérhető pontjuk van.
+command-unavailable-draw-dimension = Most nem érhető el: előbb rajzolj egy méretet a rajzba, vagy jelölj ki ott egyet.
+command-unavailable-no-drawing = Most nem érhető el: a dokumentumban nincs rajz, amelyen dolgozni lehetne.
+command-unavailable-no-other-copy = Most nem érhető el: a kijelölt alkatrésznek nem látszik másik másolata.
+command-unavailable-no-other-component = Most nem érhető el: a dokumentumban nincs másik komponens, amely a helyére kerülhetne.
+command-unavailable-no-layer = Most nem érhető el: a dokumentumban még nincs réteg; előbb adj hozzá egyet a Rétegek listában.
+command-unavailable-grounded = Most nem érhető el: a kijelölt alkatrész már padlóra van állítva.
+command-unavailable-not-grounded = Most nem érhető el: a kijelölt alkatrész nincs padlóra állítva.
+command-unavailable-already-hidden = Most nem érhető el: a kijelölt alkatrészek már el vannak rejtve.
+command-unavailable-no-other-visible = Most nem érhető el: más alkatrész nem látszik.
+command-unavailable-nothing-here = Most nem érhető el: itt nincs mit kijelölni.
+command-unavailable-all-selected = Most nem érhető el: itt már minden ki van jelölve.
+command-unavailable-nothing-selected = Most nem érhető el: semmi sincs kijelölve.
+command-unavailable-nothing-refused = Most nem érhető el: egyetlen rajzmódosítás sem lett elutasítva.
+command-unavailable-mesh-converting = Most nem érhető el: éppen egy háló átalakítása folyik; előbb fejezd be vagy szakítsd meg.
+command-unavailable-not-an-outline = Most nem érhető el: a parancs egy, a rajzeszközökkel rajzolt zárt körvonalon dolgozik, nem alkatrészen.
+command-unavailable-open-outline = Most nem érhető el: a kijelölt körvonal nyitott; rajzold meg úgy, hogy ott érjen véget, ahol kezdődik.
+command-unavailable-spline-outline = Most nem érhető el: a kijelölt körvonal egyetlen spline-ként van tárolva, mint a régebbi fájlokban; rajzold meg újra a Spline eszközzel.
+command-unavailable-sketch-outline = Most nem érhető el: a kijelölt körvonal vázlatként van tárolva, mint a régebbi fájlokban; rajzold meg újra a rajzeszközökkel.
+command-unavailable-open-component = Megnyitott komponensen belül nem érhető el: a részein az Áthelyezés, a Forgatás, a Törlés és a Szín működik, és minden másolatot módosít. Bármi máshoz lépj ki az Esc billentyűvel, és az egész komponenssel dolgozz.
+command-unavailable-group-parents = Most nem érhető el: a kijelölt objektumok különböző csoportokban vannak. Nyisd meg az őket tartalmazó csoportot, és ott jelöld ki őket, vagy előbb bontsd fel a csoportokat.
+command-unavailable-group-logical = Most nem érhető el: „{ $part }” a(z) „{ $group }” csoportban van, amelyen a nézetben a kattintás átmegy, a többi kijelölt objektum pedig nincs benne. Csak azt jelöld ki, ami a(z) „{ $group }” csoportban van, vagy jelöld ki ezt a csoportot a „Csoportok és komponensek” listában, és előbb bontsd fel.
+command-unavailable-explode = Most nem érhető el: jelölj ki egy csoportot vagy egy komponenst. Egyetlen alkatrészt nincs mire szétbontani.
+command-unavailable-distribute = Jelölj ki legalább három csoportot, komponenst vagy alkatrészt.
+command-unavailable-align = Jelölj ki pontosan két csoportot, komponenst vagy alkatrészt.
 menu-command = { $label }    { $shortcut }
 file-new = Új modell
 file-open = Megnyitás…
@@ -1173,6 +1239,7 @@ error-export-homag-mpr = A HOMAG woodWOP MPR exportálás ide zárolva: { $path 
 digest-exported-dxf = Az aktuális 2D profilok és veszteségjelentésük exportálva ide: { $path }
 digest-exported-lost = Exportálva: { $path }. A fájl ezeket nem készíti el; készítsd el kézzel: { $lost }
 digest-exported-dxf-omitted = Az aktuális 2D profilok exportálva ide: { $path }, az XY síkkal nem párhuzamos alkatrészek nélkül: { $parts }. A rajzexportálás lapra vetíti őket.
+digest-exported-lost-dimensions = Ezeken a méretezéseken érték helyett ? áll, mert amit mértek, már nincs meg: { $names }.
 digest-exported-step = Az aktuális pontos modell exportálva ide: { $path }
 digest-exported-iges = Az aktuális pontos IGES modell és veszteségjelentés exportálva ide: { $path }
 digest-exported-stl = Az aktuális hálómodell exportálva ide: { $path }
@@ -1212,9 +1279,10 @@ dialog-replace-component-definition = Csere definíció
 dialog-replace-component-confirm = Csere
 dialog-replace-component-cancel = Mégse
 digest-replaced-component = A komponens erre cserélve: { $name }
-model-align-occurrences = Előfordulások igazítása…
-dialog-align-occurrences-title = Előfordulások igazítása
-dialog-align-occurrences-semantics = Az elsődleges előfordulás mozog; a másik kijelölt előfordulás a hivatkozás.
+model-align-occurrences = Igazítás…
+dialog-align-occurrences-title = Igazítás
+dialog-align-occurrences-semantics = { $moving } elmozdul, { $reference } a helyén marad.
+dialog-align-occurrences-swap = A másik objektum mozogjon
 dialog-align-occurrences-axis = Tengely
 dialog-align-occurrences-axis-x = X tengely
 dialog-align-occurrences-axis-y = Y tengely
@@ -1226,10 +1294,10 @@ dialog-align-occurrences-maximum = Maximum
 dialog-align-occurrences-preview = Előnézet
 dialog-align-occurrences-confirm = Igazítás
 dialog-align-occurrences-cancel = Mégse
-model-distribute-occurrences = Előfordulások elosztása…
-dialog-distribute-occurrences-title = Előfordulások elosztása
-dialog-distribute-occurrences-centers-semantics = Az első és utolsó előfordulás középpontja rögzített marad; a közöttük lévő középpontok egyenletesen oszlanak el.
-dialog-distribute-occurrences-gaps-semantics = Az első és utolsó előfordulás befoglaló mérete rögzített marad; a közöttük lévők egyenlő hézagot kapnak.
+model-distribute-occurrences = Egyenletes elosztás…
+dialog-distribute-occurrences-title = Egyenletes elosztás
+dialog-distribute-occurrences-centers-semantics = Az első és az utolsó objektum a helyén marad; a közöttük lévő középpontok egyenletesen oszlanak el.
+dialog-distribute-occurrences-gaps-semantics = Az első és az utolsó objektum a helyén marad; az összes objektum közötti hézag egyenlő lesz.
 dialog-distribute-occurrences-mode = Elosztás
 dialog-distribute-occurrences-centers = Egyenlő középpontok
 dialog-distribute-occurrences-equal-gaps = Egyenlő hézagok
@@ -1279,16 +1347,16 @@ dialog-circular-pattern-count = Előfordulások összesen
 dialog-circular-pattern-preview = Előnézet
 dialog-circular-pattern-confirm = Minta létrehozása
 dialog-circular-pattern-cancel = Mégse
-dialog-pattern-copy-limit = Legfeljebb { $limit } új másolat
-dialog-pattern-copy-limit-exceeded = { $copies } új másolat meghaladja a { $limit } korlátot
+dialog-pattern-copy-limit = Legfeljebb { $limit } új alkatrész
+dialog-pattern-copy-limit-exceeded = { $copies } új alkatrész több, mint az egyszerre megengedett { $limit }. Készíts kevesebb másolatot, vagy másolj kevesebb alkatrészt
 model-ground-occurrence = Előfordulás padlóra állítása
 model-unground-occurrence = Előfordulás padlóra állításának megszüntetése
-model-rename-occurrence = Előfordulás átnevezése…
-dialog-rename-occurrence-title = Előfordulás átnevezése
-dialog-rename-occurrence-name = Előfordulás neve
+model-rename-occurrence = Átnevezés…
+dialog-rename-occurrence-title = Átnevezés
+dialog-rename-occurrence-name = Név
 dialog-rename-occurrence-confirm = Átnevezés
 dialog-rename-occurrence-cancel = Mégse
-digest-renamed-occurrence = Az előfordulás átnevezve erre: { $name }
+digest-renamed-occurrence = Az új név: { $name }
 model-rename-definition = Definíció átnevezése…
 dialog-rename-definition-title = Definíció átnevezése
 dialog-rename-definition-name = Definíció neve
@@ -1565,6 +1633,7 @@ tool-text-into-underlay = Szöveg a rajzba
 tool-dimension-into-underlay = Méret a rajzba
 tool-aligned-dimension-into-underlay = Párhuzamos méret a rajzba
 tool-continued-dimension-into-underlay = Folytatólagos méret a rajzba
+tool-baseline-dimension-into-underlay = Bázisvonalas méret a rajzba
 tool-angular-dimension-into-underlay = Szögméret a rajzba
 tool-radius-dimension-into-underlay = Sugárméret a rajzba
 tool-diameter-dimension-into-underlay = Átmérőméret a rajzba
@@ -1582,11 +1651,11 @@ key-delete = Del
 key-backspace = Backspace
 key-escape = Esc
 key-f1 = F1
+key-f2 = F2
 key-f8 = F8
 key-home = Home
 key-space = Szóköz
 tool-tooltip = { $tool } — { $shortcut }
-tool-tooltip-unavailable = { $tool } — { $shortcut }. Most nem elérhető: előbb jelöld ki, amin az eszköz dolgozik.
 tool-icon-select = Kijelölés
 context-edit = Csoport / komponens szerkesztése
 context-create-group = Csoport létrehozása
@@ -1636,6 +1705,10 @@ dimension-card-text = Szöveg az érték helyett
 dimension-card-text-hint = Üres: a valódi hossz; a <> azt jelöli
 dimension-card-place = Szöveg a méreten
 dimension-card-apply = Alkalmazás a méretre
+dimension-card-first-loose = Az első pontja a rajzon semmire sem esik: húzd arra, amit a méretnek mérnie kell
+dimension-card-second-loose = A második pontja a rajzon semmire sem esik: húzd arra, amit a méretnek mérnie kell
+dimension-card-both-loose = Egyik pontja sem esik semmire a rajzon: húzd őket arra, amit a méretnek mérnie kell
+dimension-card-loose = Amit ez a méret mért, már nincs a rajzon: gyűrű jelzi, hol
 digest-underlay-dimension-changed = A méret megváltozott; a Visszavonás visszaállítja
 hatch-card-title = Sraffozás
 hatch-card-pattern = Minta
@@ -1730,19 +1803,18 @@ error-print-window = Az ablak nyomtatása ide sikertelen: { $path }: { $reason }
 file-filter-linetypes = AutoCAD vonaltípusok (*.lin)
 context-close-context = Csoport / komponens bezárása
 tooltip-delete = Kijelölés törlése
-tooltip-delete-unavailable = Kijelölés törlése. Nincs kijelölve törölhető elem.
 hint-select = Kattints egy objektum kijelöléséhez. Balról jobbra húzva csak a kék ablakba teljesen beleeső objektumok jelölődnek ki; jobbról balra húzva a zöld ablak az érintett objektumokat is kijelöli. A Shift hozzáad a kijelöléshez. Jobb gombbal húzva mozgathatod a nézetet, középső gombbal húzva körbeforgathatsz, a görgővel nagyíthatsz.
 hint-select-flat = Kattints egy objektum kijelöléséhez. Balról jobbra húzva csak a kék ablakba teljesen beleeső objektumok jelölődnek ki; jobbról balra húzva a zöld ablak az érintett objektumokat is kijelöli. A Shift hozzáad a kijelöléshez. Jobb gombbal húzva mozgathatod a rajzot, középső gombbal húzva körbeforgathatsz, a görgővel nagyíthatsz.
-hint-line = Kattints a kezdő- és a végpontra. A nyílbillentyűk rögzítik az irányt: → piros X, ← zöld Y, ↑ kék Z, ↓ feloldja. Írd be a pontos hosszt, és nyomj Entert; egy síkbeli láncot az első pontjára kattintva zárhatsz le.
-hint-rectangle = Kattints az első sarokra, majd a szemközti sarokra. Vagy írd be: „3000,2000” + Enter a pontos téglalaphoz.
-hint-circle = Kattints a középpontra, majd egy sugárpontra. A végpontok és a meglévő körközéppontok illeszkednek; pontos körhöz írj be egy sugarat + Enter.
-hint-arc = Kattints a kezdőpontra, a végpontra, majd egy kidomborodási pontra. A végpontok, felezőpontok, körközéppontok és érintőpontok illeszkednek; írd be a pontos kidomborodást + Enter.
-hint-polygon = Írd be az oldalak számát + Enter, kattints a középpontra, majd egy sarokra (vagy húzz a középpontból a sarokba). A pontok illeszkednek; írd be a pontos sugarat + Enter.
-hint-ellipse = Kattints a középpontra, az egyik féltengely végére (vagy húzz oda), majd arra, meddig ér a másik. A pontok illeszkednek; írd be mindkét féltengelyt + Enter.
+hint-line = Kattints a kezdő- és a végpontra. A nyílbillentyűk rögzítik az irányt: → piros X, ← zöld Y, ↑ kék Z, ↓ feloldja. Tengely közelében, illetve a legutóbb megmutatott éllel párhuzamosan vagy arra merőlegesen a vonal ehhez az irányhoz illeszkedik; a Shift megtartja. Írd be a pontos hosszt, egy eltolást, például 300;400, vagy egy hosszt és szöget, például 1000<45, és nyomj Entert. Ha egy vonal a már megrajzolt vonalakkal és ívekkel egy síkban körvonalat zár be, felület lesz belőle. Ha a mutató elmozdítása előtt írod be, a hossz az imént kattintott vonalat javítja.
+hint-rectangle = Kattints az első sarokra, majd a szemközti sarokra. Vagy írd be: „3000;2000” + Enter a pontos téglalaphoz. A közvetlenül a rajzolás után beírt méret az alakzatot javítja.
+hint-circle = Kattints a középpontra, majd egy sugárpontra. A végpontok és a meglévő körközéppontok illeszkednek; pontos körhöz írj be egy sugarat + Enter. A közvetlenül a rajzolás után beírt méret az alakzatot javítja.
+hint-arc = Kattints a kezdőpontra, a végpontra, majd egy kidomborodási pontra, vagy írd be a végpontok pontos távolságát és a pontos kidomborodást + Enter. A végpontok, felezőpontok, körközéppontok és érintőpontok illeszkednek. Az ív él: ha a síkjában vonalakkal és más ívekkel bezárod, felület lesz belőle. A megkezdett láncot a Vonal és az Ív is az utolsó pontjától folytatja. A közvetlenül a rajzolás után beírt méret az alakzatot javítja.
+hint-polygon = Írd be az oldalak számát + Enter, kattints a középpontra, majd egy sarokra (vagy húzz a középpontból a sarokba). A pontok illeszkednek; írd be a pontos sugarat + Enter. A közvetlenül a rajzolás után beírt méret az alakzatot javítja. Esc, majd egy szám a következő sokszög oldalszámát adja meg.
+hint-ellipse = Kattints a középpontra, az egyik féltengely végére (vagy húzz oda), majd arra, meddig ér a másik. A pontok illeszkednek; írd be mindkét féltengelyt + Enter. A közvetlenül a rajzolás után beírt méret az alakzatot javítja.
 hint-spline = Kattints azokra a pontokra, amelyeken a görbe áthalad (az elsőről húzva helyezheted el a másodikat). Írj be egy távolságot + Enter a mutató felé eső következő ponthoz. Az első pontra kattintva vagy Enterrel zárhatod le; az Esc elveti.
 hint-mirror = Jelöld ki az alkatrészeket, majd kattints egy lapra: a tükrözött másolatok annak túloldalára kerülnek. Írd be a sík laptól mért eltolását + Enter. Az Esc megszakítja.
 hint-revolve = Jelölj ki egy zárt profilt, kattints két pontra a síkjában lévő tengelyhez, majd írj be egy pontos szöget 0° és 360° között.
-hint-planar-offset = Jelölj ki egy önálló zárt profilt. A mutató körvonaltól mért távolsága az eltolás (belül zsugorít); kattintással rögzítheted, vagy írj be pontos előjeles távolságot + Enter. Az Esc megszakítja.
+hint-planar-offset = Jelölj ki egy önálló zárt profilt. A mutató körvonaltól mért távolsága az eltolás (belül zsugorít); kattintással rögzítheted, vagy írj be pontos előjeles távolságot + Enter. Az Esc megszakítja. A kijelölt profil megmarad.
 hint-helix = Készíts sima csavarvonalat bármilyen 3D tengely körül, pontos kezdőponttal, iránnyal, sugárral, menetemelkedéssel, menetszámmal, kezdőszöggel és menetiránnyal; egy fogat vagy kört végigvezetve rajta pontos menetet, rugót vagy tekercset kapsz (külső menethez Testegyesítés, belső horonyhoz Testkivonás).
 helix-panel-title = CSAVARVONAL
 helix-panel-help = A tengely iránya bármerre mutathat 3D-ben. A sárga görbe módosítás nélküli élő előnézet.
@@ -1776,9 +1848,9 @@ helix-circle-radius = Kör sugara (mm)
 action-create-helix = Csavarvonal létrehozása
 hint-sweep = Jelölj ki egy határolt téglalap-profilt az egyenes, nyitott útvonalával, nézd meg a pontos előnézetet, majd nyomj Entert. Az előnézet sosem módosítja a dokumentumot.
 hint-loft = Jelölj ki 2–16 határolt spline-profilt növekvő magassági sorrendben, nézd meg a pontos előnézetet, majd nyomj Entert. Az előnézet sosem módosítja a dokumentumot.
-hint-shell = Jelöld ki a stabil felső lapot, add meg a pontos falvastagságot, majd nyomj Entert. Az előnézet sosem módosítja a dokumentumot.
-hint-fillet = Jelölj ki egy élt, vagy Shift+jelöléssel többet, add meg a pontos sugarat, majd nyomj Entert. A sugár az Elemtörténetben szerkeszthető marad.
-hint-chamfer = Jelölj ki egy élt, vagy Shift+jelöléssel többet, add meg a pontos távolságot, majd nyomj Entert. A távolság az Elemtörténetben szerkeszthető marad.
+hint-shell = Kattints azokra a lapokra, amelyek nyitva legyenek; még egy kattintás visszazárja a lapot. Írd be a falvastagságot, és nyomj Entert. Az eszköz bekapcsolva marad a következő alkatrészhez; a szóköz vagy az Esc lép ki belőle.
+hint-fillet = Kattints a lekerekítendő élekre; még egy kattintás leveszi az élt. Írd be a sugarat, és nyomj Entert. Az eszköz bekapcsolva marad a következő élekhez; a szóköz vagy az Esc lép ki belőle.
+hint-chamfer = Kattints a letörendő élekre; még egy kattintás leveszi az élt. Írd be a távolságot, és nyomj Entert. Az eszköz bekapcsolva marad a következő élekhez; a szóköz vagy az Esc lép ki belőle.
 hint-hole = Írd be az átmérőt (6 = átmenő), az átmérőt és mélységet (6 10), vagy egy menetet és a mélységét (M8 12, a könyvtár menetfúró előfúrójával fúrva), majd kattints egy alkatrész sík lapjára. Minden kattintás egy furatot fúr · 1 visszavonási lépés. Az Esc megszakítja.
 hint-draft = Jelöld ki a ferdeséggel ellátandó lapokat (a Shift többet ad hozzá), írd be a szöget fokban (0.1–45, negatív érték kifelé dönt), majd kattints a méretét megtartó semleges lapra. 1 visszavonási lépés. Az Esc megszakítja.
 hint-solid-subtract = Kattints a céltestre, majd a vágószerszámra. A szerszámra kattintva tartsd lenyomva a Ctrl-t, hogy megmaradjon; az Enter egy visszavonási lépésben rögzít.
@@ -1786,11 +1858,11 @@ hint-solid-trim = Kattints a céltestre, majd a vágóra. A levágás kivonja az
 hint-solid-union = Kattints a céltestre, majd az egyesítendő testre. A szerszámra kattintva tartsd lenyomva a Ctrl-t, hogy megmaradjon; az Enter egy visszavonási lépésben rögzít.
 hint-solid-intersect = Kattints a céltestre, majd az átfedő testre. A szerszámra kattintva tartsd lenyomva a Ctrl-t, hogy megmaradjon; az Enter a pontos közös térfogatot egy visszavonási lépésben rögzíti.
 hint-solid-split = Kattints a céltestre, majd egy határt átlépő osztóra. Az osztó mindig megmarad; az Enter a pontos felosztást egy visszavonási lépésben rögzíti.
-hint-push-pull = Átmenő furathoz rajzolj zárt profilt a dobozra, kapcsold be a Tolás/Húzást, kattints a profil belsejébe, majd a szemközti lapra vagy annak egy pontjára, élére. Húzással is működik; a Tab az átfedéseket váltja. A pozitív távolság kifelé tol, a negatív befelé húz. A beírt milliméter-értéket Enterrel erősítsd meg; az Esc megszakítja.
-hint-move = Húzz egy objektumot, vagy kattints rá, majd a célhelyére; egy nyílás belső falát húzva annak profilja mozog a befogadó doboz mozgatása nélkül. A Ctrl bármikor vált a Mozgatás/Másolás között. Másolás után írd be: ×5, hogy ötször megismételje ugyanazon vektor mentén, vagy /5, hogy a távolságot öt egyenlő szakaszra ossza. A nyílbillentyűk X, Y vagy Z irányhoz rögzítik a mozgást; a Le feloldja, a Shift szabad mozgást ad. Írj be egy távolságot a tengely vagy a mutatott irány mentén, vagy x;y;z formában pontos vektort; a Ctrl+C és Ctrl+V is másolja és beilleszti a kijelölést.
-hint-rotate = Jelölj ki egy objektumot, majd kattints a forgatás középpontjára, a kezdő irányra és a végső szögre. A középpont geometriához illeszkedik, és az objektumon kívül is lehet. A nyílbillentyűk rögzítik a tengelyt: → X, ← Y, ↑ Z, ↓ feloldja. A szögek 15°-hoz illeszkednek; a Shift szabad; a Ctrl bármikor vált a Forgatás/Másolás között. Írj be egy szöget és nyomj Entert, vagy Esc a megszakításhoz.
+hint-push-pull = Átmenő furathoz rajzolj zárt profilt a dobozra, kapcsold be a Tolás/Húzást, kattints a profil belsejébe, majd a szemközti lapra vagy annak egy pontjára, élére. Húzással is működik; a Tab az átfedéseket váltja. A pozitív távolság kifelé tol, a negatív befelé húz. Dupla kattintás egy másik lapon megismétli az utolsó távolságot. A beírt milliméter-értéket Enterrel erősítsd meg; az Esc megszakítja.
+hint-move = Húzz egy objektumot, vagy kattints rá, majd a célhelyére; egy nyílás belső falát húzva annak profilja mozog a befogadó doboz mozgatása nélkül. A Ctrl bármikor vált a Mozgatás/Másolás között. Másolás után írd be: ×5, hogy ötször megismételje ugyanazon vektor mentén, vagy /5, hogy a távolságot öt egyenlő szakaszra ossza. A nyílbillentyűk X, Y vagy Z irányhoz rögzítik a mozgást; a Le feloldja. Tengely közelében, illetve a legutóbb megmutatott éllel párhuzamosan vagy arra merőlegesen a mozgás ehhez az irányhoz illeszkedik; a Shift megtartja, akkor is, ha a mozgás ponthoz illeszkedik. Írj be egy távolságot a tengely vagy a mutatott irány mentén, vagy x;y;z formában pontos vektort; az [x;y;z] a megfogott sarkot, ennek híján a kijelölés legalsó sarkát teszi arra a pontra; a Ctrl+C és Ctrl+V is másolja és beilleszti a kijelölést.
+hint-rotate = Jelölj ki egy objektumot, majd kattints a forgatás középpontjára, a kezdő irányra és a végső szögre. A középpont geometriához illeszkedik, és az objektumon kívül is lehet. A nyílbillentyűk rögzítik a tengelyt: → X, ← Y, ↑ Z, ↓ feloldja. A szögek 15°-hoz illeszkednek, a megjelölt pont a pontos szöget adja; a Shift szabad; a Ctrl bármikor vált a Forgatás/Másolás között. Írj be egy szöget vagy egy lejtést, például 3:12 vagy 35%, és nyomj Entert; másolás után a ×5 ötször ismétli meg, a /5 öt részre osztja a szöget. Az Esc megszakít.
 hint-scale = Húzz egy fogantyút a kijelölésen: a sarok egyenletesen, az él két tengely mentén, a lap egy tengely mentén méretez, mindig a szemközti fogantyú körül; a Ctrl lenyomva tartva a középpont körül méretez. Kattints egy fogantyúra, mozgasd, majd kattints újra, vagy húzz máshol, a középponttól távol. Írj be egy tényezőt, tengelyenként egyet x;y;z formában, vagy egy hosszt mértékegységgel egy tengelyhez, és nyomj Entert. A nyílbillentyűk korlátozzák a méretezést: → X, ← Y, ↑ Z, ↓ egyenletes. A rögzítés egy Visszavonás lépés; az Esc a dokumentum módosítása nélkül megszakítja.
-hint-measure = Kattints az első pontra, majd a másodikra. A nyílbillentyűk rögzítik a mért irányt: → piros X, ← zöld Y, ↑ kék Z, ↓ feloldja. A távolság csak leolvasás — sosem módosítja a modellt. Az Esc törli.
+hint-measure = Kattints az első pontra, majd a másodikra. Élről húzva vele párhuzamos segédvonal marad, sarokból húzva segédpont; a pontos távolságot írd be húzás közben vagy közvetlenül az elengedés után. A nyílbillentyűk rögzítik a mért irányt: → piros X, ← zöld Y, ↑ kék Z, ↓ feloldja. Tengely közelében, illetve a legutóbb megmutatott éllel párhuzamosan vagy arra merőlegesen a mérés ehhez az irányhoz illeszkedik; a Shift megtartja. Két kattintás csak leolvassa a távolságot, és sosem módosítja a modellt. Az Esc törli.
 hint-fit-underlay = Kattints két pontra egy alátétrajz vonalain, majd arra a két modellpontra, ahová kerülniük kell. Az alátétrajz elfordul és elmozdul, és csak akkor méreteződik, ha ez a beállítás be van kapcsolva az Eszközök menüben. Egy Visszavonás lépés; az Esc megszakítja.
 hint-trim-underlay-line = Válassz vágóéleket, majd nyomj Entert. Kijelölés nélkül az összes él számít. Kattints a piros szakaszra a levágáshoz.
 hint-extend-underlay-line = Kattints egy rajzvonalra egy vége közelében: az a vége a következő elért vonalig nyúlik
@@ -1808,6 +1880,7 @@ hint-text-into-underlay = Írd be a szöveget, kattints oda, ahol kezdődik, maj
 hint-dimension-into-underlay = Kattints két pontra, majd oda, ahová a méretvonal kerül
 hint-aligned-dimension-into-underlay = Kattints két pontra, majd oda, ahová a méretvonal kerül; a valódi távolságukat méri
 hint-continued-dimension-into-underlay = A kijelölt vagy utoljára rajzolt mérettől folytatódik: minden kattintás a következőt rajzolja a vonalán
+hint-baseline-dimension-into-underlay = A kijelölt vagy utoljára rajzolt méret első pontjától mér: minden kattintás egy újabbat rajzol, egy lépéssel kijjebb
 hint-angular-dimension-into-underlay = Két vonal, vagy a csúcs és egy-egy pont mindkét száron, majd ahová az ív kerül
 hint-radius-dimension-into-underlay = Kattints egy körre vagy ívre, majd oda, ahová a szöveg kerül: R és a sugara
 hint-diameter-dimension-into-underlay = Kattints egy körre vagy ívre, majd oda, ahová a szöveg kerül: Ø és az átmérője
@@ -1824,6 +1897,7 @@ digest-opened-document = Megnyitva: „{ $path }” — a kanonikus azonosság v
 digest-opened-recovery = Figyelem: a helyreállítási forrás nyílt meg: „{ $source }”, mert a(z) „{ $requested }” nem érhető el vagy sérült. A helyreállított dokumentum nincs mentve; a biztonságos megőrzéséhez használd a Mentés másként parancsot.
 digest-opened-work-recovery = Figyelem: a(z) „{ $path }” nem mentett munkája visszaállítva az ellenőrzőpontjából: „{ $source }”. A visszaállított dokumentum nincs mentve; a megőrzéséhez használd a Mentés másként parancsot.
 digest-opened-underlay-reset = Figyelem: a(z) „{ $path }” fájlban lévő „{ $underlay }” alátétrajz olyasmit tartalmazott, amit ez a verzió már nem fogad el: { $reason }. Mentéskor így marad.
+digest-opened-underlay-numbers = A(z) „{ $path }” fájlban a(z) „{ $underlay }” rajzba rajzolt méretek mostantól a modell méretét mutatják (megváltozott: { $count }). A rajz méretezve van elhelyezve, és a régebbi verziók a vonalai hosszát mutatták. Mentéskor így marad.
 digest-opened-work-recovery-step-damaged = Figyelem: a(z) „{ $path }” nem mentett munkája ellenőrzőpontjának utolsó módosításait nem sikerült beolvasni ({ $reason }). Az azelőtti módosításig tartó munka visszaállítva.
 digest-opened-without-work-recovery = Megnyitva: „{ $path }”, munkahelyreállítás nélkül, mert a mappája írásvédett, vagy ott nem vehető fel a helyreállítási zár: a nem mentett munka nem kerül ellenőrzőpontba, ezért a megőrzéséhez mentsd Mentés másként paranccsal másik mappába.
 digest-opened-without-history = Figyelem: a(z) „{ $path }” a Visszavonás előzménye nélkül nyílt meg ({ $reason }). A modell teljes.
@@ -1863,6 +1937,26 @@ digest-selected-all = Kijelöltél { $count ->
         [one] { $count } előfordulást
        *[other] { $count } előfordulást
     }
+digest-window-left-drawing = { $count ->
+        [one] 1 rajzobjektum kimaradt
+       *[other] { $count } rajzobjektum kimaradt
+    }; a kijelöléséhez kapcsold be a „Rajzolás a rajzba” eszközt
+digest-window-left-parts = { $count ->
+        [one] 1 alkatrész kimaradt
+       *[other] { $count } alkatrész kimaradt
+    }; a kijelöléséhez kapcsold ki a „Rajzolás a rajzba” eszközt
+digest-window-left-parts-group = { $count ->
+        [one] 1 alkatrész kimaradt
+       *[other] { $count } alkatrész kimaradt
+    }; a kijelöléséhez zárd be Esc-kel a rajz megnyitott csoportját
+digest-window-left-parts-brush = { $count ->
+        [one] 1 alkatrész kimaradt
+       *[other] { $count } alkatrész kimaradt
+    }; a kijelöléséhez fejezd be az ecsetet Esc-kel
+digest-window-left-other-kind = { $count ->
+        [one] 1 objektum kimaradt
+       *[other] { $count } objektum kimaradt
+    }; a Shift alkatrészhez csak alkatrészt, rajzobjektumhoz csak rajzobjektumot ad hozzá
 digest-inverted-selection = Kijelölés megfordítva · { $count ->
         [one] { $count } előfordulás
        *[other] { $count } előfordulás
@@ -1871,8 +1965,17 @@ digest-selected-group = Kijelölted a(z) „{ $name }” csoportot · { $count -
         [one] { $count } tag
        *[other] { $count } tag
     }
+digest-group-has-no-visible-part = A(z) „{ $name }” csoportnak nincs látható része, ezért nem jelölhető ki; előbb jeleníts meg benne egy részt
 digest-entered-group-context = Csoport szerkesztése · a külső objektumok elkülönülnek
 digest-entered-component-context = Komponensdefiníció szerkesztése · a megosztott előfordulások követik
+digest-local-deleted = A komponens törölt részei: { $count } · módosult másolatok: { $copies } · 1 visszavonási lépés
+digest-local-colored = A komponens átszínezett részei: { $count } · módosult másolatok: { $copies } · 1 visszavonási lépés
+digest-local-colored-under-copy = A komponens átszínezett részei: { $count } · másolatok: { $copies }. Ennek a másolatnak saját színe van, amely elfedi; az egész komponens színének visszaállítása után látszik
+digest-local-copies-follow = módosult másolatok: { $copies }
+digest-local-one-copy-follows = csak ez a másolat módosult: a résznek saját helye volt benne
+digest-local-delete-would-empty = Nincs törölve: egy komponensnek legalább egy rész kell. Lépj ki az Esc billentyűvel, és töröld az egész komponenst
+digest-open-part-does-not-move = Nem mozdult: ennek a résznek az alakja szerkesztésre van megnyitva. Lépj ki az Esc billentyűvel, és mozgasd az egész részt
+digest-arrange-no-place = Nem mozdult: az új hely nem állítható be. A rész egy laposra nyomott csoportban vagy komponensben van, vagy túl messzire kerülne
 digest-exited-edit-context = Kiléptél egy szerkesztési környezetből
 digest-grouped = Csoportba foglaltál { $count ->
         [one] { $count } előfordulást mozgatás nélkül
@@ -1883,14 +1986,49 @@ digest-ungrouped = Szétbontottál { $count ->
        *[other] { $count } elemet
     } mozgatás nélkül · 1 visszavonási lépés
 digest-made-component = A(z) „{ $name }” komponens kész · { $count ->
-        [one] { $count } megosztott előfordulás
-       *[other] { $count } megosztott előfordulás
+        [one] { $count } alkatrész
+       *[other] { $count } alkatrész
     }
+digest-exploded-component = A(z) „{ $name }” komponens mostantól csoport, az alkatrészei a helyükön maradtak · alkatrészek: { $count } · 1 visszavonási lépés
+digest-exploded-objects = Szétbontva: { $groups } csoport, { $components } komponens · minden a helyén maradt · 1 visszavonási lépés
+component-refused-open-component = Megnyitott komponensben ez nem lehetséges. Előbb lépj ki belőle az Esc billentyűvel
+component-refused-open-group = Ez a csoport meg van nyitva. Lépj ki belőle az Esc billentyűvel, majd jelöld ki
+component-refused-hidden = Az alkatrészek rejtettek. Előbb jelenítsd meg őket, hogy látszódjon, miből lesz a komponens
+component-refused-empty-group = A csoportban nincs alkatrész. Előbb tegyél bele alkatrészeket
+component-refused-one-part = Egyetlen alkatrész kevés egy komponenshez. Jelölj ki több alkatrészt vagy egy csoportot
+component-refused-inside-component = A(z) „{ $part }” egy komponens alkatrésze. Nyisd meg azt a komponenst, vagy előbb bontsd szét
+component-refused-single-part = A(z) „{ $part }” egyetlen alkatrész, nincs mire szétbontani
+component-refused-own-shape = A(z) „{ $part }” komponensnek az alkatrészein kívül saját alakja is van, és az elveszne. Nyisd meg a komponenst, és előbb töröld ezt az alakot
+component-held-collection = A(z) „{ $part }” a(z) „{ $holder }” gyűjteményben van, és kiesne belőle. Előbb vedd ki a gyűjteményből
+component-held-mate = A(z) „{ $part }” alkatrészt a(z) { $holder } illesztés tartja, és az elveszne. Előbb töröld az illesztést, utána állítsd be újra
+component-held-assembly-joint = A(z) „{ $part }” alkatrészt a(z) { $holder } csukló tartja, és az elveszne. Előbb töröld a csuklót, utána állítsd be újra
+component-held-spring = A(z) „{ $part }” alkatrészhez a(z) { $holder } rugó van rögzítve, és az elveszne. Előbb töröld a rugót, utána állítsd be újra
+component-held-ground-contact = A(z) „{ $part }” alkatrészen a(z) { $holder } talajérintkezés van, és az elveszne. Előbb töröld az érintkezést, utána állítsd be újra
+component-held-interface = A(z) „{ $part }” alkatrészen a(z) { $holder } mechanikai csatlakozás van, és az elveszne. Előbb töröld a csatlakozást, utána állítsd be újra
+component-held-pin-joint = A(z) „{ $part }” alkatrészt a(z) „{ $holder }” csapos kötés tartja, és az elveszne. Előbb töröld a kötést, utána állítsd be újra
+component-held-joint = A(z) „{ $part }” alkatrészt a(z) { $holder } kötés tartja, és az elveszne. Előbb töröld a kötést, utána állítsd be újra
+component-held-contact-joint = A program a(z) „{ $part }” alkatrészhez a(z) „{ $holder }” kötést adja meg, és az elveszne. Előbb töröld a joint() sorát a programból, utána írd be újra
+component-held-recipe = A(z) „{ $part }” alkatrészt a szerelési előírás helyezi el, és többé nem találná. Előbb töröld az előírást, utána állítsd be újra
+component-held-clearance = A(z) „{ $part }” alkatrészhez a(z) { $holder } szabad térfogat tartozik, és az elveszne. Előbb töröld a térfogatot, utána állítsd be újra
+component-held-sheet = A(z) „{ $part }” a(z) „{ $holder }” rajzlapon szerepel, és a lap többé nem találná. Előbb töröld a rajzlapot, utána rajzold meg újra
+component-held-code = A(z) „{ $part }” gyártási kódja { $holder }, és az elveszne. Előbb töröld a kódot, utána oszd ki újra
+component-held-grounded = A(z) „{ $part }” rögzítve van, a többi alkatrész nincs. Rögzítsd mindet vagy egyiket se, és próbáld újra
+component-held-category = A(z) „{ $part }” kategóriája { $holder }, a többi alkatrészé nem az, ezért elveszne. Add mindegyiknek ugyanazt a kategóriát, vagy töröld, és próbáld újra
 digest-made-unique = Egyedivé tetted — új definíció, a többi előfordulás érintetlen · 1 visszavonási lépés
 digest-undo = Visszavonás — egy parancsköteg visszavonva
 digest-redo = Újra
+digest-view-place-undone = Visszavonás — a nézet visszakerült a korábbi helyére a lapon
+digest-view-place-redone = Újra — a nézet ismét a kiválasztott helyen van a lapon
 digest-annotation-picked = Megjegyzés: { $name }: { $text }
 digest-annotation-line-picked = Rajzolt vonal: { $name }
+digest-annotation-lost = A(z) { $name } méretezés már nem mér semmit: { $why }. Rajzoláskor { $value } volt az értéke; töröld, vagy rajzold meg újra.
+annotation-lost-part-deleted = a(z) { $part } alkatrészt törölték
+annotation-lost-point-gone = a(z) { $part } alkatrészen mért pont már nincs meg
+annotation-lost-ambiguous = a(z) { $part } alkatrész két pontja is lehet a mért pont
+annotation-lost-points-meet = mindkét pontja most ugyanott van
+digest-annotation-fixed = Megjegyzés: { $name }: { $text }. Az a vége, amely nem alkatrészen van, a helyén marad.
+digest-annotation-deleted = A(z) { $name } megjegyzés törölve · 1 visszavonási lépés
+digest-annotation-of-program = A(z) { $name } megjegyzést a program hozza létre, ezért nem lett törölve. Távolítsd el a programban.
 digest-deleted = Töröltél { $count ->
         [one] { $count } előfordulást
        *[other] { $count } előfordulást
@@ -1902,16 +2040,26 @@ digest-purged-unused = Eltávolítottál { $count ->
 digest-cancelled = Mégse
 digest-exact-rectangle = Pontos téglalap: { $width } × { $depth } mm — ezután told/húzd
 digest-exact-line = Pontos nyitott vonal: { $length } mm · 1 visszavonási lépés
-digest-line-closed = Zárt vonalprofil { $count ->
-        [one] { $count } szakasszal
-       *[other] { $count } szakasszal
+digest-line-closed = Zárt körvonal { $count ->
+        [one] { $count } éllel
+       *[other] { $count } éllel
     } — kész a tolásra/húzásra · 1 visszavonási lépés
+digest-edge-loop-crosses = { $edge } — nem lett felület: a bezárt élek a végpontjaik között keresztezik vagy érintik egymást. Rajzold őket úgy, hogy csak a végpontjaikban találkozzanak
+digest-edge-loop-not-flat = { $edge } — nem lett felület: a bezárt élek nem egy síkban vannak. Rajzold őket egy síkban, hogy felület legyen belőlük
+digest-edge-loop-too-many = { $edge } — nem lett felület: több mint { $count } él zárul be itt. Rajzold meg a körvonalat kevesebbel
 digest-exact-circle = Pontos kör: R { $radius } mm — ezután told/húzd · 1 visszavonási lépés
-digest-exact-arc = Pontos ív { $bulge } mm kitüremkedéssel — ezután told/húzd · 1 visszavonási lépés
+digest-exact-arc = Pontos ív { $bulge } mm kidomborodással — a végpontjai közé húzott vonal felületet csinál belőle · 1 visszavonási lépés
 digest-exact-polygon = Pontos { $sides } oldalú sokszög: R { $radius } mm — ezután told/húzd · 1 visszavonási lépés
 digest-polygon-sides = Következő sokszög: { $sides } oldal
 digest-polygon-invalid-sides = A sokszög oldalszáma 3 és { $max } közötti egész szám legyen
 digest-sketch-invalid-length = Adj meg nullánál nagyobb hosszt, például 25, 2,5 cm vagy 600+2*18
+digest-offset-invalid = Adj meg egy nullánál nagyobb hosszt, például 2500, egy tengelyek menti eltolást, például 300;400, vagy egy hosszt és szöget, például 1000<45
+digest-shape-too-small = Semmi sem készült: a pont ugyanott van, ahol az előző. Kattints távolabb
+digest-shape-no-area = Semmi sem készült: minden pont egy egyenesen van, így az alakzatnak nincs területe. Kattints egy pontra az egyenes mellett
+digest-shape-crosses = A körvonal nem zárható be: keresztezné önmagát. Nyomd meg az Esc billentyűt, és rajzold meg újra keresztezés nélkül
+digest-shape-not-flat = A körvonal nem zárható be: a pontjai nem egy síkban vannak. Nyomd meg az Esc billentyűt, és rajzold meg újra úgy, hogy minden pontja egy síkban legyen
+digest-shape-too-few-points = Egy zárt alakzathoz legalább { $count } pont kell. Kattints további pontokra, mielőtt bezárod
+digest-shape-too-many-edges = A körvonal nem zárható be: több mint { $count } éle van. Nyomd meg az Esc billentyűt, és rajzold meg kevesebbel
 digest-rectangle-invalid-size = Add meg a szélességet és a mélységet két nullánál nagyobb hosszként, például 80;60 vagy 8 cm x 6 cm
 digest-exact-ellipse = Pontos ellipszis: { $radius_x } × { $radius_y } mm féltengelyekkel — ezután told/húzd · 1 visszavonási lépés
 digest-exact-spline = Pontos zárt spline { $count ->
@@ -1926,7 +2074,7 @@ digest-hole-created = Furat elkészült · 1 visszavonási lépés
 digest-hole-invalid-size = Add meg a furatot így: 6, 6 10 vagy M8 12
 digest-hole-face-required = Kattints egy alkatrész lapjára a fúráshoz
 digest-draft-created = Lapok formalejtésbe állítva · 1 visszavonási lépés
-digest-draft-invalid-angle = Add meg a formalejtés szögét fokban
+digest-draft-invalid-angle = Add meg a formalejtés szögét fokban, vagy egy lejtést, például 5%
 digest-draft-faces-required = Előbb jelöld ki a formalejtésbe állítandó lapokat
 digest-draft-neutral-required = Kattints az alkatrész semleges lapjára
 digest-pocket-depth-edited = A zseb mélysége { $depth } mm-re változott · 1 visszavonási lépés
@@ -1935,7 +2083,10 @@ digest-revolve-committed = Forgatás { $angle }°-kal rögzítve · 1 visszavon�
 digest-revolve-invalid-angle = A forgatási szög 0°-nál nagyobb és legfeljebb 360° legyen
 digest-planar-offset-live = Síkbeli eltolás előnézete: { $distance } mm · a dokumentum változatlan
 digest-planar-offset-committed = Síkbeli eltolás { $distance } mm-rel rögzítve · 1 visszavonási lépés
-digest-planar-offset-invalid-distance = A síkbeli eltolás távolsága ne legyen nulla, és ne omoljon össze tőle a profil
+digest-planar-offset-zero = Írj be nullától eltérő távolságot, vagy vidd a mutatót távolabb a körvonaltól
+digest-planar-offset-stretched = A körvonal olyan csoportban van, amely az egyik tengely mentén jobban meg van nyújtva, mint a másik mentén, ezért nincs körben egyforma távolság. Előbb adj a csoportnak minden irányban azonos léptéket
+digest-planar-offset-collapses = Ennél a távolságnál a körvonalból nem marad semmi; írj be kisebb távolságot
+digest-planar-offset-too-many = A körvonalnak az eltolás előtt vagy után több mint { $count } oldala van; rajzold meg kevesebbel
 digest-helix-live = Csavarvonal előnézete · a dokumentum változatlan
 digest-helix-axis-selection-required = Jelölj ki egy egyenes élt, mielőtt geometriát használnál a csavarvonal tengelyeként
 digest-helix-axis-selected = A kijelölt él betöltve pontos 3D tengelyként · a dokumentum változatlan
@@ -1954,6 +2105,7 @@ digest-loft-live = Pontos spline-profilos loftolás előnézete · a dokumentum 
 digest-loft-committed = Loftolás rögzítve · 1 visszavonási lépés
 digest-loft-invalid-inputs = A loftoláshoz 2–16 határolt spline-profil kell szigorúan növekvő magassági sorrendben
 digest-general-finish-live = Pontos alakzat előnézete: { $amount } mm · a dokumentum változatlan
+digest-general-finish-unchecked = A { $amount } mm-es alakzatot nem lehet előre megmutatni; az Enter pontos ellenőrzés nélkül alkalmazza
 digest-general-finish-committed = Pontos alakzat { $amount } mm-rel rögzítve · 1 visszavonási lépés
 digest-drawn-shape-pocket-live = Zseb { $amount } mm mélyen a(z) { $part } alkatrészbe · Enterrel rögzíted
 digest-drawn-shape-boss-live = Kiemelkedés { $amount } mm-rel a(z) { $part } alkatrészből · Enterrel rögzíted
@@ -1961,8 +2113,14 @@ digest-drawn-shape-pocket-committed = Zseb { $amount } mm mélyen a(z) { $part }
 digest-drawn-shape-boss-committed = Kiemelkedés { $amount } mm-rel a(z) { $part } alkatrészen rögzítve · 1 visszavonási lépés
 digest-drawn-shape-part-live = Új alkatrész: { $part }, { $amount } mm a rajzolt alakzatból · Enterrel rögzíted
 digest-drawn-shape-part-committed = Új alkatrész: { $part }, { $amount } mm rögzítve · 1 visszavonási lépés
+digest-drawn-shape-left-uncut = Nem lett kivágva: { $parts }. Rajzold meg az alakzatot azokon is, vagy előbb egyesítsd az alkatrészeket
 model-drawn-shape-tool = Rajzolt alakzat eszköze
 digest-general-finish-invalid-amount = A héjvastagság, a lekerekítési sugár vagy a letörési távolság pozitív legyen
+digest-finish-pick-edge = Előbb kattints egy alkatrész élére
+digest-finish-pick-face = Előbb kattints egy alkatrész lapjára
+error-finish-other-part = A kijelölés egy alkatrészhez tartozik. Fejezd be Enterrel, majd jelölj a másik alkatrészen
+error-finish-too-many = Egyszerre több nem jelölhető ki. Fejezd be ezeket Enterrel, majd jelöld ki a többit
+error-finish-mesh = Ez az alkatrész háló, nincs kijelölhető éle vagy lapja. Előbb alakítsd át testté
 digest-pocket-invalid-depth = A zseb mélysége pozitív és a célmagasságnál kisebb legyen
 digest-parameter-applied = A(z) { $node } kiértékelő csomópont újraszámolva: { $value } mm · 1 visszavonási lépés
 error-parameter-expression = A paraméterkifejezést nem alkalmaztuk: { $reason }
@@ -1971,6 +2129,7 @@ digest-solid-tool-target-selected = Cél kijelölve — kattints az eszköztestr
 digest-solid-split-target-selected = Cél kijelölve — kattints a határt keresztező vágótestre; megmarad
 digest-solid-tool-distinct = A célnak és az eszköznek különböző testnek kell lennie
 digest-solid-tool-invalid = Ezek a testek nem adnak támogatott, pontos testműveleti eredményt
+digest-solid-tool-removes-nothing = A két test nem metszi egymást, ezért semmi sem változna. Told az eszköztestet a céltestbe, és próbáld újra
 digest-solid-tool-live = { $operation } előnézete — { $tool } · Enterrel rögzíted, 1 visszavonási lépés
 digest-solid-subtract-committed = Kivonás rögzítve · az eszköz felhasználva · 1 visszavonási lépés
 digest-solid-subtract-kept-committed = Kivonás rögzítve · az eszköz megmaradt · 1 visszavonási lépés
@@ -1984,17 +2143,26 @@ digest-push-pull-live = Tolás/húzás: { $distance } — az eredmény magasság
         [one] { $count } előfordulás követi
        *[other] { $count } előfordulás követi
     }
+digest-push-pull-face-live = Tolás/húzás: { $distance }
 digest-push-pull-profile-live = Okos tolás/húzás: { $distance } — a profil kiterjedése { $extent } mm lesz
 digest-push-pull-committed-height = Rögzítve — tolás/húzás: { $distance }; magasság: { $height } mm · 1 visszavonási lépés
 digest-push-pull-committed-profile = Rögzítve — profilél: { $distance } · 1 visszavonási lépés
 digest-exact-value-applied = Pontos tolás/húzás alkalmazva — { $value }
 digest-awaited-value-dropped = A(z) { $value } értéket nem alkalmaztuk: az eszköz, a kijelölés vagy a modell megváltozott a pontos eredmény számítása közben
+digest-awaited-edit-dropped = { $tool }: nem hajtottuk végre, mert az eszköz, a kijelölés vagy a modell megváltozott a pontos eredmény számítása közben
+digest-waiting-dropped = amire közben kattintottál, vagy amit beírtál vagy választottál, kimaradt
+digest-close-waits = Az ablak bezárul, amint a módosítás kiszámítása elkészült; az Esc megszakítja a számítást
+digest-close-waits-its-turn = Az ablak bezárul, amint a korábban kért művelet elkészült
+digest-waits-for-edit = Ez a módosítás kiszámítása után történik meg; az Esc megszakítja a számítást
+digest-waits-its-turn = Ez akkor történik meg, amint a korábban kért művelet elkészült
+digest-waiting-taken-back = Az utoljára kért művelet visszavonva; ami előtte volt, folytatódik
+digest-exact-calculation-cancelled = A számítás megszakadt, semmi sem változott; beírhatsz másik értéket
 digest-push-pull-invalid-distance = Adj meg nullától eltérő távolságot, például 25 a húzáshoz, -10 a toláshoz vagy 2,5 cm
 digest-push-pull-not-possible = A(z) { $distance } tolás/húzás nem lehetséges: a lap nem mozdulhat ilyen messzire, például az egész alkatrészen át; semmi nem változott
 digest-move-live = Mozgatás: { $distance } mm · { $vector }
 digest-copy-live = Másolás: { $distance } mm · { $vector } · megosztott definíció
 digest-move-committed = Elmozgatva { $distance } mm-rel · csak az előfordulás transzformációja · 1 visszavonási lépés
-digest-copy-committed = Másolva { $distance } mm-rel · ugyanaz a definíció, új előfordulás · 1 visszavonási lépés
+digest-copy-committed = Másolva { $distance } mm-rel · a másolat alakja közös az eredetiével · 1 visszavonási lépés
 digest-copy-array-multiplied = Másolatsor — { $count ->
         [one] { $count } másolat
        *[other] { $count } másolat
@@ -2003,11 +2171,34 @@ digest-copy-array-divided = Másolatsor — a távolság { $count ->
         [one] { $count } egyenlő közre
        *[other] { $count } egyenlő közre
     } osztva · 1 visszavonási lépés
+digest-turn-array-multiplied = Elforgatott másolatok — { $count ->
+        [one] { $count } másolat
+       *[other] { $count } másolat
+    }, mindegyik { $angle }°-kal tovább · 1 visszavonási lépés
+digest-turn-array-divided = Elforgatott másolatok — { $angle }° { $count ->
+        [one] { $count } egyenlő szögre
+       *[other] { $count } egyenlő szögre
+    } osztva · 1 visszavonási lépés
+digest-turn-array-left-out = { $count ->
+        [one] { $count } másolat kimaradt: az eredetiben vagy egy másik másolatban lenne
+       *[other] { $count } másolat kimaradt: az eredetiben vagy egy másik másolatban lennének
+    }
+digest-turn-array-in-original = Minden másolat az eredetiben lenne. Írj be más szöget vagy kevesebb másolatot
 digest-copy-array-invalid = A másolatsor darabszáma 1 és { $limit } közötti egész szám legyen
-digest-copy-array-limit-exceeded = A(z) { $copies } új másolat túllépi a(z) { $limit } korlátot
-digest-copy-array-unavailable = Előbb másolj egy objektumot a Mozgatással, majd a modell vagy a kijelölés megváltoztatása előtt add meg a ×N vagy /N értéket
-digest-align-live = Igazítás előnézete — { $axis } { $mode } · csak az előfordulás transzformációja
-digest-align-committed = Az előfordulás pontosan igazítva · a megosztott definíció érintetlen · 1 visszavonási lépés
+digest-copy-array-limit-exceeded = { $copies } új alkatrész több, mint az egyszerre megengedett { $limit }. Készíts kevesebb másolatot, vagy másolj kevesebb alkatrészt
+copy-refused-hidden = Nincs másolva: „{ $name }” rejtett. Előbb jelenítsd meg, aztán másold újra
+copy-refused-empty-group = A(z) „{ $name }” csoportban nincs másolható alkatrész. Előbb tegyél bele egyet, vagy jelölj ki másik csoportot
+copy-refused-shape-gone = „{ $name }” másolt alakja már nincs a dokumentumban. Vond vissza az eltávolítását, vagy másold újra az alkatrészt
+copy-refused-shape-changed = „{ $name }” alakja a másolás óta megváltozott. Másold újra az alkatrészt, hogy a mostani alakjában illeszd be
+copy-refused-flat-group = „{ $name }” egy síkba nyomott csoportban van, ott a másolatnak nincs helye. Előbb vedd ki abból a csoportból
+copy-refused-placement = „{ $name }” másolata a modell által kezelhető téren kívülre esne. Használj kisebb távolságot
+copy-refused-no-number = A dokumentumban nincs több szabad szám új alkatrésznek. Másold az alkatrészeket új dokumentumba
+copy-refused-too-many-objects = { $count } objektum van kijelölve, egy szerkesztés legfeljebb { $limit } objektumot kezel. Jelölj ki kevesebbet, vagy előbb foglald őket csoportba
+copy-joints-left = a másolatok nem kapták meg a másolt alkatrészek közötti kapcsolatokat ({ $count }); állítsd be őket újra
+digest-copy-array-unavailable = Előbb másolj egy objektumot a Mozgatással vagy a Forgatással (Ctrl), majd a modell vagy a kijelölés megváltoztatása előtt írd be: ×N vagy /N
+digest-align-live = Igazítás előnézete — { $axis } { $mode }
+digest-align-committed = Igazítva · 1 visszavonási lépés
+digest-arrange-nothing-to-move = Nincs mit mozgatni: az objektumok már így állnak
 digest-distribute-live = Elosztás előnézete — { $count ->
         [one] { $count } előfordulás
        *[other] { $count } előfordulás
@@ -2016,7 +2207,8 @@ digest-distribute-gaps-live = Elosztás előnézete — { $count ->
         [one] { $count } előfordulás
        *[other] { $count } előfordulás
     } · { $spacing } mm egyenlő köz a(z) { $axis } mentén
-digest-distribute-committed = Az előfordulások pontosan elosztva · a megosztott definíciók érintetlenek · 1 visszavonási lépés
+digest-distribute-committed = Egyenletesen elosztva · 1 visszavonási lépés
+digest-distribute-no-room = Nincs elosztva: e tengely mentén az objektumok átfedik egymást vagy egy helyen állnak
 digest-linear-pattern-live = Lineáris minta előnézete — összesen { $count } · { $spacing } mm a(z) { $axis } mentén · megosztott definíció
 digest-linear-pattern-committed = Lineáris minta pontosan rögzítve · a megosztott definíció érintetlen · 1 visszavonási lépés
 digest-rectangular-pattern-live = Téglalap alakú minta előnézete — összesen { $count } · { $primary-spacing } mm a(z) { $primary-axis } mentén × { $secondary-spacing } mm a(z) { $secondary-axis } mentén · megosztott definíció
@@ -2025,8 +2217,27 @@ digest-circular-pattern-live = Kör alakú minta előnézete — összesen { $co
 digest-circular-pattern-committed = Kör alakú minta pontosan rögzítve · a megosztott definíció érintetlen · 1 visszavonási lépés
 digest-move-anchor-set = Mozgatási horgonypont beállítva — kattints a célra, vagy húzz az objektumból
 digest-move-direction-missing = Előbb mutasd meg a mozgatás irányát, majd add meg a távolságát — vagy add meg így: x;y;z
+digest-move-invalid = Adj meg egy távolságot, például 250, egy eltolást, például 100;0;50, vagy a célpontot, például [1000;0;2800]
+digest-move-already-there = Már ott van, nincs mit mozgatni
+digest-selection-position-invalid = { $value } nem koordináta, semmi sem mozdult: { $reason }
 digest-push-pull-anchor-set = Tolási/húzási horgonypont beállítva — mozgasd a mutatót, majd kattintással erősítsd meg
+digest-push-pull-nothing-to-repeat = A dupla kattintás az utolsó Tolás/Húzást ismétli meg, de még nem volt ilyen: kattints egyszer, majd írd be vagy mutasd meg a távolságot
 digest-push-pull-exact-failed = Tolás/húzás: a pontos kiértékelés sikertelen, a dokumentum változatlan: { $reason }
+digest-exact-refused = Nincs alkalmazva: { $reason }
+error-exact-out-of-time = a pontos számítás nem készült el időben; írd be újra az értéket, vagy adj meg másikat, és nyomj Entert
+error-exact-outline = a körvonalból nem lesz test, lehet, hogy keresztezi önmagát; rajzold meg kereszteződés nélkül
+error-exact-revolve = a körvonal nem forgatható meg e tengely körül; a tengelyt a körvonal mellé vagy az éle mentén helyezd el, ne rajta keresztül
+error-exact-offset = ennél a távolságnál a körvonalból talán semmi sem marad; írj be kisebbet
+error-exact-sweep = a körvonal nem húzható végig ezen az útvonalon; lehet, hogy egy kanyar túl szűk a szélességéhez
+error-exact-loft = ezekből a körvonalakból nem lesz összefüggő test; rajzold őket hasonlóbbra és azonos állásúra
+error-exact-round = ezek az élek ezzel a sugárral nem kerekíthetők le; írj be kisebbet, vagy jelölj ki más éleket
+error-exact-round-largest = ez a sugár nem fér el a kijelölt éleken; a legnagyobb, amely elfér: { $largest } mm
+error-exact-chamfer = ezek az élek ezzel a távolsággal nem törhetők le; írj be kisebbet, vagy jelölj ki más éleket
+error-exact-chamfer-largest = ez a távolság nem fér el a kijelölt éleken; a legnagyobb, amely elfér: { $largest } mm
+error-exact-shell = ilyen vastag falak nem férnek el az alkatrészben; írj be kisebb falvastagságot
+error-exact-face = a lap nem tolható el ennyire; írj be másik távolságot
+error-exact-other = ez az alak nem hozható létre; írj be másik értéket
+error-exact-no-result = a pontos számítás nem adott eredményt; próbáld újra, és ha megismétlődik, indítsd újra a Kečupot
 digest-move-start-missed = A mozgatásnak előfordulásról kell indulnia — az aktuális kijelölés megmaradt
 digest-rotate-live = Forgatás { $angle }°-kal a(z) { $axis } körül · csak az előfordulás transzformációja
 digest-rotate-copy-live = Forgatva másolás { $angle }°-kal a(z) { $axis } körül · megosztott definíció
@@ -2037,7 +2248,7 @@ digest-rotate-arm-too-short = A forgatásnak az objektum középpontjától táv
 digest-rotate-axis-locked = Forgatási tengely: { $axis }
 digest-move-axis-locked = Mozgatási tengely: { $axis }
 digest-line-axis-locked = Vonalirány: { $axis }
-digest-rotate-invalid-angle = Adj meg -360 és 360 közötti szöget fokban
+digest-rotate-invalid-angle = Adj meg -360 és 360 közötti szöget fokban, vagy egy lejtést, például 3:12 vagy 35%
 digest-scale-live = Méretezés előnézete: { $axis } ×{ $factor } · elengedéssel vagy kattintással rögzíted
 digest-scale-committed = Méretezés: { $axis } ×{ $factor } rögzítve · 1 visszavonási lépés
 digest-scale-axis-locked = Méretezési mód: { $axis }
@@ -2048,7 +2259,8 @@ digest-scale-length-needs-one-axis = A megadott hossz egy méretet állít be: e
 digest-scale-invalid-factor = Adj meg 0-nál nagyobb és 1-től eltérő méretezési tényezőt
 digest-scale-refused-placement = Ennek az alkatrésznek a mentett elhelyezése már méretezi azt; a Méretezés csak olyan alkatrészeken működik, amelyek elhelyezése csak mozgatja és forgatja őket
 digest-scale-refused-shared = Az alkatrész megosztja a definícióját más másolatokkal; előbb tedd egyedivé, majd méretezd
-digest-scale-refused-assembly = Szerelvényt nem lehet méretezni; méretezd helyette az alkatrészeit
+digest-scale-refused-shared-twice = A kiválasztott alkatrészek közül kettő ugyanannak az alaknak a másolata, és a méretezés az alakot változtatja meg. Csak az egyiket válaszd ki; a többi vele együtt változik
+digest-scale-refused-component = Egy komponenst nem lehet egészben méretezni; bontsd fel a Ctrl+Shift+G billentyűkkel, és az alkatrészeit méretezd
 digest-scale-refused-no-solid = Csak pontos testtel rendelkező alkatrészek méretezhetők
 digest-scale-refused-thread = Az alkatrészen menetes furat vagy modellezett menet van, és a méretezett menet már nem szabványos méretű (az M6 nem lenne M6); előbb távolítsd el a menetet, vagy tedd jelképessé
 digest-scale-refused-sheet-metal = Az alkatrész lemezalkatrész: a kiterített mintája és hajlítási táblázata a vastagságából, hajlításaiból és sugaraiból származik, amelyeket a méretezés nem változtatna meg; ezeket szerkeszd helyette
@@ -2056,25 +2268,43 @@ digest-scale-refused-shear = Ezen tengely mentén az elforgatott alkatrész nyí
 digest-drawing-copy = Rajzelemek másolva. Beillesztés: Ctrl+V.
 digest-drawing-copy-failed = A rajzelemek másolása sikertelen.
 digest-drawing-paste-place = Kattintással helyezd el a másolatot. Megszakítás: Esc.
+digest-drawing-pasted = { $count ->
+        [one] { $count } objektumot
+       *[other] { $count } objektumot
+    } illesztettél be a rajzba · 1 visszavonási lépés
 digest-clipboard-unsupported = A kijelölés nem vihető át. Ellenőrizd az elemek típusát, méretét és a célrajzot.
 digest-clipboard-linetype = A rajz nem változott. A(z) { $name } vonaltípus hiányzik, vagy a definíciója nem kompatibilis.
+digest-clipboard-linetype-otherwise = A rajz nem változott. A(z) { $name } vonaltípus mintája most eltér a másolt vonalakétól. Adjon más vonaltípust az ezt használó vonalaknak, majd illessze be újra.
 digest-copied-to-clipboard = { $count ->
-        [one] { $count } előfordulást
-       *[other] { $count } előfordulást
+        [one] { $count } alkatrészt
+       *[other] { $count } alkatrészt
     } másoltál a vágólapra
 digest-cut-to-clipboard = { $count ->
-        [one] { $count } előfordulást
-       *[other] { $count } előfordulást
+        [one] { $count } alkatrészt
+       *[other] { $count } alkatrészt
     } vágtál ki a vágólapra · 1 visszavonási lépés
-digest-pasted-from-clipboard = { $count ->
-        [one] { $count } megosztott előfordulást
-       *[other] { $count } megosztott előfordulást
+cut-lost = A beillesztés nem hozza vissza: { $what }
+cut-lost-joints = kapcsolatok ({ $count })
+cut-lost-grounding = rögzítések ({ $count })
+cut-lost-categories = kategóriák ({ $count })
+digest-pasted-parts = { $count ->
+        [one] { $count } alkatrészt
+       *[other] { $count } alkatrészt
     } illesztettél be · 1 visszavonási lépés
+digest-pasted-copies = Ugyanannak az alaknak { $count ->
+        [one] { $count } másolatát
+       *[other] { $count } másolatát
+    } illesztetted be · 1 visszavonási lépés
 digest-clipboard-holds-other-content = A vágólapon máshol másolt tartalom van; semmi nem lett beillesztve. Másold újra az alkatrészeket a beillesztéshez.
-digest-duplicated-selection = { $count ->
-        [one] { $count } megosztott előfordulást
-       *[other] { $count } megosztott előfordulást
+digest-clipboard-other-document = Ezek az alkatrészek csak abba a dokumentumba illeszthetők be, amelyből másolták őket; semmi nem lett beillesztve. Ha itt van rájuk szükség, exportáld azt a modellt STEP-be, és importáld a fájlt.
+digest-duplicated-parts = { $count ->
+        [one] { $count } alkatrészt
+       *[other] { $count } alkatrészt
     } duplikáltál · 1 visszavonási lépés
+digest-duplicated-copies = Ugyanannak az alaknak { $count ->
+        [one] { $count } másolatát
+       *[other] { $count } másolatát
+    } duplikáltad · 1 visszavonási lépés
 digest-exact-move-applied = Pontos mozgatás alkalmazva — { $value }
 digest-nothing-to-apply = Nincs mire alkalmazni az értéket
 digest-measure-live = Mérés: { $distance } mm · { $vector }
@@ -2103,7 +2333,13 @@ digest-style-library-not-kept = A vonaltípus benne van ennek az ablaknak a stí
 digest-underlay-group-opened = { $count } objektumból álló csoport szerkesztése: kattintással egyet jelölsz ki közülük, a rajz többi része elhalványul; Esc-kel vagy rajta kívül dupla kattintással zárod be
 digest-underlay-group-closed = A csoport bezárva: kattintással újra az egészet jelölöd ki
 digest-underlay-objects-removed = { $count } objektum kivéve a rajzból
+digest-underlay-objects-cut = Vágólapra kivágott rajzelemek: { $count } · 1 visszavonási lépés
+digest-underlay-objects-duplicated = Duplikált rajzelemek: { $count } · 1 visszavonási lépés
 digest-underlay-area-followed = A(z) { $name } követi a rajzot, és megváltozott: { $now } (korábban: { $was })
+digest-underlay-dimensions-followed = { $count } méret is vele mozdult
+digest-underlay-leaders-followed = { $count } mutatóvonal hegye is vele mozdult
+digest-underlay-dimensions-kept-as-read = A fájlból származó { $count } méret nem tudott vele mozdulni: úgy marad, ahogy a fájlban van, ezért ellenőrizd a számát
+digest-underlay-dimensions-loose = { $count } méret olyasmit mért, ami már nincs meg: gyűrű jelzi, hol
 digest-areas-unlinked = A kihúzott területek megtartják a körvonalaikat, és már nem követik a rajzot
 menu-unlink-pulled-areas = Kihúzott területek leválasztása a rajzról
 menu-assign-production-codes = Gyártási kódok kiosztása
@@ -2117,6 +2353,7 @@ blank-drawing-name = Rajz
 digest-blank-drawing-added = A projektnek nem volt rajza, ezért készítettünk hozzá egy üreset, Rajz néven, alaprajzként fekve, 0 réteggel (egy visszavonási lépés).
 digest-underlay-draw-on = A Vonal, a Téglalap, a Kör és az Ív most a rajzba rajzol, a(z) { $layer } rétegen; a Rajzolás a rajzba újbóli választása befejezi
 digest-underlay-draw-not-plan = A rajzeszközök csak alaprajzként fekvő rajzba rajzolnak, a talajon vagy megemelve; fektesd vissza a rajzot alaprajzként, hogy rajzolhass bele
+digest-underlay-draw-select = Jelöld ki a rajzot, amelybe rajzolni szeretnél, majd kattints újra
 digest-underlay-draw-ended = A rajz, amelybe rajzoltál, nézetként áll vagy eltűnt, ezért a bele rajzolás befejeződött, és semmi nem rajzolódott; a rajzeszközök újra a modellbe rajzolnak
 digest-underlay-exported = A rajz a módosításaival kiírva ide: { $path }
 digest-underlay-exported-incomplete = A rajz a módosításaival kiírva ide: { $path }, { $count ->
@@ -2137,11 +2374,15 @@ digest-underlay-edit-not-discarded = A szerkesztést nem vetettük el: { $reason
 digest-underlay-text-required = Előbb írd be a szöveget, majd kattints oda, ahol kezdődik
 digest-underlay-draw-off = A rajzeszközök újra a modellbe rajzolnak
 digest-underlay-drawn = { $kind } berajzolva a rajzba a(z) { $layer } rétegen
+digest-underlay-layer-hidden = A(z) „{ $tag }” címke el van rejtve: jelenítsd meg a Címkék között, hogy lásd, amit rajzolsz
 digest-underlay-line-required = Kattints egy rajz vonalára
+digest-underlay-offset-not-a-line = Eltolni csak egyetlen egyenes vonalat lehet: kattints a rajz egy vonalára, vagy rajzold meg a párhuzamost a Vonal eszközzel
 digest-underlay-line-trimmed = A rajz vonala megvágva
 digest-underlay-line-extended = A rajz vonala meghosszabbítva
 digest-underlay-line-end-moved = A rajz vonalának vége elmozgatva
-digest-underlay-grip-taken = A fogantyút megfogtad: kattints oda, ahová tenni szeretnéd, vagy adj meg távolságot és Entert; Esc visszahelyezi
+digest-underlay-arc-end-moved = A rajz ívének vége elmozgatva
+digest-underlay-arc-end-too-far = Az ív körén nincs ilyen messze pont a végétől; adj meg kisebb távolságot
+digest-underlay-grip-taken = A fogantyút megfogtad: kattints oda, ahová tenni szeretnéd, vagy írj be egy távolságot vagy eltolást, például 200;0, és nyomj Entert; Esc visszahelyezi
 digest-underlay-corner-moved = A rajz vonalláncának sarka elmozgatva
 digest-underlay-side-moved = A rajz vonalláncának oldala elmozgatva
 digest-underlay-dimension-edited = A rajz méretezése újrarajzolva: { $value }
@@ -2152,8 +2393,12 @@ digest-underlay-leader-points-required = Kattints a pontra, amelyre a mutatóvon
 digest-underlay-leader-full = Egy mutatóvonalnak legfeljebb 32 pontja lehet; írd be a szövegét, és nyomj Entert
 digest-underlay-dimension-drawn = A(z) { $value } méretezés a rajzban van, a(z) { $layer } rétegen
 digest-model-dimension-drawn = A(z) { $value } méretezés a modellen van
+digest-model-dimension-drawn-fixed = A(z) { $value } méretezés a modellen van. Az a vége, amely nem alkatrészen van, a helyén marad.
+digest-model-dimension-wait = Az alkatrész számítása még tart, ezért még nem tudni, mit mér a méretezés. Egy pillanat múlva kattints újra a méretvonal helyére
 model-dimension-name = Méretezés { $number }
 digest-underlay-dimension-points-apart = A méretezéshez két különböző pont kell
+digest-underlay-dimension-line-distance = Írd be, milyen messze legyen a méretvonal a pontoktól, például 500, vagy -500 a másik oldalra
+digest-underlay-dimension-line-side = Mutass a pontoknak arra az oldalára, ahová a méretvonal kerül, majd írd be a távolságát
 digest-underlay-angular-line-required = Kattints a rajz második vonalára
 digest-underlay-angular-none = Itt nincs szög: a vonalak párhuzamosak, vagy egy szárpont a csúcson fekszik
 digest-underlay-radial-circle-required = Kattints a rajz egy körére vagy ívére, amelybe rajzolsz
@@ -2213,6 +2458,23 @@ digest-grid-shown = Rács megjelenítve
 digest-grid-hidden = Rács elrejtve
 digest-axes-shown = Tengelyek megjelenítve
 digest-axes-hidden = Tengelyek elrejtve
+digest-guides-shown = Segédvonalak megjelenítve
+digest-guides-hidden = Segédvonalak elrejtve
+digest-guide-placed = Segédvonal elhelyezve { $distance } mm távolságra · 1 visszavonási lépés
+digest-guide-point-placed = Segédpont elhelyezve { $distance } mm távolságra · 1 visszavonási lépés
+digest-guide-already-there = Ott már van segédvonal vagy segédpont.
+digest-guides-too-many = A dokumentumban már { $limit } segédvonal van. Törölj néhányat a Szerkesztés > Segédvonalak törlése paranccsal.
+digest-guide-too-far = A segédvonal a modellen kívülre kerülne. Írj be olyan távolságot, amellyel ±{ $limit } mm-en belül marad az origótól.
+digest-guide-curved-edge = A segédvonal egyenes él mentén fut, ez az él viszont íves. Húzz egyenes élről, vagy segédponthoz a középpontból.
+digest-guide-no-distance = A segédvonal ott lenne, ahonnan indul. Húzd távolabb, vagy írj be 0-tól eltérő távolságot.
+digest-guide-no-way = Még nincs irány. Vidd a mutatót arra az oldalra, ahová a segédvonal kerüljön, majd írd be a távolságot.
+digest-guide-needs-start = Nincs mitől mérni a távolságot. Húzz egy élről vagy sarokból, majd írd be.
+digest-guide-invalid-distance = „{ $text }” nem hosszúság. Írj be egy számot milliméterben, például 600.
+digest-guide-picked = Segédvonal kijelölve · a Delete törli
+digest-guide-point-picked = Segédpont kijelölve · a Delete törli
+digest-guide-deleted = Segédvonal törölve · 1 visszavonási lépés
+digest-guide-point-deleted = Segédpont törölve · 1 visszavonási lépés
+digest-guides-deleted = { $count } segédvonal törölve · 1 visszavonási lépés
 digest-white-background-shown = Fehér háttér bekapcsolva
 digest-white-background-hidden = Fehér háttér kikapcsolva
 digest-shadows-shown = Árnyékok bekapcsolva
@@ -2238,6 +2500,9 @@ program-detached-reason-other = olyasmit változtatott meg, amelyet a program ne
 program-detached-reason-emptied = törölte az összes alkatrészt, amelyet a program készít, és egy program nem lehet üres
 program-detached-undo = Vond vissza a szerkesztést, és tartsd meg a programot
 program-detached-keep = Tartsd meg a szerkesztést
+program-edit-refused = Semmi sem változott, mert a modell programja ezt a módosítást nem tudja átvenni. Módosítsd magát a programot kézzel vagy a csatlakoztatott AI-val. A program üzenete: { $cause }
+program-edge-unnamed = nincs neve a(z) „{ $part }” egyik kijelölt élének
+program-face-unnamed = nincs neve a(z) „{ $part }” egyik kijelölt lapjának
 digest-language-changed = A felület most magyarul van
 digest-language-not-remembered = A felület most magyarul van, de a választást nem tudtuk menteni a következő indításhoz: { $error }
 digest-btlx-options-not-remembered = A BTLx-beállítások érvényesek ebben az ablakban, de nem tudtuk menteni őket a következő indításhoz: { $error }
@@ -2302,10 +2567,12 @@ viewport-context-unique = Egyedi komponens · { $count ->
 viewport-context-up = Egy szinttel feljebb
 viewport-next-target = Következő cél
 viewport-snap-origin = Origó [0, 0, 0]
+hover-edge = { $name } · él
 hover-face = { $name } · { $face } lap
 hover-inference = { $name } · { $face } lap · { $snap } · választás: { $index }/{ $count }
 face-workflow-title = LAPMUNKA
 face-workflow-datum = Téglalap-alapsík
+face-workflow-datum-auto = Automatikus: a mutató alatti felület vagy a nézet
 face-workflow-datum-xy = XY
 face-workflow-datum-xz = XZ
 face-workflow-datum-yz = YZ
@@ -2315,7 +2582,8 @@ face-workflow-xray = Röntgenszerű átkattintás { $index }/{ $count }
 face-workflow-overlap-hint = Cél { $index }/{ $count } · Alt vagy Tab a következőhöz
 face-workflow-pick-through-hint = Nyomd meg az Alt billentyűt a takart lapok közötti váltáshoz
 face-workflow-diagnostic = Diagnosztika: { $message }
-digest-face-workflow-datum = Téglalap-alapsík: { $datum }
+digest-face-workflow-datum = Rajzolási sík: { $datum }
+digest-plane-edge-on = Oda nem helyezhető pont: a sík az éle felől látszik. Fordítsd el a nézetet
 digest-face-workflow-snaps-on = A lapmunkamenet illesztése bekapcsolva
 digest-face-workflow-snaps-off = A lapmunkamenet illesztése kikapcsolva
 snap-endpoint = végpont-illesztés
@@ -2329,7 +2597,7 @@ face-top = felső
 face-bottom = alsó
 face-side = oldalsó
 value-label-dimensions = MÉRETEK
-value-label-width-depth = SZÉLESSÉG, MÉLYSÉG
+value-label-width-depth = SZÉLESSÉG; MÉLYSÉG
 value-label-radius = SUGÁR
 value-label-bulge = ÍVMAGASSÁG
 value-label-sides = OLDALSZÁM
@@ -2345,10 +2613,14 @@ axis-name-free = szabad (kék Z)
 axis-name-plane = szabad (alapsík)
 axis-name-uniform = egységes
 axis-name-per-axis = tengelyenként
+way-plane = a felület mentén
+way-parallel = párhuzamos az éllel
+way-square = merőleges az élre
+way-on-from-arc = az ív folytatásában
 value-label-thickness = VASTAGSÁG (MM)
 value-label-radius-distance = SUGÁR / TÁVOLSÁG (MM)
 value-label-distance = TÁVOLSÁG (MM)
-value-placeholder = írj be pontos értéket
+value-placeholder = pontos érték
 value-length-preview = = { $value } mm
 value-move-axis-preview = = { $value } mm ({ $direction })
 value-comma-not-decimal = A vessző itt nem tizedesjel: írj 12.5-öt, és az értékeket ;-vel, x-szel vagy :-tal válaszd el (80;60)
@@ -2358,11 +2630,14 @@ outliner-group = ▸ { $name }    { $count ->
         [one] { $count } elem
        *[other] { $count } elem
     }
-outliner-object = { $visibility }  { $name }    { $dimensions } mm
-outliner-object-grouped = { $visibility }  { $name }    { $dimensions } mm    · Csoport: { $group }
+outliner-object = { $name }    { $dimensions } mm
+outliner-object-grouped = { $name }    { $dimensions } mm    · Csoport: { $group }
 outliner-component = { $name }    { $count }×    { $dimensions } mm
-outliner-instance = { $visibility }  { $name }
-outliner-instance-grouped = { $visibility }  { $name }    · Csoport: { $group }
+outliner-instance = { $name }
+outliner-instance-grouped = { $name }    · Csoport: { $group }
+outliner-hide-part = { $name } elrejtése
+outliner-show-part = { $name } megjelenítése
+digest-part-hidden-by-layer = { $name } továbbra is rejtett, mert a(z) „{ $layer }” réteg ki van kapcsolva; kapcsold be a réteget
 visibility-shown = látható
 visibility-hidden = rejtett
 tags-visibility = { $total ->
@@ -2535,8 +2810,10 @@ model-unhide-all = Minden megjelenítése
 status-tool = Eszköz: { $tool }
 status-selected = { $count } kijelölve
 status-selected-hidden = közülük { $count } rejtett
-status-editing-group = { $id } csoport szerkesztése
-status-editing-component = { $id } komponens szerkesztése
+status-editing = szerkesztés: { $path }
+hover-group = „{ $name }” csoport
+hover-component = „{ $name }” komponens
+hover-object-choice = { $name } · { $index }/{ $count }
 status-snap-on = illesztés be
 status-snap-off = illesztés ki
 status-grid = rács { $step } mm
@@ -2742,6 +3019,7 @@ drawings-preview-again = Újrarajzolás
 drawings-preview-drag-hint = Egy nézetet húzással helyezhetsz el a lapján; a dokumentum minden további exportnál megjegyzi a helyét.
 drawings-preview-place-off-area = { $view }: a helye kilóg a feliratmező feletti rajzterületből, ezért a sorában marad.
 drawings-preview-place-overlaps = { $view }: a helye átfedi egy másik nézetét, ezért a sorában marad.
+drawings-preview-place-automatically = { $view }: automatikus elhelyezés
 window-sheet-preview = Lapelőnézet
 drawings-document-sheets = A dokumentum rajzlapjai
 drawings-document-sheets-hint = Pontos nézetek rejtett élekkel saját rétegen, DXF vagy DWG (AutoCAD 2018) formátumban kiírva.

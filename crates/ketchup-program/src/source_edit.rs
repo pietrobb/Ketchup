@@ -126,7 +126,7 @@ pub fn top_level_names(file_name: &str, source: &str) -> Option<BTreeSet<String>
     Some(names)
 }
 
-fn parsed(file_name: &str, source: &str) -> Option<AstModule> {
+pub(crate) fn parsed(file_name: &str, source: &str) -> Option<AstModule> {
     if crate::nesting::too_deep(file_name, source).is_some() {
         return None;
     }
@@ -164,7 +164,7 @@ fn call_statement(
     })
 }
 
-fn span_bytes(span: starlark::codemap::Span) -> Range<usize> {
+pub(crate) fn span_bytes(span: starlark::codemap::Span) -> Range<usize> {
     let byte = |pos: starlark::codemap::Pos| {
         usize::try_from(pos.get()).expect("a u32 source offset fits in usize")
     };
@@ -173,7 +173,7 @@ fn span_bytes(span: starlark::codemap::Span) -> Range<usize> {
 
 /// `bytes` widened to the whole lines they stand on, with the line break;
 /// `None` when the lines hold anything else but a trailing comment.
-fn whole_lines(source: &str, bytes: Range<usize>) -> Option<Range<usize>> {
+pub(crate) fn whole_lines(source: &str, bytes: Range<usize>) -> Option<Range<usize>> {
     let start = source[..bytes.start].rfind('\n').map_or(0, |at| at + 1);
     let end = source[bytes.end..]
         .find('\n')

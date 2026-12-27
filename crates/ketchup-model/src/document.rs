@@ -124,7 +124,7 @@ mod support;
 mod threads;
 pub(crate) use ketchup_geometry::derived::{derived, identity_form};
 pub(crate) use stable_digest::digest_product;
-pub use threads::{ThreadCylinder, metric_nominal_diameter};
+pub use threads::{DEFAULT_MODELED_THREADS, ThreadCylinder, metric_nominal_diameter};
 
 pub(crate) use assembly_validation::*;
 pub use command::*;
@@ -184,6 +184,8 @@ pub(crate) struct ProductModel {
     /// Texts, dimensions, leaders and lines of the drawing; no parts. Format 105.
     #[serde(default, skip_serializing_if = "crate::annotation::none")]
     pub(crate) annotations: Arc<Vec<crate::annotation::Annotation>>,
+    #[serde(default, skip_serializing_if = "crate::guide::none")]
+    pub(crate) guides: Arc<Vec<crate::guide::Guide>>,
     pub(crate) classification_dimensions:
         BTreeMap<ClassificationDimensionId, Arc<ClassificationDimension>>,
     pub(crate) classification_assignments:
@@ -238,10 +240,6 @@ pub(crate) struct ProductModel {
     pub(crate) exact_graphs: ExactGraphCache,
 }
 
-/// The thread mode of a document that does not choose: cosmetic. A thread is
-/// then drawn on its plain cylinder, not modelled.
-pub const DEFAULT_MODELED_THREADS: bool = false;
-
 impl Default for ProductModel {
     fn default() -> Self {
         Self {
@@ -267,6 +265,7 @@ impl Default for ProductModel {
             saved_views: BTreeMap::new(),
             underlays: BTreeMap::new(),
             annotations: Arc::default(),
+            guides: Arc::default(),
             classification_dimensions: BTreeMap::new(),
             classification_assignments: BTreeMap::new(),
             collections: BTreeMap::new(),

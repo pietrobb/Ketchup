@@ -28,7 +28,7 @@ fn usable(camera: &SavedCamera) -> bool {
     ]
     .iter()
     .all(|value| value.abs() <= f64::from(f32::MAX))
-        && camera.zoom > 0.0
+        && camera.is_finite()
 }
 
 impl KetchupApp {

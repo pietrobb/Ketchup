@@ -895,19 +895,27 @@ bool finish_fits(
 double largest_fitting_finish(
     const TopoDS_Shape& shape, const std::vector<TopoDS_Edge>& edges, double amount, bool fillet) {
   if (!std::isfinite(amount) || amount <= 0.0) return 0.0;
-  // Steps of the third significant digit of `amount`: at most ten builds.
-  const double step = std::pow(10.0, std::floor(std::log10(amount)) - 2.0);
+  // Steps of the third significant digit of `amount`, and finer ones below the first that
+  // fails until the answer has three digits itself, however much too large `amount` is, down
+  // to a thousandth of a millimetre. Ten builds at most in the first pass, four in each finer.
+  int exponent = static_cast<int>(std::floor(std::log10(amount))) - 2;
+  double step = std::pow(10.0, exponent);
   long long fits = 0;
   long long fails = static_cast<long long>(std::ceil(amount / step));
-  while (fails - fits > 1) {
-    const long long middle = fits + (fails - fits) / 2;
-    if (finish_fits(shape, edges, static_cast<double>(middle) * step, fillet)) {
-      fits = middle;
-    } else {
-      fails = middle;
+  while (true) {
+    while (fails - fits > 1) {
+      const long long middle = fits + (fails - fits) / 2;
+      if (finish_fits(shape, edges, static_cast<double>(middle) * step, fillet)) {
+        fits = middle;
+      } else {
+        fails = middle;
+      }
     }
+    if (fits >= 100 || exponent <= -3) return static_cast<double>(fits) * step;
+    step = std::pow(10.0, --exponent);
+    fits *= 10;
+    fails *= 10;
   }
-  return static_cast<double>(fits) * step;
 }
 
 std::string largest_fit_hint(double largest, bool fillet) {

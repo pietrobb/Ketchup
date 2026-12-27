@@ -151,7 +151,8 @@ fn fixture() -> (tempfile::TempDir, Shell) {
     shell.click_menu_command("menu-view", AppCommand::ZoomFit);
     let point = shell.top_face_centre(1);
     shell.double_click_at(point);
-    assert_eq!(shell.app().edit_context_depth(), 1);
+    shell.double_click_at(point);
+    assert_eq!(shell.app().edit_context_depth(), 2);
     shell.click_at(point);
     assert!(shell.app().occurrence_is_selected(OccurrenceId(1)));
     (directory, shell)

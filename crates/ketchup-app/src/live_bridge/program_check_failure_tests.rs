@@ -1,6 +1,20 @@
 use super::super::tests::{program_access::apply_source, setup};
 use super::*;
 
+/// Keeps the result of the running exact check from its apply, which then answers at once
+/// without the verdict; calling what this returns waits for the result and lets it in.
+pub(in crate::live_bridge) fn hold_exact_check(
+    bridge: &mut LiveBridge,
+) -> Option<impl FnOnce() + use<>> {
+    let Some(ProgramCheckJob::Checking(job)) = &mut bridge.program_check_job else {
+        return None;
+    };
+    let (sender, receiver) = mpsc::sync_channel(1);
+    let checked = std::mem::replace(&mut job.receiver, receiver);
+    job.answer_after = Duration::ZERO;
+    Some(move || sender.send(checked.recv().unwrap()).unwrap())
+}
+
 /// A late check: the apply answers incomplete, the report busy, then its verdict.
 #[test]
 fn a_late_exact_check_answers_incomplete_then_pages_its_verdict() {

@@ -1067,7 +1067,7 @@ fn general_revolve_selects_an_axis_previews_exact_angle_and_commits_once() {
 }
 
 #[test]
-fn planar_offset_previews_signed_exact_bounds_and_commits_from_localized_headless_shell() {
+fn planar_offset_previews_a_signed_distance_and_commits_from_localized_headless_shell() {
     let mut shell = Shell::with_catalog(LocaleCatalog::slovak());
     assert!(shell.app_mut().create_closed_polyline(vec![
         [120.0, 0.0],
@@ -1089,35 +1089,34 @@ fn planar_offset_previews_signed_exact_bounds_and_commits_from_localized_headles
     assert_eq!(shell.app().canonical_digest(), before_digest);
 
     shell.type_text("-31");
-    assert!(shell.app().planar_offset_preview_parameters().is_none());
+    assert!(shell.app().planar_offset_preview_mm().is_none());
+    assert_eq!(
+        shell.app().action_digest(),
+        shell.catalog().text("digest-planar-offset-collapses")
+    );
     assert_eq!(shell.app().document_revision(), before_revision);
     assert_eq!(shell.app().canonical_digest(), before_digest);
 
     shell.key(Key::A, ctrl());
     shell.type_text("-7.5");
-    let preview = shell.app().planar_offset_preview_parameters().unwrap();
-    assert_eq!(preview.1, -7.5);
-    assert_eq!(preview.2, [[127.5, 7.5, 0.0], [212.5, 52.5, 0.0]]);
+    assert_eq!(shell.app().planar_offset_preview_mm(), Some(-7.5));
     assert_eq!(shell.app().document_revision(), before_revision);
     assert_eq!(shell.app().canonical_digest(), before_digest);
 
     shell.press_key(Key::Enter);
     let committed_digest = shell.app().canonical_digest();
-    let committed = shell.app().latest_planar_offset_parameters().unwrap();
     assert_eq!(shell.app().document_revision(), before_revision + 1);
-    assert_eq!(committed.1, preview.0);
-    assert_eq!(committed.2, -7.5);
+    let drawn = crate::group_shapes_ui::drawn_outlines(&shell);
+    assert_eq!(drawn.len(), 2, "the drawn outline stays");
+    assert_eq!(drawn[0].0, 6000.0);
+    assert_eq!(drawn[1].0, 85.0 * 45.0);
+    assert_eq!(drawn[1].1, [[127.5, 7.5, 0.0], [212.5, 52.5, 0.0]]);
     assert_ne!(committed_digest, before_digest);
 
     shell.key(Key::Z, ctrl());
     assert_eq!(shell.app().canonical_digest(), before_digest);
-    assert!(shell.app().latest_planar_offset_parameters().is_none());
     shell.key(Key::Y, ctrl());
     assert_eq!(shell.app().canonical_digest(), committed_digest);
-    assert_eq!(
-        shell.app().latest_planar_offset_parameters(),
-        Some(committed)
-    );
 }
 
 #[test]
@@ -1405,7 +1404,8 @@ fn imported_exact_finishes_and_face_push_pull_recompute_through_headless_ui() {
         assert_eq!(preview.3, amount_mm);
         assert_eq!(shell.app().document_revision(), before_revision);
         assert_eq!(shell.app().canonical_digest(), imported_digest);
-        assert!(shell.app_mut().confirm_general_finish());
+        shell.app_mut().confirm_general_finish();
+        shell.finish_confirmation();
         assert!(shell.app().document_revision() > before_revision);
         assert_eq!(shell.app().undo_step_count(), before_undo_steps + 1);
         let committed_digest = shell.app().canonical_digest();
@@ -1476,6 +1476,7 @@ fn imported_exact_finishes_and_face_push_pull_recompute_through_headless_ui() {
         1.0,
     ));
     assert_eq!(shell.app().canonical_digest(), imported_digest);
+    shell.click_command(AppCommand::Select);
     assert!(
         shell
             .app_mut()
@@ -1753,7 +1754,8 @@ fn general_shell_fillet_and_chamfer_preview_exact_stable_selections_and_persist(
     assert_eq!(fillet_preview.3, 1.25);
     assert_eq!(shell.app().document_revision(), assistant_revision);
     assert_eq!(shell.app().canonical_digest(), assistant_digest);
-    assert!(shell.app_mut().confirm_general_finish());
+    shell.app_mut().confirm_general_finish();
+    shell.finish_confirmation();
 
     let fillet_digest = shell.app().canonical_digest();
     let fillet = shell
@@ -1836,13 +1838,25 @@ fn clicking_the_viewport_selects_the_occurrence() {
 #[test]
 fn viewport_snap_hysteresis_acquires_retains_and_releases_an_endpoint() {
     let mut shell = Shell::new();
+    // The snap points are gathered anew in the background when an exact body
+    // arrives, so none may arrive between two movements.
+    hold_exact_bodies_back(&mut shell);
+    // The end of the evaluation the window began with gathers them anew too.
+    let ended = shell.wait_until(|shell| {
+        shell.settle();
+        !shell.app().exact_evaluation_running()
+    });
+    assert!(ended, "the first evaluation ends");
     let endpoint = shell
         .app()
         .viewport_position(Vec3::new(0.0, 0.0, 20.0))
         .unwrap();
 
-    shell.move_pointer(endpoint + eframe::egui::Vec2::new(7.0, 0.0));
-    assert_eq!(shell.app().hovered_snap_kind(), Some(SnapKind::Endpoint));
+    let acquired = shell.wait_until(|shell| {
+        shell.move_pointer(endpoint + eframe::egui::Vec2::new(7.0, 0.0));
+        shell.app().hovered_snap_kind() == Some(SnapKind::Endpoint)
+    });
+    assert!(acquired, "the corner is found within the acquire radius");
     shell.move_pointer(endpoint + eframe::egui::Vec2::new(10.0, 0.0));
     assert_eq!(
         shell.app().hovered_snap_kind(),
@@ -2003,7 +2017,7 @@ fn shift_click_removing_the_primary_occurrence_promotes_the_remaining_exact_face
 }
 
 #[test]
-fn shift_click_adds_the_clicked_part_of_a_group_not_the_whole_group() {
+fn shift_click_toggles_a_closed_group_whole_and_an_open_one_part_by_part() {
     let mut shell = Shell::new();
     shell.click_at(shell.viewport_rect().center());
     for _ in 0..3 {
@@ -2019,7 +2033,14 @@ fn shift_click_adds_the_clicked_part_of_a_group_not_the_whole_group() {
     // The copies share one definition, so one exact body serves all four.
     wait_for_one_exact_body(&mut shell);
     shell.click_command(AppCommand::Select);
-    // With exact faces a click picks the part inside the group, not the group.
+    // With exact faces too a click picks the group, not the part.
+    shell.click_at(shell.top_face_centre(1));
+    assert_eq!(shell.app().selected_occurrence_count(), 4);
+    shell.click_at_with(shell.top_face_centre(2), shift());
+    assert_eq!(shell.app().selected_occurrence_count(), 0);
+
+    shell.double_click_at(shell.top_face_centre(1));
+    assert_eq!(shell.app().edit_context_depth(), 1);
     shell.click_at(shell.top_face_centre(1));
     assert_eq!(shell.app().selected_occurrence_count(), 1);
 
@@ -2477,7 +2498,6 @@ fn move_rejects_an_outliner_selection_change_during_the_gesture() {
         &BTreeMap::from([
             ("name", second_name),
             ("dimensions", "100 × 60 × 20".to_owned()),
-            ("visibility", "◉".to_owned()),
         ]),
     );
     assert!(shell.app().transform_gesture_active());
@@ -2546,7 +2566,6 @@ fn rotate_rejects_an_outliner_selection_change_during_the_gesture() {
         &BTreeMap::from([
             ("name", second_name),
             ("dimensions", "100 × 60 × 20".to_owned()),
-            ("visibility", "◉".to_owned()),
         ]),
     );
     shell.click_row(&second_row);
@@ -2699,64 +2718,44 @@ fn move_ctrl_after_the_first_click_switches_to_copy() {
 }
 
 #[test]
-fn ctrl_does_not_offer_copy_for_a_group_move() {
-    let mut shell = Shell::new();
-    assert!(shell.app_mut().create_box());
-    shell.click_menu_command("menu-edit", AppCommand::SelectAll);
-    shell.click_menu_command("menu-model", AppCommand::Group);
-    let before = [1, 2].map(|id| shell.app().occurrence_box_geometry(id).unwrap().0);
-    let source = shell.top_face_centre(1);
+fn ctrl_copies_a_group_with_move_and_rotate() {
+    for tool in [AppCommand::Move, AppCommand::Rotate] {
+        let mut shell = Shell::new();
+        assert!(shell.app_mut().create_box());
+        shell.click_menu_command("menu-edit", AppCommand::SelectAll);
+        shell.click_menu_command("menu-model", AppCommand::Group);
+        let before = [1, 2].map(|id| shell.app().occurrence_box_geometry(id).unwrap());
+        let before_steps = shell.app().undo_step_count();
+        let source = shell.top_face_centre(1);
 
-    shell.click_command(AppCommand::Move);
-    shell.click_at(source);
-    assert!(shell.app().transform_gesture_active());
-    let move_digest = shell.app().action_digest().to_owned();
-    shell.set_modifiers(ctrl());
+        shell.click_command(tool);
+        shell.click_at(source);
+        assert!(shell.app().transform_gesture_active());
+        shell.set_modifiers(ctrl());
+        shell.set_modifiers(Modifiers::NONE);
+        if tool == AppCommand::Move {
+            assert!(shell.app().move_copy_mode_active());
+            shell.type_text("25;0;0");
+        } else {
+            assert!(shell.app().rotate_copy_mode_active());
+            shell.type_text("90");
+        }
+        shell.press_key(Key::Enter);
 
-    assert!(
-        !shell.app().move_copy_mode_active(),
-        "Ctrl must not offer Copy when the selected group can only be moved"
-    );
-    assert_eq!(shell.app().action_digest(), move_digest);
-
-    shell.set_modifiers(Modifiers::NONE);
-    shell.type_text("25;0;0");
-    shell.press_key(Key::Enter);
-    assert_eq!(shell.app().active_box_count(), 2);
-    for (index, id) in [1, 2].into_iter().enumerate() {
-        assert_eq!(
-            shell.app().occurrence_box_geometry(id).unwrap().0,
-            before[index] + Vec3::new(25.0, 0.0, 0.0)
-        );
+        assert_eq!(shell.app().active_box_count(), 4);
+        assert_eq!(shell.app().group_count(), 2);
+        assert_eq!(shell.app().selected_groups().len(), 1);
+        assert_eq!(shell.app().undo_step_count(), before_steps + 1);
+        for (index, id) in [1, 2].into_iter().enumerate() {
+            assert_eq!(shell.app().occurrence_box_geometry(id), Some(before[index]));
+            if tool == AppCommand::Move {
+                assert_eq!(
+                    shell.app().occurrence_box_geometry(id + 2).unwrap().0,
+                    before[index].0 + Vec3::new(25.0, 0.0, 0.0)
+                );
+            }
+        }
     }
-}
-
-#[test]
-fn ctrl_does_not_offer_copy_for_a_group_rotate() {
-    let mut shell = Shell::new();
-    assert!(shell.app_mut().create_box());
-    shell.click_menu_command("menu-edit", AppCommand::SelectAll);
-    shell.click_menu_command("menu-model", AppCommand::Group);
-    let source = shell.top_face_centre(1);
-    let before_steps = shell.app().undo_step_count();
-
-    shell.click_command(AppCommand::Rotate);
-    shell.click_at(source);
-    assert!(shell.app().transform_gesture_active());
-    let rotate_digest = shell.app().action_digest().to_owned();
-    shell.set_modifiers(ctrl());
-
-    assert!(
-        !shell.app().rotate_copy_mode_active(),
-        "Ctrl must not offer Rotate-Copy when the selected group can only be rotated"
-    );
-    assert_eq!(shell.app().action_digest(), rotate_digest);
-
-    shell.set_modifiers(Modifiers::NONE);
-    shell.type_text("90");
-    shell.press_key(Key::Enter);
-    assert_eq!(shell.app().active_box_count(), 2);
-    assert_eq!(shell.app().undo_step_count(), before_steps + 1);
 }
 
 #[test]

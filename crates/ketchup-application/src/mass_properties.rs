@@ -8,10 +8,13 @@
 //! placement that scales it is listed with the reason and left out of the sum,
 //! and the assembly then says it is partial.
 
+use crate::rule_program_part_name;
 use crate::validation_rules::{ValidationRules, occurrence_materials};
 use ketchup_geometry::linalg::Affine3;
 use ketchup_geometry::mass::Mass;
-use ketchup_model::document::{InstancePath, ScaledPlacement, Snapshot};
+use ketchup_model::document::{
+    Definition, DefinitionId, FeatureKind, InstancePath, ScaledPlacement, Snapshot,
+};
 use ketchup_model::exact_product::{ExactBodyPackage, ExactResultRegistry};
 use ketchup_model::tolerance::ROUNDING;
 use ketchup_program::ProgramModel;
@@ -73,7 +76,8 @@ fn density(
                     "{from} gives material {material:?} in kg/m², a weight per area, not a density"
                 ),
                 None => format!(
-                    "no density for material {material:?}: give material_weight({material:?}, kg_m3=…, source=…) in the program"
+                    "{}{material:?}: give material_weight({material:?}, kg_m3=…, source=…) in the program",
+                    missing::NO_DENSITY
                 ),
             },
             listed,
@@ -108,6 +112,45 @@ fn mass_json(mass: &Mass) -> Value {
         "principal_kg_mm2": mass.principal_kg_mm2()})
 }
 
+/// Why a part has no mass. A window shows its own words for these; a program reads them as
+/// they are.
+pub mod missing {
+    pub const HIDDEN: &str = "the part is hidden (itself or its layer): show it to weigh it";
+    pub const NO_SOLID: &str = "the part has no exact solid yet: re-evaluate the model";
+    pub const MESH: &str = "a mesh has no mass properties";
+    pub const IMPORTED: &str = "imported solids carry no mass properties yet";
+    pub const NOT_MEASURED: &str =
+        "the solid was measured before mass properties existed: re-evaluate the model";
+    pub const NOT_CLOSED: &str = "the body is not a closed solid";
+    pub const NO_MATERIAL: &str = "the part has no material";
+    /// Begins what is said of a material without a density.
+    pub const NO_DENSITY: &str = "no density for material ";
+}
+
+/// What a definition holds instead of a solid, which it never gets.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WithoutSolid {
+    /// Only lines and outlines, whether they close or not.
+    Drawn,
+    Mesh,
+}
+
+/// Why `definition` has no exact solid and none is being computed; `None` for one whose
+/// features make a body.
+#[must_use]
+pub fn without_solid(snapshot: &Snapshot, definition: DefinitionId) -> Option<WithoutSolid> {
+    let features = snapshot.definition(definition)?.feature_ids();
+    let mut without = (!features.is_empty()).then_some(WithoutSolid::Drawn)?;
+    for feature in features {
+        match snapshot.feature(*feature)?.kind() {
+            FeatureKind::Workplane(_) | FeatureKind::Sketch(_) | FeatureKind::Profile { .. } => {}
+            FeatureKind::MeshBody(_) => without = WithoutSolid::Mesh,
+            _ => return None,
+        }
+    }
+    Some(without)
+}
+
 /// One part as weighed: its report row and its mass, or the status and reason
 /// it has none (`hidden` for a part that is not shown and not in the rows).
 pub(crate) struct Weighed {
@@ -127,53 +170,61 @@ pub(crate) fn weigh_parts(
 ) -> Vec<Weighed> {
     let materials = occurrence_materials(snapshot).unwrap_or_default();
     let mut weighed = Vec::new();
-    for occurrence in snapshot.scene_query().into_iter().filter(|occurrence| {
-        scope.is_none_or(|scope| {
-            scope.iter().any(|path| {
-                *path == occurrence.instance_path
-                    || (path.steps().is_empty()
-                        && path.root_occurrence() == occurrence.instance_path.root_occurrence())
-            })
-        })
-    }) {
-        let material = materials.get(&occurrence.instance_path.root_occurrence());
+    let mut occurrences = snapshot.scene_query();
+    occurrences.retain(|occurrence| {
+        let path = &occurrence.instance_path;
+        scope.is_none_or(|scope| scope.iter().any(|of| of.is_prefix_of(path)))
+            && !(snapshot.definition(occurrence.definition_id))
+                .is_some_and(Definition::is_only_parts)
+            // Lines and outlines weigh nothing: the sum is whole without them.
+            && without_solid(snapshot, occurrence.definition_id) != Some(WithoutSolid::Drawn)
+    });
+    for occurrence in occurrences {
+        // The document classifies whole occurrences; what a part of a component is made of
+        // stands in the program that makes it.
+        let made = (!occurrence.instance_path.is_root())
+            .then(|| rule_program_part_name(snapshot, &occurrence.instance_path))
+            .flatten()
+            .and_then(|name| program?.part(&name)?.material.as_ref());
+        let material = made.or_else(|| materials.get(&occurrence.instance_path.root_occurrence()));
         let mut row = json!({"occurrence_id": occurrence.instance_path.root_occurrence().0,
             "name": occurrence.occurrence_name, "material": material});
         // A hidden part is not weighed, but it is named: leaving it out silently
         // would make the sum of the rest look like the whole.
         if !occurrence.visible {
-            let reason = "the part is hidden (itself or its layer): show it to weigh it";
             weighed.push(Weighed {
                 path: occurrence.instance_path,
                 name: occurrence.occurrence_name,
                 row,
-                mass: Err(("hidden", reason.to_owned())),
+                mass: Err(("hidden", missing::HIDDEN.to_owned())),
             });
             continue;
         }
         let package = exact.and_then(|exact| exact.get_render(snapshot, occurrence.definition_id));
         let solid = match package.map(AsRef::as_ref) {
-            None => Err((
-                "not_computed",
-                "the part has no exact solid yet: re-evaluate the model".to_owned(),
-            )),
-            Some(ExactBodyPackage::Imported(_)) => Err((
-                "not_computed",
-                "imported solids carry no mass properties yet".to_owned(),
-            )),
+            None => {
+                let mesh = without_solid(snapshot, occurrence.definition_id).is_some();
+                let reason = if mesh {
+                    missing::MESH
+                } else {
+                    missing::NO_SOLID
+                };
+                Err(("not_computed", reason.to_owned()))
+            }
+            Some(ExactBodyPackage::Imported(_)) => {
+                Err(("not_computed", missing::IMPORTED.to_owned()))
+            }
             Some(ExactBodyPackage::Graph(graph)) => match &graph.mass {
                 Some(unit) => Ok((graph.volume_mm3, **unit)),
-                None if graph.volume_mm3 > 0.0 => Err((
-                    "not_computed",
-                    "the solid was measured before mass properties existed: re-evaluate the model"
-                        .to_owned(),
-                )),
-                None => Err(("not_computed", "the body is not a closed solid".to_owned())),
+                None if graph.volume_mm3 > 0.0 => {
+                    Err(("not_computed", missing::NOT_MEASURED.to_owned()))
+                }
+                None => Err(("not_computed", missing::NOT_CLOSED.to_owned())),
             },
         };
         let density = match material {
             Some(material) => density(material, rules, program),
-            None => Err(("the part has no material".to_owned(), json!([]))),
+            None => Err((missing::NO_MATERIAL.to_owned(), json!([]))),
         };
         row["density"] = match &density {
             Ok((kg_m3, sources)) => json!({"kg_m3": kg_m3, "sources": sources}),
@@ -223,7 +274,7 @@ pub(crate) fn weigh_parts(
 }
 
 /// Mass properties of the visible parts (or of those under `scope`) and of
-/// them together. Hidden parts are listed as missing, so the sum is then partial. `exact` is the registry bound to `snapshot`, `program` the
+/// them together, without the lines and outlines among them. Hidden parts are listed as missing, so the sum is then partial. `exact` is the registry bound to `snapshot`, `program` the
 /// evaluated program when one owns the document.
 #[must_use]
 pub fn mass_report(

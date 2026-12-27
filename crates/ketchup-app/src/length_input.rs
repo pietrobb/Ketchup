@@ -249,6 +249,84 @@ pub fn parse_number(input: &str, decimal: DecimalSeparator) -> Option<f64> {
     read_number(input, decimal).ok()
 }
 
+/// Degrees for a typed angle: a number with or without a degree sign, or a
+/// slope as ramps and drafts are given, `3:12` (rise to run) or `35%`.
+#[must_use]
+pub fn parse_angle_degrees(input: &str, decimal: DecimalSeparator) -> Option<f64> {
+    let trimmed = input.trim();
+    if let Some(percent) = trimmed.strip_suffix('%') {
+        return Some(
+            (parse_number(percent, decimal)? / 100.0)
+                .atan()
+                .to_degrees(),
+        );
+    }
+    if trimmed.contains(':') {
+        // `x` separates values too, and a slope is no size.
+        let one = trimmed.matches(':').count() == 1;
+        return match read_values(trimmed, decimal).as_deref() {
+            Ok([rise, run]) if one && rise.power == run.power && run.mm > 0.0 => {
+                Some(rise.mm.atan2(run.mm).to_degrees())
+            }
+            _ => None,
+        };
+    }
+    let numeric = ["\u{b0}", "deg", "DEG"]
+        .into_iter()
+        .find_map(|unit| trimmed.strip_suffix(unit))
+        .unwrap_or(trimmed);
+    parse_number(numeric, decimal)
+}
+
+/// Where a typed value puts the next point from the last one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TypedOffset {
+    /// So far the way the pointer shows: `2500`.
+    Distance(f64),
+    /// Along the plane's own X and Y: `300;400`, or `1000<45`, a length and the
+    /// angle it makes with X.
+    InPlane([f64; 2]),
+    /// Along the axes of the model: `300;400;50`.
+    InSpace([f64; 3]),
+}
+
+/// The next point as typed in a field that places one. Only `;` separates here, so
+/// that `3x200` is refused with the word that `*` multiplies.
+#[must_use]
+pub fn parse_offset(input: &str, decimal: DecimalSeparator) -> Option<TypedOffset> {
+    if let Some((reach, angle)) = input.split_once('<') {
+        let reach = parse_length_mm(reach, decimal)?;
+        let (sin, cos) = parse_angle_degrees(angle, decimal)?.to_radians().sin_cos();
+        return Some(TypedOffset::InPlane([reach * cos, reach * sin]));
+    }
+    let values = (input.split(';'))
+        .map(|value| parse_length_mm(value, decimal))
+        .collect::<Option<Vec<_>>>()?;
+    match values.as_slice() {
+        [distance] => Some(TypedOffset::Distance(*distance)),
+        [x, y] => Some(TypedOffset::InPlane([*x, *y])),
+        [x, y, z] => Some(TypedOffset::InSpace([*x, *y, *z])),
+        _ => None,
+    }
+}
+
+/// Whether the text is meant as a point of the model, `[x;y;z]`, not as a way to go.
+#[must_use]
+pub fn is_point(input: &str) -> bool {
+    input.trim_start().starts_with('[')
+}
+
+/// A point of the model, `[1000;0;2800]`, or with no height, `[1000;0]`.
+#[must_use]
+pub fn parse_point(input: &str, decimal: DecimalSeparator) -> Option<([f64; 2], Option<f64>)> {
+    let inside = input.trim().strip_prefix('[')?.strip_suffix(']')?;
+    match parse_length_list(inside, decimal, 2..=3)?.as_slice() {
+        [x, y] => Some(([*x, *y], None)),
+        [x, y, z] => Some(([*x, *y], Some(*z))),
+        _ => None,
+    }
+}
+
 /// The evaluated value of a typed expression, shown next to the field. A
 /// plain number needs no preview, so only expressions and unit conversions
 /// get one.
@@ -519,6 +597,74 @@ mod tests {
         assert_eq!(mm("1 ft"), Some(304.8));
         assert_eq!(mm("5'6\""), Some(5.0 * 304.8 + 6.0 * 25.4));
         assert_eq!(mm("5′ 6″"), Some(5.0 * 304.8 + 6.0 * 25.4));
+    }
+
+    #[test]
+    fn an_angle_is_degrees_or_a_slope() {
+        let angle = |input| parse_angle_degrees(input, Comma);
+        let near = |input, degrees: f64| {
+            let read = angle(input).unwrap_or(f64::NAN);
+            assert!((read - degrees).abs() < 1.0e-9, "{input}: {read}");
+        };
+        assert_eq!(angle("30"), Some(30.0));
+        assert_eq!(angle(" 22,5 \u{b0}"), Some(22.5));
+        assert_eq!(angle("-15deg"), Some(-15.0));
+        near("3:12", 14.036_243_467_926_479);
+        near("-3:12", -14.036_243_467_926_479);
+        near("0,25 : 1", 14.036_243_467_926_479);
+        near("1m:4m", 14.036_243_467_926_479);
+        near("0:12", 0.0);
+        near("35%", 19.290_046_219_188_735);
+        near("-35 %", -19.290_046_219_188_735);
+        near("100%", 45.0);
+        for refused in [
+            "3:0", "3:-12", "3:12:1", "3x12", "3;12", "1m:12", "3:", "%", "1m%", "3:12%", "3:12deg",
+        ] {
+            assert_eq!(angle(refused), None, "{refused}");
+        }
+    }
+
+    #[test]
+    fn the_next_point_is_a_distance_an_offset_or_a_length_at_an_angle() {
+        let offset = |input| parse_offset(input, Comma);
+        assert_eq!(offset("1m+2*18"), Some(TypedOffset::Distance(1036.0)));
+        assert_eq!(
+            offset("300 ; -4,5"),
+            Some(TypedOffset::InPlane([300.0, -4.5]))
+        );
+        assert_eq!(
+            offset("1m;2;-3"),
+            Some(TypedOffset::InSpace([1000.0, 2.0, -3.0]))
+        );
+        for (input, [x, y]) in [
+            ("1000<45", [707.106_781, 707.106_781]),
+            ("100 < 90", [0.0, 100.0]),
+            ("50<3:4", [40.0, 30.0]),
+            ("-10<0", [-10.0, 0.0]),
+        ] {
+            let Some(TypedOffset::InPlane(read)) = offset(input) else {
+                panic!("{input} is a length at an angle");
+            };
+            assert!(
+                (read[0] - x).hypot(read[1] - y) < 1.0e-6,
+                "{input}: {read:?}"
+            );
+        }
+        for refused in [
+            "", "3x200", "2:5", "300;", ";4", "1;2;3;4", "<45", "100<", "1<2<3", "1;2<3", "1<2m",
+        ] {
+            assert_eq!(offset(refused), None, "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_point_is_written_in_square_brackets() {
+        let point = |input| parse_point(input, Comma);
+        assert_eq!(point(" [1m;0;2800] "), Some(([1000.0, 0.0], Some(2800.0))));
+        assert_eq!(point("[2,5 ; -3]"), Some(([2.5, -3.0], None)));
+        for refused in ["1;2;3", "[1]", "[1;2;3;4]", "[1;2", "1;2]", "[]", "[1;;2]"] {
+            assert_eq!(point(refused), None, "{refused}");
+        }
     }
 
     #[test]

@@ -3,7 +3,7 @@
 use crate::*;
 
 impl CommandRegistry {
-    pub(crate) const COMMANDS: [CommandSpec; 167] = [
+    pub(crate) const COMMANDS: [CommandSpec; 171] = [
         CommandSpec {
             id: AppCommand::New,
             label_key: "file-new",
@@ -431,6 +431,12 @@ impl CommandRegistry {
             implemented: true,
         },
         CommandSpec {
+            id: AppCommand::BaselineDimensionIntoUnderlay,
+            label_key: "tool-baseline-dimension-into-underlay",
+            tool: Some(ActiveTool::UnderlayBaselineDimension),
+            implemented: true,
+        },
+        CommandSpec {
             id: AppCommand::AngularDimensionIntoUnderlay,
             label_key: "tool-angular-dimension-into-underlay",
             tool: Some(ActiveTool::UnderlayAngularDimension),
@@ -577,6 +583,12 @@ impl CommandRegistry {
         CommandSpec {
             id: AppCommand::Delete,
             label_key: "action-delete",
+            tool: None,
+            implemented: true,
+        },
+        CommandSpec {
+            id: AppCommand::DeleteGuides,
+            label_key: "command-delete-guides",
             tool: None,
             implemented: true,
         },
@@ -791,6 +803,12 @@ impl CommandRegistry {
             implemented: true,
         },
         CommandSpec {
+            id: AppCommand::View(ViewFlag::Guides),
+            label_key: "view-guides",
+            tool: None,
+            implemented: true,
+        },
+        CommandSpec {
             id: AppCommand::View(ViewFlag::WhiteBackground),
             label_key: "view-white-background",
             tool: None,
@@ -931,6 +949,12 @@ impl CommandRegistry {
         CommandSpec {
             id: AppCommand::ViewProjection,
             label_key: "view-projection",
+            tool: None,
+            implemented: true,
+        },
+        CommandSpec {
+            id: AppCommand::Section,
+            label_key: "section-open",
             tool: None,
             implemented: true,
         },

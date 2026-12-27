@@ -508,3 +508,60 @@ fn make_occurrence_unique_gives_a_shared_part_its_own_definition_in_one_undo_ste
     ));
     assert_eq!(session.snapshot().canonical_digest(), changed);
 }
+
+/// Transform and Copy move a part of a turned group along the world's axes, not the group's.
+#[test]
+fn a_part_of_a_turned_group_is_moved_and_copied_along_the_world_axes() {
+    let (mut session, part, _) = seeded();
+    let (sin, cos) = 90.0_f64.to_radians().sin_cos();
+    let turned = Transform::from_matrix([
+        cos, -sin, 0.0, 40.0, sin, cos, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+    ])
+    .unwrap();
+    commit_commands(
+        &mut session,
+        vec![
+            CanonicalCommand::CreateGroup {
+                id: GroupId(700),
+                name: "Turned".to_owned(),
+                transform: turned,
+                parent: None,
+            },
+            CanonicalCommand::SetOccurrenceParent {
+                id: part,
+                parent: Some(GroupId(700)),
+            },
+        ],
+    );
+    let origin = |snapshot: &Snapshot, id| {
+        let world = snapshot.world_transform_for_occurrence(id).unwrap();
+        world.transform_point([0.0; 3])
+    };
+    let before = origin(&session.snapshot(), part);
+    let by = [100.0, 7.0, -3.0];
+    let assert_moved = |actual: [f64; 3]| {
+        for axis in 0..3 {
+            let expected = before[axis] + by[axis];
+            assert!((actual[axis] - expected).abs() < 1e-9, "{actual:?}");
+        }
+    };
+    let copy = AssistantCadEditOperation::Copy {
+        selector: selected(part),
+        translation_mm: by,
+    };
+    let copied = session
+        .apply_cad_program(&program(vec![copy]), &BTreeSet::new())
+        .unwrap();
+    let id = copied.occurrences().map(Occurrence::id).max().unwrap();
+    assert_moved(origin(&copied, id));
+    assert_eq!(copied.occurrence(id).unwrap().parent(), Some(GroupId(700)));
+    let transform = AssistantCadEditOperation::Transform {
+        selector: selected(part),
+        translation_mm: by,
+        rotation: None,
+    };
+    let moved = session
+        .apply_cad_program(&program(vec![transform]), &BTreeSet::new())
+        .unwrap();
+    assert_moved(origin(&moved, part));
+}

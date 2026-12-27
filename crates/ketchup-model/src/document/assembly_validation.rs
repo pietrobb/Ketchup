@@ -35,6 +35,22 @@ pub(super) fn resolve_product_instance_path(
     Some(definition_id)
 }
 
+/// Where the component around the part at `path` has it, in every copy that does not place it
+/// in a way of its own.
+pub(super) fn place_in_component(product: &ProductModel, path: &InstancePath) -> Option<Transform> {
+    let (InstancePathStep::Occurrence(local_id), around) = path.steps().split_last()? else {
+        return None;
+    };
+    let around = (around.iter()).fold(InstancePath::root(path.root_occurrence()), |path, step| {
+        path.with_step(*step)
+    });
+    let key = LocalOccurrenceKey {
+        definition_id: resolve_product_instance_path(product, &around)?,
+        local_id: *local_id,
+    };
+    (product.local_occurrences.get(&key)).map(|part| part.transform)
+}
+
 pub(super) fn validate_assembly_mate(
     product: &ProductModel,
     mate: &AssemblyMate,
@@ -522,7 +538,9 @@ pub(super) fn validate_assembly_joint_motion_publication(
             product
                 .instance_transform_overrides
                 .get(path)
-                .is_none_or(|actual| !transforms_equivalent(*actual, *expected))
+                .copied()
+                .or_else(|| place_in_component(product, path))
+                .is_none_or(|actual| !transforms_equivalent(actual, *expected))
         })
     {
         return Err(CanonicalError::UnsynchronizedAssemblyJointPosition(

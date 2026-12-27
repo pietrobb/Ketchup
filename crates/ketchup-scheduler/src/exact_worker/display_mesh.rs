@@ -38,5 +38,7 @@ pub(super) fn write_display_mesh(
         triangle_count: mesh.triangles.len() as u32,
         smooth_side_count: mesh.shading.smooth_side_count(),
         sha256: sha256_hex(&encoded),
+        faces: Vec::new(),
+        edges: Vec::new(),
     }))
 }

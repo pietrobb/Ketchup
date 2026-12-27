@@ -6,8 +6,10 @@
 //! 11, which does not say it, the layer's value.
 
 use super::UnderlayLines;
-use super::by_layer::{COLOR, LINETYPE, WEIGHT};
+use super::by_layer::{ALL, COLOR, LINETYPE, WEIGHT};
 use super::colors::ObjectColor;
+use super::drawn::AddedObject;
+use super::edits::UnderlayEdits;
 use super::linetypes::{BY_LAYER as LINETYPE_BY_LAYER, CONTINUOUS, Linetype};
 use super::object_query::ObjectIndex;
 use super::style::LineStyle;
@@ -59,13 +61,15 @@ impl DrawnStyle {
     }
 }
 
-/// How object `id` of `index`, built on `lines`, is drawn: as the polylines it draws
-/// itself, `None` when it draws none or they are drawn differently; what it was read
-/// taking from its layer is told ByLayer ([`ObjectColor::ByLayer`], [`LINETYPE_BY_LAYER`],
-/// [`WEIGHT_BY_LAYER`]), as a change made in Kečup is told before it.
+/// How object `id` of `index`, built on `lines` as drawn with `edits`, is drawn: as the
+/// polylines it draws itself, `None` when it draws none or they are drawn differently; what
+/// it, or the object it is a copy of, was read taking from its layer is told ByLayer
+/// ([`ObjectColor::ByLayer`], [`LINETYPE_BY_LAYER`], [`WEIGHT_BY_LAYER`]), as a change made
+/// in Kečup is told before it. All of what is drawn in Kečup is ByLayer, as it is written.
 #[must_use]
 pub fn drawn_style<'a>(
     lines: &UnderlayLines,
+    edits: &UnderlayEdits,
     index: &ObjectIndex<'_>,
     id: u32,
     known: impl Iterator<Item = (&'a str, &'a Linetype)>,
@@ -75,7 +79,11 @@ pub fn drawn_style<'a>(
     let mut drawn = styles
         .all(|style| lines.style(style) == first)
         .then(|| DrawnStyle::of(first, lines.pattern_unit_mm(), known))?;
-    let by_layer = lines.objects().read_by_layer(id);
+    let added = (index.object(id)?.added_by).and_then(|at| edits.added.get(super::index(at)));
+    let by_layer = match added {
+        None => lines.objects().read_by_layer(id),
+        Some(added) => added_by_layer(lines, added),
+    };
     if by_layer & COLOR != 0 {
         drawn.color = ObjectColor::ByLayer;
     }
@@ -86,4 +94,12 @@ pub fn drawn_style<'a>(
         drawn.weight = WEIGHT_BY_LAYER;
     }
     Some(drawn)
+}
+
+/// Which of [`COLOR`], [`LINETYPE`] and [`WEIGHT`] `added` takes from its layer: what the
+/// object it copies was read taking, or all, a shape having no style of its own.
+fn added_by_layer(lines: &UnderlayLines, added: &AddedObject) -> u8 {
+    added
+        .copy_of()
+        .map_or(ALL, |of| lines.objects().read_by_layer(of))
 }

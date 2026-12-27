@@ -20,7 +20,7 @@ which the nightly build runs so both stay exportable:
 ```
 cargo build --release --locked -p ketchup-scheduler --bin ketchup-program-worker
 set KETCHUP_TEST_REPORT_DIR=C:\some\dir
-cargo test -p ketchup-app --release --test integration viewer_reference_packages -- --ignored --nocapture
+cargo test -p ketchup-app --release --test integration export_viewer_reference_packages -- --ignored --nocapture
 ```
 
 ## How it is measured

@@ -61,7 +61,7 @@ fn the_datum_and_a_click_on_each_level_draw_its_mark_in_metres() {
     click_apart(&mut harness, Vec3::new(700.0, -100.0, 0.0));
     let app = harness.state();
     let datum = app.gesture.underlay_elevation_datum.unwrap();
-    assert!((datum[1] + 100.0).abs() < 2.0, "{datum:?}");
+    assert!((datum.at[1] + 100.0).abs() < 2.0, "{datum:?}");
     assert_eq!(app.undo_step_count(), undo, "the datum only");
 
     // A level 300 above it, then one 150 below it: one step each.
@@ -103,6 +103,34 @@ fn elevation_grips(harness: &Harness<'_, KetchupApp>) -> Vec<(ElevationGrip, [f6
             _ => None,
         })
         .collect()
+}
+
+/// R1223og-AN-7: a mark picked alone and taken by the Move tool to another level says that
+/// level, as its tip dragged there does; it does not take its datum along.
+#[test]
+fn a_mark_moved_alone_with_the_move_tool_marks_the_level_it_lands_on() {
+    let mut harness = shell_of(imported_alone_with(ROUND));
+    elevation_tool(&mut harness);
+    click_apart(&mut harness, Vec3::new(700.0, -100.0, 0.0));
+    click_apart(&mut harness, Vec3::new(700.0, 0.0, 0.0));
+    let placed = marks(&harness)[0].1.clone();
+    press(&mut harness, egui::Key::Escape);
+    let text = placed.grip(ElevationGrip::Text);
+    click_apart(&mut harness, Vec3::new(text[0], text[1], 0.0));
+    assert_eq!(elevation_grips(&harness).len(), 2);
+    let undo = harness.state().undo_step_count();
+
+    // From an end of the wall to an end of the axis 100 above it.
+    harness.state_mut().dispatch_command(AppCommand::Move);
+    click_apart(&mut harness, Vec3::new(240.0, 20.0, 0.0));
+    click_apart(&mut harness, Vec3::new(240.0, 120.0, 0.0));
+    let app = harness.state();
+    assert_eq!(app.undo_step_count(), undo + 1, "{}", app.digest);
+    let moved = marks(&harness)[0].1.clone();
+    assert!((moved.level_m() - placed.level_m() - 0.1).abs() < 1e-9);
+    assert_eq!(moved.datum_mm, placed.datum_mm);
+    harness.state_mut().undo();
+    assert_eq!(marks(&harness)[0].1, placed);
 }
 
 /// A mark drawn with the tool and picked alone with Select shows its tip and text as

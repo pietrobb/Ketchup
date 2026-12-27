@@ -1,7 +1,32 @@
-//! What is selected: parts, a group, exact faces and edges, or an underlay.
+//! What is selected: groups and loose parts, exact faces and edges, or an underlay.
 
+use crate::app::selection_history::SelectionHistory;
 use crate::*;
 use ketchup_model::underlay::UnderlayId;
+
+/// `occurrences` holds the loose objects and the parts of the selected groups, those of
+/// their subgroups included, so a reader of it sees everything that is selected. A part
+/// inside a component is selected through a path it lies in ([`Self::contains`]).
+#[derive(Clone, Default)]
+pub(crate) struct SelectionState {
+    pub(crate) occurrences: BTreeSet<InstancePath>,
+    pub(crate) primary: Option<SelectionId>,
+    pub(crate) exact_references: BTreeMap<InstancePath, SelectionId>,
+    pub(crate) topological: Vec<(SelectionId, SnapshotBoundTopologicalSelection)>,
+    /// The groups selected as wholes; none of them lies in another.
+    pub(crate) groups: BTreeSet<GroupId>,
+    /// The part of `occurrences` that is there because its group is selected.
+    group_parts: BTreeSet<InstancePath>,
+    /// The part and face the click that selected its group or component landed on.
+    pub(crate) clicked: Option<(SelectionId, Option<SnapshotBoundTopologicalSelection>)>,
+    pub(crate) edit_context: Vec<EditContext>,
+    /// What was selected as an object of the open context before the last change of the
+    /// document, with the revision the change made ([`KetchupApp::selected_whole`]).
+    pub(crate) whole: Option<(u64, BTreeSet<PickedObject>)>,
+    pub(crate) history: SelectionHistory,
+    /// An underlay, selected alone, and the objects picked in its drawing.
+    pub(crate) underlay: Option<UnderlaySelection>,
+}
 
 /// An underlay selected alone, so Move and Rotate place it, and the objects of its
 /// drawing picked in it, by id, so Delete takes them out.
@@ -26,8 +51,85 @@ impl SelectionState {
         self.primary = None;
         self.exact_references.clear();
         self.topological.clear();
-        self.selected_group = None;
+        self.clear_groups();
         self.underlay = None;
+    }
+
+    fn clear_groups(&mut self) {
+        self.groups.clear();
+        self.group_parts.clear();
+        self.clicked = None;
+    }
+
+    /// Drops the face or edge selected, not the part it is of.
+    pub(crate) fn clear_faces(&mut self) {
+        self.primary = None;
+        self.exact_references.clear();
+        self.topological.clear();
+        self.clicked = None;
+    }
+
+    /// Whether the face `target` names is drawn as selected.
+    pub(crate) fn paints(&self, target: &SelectionId) -> bool {
+        (self.primary.iter())
+            .chain(self.topological.iter().map(|(picked, _)| picked))
+            .any(|picked| picked == target)
+    }
+
+    /// The one group selected, when nothing else is.
+    pub(crate) fn single_group(&self) -> Option<GroupId> {
+        let alone = self.groups.len() == 1 && self.occurrences == self.group_parts;
+        alone.then(|| self.groups.first().copied()).flatten()
+    }
+
+    /// The selected parts that are there because their group is selected.
+    pub(crate) fn group_parts(&self) -> &BTreeSet<InstancePath> {
+        &self.group_parts
+    }
+
+    /// The selected paths no selected group holds.
+    pub(crate) fn loose(&self) -> BTreeSet<InstancePath> {
+        self.occurrences
+            .difference(&self.group_parts)
+            .cloned()
+            .collect()
+    }
+
+    /// Selects `groups`, whose parts are `parts`, beside the loose paths already selected.
+    /// Parts selected on their own that one of the groups holds become its parts.
+    pub(crate) fn set_groups(&mut self, groups: BTreeSet<GroupId>, parts: BTreeSet<InstancePath>) {
+        self.clear_faces();
+        self.underlay = None;
+        self.occurrences = &self.loose() | &parts;
+        self.groups = groups;
+        self.group_parts = parts;
+    }
+
+    /// Takes the selected groups and their parts from a changed document: `groups` are
+    /// those selected in it, with `parts` in them. The parts of a group it no longer has
+    /// stay selected on their own.
+    pub(crate) fn refresh_groups(
+        &mut self,
+        groups: BTreeSet<GroupId>,
+        parts: BTreeSet<InstancePath>,
+    ) {
+        if groups == self.groups {
+            self.occurrences = self.loose();
+        }
+        if (self.primary.as_ref()).is_some_and(|part| parts.contains(&part.instance_path)) {
+            self.clear_faces();
+        }
+        self.occurrences.extend(parts.iter().cloned());
+        self.groups = groups;
+        self.group_parts = parts;
+    }
+
+    /// Whether no part, group or drawing is selected.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.occurrences.is_empty()
+            && self.primary.is_none()
+            && self.groups.is_empty()
+            && self.underlay.is_none()
     }
 
     /// Selects the underlay `id` alone; a group of it open stays open.
@@ -116,16 +218,29 @@ impl SelectionState {
         }
     }
 
+    /// Whether the part at `instance_path` is selected, itself or with the component it is in.
     pub(crate) fn contains(&self, instance_path: &InstancePath) -> bool {
         self.occurrences.contains(instance_path)
+            || (!instance_path.is_root()
+                && self
+                    .occurrences
+                    .range(InstancePath::root(instance_path.root_occurrence())..)
+                    .take_while(|path| *path < instance_path)
+                    .any(|path| path.is_prefix_of(instance_path)))
     }
 
     pub(crate) fn select_exact(&mut self, selection: SelectionId, additive: bool) {
         self.topological.clear();
         self.underlay = None;
+        self.clicked = None;
         let instance_path = selection.instance_path.clone();
         if additive && self.occurrences.contains(&instance_path) {
             self.occurrences.remove(&instance_path);
+            // Without one of its parts a group is no longer selected as a whole; the
+            // others stay selected on their own.
+            if self.group_parts.contains(&instance_path) {
+                self.clear_groups();
+            }
             self.exact_references.remove(&instance_path);
             if self
                 .primary
@@ -137,20 +252,20 @@ impl SelectionState {
                     .iter()
                     .find_map(|path| self.exact_references.get(path).cloned());
             }
-            self.selected_group = None;
             return;
         }
         if !additive {
             self.occurrences.clear();
             self.exact_references.clear();
+            self.clear_groups();
         }
         self.occurrences.insert(instance_path.clone());
         self.exact_references
             .insert(instance_path, selection.clone());
-        if !additive || self.primary.is_none() {
+        // Beside a group no one part stands for the selection.
+        if !additive || (self.primary.is_none() && self.groups.is_empty()) {
             self.primary = Some(selection);
         }
-        self.selected_group = None;
     }
 
     pub(crate) fn select_topological(
@@ -183,10 +298,10 @@ impl SelectionState {
             {
                 self.topological.remove(index);
                 if self.topological.is_empty() {
-                    self.occurrences.clear();
-                    self.primary = None;
-                    self.exact_references.clear();
-                    self.selected_group = None;
+                    // Its part goes with it, not what was added beside them.
+                    self.occurrences.remove(&selection.instance_path);
+                    self.exact_references.remove(&selection.instance_path);
+                    self.primary = self.exact_references.values().next().cloned();
                 } else {
                     self.primary = Some(self.topological[0].0.clone());
                 }
@@ -214,13 +329,11 @@ impl SelectionState {
         } else {
             if !additive {
                 self.occurrences.clear();
+                self.clear_groups();
             }
             self.occurrences.insert(instance_path);
         }
-        self.primary = None;
-        self.exact_references.clear();
-        self.topological.clear();
-        self.selected_group = None;
+        self.clear_faces();
         self.underlay = None;
     }
 

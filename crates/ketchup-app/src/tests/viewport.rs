@@ -187,14 +187,64 @@ fn distant_part_wheel_and_middle_double_click_keep_a_surface_in_view() {
 }
 
 #[test]
-fn orbit_passes_both_poles_without_a_pitch_limit() {
+fn orbit_stops_at_the_views_from_above_and_from_below() {
     let mut app = KetchupApp::new();
+    for (drag, looks) in [(4000.0, -1.0), (-4000.0, 1.0), (4000.0, -1.0)] {
+        for _ in 0..40 {
+            app.orbit(Vec2::new(3.0, drag / 40.0));
+            // Never upside down: up in the model never points down on the screen.
+            assert!(app.camera_basis().1.z > -1.0e-6, "{}", app.camera.pitch);
+        }
+        assert!((app.camera_basis().2.z - looks).abs() < 1.0e-6);
+    }
+}
 
-    app.orbit(Vec2::new(0.0, 400.0));
-    assert!(app.camera.pitch > 1.2);
+#[test]
+fn a_view_from_below_turns_by_what_is_dragged() {
+    let turned = |app: &mut KetchupApp| {
+        let before = app.camera_basis().2;
+        assert!((before.z - 1.0).abs() < 1.0e-6, "{before:?}");
+        app.orbit(Vec2::new(0.0, 10.0));
+        let after = app.camera_basis().2;
+        let cosine = before.x * after.x + before.y * after.y + before.z * after.z;
+        assert!((cosine.acos() - 0.06).abs() < 1.0e-3, "{after:?}");
+    };
+    let mut app = KetchupApp::new();
+    app.dispatch_command(AppCommand::ViewBottom);
+    let saved = app.saved_camera();
+    turned(&mut app);
+    // A scene of an older file looks from below at the other end of the turn.
+    for pitch in [-std::f32::consts::PI, std::f32::consts::PI] {
+        app.set_saved_camera(&ketchup_model::document::SavedCamera {
+            pitch_rad: f64::from(pitch),
+            ..saved
+        });
+        turned(&mut app);
+    }
+}
 
-    app.orbit(Vec2::new(0.0, -800.0));
-    assert!(app.camera.pitch < -1.2);
+/// An older Kečup orbited past the view from above, and scenes were saved there (review
+/// 2026-12-23). The first point of an orbit turned such a view by as much as it was past.
+#[test]
+fn an_orbit_of_a_view_past_the_top_does_not_jump() {
+    let mut app = KetchupApp::new();
+    let saved = app.saved_camera();
+    let looks = |app: &KetchupApp| app.camera_basis().2;
+    for (pitch, drag) in [(0.3, -1.0), (0.3, 1.0), (2.8, 1.0), (2.8, -1.0)] {
+        app.set_saved_camera(&ketchup_model::document::SavedCamera {
+            pitch_rad: pitch,
+            ..saved
+        });
+        for _ in 0..400 {
+            let before = looks(&app);
+            app.orbit(Vec2::new(0.0, drag));
+            let turned = dot(before, looks(&app)).min(1.0).acos();
+            assert!(turned < 0.0065, "{pitch} by {drag}: {turned}");
+        }
+        // Dragged on, it comes to the views Orbit keeps to; dragged back, it stays.
+        let back = (pitch < 1.5) == (drag > 0.0);
+        assert_eq!(app.camera_basis().1.z < 0.0, back, "{pitch} by {drag}");
+    }
 }
 
 #[test]
@@ -838,6 +888,7 @@ fn selection_motion(path: &std::path::Path, v: [f64; 6], expected: Option<usize>
             start: window.min,
             cursor: window.max,
             additive: false,
+            pressed: None,
         },
         rect,
     );
@@ -863,9 +914,10 @@ fn selection_motion(path: &std::path::Path, v: [f64; 6], expected: Option<usize>
     assert_eq!(app.selection_count(), 0);
 
     let at = window.intersect(rect).center();
-    let (surface, _) = app
+    let surface = app
         .surface_hit_at_screen(at, rect)
-        .expect("surface in the profiled area");
+        .expect("surface in the profiled area")
+        .point;
     let orientation = app.camera_orientation();
     let end = at + Vec2::new(75.0, -40.0);
     for event in [
@@ -926,17 +978,14 @@ fn directional_selection_window_contains_left_to_right_and_crosses_right_to_left
     let second = projected_box(&app, 2);
     assert!(!first.intersects(second));
 
-    let contained = app.selection_window_paths(
+    let contained = app.selection_window_objects(
         first.left_top() - Vec2::splat(2.0),
         first.right_bottom() + Vec2::splat(2.0),
         viewport,
     );
-    assert_eq!(
-        contained,
-        BTreeSet::from([InstancePath::root(OccurrenceId(1))])
-    );
+    assert_eq!(contained, BTreeSet::from([root_part(1)]));
 
-    let partial_left_to_right = app.selection_window_paths(
+    let partial_left_to_right = app.selection_window_objects(
         Pos2::new(first.center().x, first.top() - 2.0),
         first.right_bottom() + Vec2::splat(2.0),
         viewport,
@@ -945,12 +994,13 @@ fn directional_selection_window_contains_left_to_right_and_crosses_right_to_left
 
     let crossing_start = second.right_top() + Vec2::splat(2.0);
     let crossing_end = Pos2::new(second.center().x, second.bottom() + 2.0);
-    let crossing_right_to_left = app.selection_window_paths(crossing_start, crossing_end, viewport);
+    let crossing_right_to_left =
+        app.selection_window_objects(crossing_start, crossing_end, viewport);
     assert_eq!(
         crossing_right_to_left,
-        BTreeSet::from([InstancePath::root(OccurrenceId(2))]),
+        BTreeSet::from([root_part(2)]),
         "second={second:?}, start={crossing_start:?}, end={crossing_end:?}, all={:?}",
-        app.selection_window_paths(viewport.right_top(), viewport.left_bottom(), viewport)
+        app.selection_window_objects(viewport.right_top(), viewport.left_bottom(), viewport)
     );
 
     let revision = app.document_revision();
@@ -962,6 +1012,7 @@ fn directional_selection_window_contains_left_to_right_and_crosses_right_to_left
             start: first.left_top() - Vec2::splat(2.0),
             cursor: first.right_bottom() + Vec2::splat(2.0),
             additive: false,
+            pressed: None,
         },
         viewport,
     );
@@ -970,6 +1021,7 @@ fn directional_selection_window_contains_left_to_right_and_crosses_right_to_left
             start: first.union(second).left_top() - Vec2::splat(2.0),
             cursor: first.union(second).right_bottom() + Vec2::splat(2.0),
             additive: true,
+            pressed: None,
         },
         viewport,
     );
@@ -985,6 +1037,7 @@ fn directional_selection_window_contains_left_to_right_and_crosses_right_to_left
         start: viewport.left_top(),
         cursor: viewport.center(),
         additive: false,
+        pressed: None,
     });
     app.cancel_preview();
     assert!(app.gesture.drag.get::<SelectionWindowDrag>().is_none());
@@ -1044,13 +1097,13 @@ fn crossing_selection_uses_projected_geometry_instead_of_its_empty_bounds() {
         app.project(Vec3::new(375.0, 75.0, 0.0), viewport),
         app.project(Vec3::new(395.0, 95.0, 0.0), viewport),
     );
-    let empty_crossing = app.selection_window_paths(
+    let empty_crossing = app.selection_window_objects(
         empty_corner.right_top(),
         empty_corner.left_bottom(),
         viewport,
     );
     assert!(
-        !empty_crossing.contains(&InstancePath::root(OccurrenceId(100))),
+        !empty_crossing.contains(&root_part(100)),
         "the window lies inside the mesh bounds but does not touch its triangle"
     );
 
@@ -1059,8 +1112,8 @@ fn crossing_selection_uses_projected_geometry_instead_of_its_empty_bounds() {
         app.project(Vec3::new(355.0, 55.0, 0.0), viewport),
     );
     let touched_crossing =
-        app.selection_window_paths(touched.right_top(), touched.left_bottom(), viewport);
-    assert!(touched_crossing.contains(&InstancePath::root(OccurrenceId(100))));
+        app.selection_window_objects(touched.right_top(), touched.left_bottom(), viewport);
+    assert!(touched_crossing.contains(&root_part(100)));
 }
 
 #[test]

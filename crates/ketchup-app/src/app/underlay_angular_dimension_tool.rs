@@ -101,7 +101,7 @@ impl KetchupApp {
         let snapshot = self.document.current();
         let underlay = snapshot.underlay(target.underlay)?;
         let local = |at: &Vec3| underlay.to_local([at.x, at.y]);
-        let style = self.window.dimension.style(underlay.scale());
+        let style = self.new_dimension_style(underlay, true);
         let dimension = match (
             &self.gesture.underlay_angle_lines[..],
             &self.gesture.underlay_dimension[..],
@@ -142,10 +142,12 @@ impl KetchupApp {
                 true
             }
             Ok(changes) => {
+                let note = self.hidden_layer_note(underlay, &layer);
                 self.digest = self.catalog.format(
                     "digest-underlay-dimension-drawn",
                     &BTreeMap::from([("value", value), ("layer", layer)]),
-                ) + &self.followed_note(&changes);
+                ) + &note
+                    + &self.followed_note(&changes);
                 true
             }
             Err(error) => {

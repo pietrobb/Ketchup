@@ -6,9 +6,10 @@ use std::fmt;
 
 use ketchup_geometry::linalg::{cross2, dot2};
 
+use super::drawn::AddedObject;
 use super::{Underlay, UnderlayId};
 use crate::document::{CanonicalCommand, CanonicalError, CommandBatch, Snapshot, Transform};
-use crate::tolerance::{MAX_COORDINATE_MM, PICK_MATCH_MM, UNDERLAY_MAX_SCALE};
+use crate::tolerance::{APPROXIMATION, MAX_COORDINATE_MM, PICK_MATCH_MM, UNDERLAY_MAX_SCALE};
 
 pub(super) fn is_identity(placement: &Transform) -> bool {
     *placement == Transform::identity()
@@ -102,6 +103,44 @@ impl Underlay {
             .inverse()
             .expect("a document keeps only invertible underlay placements");
         in_plane(inverse, document_mm)
+    }
+
+    /// The same placed at `placement`. A dimension drawn in Kečup shows the length of the
+    /// model, so one placed larger or smaller changes its number with it (R1223og-AN-6);
+    /// one read from the drawing keeps the drawing's.
+    fn placed_at(&self, placement: Transform) -> Self {
+        let mut placed = Self {
+            placement,
+            ..self.clone()
+        };
+        let ratio = placed.scale() / self.scale();
+        for added in &mut placed.edits.added {
+            if added.is_number() {
+                added.count_times(ratio);
+            }
+        }
+        placed
+    }
+
+    /// Makes the dimensions and levels drawn in Kečup, which count the lines, count the
+    /// model where the drawing is placed with a scale, and answers how many show another
+    /// number then: for a document of a Kečup that drew them so.
+    pub(crate) fn count_drawn_numbers_in_the_model(&mut self) -> usize {
+        let scale = self.scale();
+        let mut changed = 0;
+        for added in self.edits.added.iter_mut().filter(|own| own.is_number()) {
+            let was = added.number();
+            added.count_times(scale);
+            changed += usize::from(added.number() != was);
+        }
+        changed
+    }
+
+    /// Whether dimensions or levels drawn in Kečup lie in it while it is placed with a
+    /// scale: those count the model, those of a document from before format 136 the lines.
+    pub(crate) fn has_numbers_to_scale(&self) -> bool {
+        (self.scale() - 1.0).abs() > APPROXIMATION
+            && self.edits.added.iter().any(AddedObject::is_number)
     }
 
     /// The map of the plane from its lines to the document.
@@ -337,10 +376,9 @@ pub fn plan_underlay_fit(
         .underlay(id)
         .ok_or(UnderlayFitError::NotFound(id))?;
     let fit = fit_two_points(underlay.placement, from_mm, to_mm, scaled)?;
-    let batch = CommandBatch::new(vec![CanonicalCommand::upsert_underlay(Underlay {
-        placement: fit.placement,
-        ..underlay.clone()
-    })]);
+    let batch = CommandBatch::new(vec![CanonicalCommand::upsert_underlay(
+        underlay.placed_at(fit.placement),
+    )]);
     Ok((batch, fit))
 }
 
@@ -407,9 +445,6 @@ pub fn plan_underlay_edit(
         return Err(UnderlayFitError::OffPlane);
     }
     Ok(CommandBatch::new(vec![CanonicalCommand::upsert_underlay(
-        Underlay {
-            placement: in_range(placement)?,
-            ..underlay.clone()
-        },
+        underlay.placed_at(in_range(placement)?),
     )]))
 }

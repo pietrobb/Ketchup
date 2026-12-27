@@ -55,7 +55,7 @@ pub(super) fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
 pub(super) fn settle(harness: &mut Harness<'_, KetchupApp>) {
     harness.step();
     step_until(harness, PATIENCE, "exact evaluation never settled", |app| {
-        app.exact.task.is_none() && app.push_pull.face_offset_evaluation.is_none()
+        app.exact.task.is_none() && app.live_preview_is_idle()
     });
 }
 

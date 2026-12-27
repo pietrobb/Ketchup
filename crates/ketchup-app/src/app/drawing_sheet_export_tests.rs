@@ -3,6 +3,7 @@
 //! changes the document.
 use crate::app::drawing_sheet_export::SheetFileFormat;
 use crate::app::project_drawings::SetFileFormat;
+use crate::rename::PendingOccurrenceRename;
 use crate::*;
 use egui_kittest::kittest::Queryable as _;
 use ketchup_model::document::InstancePath;

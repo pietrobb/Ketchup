@@ -8,8 +8,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::drawn::{AddedObject, DrawnShape, is_similarity};
-use super::objects::{Affine, LayerMaps, ObjectDetail, ObjectKind, UnderlayObject};
-use super::read_dimension::ReadDimension;
+use super::follow_dimensions::{Moved, follow_dimensions};
+use super::hatch_pattern::HatchPattern;
+use super::line_edit::corners_of;
+use super::object_query::ObjectIndex;
+use super::objects::{Affine, LayerMaps, ObjectDetail, ObjectKind, UnderlayObject, apply};
+use super::read_dimension::{ReadDimension, redimension};
+use super::rehatch::follow_boundaries;
 use super::{LayerLines, Underlay, UnderlayLayer, UnderlayLines, UnderlayPlanError, kept_at};
 use crate::document::{CanonicalCommand, CommandBatch, Snapshot};
 
@@ -264,6 +269,8 @@ impl UnderlayLines {
         if edits.draws_as_read() {
             return self;
         }
+        // Of the dimensions as read, not as edited.
+        self.dimension_numbers();
         let children = self.children_index();
         // A stretched line is drawn as a moved one: its widths are not drawn.
         let moved = edits
@@ -632,6 +639,9 @@ pub enum UnderlayObjectError {
     NoLineToWeigh,
     /// A linetype a drawing cannot name or hold, or one named without its definition.
     InvalidLinetype(String),
+    /// The drawing now draws the linetype of that name in another pattern than what is
+    /// added to it does.
+    LinetypeDefinedOtherwise(String),
     /// A linetype scale not finite and above zero.
     InvalidLinetypeScale,
     /// No object named is a line, arc, circle or polyline, which alone take a linetype.
@@ -721,6 +731,10 @@ impl std::fmt::Display for UnderlayObjectError {
                 formatter,
                 "linetype {name:?} needs a name without <>/\\\":;?*|,=` and 1 to {} dashes, gaps and dots, not all of them dots",
                 super::linetypes::MAX_PATTERN
+            ),
+            Self::LinetypeDefinedOtherwise(name) => write!(
+                formatter,
+                "linetype {name:?} is now defined with another pattern in this drawing; give the lines drawn in it another linetype first"
             ),
             Self::InvalidLinetypeScale => {
                 formatter.write_str("a linetype scale must be a number above zero")
@@ -906,18 +920,29 @@ pub fn plan_underlay_drawing(
     with_edits_on(snapshot, underlay, edits, layer)
 }
 
+/// What a map does to objects of a drawing.
+#[derive(Clone, Copy, Debug)]
+pub enum ObjectTransform<'l> {
+    /// It moves them. A hatch around which a closed polyline moves goes with it, one in a
+    /// pattern of `known` ([`super::rehatch::follow_boundaries`], R1223og-AN-11), the
+    /// dimensions that measure them go along ([`super::follow_dimensions`]), and an
+    /// elevation mark moved without anything else of the drawing marks the level it lies on
+    /// then ([`super::elevation_mark::ElevationMark::moved_alone`], R1223og-AN-7).
+    Move { known: &'l [HatchPattern] },
+    /// It adds copies of them there, measured against the drawing as read (its blob decoded).
+    Copy { read: &'l UnderlayLines },
+}
+
 /// One batch, so one Undo step, that moves the top-level objects `ids` of the drawing of
-/// underlay `id`, whose lines as read (its blob decoded) are `read` and as drawn now
-/// `lines`, by `map` (a move, turn, mirror or uniform scale), or adds copies of them so
-/// moved when `copy`.
+/// underlay `id`, whose lines as drawn now are `lines`, by `map` (a move, turn, mirror or
+/// uniform scale), or adds copies of them so moved.
 pub fn plan_underlay_object_transform(
     snapshot: &Snapshot,
     id: super::UnderlayId,
-    read: &UnderlayLines,
     lines: &UnderlayLines,
     ids: &[u32],
     map: &Affine,
-    copy: bool,
+    transform: ObjectTransform<'_>,
 ) -> Result<CommandBatch, UnderlayObjectError> {
     let underlay = snapshot
         .underlay(id)
@@ -932,50 +957,87 @@ pub fn plan_underlay_object_transform(
     if !is_similarity(map) {
         return Err(UnderlayObjectError::InvalidMap);
     }
-    let mut edits = underlay.edits.clone();
     let unique = ids.iter().copied().collect::<BTreeSet<_>>();
-    if copy {
-        super::weights::carry_to_copies(&mut edits, lines, &unique, map);
-    }
-    for object_id in unique {
+    let known = match transform {
+        ObjectTransform::Copy { read } => {
+            let maps = &[*map];
+            return plan_underlay_object_copies(snapshot, id, (read, lines), &unique, maps);
+        }
+        ObjectTransform::Move { known } => known,
+    };
+    let mut edits = underlay.edits.clone();
+    let mark = |id: u32| lines.elevation_mark(&underlay.edits, id, underlay.scale());
+    let levels = unique.iter().all(|id| mark(*id).is_some());
+    let index = ObjectIndex::new(lines);
+    let mut outlines = Vec::new();
+    for &object_id in &unique {
         let object = top_level(objects, object_id)?;
-        // What the object is now, as an added object or a map of a read one.
-        let current = match object.added_by {
-            Some(added_by) => edits
-                .added
-                .get(super::index(added_by))
-                .cloned()
-                .ok_or(UnderlayObjectError::NotFound(object_id))?,
-            None => current_read(&edits, object_id),
-        };
-        let mapped = current.transformed(map);
-        if !copy && let Some(edit) = edits.retexted_objects.get_mut(&object_id) {
+        if let Some((before, true)) = corners_of(&edits, &index, object, object_id) {
+            let after = before.iter().map(|corner| apply(map, *corner)).collect();
+            outlines.push((before, after));
+        }
+        let raised = (mark(object_id).filter(|_| levels)).and_then(|mark| mark.moved_alone(map));
+        if let Some(raised) = raised {
+            let raised = ReadDimension::Elevation(raised);
+            redimension(&mut edits, underlay, lines, object_id, raised)?;
+            continue;
+        }
+        let mapped = current_object(&edits, object, object_id)?.transformed(map);
+        if let Some(edit) = edits.retexted_objects.get_mut(&object_id) {
             *edit = edit.transformed(map);
         }
-        if !copy {
-            super::retext::carry_attribute_edits(&mut edits, objects, object_id, map, None);
+        for (past, edit) in super::retext::attribute_edits(&edits, objects, object_id, map) {
+            edits.retexted_objects.insert(object_id + past, edit);
         }
-        if !copy && let Some(hatch) = edits.rehatched_objects.get_mut(&object_id) {
+        if let Some(hatch) = edits.rehatched_objects.get_mut(&object_id) {
             *hatch = hatch.transformed(map);
         }
-        if copy {
-            edits.added.push(mapped);
-        } else if let Some(added_by) = object.added_by {
+        if let Some(added_by) = object.added_by {
             edits.added[super::index(added_by)] = mapped;
         } else {
             edits.place_read(object_id, &mapped);
         }
     }
-    if copy {
-        // Measured as `Underlay::with_edits` measures them, against the lines as read: a
-        // copy of a copy names the object read, which a removal leaves empty in the lines
-        // drawn now but which it draws in full (review 2026-11-01 MD-100).
-        let size = read.edited_size(&edits);
-        if !size.fits() {
-            return Err(UnderlayObjectError::TooLarge(size));
-        }
-    }
+    // A hatch moved itself is where it goes already.
+    follow_boundaries(&mut edits, lines, &outlines, &unique, known, Some(map));
+    let moved = Moved::Whole(map);
+    follow_dimensions(&mut edits, underlay, (lines, &index), &unique, &moved)?;
     Ok(with_edits(underlay, edits))
+}
+
+/// One batch, so one Undo step, that adds a copy of the top-level objects `ids` of the drawing
+/// of underlay `id` for each of `maps` (moves, turns, mirrors or uniform scales); its lines
+/// are `lines`: as read and as drawn now (R1223og-UL-G9).
+pub fn plan_underlay_object_copies(
+    snapshot: &Snapshot,
+    id: super::UnderlayId,
+    (read, lines): (&UnderlayLines, &UnderlayLines),
+    ids: &BTreeSet<u32>,
+    maps: &[Affine],
+) -> Result<CommandBatch, UnderlayObjectError> {
+    let underlay = snapshot
+        .underlay(id)
+        .ok_or(UnderlayObjectError::Plan(UnderlayPlanError::NotFound(id)))?;
+    if ids.is_empty() || maps.is_empty() {
+        return Err(UnderlayObjectError::Empty);
+    }
+    let source = (&underlay.edits, lines);
+    super::paste::plan_copies(underlay, read, lines, source, ids, maps)
+        .map(|edits| with_edits(underlay, edits))
+}
+
+/// What the top-level `object`, object `id` of a drawing drawn with `edits`, is now: the
+/// object added, or the one read as a copy of it ([`current_read`]).
+pub(super) fn current_object(
+    edits: &UnderlayEdits,
+    object: &UnderlayObject,
+    id: u32,
+) -> Result<AddedObject, UnderlayObjectError> {
+    match object.added_by {
+        Some(added_by) => (edits.added.get(super::index(added_by)).cloned())
+            .ok_or(UnderlayObjectError::NotFound(id)),
+        None => Ok(current_read(edits, id)),
+    }
 }
 
 pub(super) const IDENTITY: Affine = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
@@ -1006,6 +1068,14 @@ pub(super) fn current_read(edits: &UnderlayEdits, id: u32) -> AddedObject {
 }
 
 impl UnderlayEdits {
+    /// How many times larger than read the read object `id` is drawn: a dimension so scaled
+    /// still shows the text its block was read with.
+    pub(super) fn moved_scale(&self, id: u32) -> f64 {
+        self.moved_objects
+            .get(&id)
+            .map_or(1.0, super::drawn::scale_of)
+    }
+
     /// Puts the read object `id` where `now`, a copy of it ([`current_read`]), lies. Put
     /// back where it was read, by hand or by turns that add up to none, it is no edit, or
     /// the unchanged drawing was saved in a format older readers refuse (review 2026-10-29
@@ -1113,29 +1183,41 @@ pub(super) fn with_edits_on(
     edits: UnderlayEdits,
     layer: &str,
 ) -> Result<CommandBatch, UnderlayObjectError> {
-    if underlay.layers.iter().any(|known| known.name == layer) {
-        return Ok(with_edits(underlay, edits));
-    }
-    let exhausted = UnderlayObjectError::Plan(UnderlayPlanError::IdSpaceExhausted);
-    let tag = (snapshot.tags().map(|tag| tag.id().0).max().unwrap_or(0))
-        .checked_add(1)
-        .ok_or(exhausted)?;
-    let tag = crate::document::TagId(tag);
+    with_edits_on_layers(snapshot, underlay, edits, &BTreeSet::from([layer]))
+}
+
+/// [`with_edits_on`] every layer of `named`.
+pub(super) fn with_edits_on_layers(
+    snapshot: &Snapshot,
+    underlay: &Underlay,
+    edits: UnderlayEdits,
+    named: &BTreeSet<&str>,
+) -> Result<CommandBatch, UnderlayObjectError> {
+    let mut last = snapshot.tags().map(|tag| tag.id().0).max().unwrap_or(0);
     let mut layers = underlay.layers.clone();
-    layers.push(UnderlayLayer {
-        name: layer.to_owned(),
-        tag,
-    });
-    Ok(CommandBatch::new(vec![
-        CanonicalCommand::CreateTag {
+    let mut commands = Vec::new();
+    for name in named {
+        if underlay.layers.iter().any(|known| known.name == **name) {
+            continue;
+        }
+        last = last.checked_add(1).ok_or(UnderlayObjectError::Plan(
+            UnderlayPlanError::IdSpaceExhausted,
+        ))?;
+        let tag = crate::document::TagId(last);
+        layers.push(UnderlayLayer {
+            name: (*name).to_owned(),
+            tag,
+        });
+        commands.push(CanonicalCommand::CreateTag {
             id: tag,
-            name: format!("{} · {layer}", underlay.name),
+            name: format!("{} · {name}", underlay.name),
             visible: true,
-        },
-        CanonicalCommand::upsert_underlay(Underlay {
-            layers,
-            edits,
-            ..underlay.clone()
-        }),
-    ]))
+        });
+    }
+    commands.push(CanonicalCommand::upsert_underlay(Underlay {
+        layers,
+        edits,
+        ..underlay.clone()
+    }));
+    Ok(CommandBatch::new(commands))
 }

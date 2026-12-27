@@ -23,3 +23,20 @@ fn the_lineweights_button_turns_real_weights_off_and_on() {
     assert!(app.lineweights());
     assert_eq!(app.digest, app.catalog.text("digest-lineweights-on"));
 }
+
+/// A click whose release came after the facts beside it had changed missed the button.
+#[test]
+fn the_buttons_stay_put_when_the_facts_beside_them_change() {
+    let mut harness = shell();
+    let places = |harness: &egui_kittest::Harness<'static, KetchupApp>| {
+        ["LWT", "ORTHO"].map(|name| harness.get_by_label(name).rect())
+    };
+    let before = places(&harness);
+    let facts = harness.get_by_label_contains("grid").rect();
+    harness
+        .state_mut()
+        .dispatch_command(AppCommand::View(ViewFlag::Grid));
+    harness.run_steps(2);
+    assert_ne!(harness.get_by_label_contains("grid").rect(), facts);
+    assert_eq!(places(&harness), before);
+}

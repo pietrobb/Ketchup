@@ -464,7 +464,7 @@ fn empty_document_manual_ux_capstone_has_rendered_and_native_exact_evidence() {
     shell.click_command(AppCommand::Select);
 
     // Add a precise rectangle on the vertical XZ datum through the spatial
-    // workflow. It stays a sketch so the capstone carries both 3D drawing and
+    // workflow. It stays a drawn profile so the capstone carries both 3D drawing and
     // solid Push/Pull evidence without hiding either behind a creation API.
     shell.press_key(Key::R);
     let face_workflow = shell.catalog().text("face-workflow-title");
@@ -491,8 +491,9 @@ fn empty_document_manual_ux_capstone_has_rendered_and_native_exact_evidence() {
             .app()
             .document_snapshot()
             .features()
-            .any(|feature| matches!(feature.kind(), FeatureKind::Sketch(_))),
-        "XZ sketch missing after {}: {:?}",
+            .any(|feature| feature.kind()
+                == &FeatureKind::polygon(&[[0.0, 0.0], [30.0, 0.0], [30.0, 20.0], [0.0, 20.0]])),
+        "XZ rectangle missing after {}: {:?}",
         shell.app().action_digest(),
         shell
             .app()

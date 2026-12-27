@@ -256,7 +256,7 @@ pub(crate) struct UnderlayImport {
     pub(crate) reading: Option<UnderlayReadTask>,
     /// A drawing being written back with its changes.
     pub(crate) exporting: Option<super::underlay_export::UnderlayExportTask>,
-    unit_choice: Option<(PathBuf, ImportLengthUnit, Option<DxfCodePage>)>,
+    pub(crate) unit_choice: Option<(PathBuf, ImportLengthUnit, Option<DxfCodePage>)>,
     /// A drawing read whose code page is doubtful, waiting for the user to keep it or read it
     /// again in another (review 2026-11-09 UL-303).
     pub(crate) code_page_choice: Option<code_page::CodePageChoice>,

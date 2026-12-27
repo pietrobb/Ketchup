@@ -4,7 +4,7 @@ use ketchup_model::document::{
     CanonicalCommand, DefinitionId, LocalGroupId, LocalOccurrenceId, LocalOccurrenceKey, Snapshot,
     Transform,
 };
-use ketchup_program::ProgramModel;
+use ketchup_program::{ProgramModel, model::ProgramComponent};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) fn direct_model(model: &ProgramModel) -> ProgramModel {
@@ -36,8 +36,51 @@ pub(crate) fn direct_model(model: &ProgramModel) -> ProgramModel {
         }
         component.groups.retain(|g| groups.contains(&g.name));
         component.parts.retain(|p| members.contains(&p.name));
+        dissolve_logical_groups(component);
     }
     direct
+}
+
+/// A definition holds no logical groups: what one gathers belongs to the group around it, as
+/// `ConvertGroupToComponent` leaves it.
+fn dissolve_logical_groups(component: &mut ProgramComponent) {
+    let own = component.name.clone();
+    while let Some(index) = component
+        .groups
+        .iter()
+        .position(|group| group.logical && group.name != own)
+    {
+        let logical = component.groups.remove(index);
+        for group in &mut component.groups {
+            if let Some(at) = group.members.iter().position(|name| *name == logical.name) {
+                group
+                    .members
+                    .splice(at..=at, logical.members.iter().cloned());
+            }
+        }
+    }
+}
+
+/// What moves in the document when a program moves `target`: the members of a logical group
+/// of a component, which its definition does not hold, else `target` itself.
+pub(crate) fn moved<'a>(model: &'a ProgramModel, target: &'a str) -> Vec<&'a str> {
+    let gathered = model.components.iter().find_map(|component| {
+        let own = component.name.as_str();
+        component
+            .groups
+            .iter()
+            .find(|group| group.logical && group.name == target && group.name != own)
+    });
+    gathered.map_or_else(
+        || vec![target],
+        |group| {
+            group
+                .members
+                .iter()
+                .flat_map(|member| moved(model, member))
+                .collect()
+        },
+    )
 }
 
 pub(crate) fn owner<'a>(model: &'a ProgramModel, member: &str) -> Option<&'a str> {

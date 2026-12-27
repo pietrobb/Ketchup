@@ -7,13 +7,19 @@
 //! copy of a component changes, while pulling out leaves a part of its own.
 //! The drawn shape is used up in the same Undo step.
 use super::*;
+use crate::app::new_outline::ShapeRefusal;
 use crate::program_evaluation::Lookup;
-use ketchup_geometry::linalg::{cross, dot, dot2, sub};
-use ketchup_model::document::{Occurrence, RuleProgramSource};
+use crate::program_transform::PlannedProgramEdit;
+use ketchup_geometry::linalg::{dot, dot2};
+use ketchup_model::document::{Occurrence, RuleProgramSource, TipReplacementProposalError};
+use ketchup_model::exact_product::ExactBodyPackage;
 use ketchup_model::tolerance::{APPROXIMATION, ROUNDING};
 use ketchup_program::source_edit::{
     append_lines, number_literal, point_literal, quote, written, written_point,
 };
+use overlap::{FlatShape, shared_area};
+
+mod overlap;
 
 /// Distance within which the drawn shape counts as lying on a face.
 const ON_FACE_MM: f64 = APPROXIMATION;
@@ -34,7 +40,10 @@ pub(super) enum DrawnShapeChange {
         consumed: Vec<CanonicalCommand>,
     },
     /// Features added to the part's definition, removing the drawn shape.
-    Definition(CommandBatch),
+    Definition {
+        definition_id: DefinitionId,
+        batch: CommandBatch,
+    },
 }
 
 /// A Push/Pull made from a drawn shape.
@@ -44,6 +53,29 @@ pub(super) struct DrawnShapeEdit {
     pub part: String,
     pub kind: DrawnShapeKind,
     pub amount_mm: f64,
+    /// Other parts the shape lies on, which one cut leaves as they are.
+    pub left_uncut: Vec<String>,
+}
+
+impl DrawnShapeEdit {
+    /// What the status line says of the edit, the parts it leaves uncut included.
+    fn digest(&self, catalog: &LocaleCatalog, committed: bool) -> String {
+        let said = catalog.format(
+            self.kind.digest_key(committed),
+            &BTreeMap::from([
+                ("amount", format_height(self.amount_mm)),
+                ("part", self.part.clone()),
+            ]),
+        );
+        if self.left_uncut.is_empty() {
+            return said;
+        }
+        let uncut = catalog.format(
+            "digest-drawn-shape-left-uncut",
+            &BTreeMap::from([("parts", self.left_uncut.join(", "))]),
+        );
+        format!("{said} · {uncut}")
+    }
 }
 
 /// What a drawn-shape Push/Pull makes of the shape.
@@ -78,6 +110,16 @@ pub(super) struct DrawnShapePreview {
     selection: SelectionId,
     distance_mm_bits: u64,
     edit: DrawnShapeEdit,
+}
+
+impl DrawnShapePreview {
+    /// The part whose shape it changes, unless a program line does it.
+    pub(super) fn changed_definition(&self) -> Option<DefinitionId> {
+        match self.edit.change {
+            DrawnShapeChange::Definition { definition_id, .. } => Some(definition_id),
+            DrawnShapeChange::Program { .. } => None,
+        }
+    }
 }
 
 /// One edge of the drawn loop in world coordinates; `arc` holds the centre
@@ -184,6 +226,8 @@ struct Candidate {
     face: &'static str,
     /// The Push/Pull distance along the face's outward normal.
     along: f64,
+    /// The area of the shape on the part's own material there.
+    area_mm2: f64,
     mirrored: bool,
     at: Vec3,
     u: Vec3,
@@ -225,18 +269,95 @@ fn drawn_loop(snapshot: &Snapshot, definition_id: DefinitionId) -> Option<Vec<Pr
     }
 }
 
-/// Commands that remove the drawn shape once it is used.
-fn consumed(snapshot: &Snapshot, drawn: &Occurrence) -> Vec<CanonicalCommand> {
-    let mut commands = vec![CanonicalCommand::DeleteOccurrence { id: drawn.id() }];
-    if snapshot
-        .occurrences()
-        .all(|other| other.id() == drawn.id() || other.definition_id() != drawn.definition_id())
-    {
-        commands.push(CanonicalCommand::DeleteDefinition {
-            id: drawn.definition_id(),
-        });
+/// The inverse of a placement, which may scale or skew what it places.
+fn inverse_of(placement: Transform) -> Option<Transform> {
+    placement.rigid_inverse().or_else(|| placement.inverse())
+}
+
+/// `placement` without its scale, and the scale it had in every direction; `None` when it
+/// scales the axes unevenly or skews them.
+pub(crate) fn without_scale(placement: Transform) -> Option<(Transform, f64)> {
+    if placement.is_rigid() {
+        return Some((placement, 1.0));
     }
-    commands
+    let [x, y, z] = placement.transform_vector([1.0, 0.0, 0.0]);
+    let scale = length(Vec3::new(x, y, z));
+    let mut matrix = *placement.matrix();
+    for row in 0..3 {
+        for column in 0..3 {
+            matrix[row * 4 + column] /= scale;
+        }
+    }
+    (Transform::from_matrix(matrix).ok())
+        .filter(|placed| placed.is_rigid())
+        .map(|rigid| (rigid, scale))
+}
+
+/// The drawn loop `scale` times as large.
+fn scaled_segments(segments: &[ProfileSegment], scale: f64) -> Vec<ProfileSegment> {
+    let scaled = |point: &[f64; 2]| point.map(|value| value * scale);
+    segments
+        .iter()
+        .map(|segment| match segment {
+            ProfileSegment::Line { start_mm, end_mm } => ProfileSegment::Line {
+                start_mm: scaled(start_mm),
+                end_mm: scaled(end_mm),
+            },
+            ProfileSegment::CircularArc {
+                start_mm,
+                end_mm,
+                center_mm,
+                clockwise,
+            } => ProfileSegment::CircularArc {
+                start_mm: scaled(start_mm),
+                end_mm: scaled(end_mm),
+                center_mm: scaled(center_mm),
+                clockwise: *clockwise,
+            },
+            ProfileSegment::CubicBezier {
+                start_mm,
+                control_1_mm,
+                control_2_mm,
+                end_mm,
+            } => ProfileSegment::CubicBezier {
+                start_mm: scaled(start_mm),
+                control_1_mm: scaled(control_1_mm),
+                control_2_mm: scaled(control_2_mm),
+                end_mm: scaled(end_mm),
+            },
+            ProfileSegment::Spline { points_mm } => ProfileSegment::Spline {
+                points_mm: points_mm.iter().map(scaled).collect(),
+            },
+        })
+        .collect()
+}
+
+/// Commands that remove the drawn shapes `used`, with the definitions nothing else shows.
+pub(crate) fn consumed(
+    snapshot: &Snapshot,
+    used: &BTreeSet<OccurrenceId>,
+) -> Vec<CanonicalCommand> {
+    let placed = snapshot
+        .occurrences()
+        .filter(|part| used.contains(&part.id()));
+    let mut definitions = placed
+        .map(Occurrence::definition_id)
+        .collect::<BTreeSet<_>>();
+    for kept in snapshot
+        .occurrences()
+        .filter(|part| !used.contains(&part.id()))
+    {
+        definitions.remove(&kept.definition_id());
+    }
+    for kept in snapshot.local_occurrences() {
+        definitions.remove(&kept.definition_id());
+    }
+    let parts = used
+        .iter()
+        .map(|id| CanonicalCommand::DeleteOccurrence { id: *id });
+    parts
+        .chain((definitions.into_iter()).map(|id| CanonicalCommand::DeleteDefinition { id }))
+        .collect()
 }
 
 /// The drawn loop as a polygon in its own plane, fine enough to tell which
@@ -293,6 +414,30 @@ fn loop_polygon(segments: &[ProfileSegment]) -> Option<Vec<[f64; 2]>> {
         }
     }
     (polygon.len() >= 3).then_some(polygon)
+}
+
+/// The one of `faces` with most of the shape on it, the first of equal ones, and the others.
+fn most_covered<T>(mut faces: Vec<T>, area: impl Fn(&T) -> f64) -> Option<(T, Vec<T>)> {
+    let most = (0..faces.len()).reduce(|most, next| {
+        if area(&faces[next]) > area(&faces[most]) {
+            next
+        } else {
+            most
+        }
+    })?;
+    Some((faces.remove(most), faces))
+}
+
+/// Whether `area_mm2` is more of `shape` than a strip `touch_mm` wide along it, which
+/// shapes that only touch share.
+fn covers(shape: &[[f64; 2]], area_mm2: f64, touch_mm: f64) -> bool {
+    let reach = (0..2)
+        .map(|i| {
+            let along = || shape.iter().map(|p| p[i]);
+            along().fold(f64::NEG_INFINITY, f64::max) - along().fold(f64::INFINITY, f64::min)
+        })
+        .fold(0.0, f64::max);
+    area_mm2 > touch_mm * reach
 }
 
 /// Whether `p` lies inside `polygon` or within `tolerance` of its boundary.
@@ -376,11 +521,11 @@ fn free_shape_program_edit(
     evaluated: &ketchup_program::Evaluated,
     snapshot: &Snapshot,
     drawn: &Occurrence,
+    transform: Transform,
     segments: &[ProfileSegment],
     distance_mm: f64,
 ) -> Result<DrawnShapeEdit, DrawnShapeRefusal> {
-    let transform = drawn.transform();
-    let world = world_segments(transform, segments).ok_or(DrawnShapeRefusal::CurveOnProgramPart)?;
+    let world = world_segments(transform, segments).ok_or(DrawnShapeRefusal::Spline)?;
     let at = |x, y, z| transform_model_point(transform, Vec3::new(x, y, z));
     let origin = at(0.0, 0.0, 0.0);
     let unit = |v: Vec3| v * (1.0 / length(v));
@@ -416,22 +561,38 @@ fn free_shape_program_edit(
         triple(x),
     );
     append_lines(&mut program.source, &line);
+    // Drawn in a group of the program, the part belongs to that group (R1223og-MV-16).
+    let group = (drawn.parent())
+        .and_then(|id| snapshot.group(id))
+        .filter(|group| {
+            let made = &evaluated.model.groups;
+            made.iter().any(|made| made.name == group.name())
+        });
+    if let Some(group) = group {
+        let line = format!(
+            "add_to_group({}, [{}])\n",
+            quote(group.name()),
+            quote(&name)
+        );
+        append_lines(&mut program.source, &line);
+    }
     Ok(DrawnShapeEdit {
         change: DrawnShapeChange::Program {
             source: program,
-            consumed: consumed(snapshot, drawn),
+            consumed: consumed(snapshot, &BTreeSet::from([drawn.id()])),
         },
         part: name,
         kind: DrawnShapeKind::Part,
         amount_mm,
+        left_uncut: Vec::new(),
     })
 }
 
 /// Why a drawn shape cannot be pushed or pulled into the part it lies on.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum DrawnShapeRefusal {
-    /// The shape holds a curve other than lines and arcs and lies on a program part.
-    CurveOnProgramPart,
+    /// The shape is a spline from an older file, which no solid can be made from.
+    Spline,
     /// The tool the distance asks for has no valid height.
     ToolLength { length_mm: f64 },
     /// The exact evaluator cannot build the cut into this part.
@@ -442,13 +603,17 @@ pub(crate) enum DrawnShapeRefusal {
     ExactPending,
     /// The document's program does not evaluate.
     ProgramFails(String),
+    /// The shape lies only on a part outside the opened group.
+    PartOutsideContext { part: String },
+    /// The part is placed with a different scale along different axes, or skewed.
+    PartStretched { part: String },
 }
 
 impl DrawnShapeRefusal {
     /// The refusal in the user's language; its code is the catalog key.
     pub(crate) fn rejection(&self, catalog: &LocaleCatalog) -> Rejection {
         match self {
-            Self::CurveOnProgramPart => catalog.refusal("error-drawn-shape-curve"),
+            Self::Spline => catalog.refusal("error-drawn-shape-spline"),
             Self::ToolLength { length_mm } => catalog.refusal_with(
                 "error-drawn-shape-tool-length",
                 &BTreeMap::from([("length", format_height(*length_mm))]),
@@ -463,24 +628,55 @@ impl DrawnShapeRefusal {
                 "error-drawn-shape-program-fails",
                 &BTreeMap::from([("reason", reason.clone())]),
             ),
+            Self::PartOutsideContext { part } => catalog.refusal_with(
+                "error-drawn-shape-part-outside-context",
+                &BTreeMap::from([("part", part.clone())]),
+            ),
+            Self::PartStretched { part } => catalog.refusal_with(
+                "error-drawn-shape-part-stretched",
+                &BTreeMap::from([("part", part.clone())]),
+            ),
         }
     }
 }
 
 impl KetchupApp {
-    /// Commits a batch that only adds a drawn shape. A program that owns the
+    /// Commits a batch that only adds a drawn shape, in place of the last step while a typed
+    /// size corrects the shape that step drew. With `keeps_program` a program that owns the
     /// document keeps owning it: the shape is construction, not a part, and
     /// is used up by the Push/Pull that writes it into the program.
-    pub(super) fn apply_drawing_batch(&mut self, batch: &CommandBatch) -> bool {
-        let program = self.document.current_rule_program().cloned();
-        self.complete_mutation_with_work_recovery(|document| {
-            document.apply_batch(batch)?;
-            if let Some(program) = program {
-                document.bind_rule_program(program)?;
+    pub(super) fn apply_drawing_batch(
+        &mut self,
+        batch: &CommandBatch,
+        keeps_program: bool,
+    ) -> bool {
+        let replaces_last = self.gesture.sketch.replaces_last;
+        let applied = self.complete_mutation_with_work_recovery(|document| {
+            if replaces_last {
+                document.tip_replacement_parent()?;
+                document.undo();
             }
-            Ok::<(), CanonicalError>(())
-        })
-        .is_ok()
+            let program = document.current_rule_program().filter(|_| keeps_program);
+            let program = program.cloned();
+            (document.apply_batch(batch)).map_err(TipReplacementProposalError::Canonical)?;
+            if let Some(program) = program {
+                (document.bind_rule_program(program))
+                    .map_err(TipReplacementProposalError::Canonical)?;
+            }
+            Ok(())
+        });
+        match applied {
+            Ok(()) => true,
+            // The window already says that the recovery copy could not be written.
+            Err(WorkRecoveryMutationError::Recovery(_)) => false,
+            Err(WorkRecoveryMutationError::Mutation(TipReplacementProposalError::Canonical(
+                CanonicalError::InvalidProfile,
+            ))) => self.refuse_shape(ShapeRefusal::Crosses),
+            Err(refused) => {
+                self.digest = failed("drawing.shape", refused).reason_text().to_owned();
+                false
+            }
+        }
     }
 
     /// The edit a Push/Pull of `distance_mm` on the drawn shape `selection`
@@ -503,6 +699,9 @@ impl KetchupApp {
         );
         let occurrence = snapshot.occurrence(selection.instance_path.root_occurrence())?;
         let segments = drawn_loop(&snapshot, occurrence.definition_id())?;
+        if crate::app::profile_source::holds_spline(&segments) {
+            return Some(Err(DrawnShapeRefusal::Spline));
+        }
         if let Some(program) = self.document.current_rule_program().filter(|_| !correcting) {
             // A Push/Pull drag asks on every pointer move and a house program
             // takes a second: until the background evaluation is ready the
@@ -532,11 +731,13 @@ impl KetchupApp {
             return self
                 .definition_shape_edit(&snapshot, occurrence, &segments, distance_mm)
                 .or_else(|| {
+                    let world = snapshot.world_transform_for_occurrence(occurrence.id())?;
                     Some(free_shape_program_edit(
                         program.clone(),
                         &evaluated,
                         &snapshot,
                         occurrence,
+                        world,
                         &segments,
                         distance_mm,
                     ))
@@ -557,26 +758,56 @@ impl KetchupApp {
         distance_mm: f64,
     ) -> Option<Result<DrawnShapeEdit, DrawnShapeRefusal>> {
         let owned = &evaluated.part_sources;
-        let transform = occurrence.transform();
+        let transform = snapshot.world_transform_for_occurrence(occurrence.id())?;
         let Some(world) = world_segments(transform, segments) else {
-            return Some(Err(DrawnShapeRefusal::CurveOnProgramPart));
+            return Some(Err(DrawnShapeRefusal::Spline));
         };
         let origin = transform_model_point(transform, Vec3::new(0.0, 0.0, 0.0));
         let drawn_normal = transform_model_point(transform, Vec3::new(0.0, 0.0, 1.0)) - origin;
         let drawn_normal = drawn_normal * (1.0 / length(drawn_normal));
         let model = &evaluated.model;
+        let shape = FlatShape::new(segments, snapshot.tolerance().linear_mm())?;
+        let polygon = shape.polygon.iter();
+        let polygon = polygon
+            .map(|[x, y]| transform_model_point(transform, Vec3::new(*x, *y, 0.0)))
+            .collect::<Vec<_>>();
+        let reach = self.push_pull_reach(snapshot);
+        // Parts of components are named as the program names them: an instance's copy of
+        // `a` is another part than the component's own `a`.
+        let scene = snapshot
+            .scene_query()
+            .into_iter()
+            .filter_map(|item| {
+                let name =
+                    ketchup_application::rule_program_part_name(snapshot, &item.instance_path)?;
+                Some((name, item))
+            })
+            .collect::<BTreeMap<_, _>>();
+        let rendered = self.exact.topology_results.render_by_definition(snapshot);
+        let mut outside = None;
 
         // Every program part face the shape lies on, with the distance
         // turned into a move along that face's outward normal.
         let mut candidates: Vec<Candidate> = Vec::new();
         for part in &model.parts {
-            if !owned.contains_key(&part.name) {
+            let placed = scene.get(&part.name);
+            if !owned.contains_key(&part.name) || placed.is_some_and(|item| !item.visible) {
                 continue;
             }
             let at = point(part.at_mm);
             let axes =
                 [0, 1, 2].map(|axis| point(ketchup_program::frame::axis(&part.rotation, axis)));
             let (min, max) = part.local_bounds();
+            // The part's own faces, once it is evaluated; its box stands in until then.
+            let own_faces = std::cell::OnceCell::new();
+            let own_faces = || {
+                *own_faces.get_or_init(|| {
+                    let item = placed?;
+                    let package = rendered.get(&item.definition_id)?;
+                    let to_shape = inverse_of(transform)?.compose(item.transform);
+                    Some(shape.shared_with(package, to_shape))
+                })
+            };
             for (face, normal_axis, u_axis, v_axis) in [
                 (["x+", "x-"], 0, 1, 2),
                 (["y+", "y-"], 1, 0, 2),
@@ -593,10 +824,11 @@ impl KetchupApp {
                     if (dot(origin - at, axes[normal_axis]) - level).abs() > ON_FACE_MM {
                         continue;
                     }
-                    let candidate = Candidate {
+                    let mut candidate = Candidate {
                         part: part.name.clone(),
                         face,
                         along: distance_mm * cosine * outward,
+                        area_mm2: 0.0,
                         // The drawn loop turns the other way in face
                         // coordinates (u, v) when u x v points against the
                         // drawing's normal; u x v is -y on y faces.
@@ -606,33 +838,40 @@ impl KetchupApp {
                         v: axes[v_axis],
                         min: [min[u_axis], min[v_axis]],
                     };
-                    let (low, high) = world
-                        .iter()
-                        .flat_map(|s| [s.start, s.end])
-                        .map(|p| candidate.uv(p))
-                        .fold(
-                            ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]),
-                            |(low, high), [u, v]| {
-                                (
-                                    [low[0].min(u), low[1].min(v)],
-                                    [high[0].max(u), high[1].max(v)],
-                                )
-                            },
-                        );
-                    let size = [max[u_axis] - min[u_axis], max[v_axis] - min[v_axis]];
-                    if (0..2).all(|i| high[i] > ON_FACE_MM && low[i] < size[i] - ON_FACE_MM) {
+                    candidate.area_mm2 = match own_faces() {
+                        Some(shared) => shared[usize::from(cosine * outward < 0.0)],
+                        None => {
+                            let size = [max[u_axis] - min[u_axis], max[v_axis] - min[v_axis]];
+                            let face = [[0.0, 0.0], [size[0], 0.0], size, [0.0, size[1]]];
+                            let drawn = polygon.iter().map(|p| candidate.uv(*p));
+                            let drawn = drawn.collect::<Vec<_>>();
+                            let area = shared_area(&drawn, &face);
+                            if covers(&drawn, area, ON_FACE_MM) {
+                                area
+                            } else {
+                                0.0
+                            }
+                        }
+                    };
+                    if candidate.area_mm2 <= 0.0 {
+                        continue;
+                    }
+                    if placed.is_none_or(|item| reach.holds(&item.instance_path)) {
                         candidates.push(candidate);
+                    } else {
+                        outside.get_or_insert(part.name.clone());
                     }
                 }
             }
         }
         // Pushing into a part mills it; otherwise the shape stands out of the
-        // part it lies on.
-        let chosen = candidates
-            .iter()
-            .find(|candidate| candidate.along < 0.0)
-            .or_else(|| candidates.first())?
-            .clone();
+        // part it lies on. Of several parts it is the one with most of the shape.
+        let pushes = candidates.iter().any(|candidate| candidate.along < 0.0);
+        candidates.retain(|candidate| candidate.along < 0.0 || !pushes);
+        let Some((chosen, others)) = most_covered(candidates, |candidate| candidate.area_mm2)
+        else {
+            return outside.map(|part| Err(DrawnShapeRefusal::PartOutsideContext { part }));
+        };
         let (part, face, along, mirrored) = (
             chosen.part.clone(),
             chosen.face,
@@ -668,11 +907,15 @@ impl KetchupApp {
         Some(Ok(DrawnShapeEdit {
             change: DrawnShapeChange::Program {
                 source: rewritten,
-                consumed: consumed(snapshot, occurrence),
+                consumed: consumed(snapshot, &BTreeSet::from([occurrence.id()])),
             },
             part,
             kind,
             amount_mm,
+            left_uncut: (others.into_iter())
+                .filter(|_| pushes)
+                .map(|other| other.part)
+                .collect(),
         }))
     }
 
@@ -687,26 +930,38 @@ impl KetchupApp {
         segments: &[ProfileSegment],
         distance_mm: f64,
     ) -> Option<Result<DrawnShapeEdit, DrawnShapeRefusal>> {
-        let (low, high) = loop_bounds(segments);
-        // A tessellated face lies in the drawing's plane within the model tolerance.
         let plane_mm = snapshot.tolerance().linear_mm();
-        // Hosts with a face in the drawing plane that the shape overlaps; the
-        // sign says whether that face looks along the drawing's normal.
+        let shape = FlatShape::new(segments, plane_mm)?;
+        // Hosts with a face in the drawing plane that the shape is pushed into, with the
+        // area it covers there.
         let mut hosts = Vec::new();
-        let polygon = std::cell::OnceCell::new();
+        // That face looks against the push: along the drawing's normal or against it.
+        let facing = -distance_mm.signum();
+        let reach = self.push_pull_reach(snapshot);
         let mut pending = false;
         let current = self.document.current();
         // Looked up per host, so indexed once rather than scanned per host.
         let rendered = self.exact.topology_results.render_by_definition(snapshot);
         let rendered_current = self.exact.topology_results.render_by_definition(&current);
-        for host in snapshot.occurrences() {
-            if host.id() == drawn.id() || host.definition_id() == drawn.definition_id() {
+        let drawn_world = snapshot.world_transform_for_occurrence(drawn.id())?;
+        let to_drawing = inverse_of(drawn_world)?;
+        // The push measured in the drawing, which a scaled group scales.
+        let [x, y, z] = drawn_world.transform_vector([0.0, 0.0, 1.0]);
+        let drawn_distance = distance_mm / length(Vec3::new(x, y, z));
+        // Parts of groups and components stand where these put them, so the
+        // placements compared are those in the model (review R1223og-PP-3).
+        for host in snapshot.scene_query() {
+            let definition_id = host.definition_id;
+            if definition_id == drawn.definition_id() || !host.visible {
                 continue;
             }
-            let definition_id = host.definition_id();
-            // A correction plans against an earlier revision; a host the last
-            // step left alone keeps the solid evaluated for the current one.
+            // A correction plans against an earlier revision: the host the last step
+            // cut is taken as it was before, and one that step left alone keeps the
+            // solid evaluated for the current one.
             let Some(package) = rendered.get(&definition_id).copied().or_else(|| {
+                if let Some(package) = self.uncut_solid(definition_id) {
+                    return Some(package);
+                }
                 let package = *rendered_current.get(&definition_id)?;
                 let producer = package.producer_feature_id();
                 let input = |snapshot: &Snapshot| {
@@ -721,118 +976,58 @@ impl KetchupApp {
                 pending |= self.exact.task.is_some();
                 continue;
             };
-            let Some(to_host) = host
-                .transform()
-                .rigid_inverse()
-                .map(|inverse| inverse.compose(drawn.transform()))
-            else {
-                continue;
-            };
-            let m = *to_host.matrix();
-            let origin = [m[3], m[7], m[11]];
-            let axes = [[m[0], m[4], m[8]], [m[1], m[5], m[9]], [m[2], m[6], m[10]]];
-            // Every face the triangle test below accepts lies in the host's
-            // bounds, so a host whose bounds miss the drawing's plane or the
-            // shape within it is skipped without walking its triangles.
-            let [min, max] = package.bounds_mm();
-            let corners = (0..8).map(|index| {
-                let pick = |axis: usize| {
-                    if index >> axis & 1 == 0 {
-                        min[axis]
-                    } else {
-                        max[axis]
-                    }
-                };
-                sub([pick(0), pick(1), pick(2)], origin)
-            });
-            let ranges = corners.fold([[f64::INFINITY, f64::NEG_INFINITY]; 3], |mut ranges, p| {
-                for (range, axis) in ranges.iter_mut().zip(axes) {
-                    let value = dot(p, axis);
-                    range[0] = range[0].min(value);
-                    range[1] = range[1].max(value);
-                }
-                ranges
-            });
-            if ranges[2][0] > plane_mm
-                || ranges[2][1] < -plane_mm
-                || (0..2).any(|i| ranges[i][0] >= high[i] || ranges[i][1] <= low[i])
-            {
+            let to_shape = to_drawing.compose(host.transform);
+            let area_mm2 = shape.shared_with(package, to_shape)[usize::from(facing < 0.0)];
+            if area_mm2 <= 0.0 {
                 continue;
             }
-            let vertices = package.vertices();
-            let facing = package.triangles().iter().find_map(|triangle| {
-                let [a, b, c] = triangle.vertex_indices.map(|index| {
-                    vertices
-                        .get(index as usize)
-                        .map(|vertex| vertex.position_mm)
-                });
-                let [a, b, c] = [a?, b?, c?];
-                let normal = cross(sub(b, a), sub(c, a));
-                let length = dot(normal, normal).sqrt();
-                if length < ROUNDING {
-                    return None;
-                }
-                let cosine = dot(normal, axes[2]) / length;
-                if cosine.abs() < 1.0 - APPROXIMATION
-                    || [a, b, c]
-                        .iter()
-                        .any(|p| dot(sub(*p, origin), axes[2]).abs() > plane_mm)
-                {
-                    return None;
-                }
-                let uv =
-                    [a, b, c].map(|p| [dot(sub(p, origin), axes[0]), dot(sub(p, origin), axes[1])]);
-                let overlaps = (0..2).all(|i| {
-                    uv.iter().map(|p| p[i]).fold(f64::INFINITY, f64::min) < high[i] - plane_mm
-                        && uv.iter().map(|p| p[i]).fold(f64::NEG_INFINITY, f64::max)
-                            > low[i] + plane_mm
-                });
-                overlaps.then_some(cosine.signum())
-            });
             // A shape around the whole part pushed through all of it would
             // mill the part away: it was drawn around the part, not on it.
-            let depth = [distance_mm.min(0.0), distance_mm.max(0.0)];
-            let milled_away = || {
-                polygon
-                    .get_or_init(|| loop_polygon(segments))
-                    .as_ref()
-                    .is_some_and(|polygon| {
-                        vertices.iter().all(|vertex| {
-                            let p = sub(vertex.position_mm, origin);
-                            let along = dot(p, axes[2]);
-                            along >= depth[0] - plane_mm
-                                && along <= depth[1] + plane_mm
-                                && within_loop(
-                                    polygon,
-                                    [dot(p, axes[0]), dot(p, axes[1])],
-                                    plane_mm,
-                                )
-                        })
-                    })
-            };
-            if let Some(facing) = facing.filter(|_| !milled_away()) {
-                hosts.push((host, to_host, facing, package.producer_feature_id()));
+            let depth = [drawn_distance.min(0.0), drawn_distance.max(0.0)];
+            let milled_away = package.vertices().iter().all(|vertex| {
+                let [x, y, along] = to_shape.transform_point(vertex.position_mm);
+                along >= depth[0] - plane_mm
+                    && along <= depth[1] + plane_mm
+                    && within_loop(&shape.polygon, [x, y], plane_mm)
+            });
+            if !milled_away {
+                hosts.push((host, area_mm2, package.producer_feature_id()));
             }
         }
         // Pushing into a part mills it. Pulled out of a plain part the shape
         // stays a part of its own (the other Push/Pull paths make it), as
         // assembled parts are separate bodies, not bosses on each other.
-        let Some(&(host, to_host, facing, target)) = hosts
-            .iter()
-            .find(|(_, _, facing, _)| distance_mm * facing < 0.0)
+        // While a group is open, only its parts are worked on.
+        let (inside, outside): (Vec<_>, Vec<_>) = hosts
+            .into_iter()
+            .partition(|(host, ..)| reach.holds(&host.instance_path));
+        let Some(((host, _, target), others)) = most_covered(inside, |(_, area, _)| *area) else {
+            return match outside.first() {
+                _ if pending => Some(Err(DrawnShapeRefusal::ExactPending)),
+                Some((host, ..)) => Some(Err(DrawnShapeRefusal::PartOutsideContext {
+                    part: host.occurrence_name.clone(),
+                })),
+                None => None,
+            };
+        };
+        let Some((to_host, scale)) = inverse_of(host.transform)
+            .and_then(|inverse| without_scale(inverse.compose(drawn_world)))
         else {
-            return pending.then_some(Err(DrawnShapeRefusal::ExactPending));
+            return Some(Err(DrawnShapeRefusal::PartStretched {
+                part: host.occurrence_name.clone(),
+            }));
         };
         let amount_mm = distance_mm.abs();
         // The tool covers [start, start + length] along the face's outward
-        // normal: into the part and a millimetre out of it.
-        let (start, length) = (-amount_mm, amount_mm + 1.0);
+        // normal: into the part and a millimetre out of it, at the part's own scale.
+        let depth_mm = drawn_distance.abs() * scale;
+        let (start, length) = (-depth_mm, depth_mm + 1.0);
         let offset = if facing > 0.0 {
             start
         } else {
             -(start + length)
         };
-        let definition_id = host.definition_id();
+        let definition_id = host.definition_id;
         let definition = snapshot.definition(definition_id)?;
         let tool_body = BodyId(
             definition
@@ -878,7 +1073,7 @@ impl KetchupApp {
                 profile,
                 tool_name.clone(),
                 FeatureKind::Profile {
-                    segments: segments.to_vec(),
+                    segments: scaled_segments(segments, scale),
                     closed: true,
                 },
             ),
@@ -914,26 +1109,93 @@ impl KetchupApp {
                 by_feature_id: boolean,
             },
         ];
-        commands.extend(consumed(snapshot, drawn));
+        commands.extend(consumed(snapshot, &BTreeSet::from([drawn.id()])));
         let batch = CommandBatch::new(commands);
         // The result must be one the exact evaluator can build.
         let buildable = self
             .prepare_manual_push_pull_proposal(batch.clone())
-            .and_then(|proposal| proposal.preview(&self.document))
-            .is_some_and(|preview| {
-                ExactBRepGraph::from_snapshot(&preview, definition_id, boolean).is_ok()
+            .is_ok_and(|proposal| {
+                proposal.preview(&self.document).is_some_and(|preview| {
+                    ExactBRepGraph::from_snapshot(&preview, definition_id, boolean).is_ok()
+                })
             });
         if !buildable {
             return Some(Err(DrawnShapeRefusal::NotBuildable {
-                part: host.name().to_owned(),
+                part: host.occurrence_name.clone(),
             }));
         }
         Some(Ok(DrawnShapeEdit {
-            change: DrawnShapeChange::Definition(batch),
-            part: host.name().to_owned(),
+            change: DrawnShapeChange::Definition {
+                definition_id,
+                batch,
+            },
+            part: host.occurrence_name.clone(),
             kind: DrawnShapeKind::Pocket,
             amount_mm,
+            left_uncut: (others.into_iter())
+                .map(|(other, ..)| other.occurrence_name)
+                .collect(),
         }))
+    }
+
+    /// While a typed value corrects a cut made with a drawn outline, the solid of the cut
+    /// part `definition_id` before that cut.
+    fn uncut_solid(&self, definition_id: DefinitionId) -> Option<&Arc<ExactBodyPackage>> {
+        if !matches!(
+            self.push_pull.smart_planning,
+            Some(SmartPushPullPlanning::TipReplacement(_))
+        ) {
+            return None;
+        }
+        let uncut = self.current_last_push_pull()?.uncut.as_ref()?;
+        (uncut.definition_id() == definition_id).then_some(uncut)
+    }
+
+    /// Commits `edit` once the exact worker has built the part it changes; the
+    /// outer error is the worker's refusal, and then nothing was committed.
+    fn commit_drawn_shape(
+        &mut self,
+        edit: &DrawnShapeEdit,
+    ) -> Result<Result<(), Rejection>, Rejection> {
+        match &edit.change {
+            DrawnShapeChange::Program { source, consumed } => {
+                let calculated =
+                    (self.exact.confirmed_plan.take()).filter(|planned| planned.source == *source);
+                let planned = match calculated {
+                    Some(planned) => planned,
+                    None => match ketchup_application::plan_rule_program(&self.document, source) {
+                        Ok(plan) => PlannedProgramEdit {
+                            changes: Vec::new(),
+                            source: source.clone(),
+                            plan,
+                        },
+                        Err(error) => return Ok(Err(self.program_refusal(error.rejection()))),
+                    },
+                };
+                let planned = self.check_program_part(planned, &edit.part)?;
+                Ok(self.publish_planned(planned, consumed.clone()))
+            }
+            DrawnShapeChange::Definition {
+                definition_id,
+                batch,
+            } => {
+                let proposal = match self.prepare_manual_push_pull_proposal(batch.clone()) {
+                    Ok(proposal) => proposal,
+                    Err(refusal) => return Ok(Err(refusal.rejection(&self.catalog))),
+                };
+                let Some(snapshot) = proposal.preview(&self.document) else {
+                    return Ok(Err(self.catalog.refusal("error-preview-stale")));
+                };
+                let candidate = self.evaluate_candidate(snapshot.clone(), *definition_id)?;
+                Ok(self
+                    .commit_candidate(&snapshot, candidate.as_deref(), |document| {
+                        proposal
+                            .commit(document)
+                            .map_err(|error| failed("drawn_shape.commit", error))
+                    })
+                    .map_err(|error| self.catalog.refusal_because("error-preview-stale", error)))
+            }
+        }
     }
 
     /// Starts the Push/Pull of a drawn shape into or out of a part. `None`
@@ -972,13 +1234,7 @@ impl KetchupApp {
         self.clear_push_pull_preview();
         self.push_pull.smart_planning = planning;
         self.status_key = "status-preview";
-        self.digest = self.catalog.format(
-            edit.kind.digest_key(false),
-            &BTreeMap::from([
-                ("amount", format_height(edit.amount_mm)),
-                ("part", edit.part.clone()),
-            ]),
-        );
+        self.digest = edit.digest(&self.catalog, false);
         self.tool_preview.open(DrawnShapePreview {
             canonical_digest: self.canonical_digest(),
             selection: selection.clone(),
@@ -1010,37 +1266,47 @@ impl KetchupApp {
             self.digest = self.catalog.text("error-preview-stale");
             return Some(false);
         }
-        let edit = preview.edit;
-        let applied = match &edit.change {
-            DrawnShapeChange::Program { source, consumed } => self
-                .apply_program_source_with(source.clone(), false, consumed.clone())
-                .map(|_| ())
-                .map_err(|error| error.rejection()),
-            DrawnShapeChange::Definition(batch) => {
-                match self.prepare_manual_push_pull_proposal(batch.clone()) {
-                    Some(proposal) => self
-                        .complete_mutation_with_work_recovery(|document| proposal.commit(document))
-                        .map_err(|error| {
-                            self.catalog.refusal_because("error-preview-stale", error)
-                        }),
-                    None => Err(self.catalog.refusal("error-preview-stale")),
-                }
+        let uncut = match &preview.edit.change {
+            DrawnShapeChange::Definition { definition_id, .. } => {
+                self.uncut_solid(*definition_id).cloned().or_else(|| {
+                    let current = self.document.current();
+                    let results = &self.exact.topology_results;
+                    results.get_render(&current, *definition_id).cloned()
+                })
+            }
+            DrawnShapeChange::Program { .. } => None,
+        };
+        let applied = match self.commit_drawn_shape(&preview.edit) {
+            Ok(applied) => applied,
+            Err(refusal) => {
+                // The tool and its value stay, so another depth can be typed.
+                self.report_exact_refusal(&refusal);
+                self.tool_preview.open(preview);
+                return Some(false);
             }
         };
+        let edit = preview.edit;
         if let Err(error) = applied {
             self.status_key = "error-preview-stale";
             self.digest = error.reason_text().to_owned();
             return Some(false);
         }
         self.push_pull.smart_planning = None;
+        let distance_mm = f64::from_bits(preview.distance_mm_bits);
+        self.push_pull.repeats_mm = Some(distance_mm);
+        // The shape is used up; a value typed next plans it again from the step before.
+        // A program's line is edited in the program.
+        if matches!(edit.change, DrawnShapeChange::Definition { .. }) {
+            self.remember_push_pull(preview.selection, None, distance_mm);
+            if let Some(last) = self.push_pull.last.as_mut() {
+                last.uncut = uncut;
+            }
+        }
         self.status_key = "status-ready";
-        self.digest = self.catalog.format(
-            edit.kind.digest_key(true),
-            &BTreeMap::from([
-                ("amount", format_height(edit.amount_mm)),
-                ("part", edit.part),
-            ]),
-        );
+        self.digest = edit.digest(&self.catalog, true);
+        if let DrawnShapeChange::Definition { definition_id, .. } = edit.change {
+            self.note_changed_copies_of([&definition_id]);
+        }
         Some(true)
     }
 }

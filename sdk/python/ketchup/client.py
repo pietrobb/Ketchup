@@ -892,8 +892,12 @@ class Document:
                             "translation_mm": [0, 0, 0], "rotation": {"axis": list(axis),
                             "pivot_mm": list(pivot_mm), "angle_degrees": angle_degrees}}])
 
-    def copy(self, occurrence_ids, translation_mm):
-        return self.apply([{"operation": "copy", "selector": _selector(occurrence_ids),
+    def copy(self, occurrence_ids, translation_mm, *, group_ids=()):
+        """Copy parts, and whole groups by `group_ids`: each group into a new group."""
+        selector = _selector(occurrence_ids)
+        if group_ids:
+            selector = {**selector, "type": "roots", "group_ids": list(group_ids)}
+        return self.apply([{"operation": "copy", "selector": selector,
                             "translation_mm": list(translation_mm)}])
 
     def set_color(self, occurrence_ids, color):

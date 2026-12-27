@@ -1,6 +1,5 @@
 //! Definition-local groups are addressed by owner and instance path, never root group IDs.
 use crate::*;
-use ketchup_model::document::InstancePathStep;
 
 impl KetchupApp {
     pub(crate) fn show_local_component_outliner(&mut self, ui: &mut egui::Ui) -> bool {
@@ -41,19 +40,18 @@ impl KetchupApp {
             group.key().definition_id == resolved.definition_id && group.parent() == parent
         }) {
             let path = prefix.with_step(InstancePathStep::Group(group.key().local_id));
-            let members = scene
-                .iter()
+            let members = (scene.iter())
                 .filter(|item| path.is_prefix_of(&item.instance_path))
-                .map(|item| item.instance_path.clone())
-                .collect::<BTreeSet<_>>();
+                .count();
             let label = self.catalog.format(
                 "outliner-group",
                 &BTreeMap::from([
                     ("name", group.name().to_owned()),
-                    ("count", members.len().to_string()),
+                    ("count", members.to_string()),
                 ]),
             );
-            let selected = !members.is_empty() && members == self.selected_instance_paths();
+            let object = PickedObject::LocalGroup(path.clone());
+            let selected = self.object_is_selected(&object);
             let (_, header, _) = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id(("local-group", &path)),
@@ -61,17 +59,11 @@ impl KetchupApp {
             )
             .show_header(ui, |ui| ui.selectable_label(selected, label))
             .body(|ui| self.show_local_group_level(ui, snapshot, &path, scene));
-            if header.inner.clicked() {
-                self.end_transform_correction();
-                self.selection.clear();
-                self.selection.occurrences = members;
-                self.digest = self.catalog.format(
-                    "digest-selected-group",
-                    &BTreeMap::from([
-                        ("name", group.name().to_owned()),
-                        ("count", self.selection_count().to_string()),
-                    ]),
-                );
+            if header.inner.double_clicked() {
+                self.enter_object(&object);
+            } else if header.inner.clicked() {
+                let additive = ui.input(|input| input.modifiers.shift);
+                self.select_object(object, additive);
             }
         }
         for item in scene.iter().filter(|item| {
@@ -82,23 +74,10 @@ impl KetchupApp {
                     Some(InstancePathStep::Occurrence(_))
                 )
         }) {
-            let label = self.catalog.format(
-                "outliner-instance",
-                &BTreeMap::from([
-                    ("name", item.occurrence_name.clone()),
-                    (
-                        "visibility",
-                        if item.visible { "◉" } else { "○" }.to_owned(),
-                    ),
-                ]),
-            );
-            let response = ui.selectable_label(self.selection.contains(&item.instance_path), label);
-            if response.double_clicked() {
-                self.enter_occurrence_context(item.instance_path.clone());
-            } else if response.clicked() {
-                let additive = ui.input(|input| input.modifiers.shift);
-                self.select_from_outliner(item.instance_path.clone(), additive);
-            }
+            let part = OutlinerOccurrence::of(item);
+            crate::app::outliner::list_row(ui, &part.instance_path, |ui| {
+                self.show_part_row(ui, &part, part.name.clone(), None);
+            });
         }
     }
 

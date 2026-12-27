@@ -44,7 +44,6 @@ use ketchup_model::{
         RuleProgramSource, Snapshot, VerifiedProposalCommit,
     },
     exact_product::ExactResultRegistry,
-    tolerance::ROUNDING,
 };
 use ketchup_rejection::Rejection;
 use serde::{Deserialize, Serialize};
@@ -105,6 +104,7 @@ use rejection_records::{failed_because, failure, planning_failure, record_reject
 mod room_areas;
 mod running_programs;
 mod saved_views;
+mod selection_view;
 use saved_views::saved_views_json;
 #[cfg(test)]
 mod tests;
@@ -1851,218 +1851,6 @@ impl LiveBridge {
         }
     }
 
-    fn selected_context(app: &KetchupApp) -> Value {
-        let snapshot = app.document.current();
-        let paths = app.selected_instance_paths();
-        if paths.len() > MAX_SELECTION {
-            return json!({"state":"selection_limit"});
-        }
-        let selected_paths = paths
-            .iter()
-            .map(|path| {
-                json!({"root_occurrence_id":path.root_occurrence().0,
-                "steps":path.steps().iter().map(|step| match step {
-                    ketchup_model::document::InstancePathStep::Group(id) =>
-                        json!({"kind":"group","local_id":id.0}),
-                    ketchup_model::document::InstancePathStep::Occurrence(id) =>
-                        json!({"kind":"occurrence","local_id":id.0}),
-                }).collect::<Vec<_>>()})
-            })
-            .collect::<Vec<_>>();
-        if app.selection.topological.is_empty() {
-            return json!({"state":if app.selection.selected_group.is_some() {"group_only"}
-                else if paths.is_empty() {"empty"} else {"part_only"},
-                "instance_paths":selected_paths,"selected_group_id":app.selection.selected_group.map(|id|id.0),
-                "pin_pair":Value::Null});
-        }
-        if app.selection.topological.len() != 1 || paths.len() != 1 {
-            return json!({"state":"multiple_topological_elements",
-                "instance_paths":selected_paths,"pin_pair":Value::Null});
-        }
-        let target = app.selection.topological[0]
-            .1
-            .resolve_current(&snapshot, &app.exact.topology_results);
-        let Ok(target) = target else {
-            return json!({"state":"stale_topology","instance_paths":selected_paths,
-                "pin_pair":Value::Null});
-        };
-        let reference = &target.reference;
-        let edges = snapshot
-            .resolve_instance_path(&target.instance_path)
-            .ok()
-            .and_then(|instance| {
-                app.exact
-                    .topology_results
-                    .get_render(&snapshot, instance.definition_id)
-            })
-            .map(|package| {
-                let ordinal = package
-                    .topological_references()
-                    .iter()
-                    .filter(|candidate| candidate.kind == reference.kind)
-                    .position(|candidate| candidate == reference);
-                package
-                    .edge_evidence()
-                    .iter()
-                    .filter(|edge| match (reference.kind, ordinal) {
-                        (ketchup_model::topology::TopologicalElementKind::Edge, Some(index)) => {
-                            edge.edge_ordinal == index as u32
-                        }
-                        (ketchup_model::topology::TopologicalElementKind::Face, Some(index)) => {
-                            edge.adjacent_face_ordinals.contains(&(index as u32))
-                        }
-                        _ => false,
-                    })
-                    .cloned()
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        let matches = snapshot
-            .pin_joints()
-            .filter_map(|joint| {
-                let bindings = joint.physical_hole_pairs.as_ref()?;
-                let projection =
-                    ketchup_model::pin_joint::project_pin_joint_contract(&snapshot, joint).ok()?;
-                Some(
-                    bindings
-                        .iter()
-                        .zip(projection.pairs.iter())
-                        .enumerate()
-                        .filter_map(|(index, (binding, pair))| {
-                            let (hole, side) = if target.instance_path == pair.first.instance_path {
-                                (&pair.first, "first")
-                            } else if target.instance_path == pair.second.instance_path {
-                                (&pair.second, "second")
-                            } else {
-                                return None;
-                            };
-                            let linear_mm = snapshot.tolerance().linear_mm();
-                            let matches_hole = edges.iter().any(|edge| {
-                                let (Some(radius), Some(center), Some(axis)) = (
-                                    edge.circle_radius_mm,
-                                    edge.axis_origin_mm,
-                                    edge.unit_axis_direction,
-                                ) else {
-                                    return false;
-                                };
-                                let delta = std::array::from_fn::<_, 3, _>(|i| {
-                                    center[i] - hole.entry_local_mm[i]
-                                });
-                                let depth = (0..3)
-                                    .map(|i| delta[i] * hole.inward_unit_local[i])
-                                    .sum::<f64>();
-                                (radius - hole.diameter_mm / 2.0).abs() <= linear_mm
-                                    && (0..3)
-                                        .map(|i| axis[i] * hole.inward_unit_local[i])
-                                        .sum::<f64>()
-                                        .abs()
-                                        >= 1.0 - ROUNDING
-                                    && depth >= -linear_mm
-                                    && depth <= hole.depth_mm + linear_mm
-                                    && (0..3)
-                                        .map(|i| {
-                                            (delta[i] - depth * hole.inward_unit_local[i]).powi(2)
-                                        })
-                                        .sum::<f64>()
-                                        <= linear_mm * linear_mm
-                            });
-                            matches_hole.then(|| {
-                                json!({"joint_id":joint.id.0,
-                    "joint_name":joint.name,"pair_index":index,
-                    "first_pocket_feature_id":binding.first_pocket_feature_id.0,
-                    "second_pocket_feature_id":binding.second_pocket_feature_id.0,
-                    "selected_side":side})
-                            })
-                        })
-                        .collect::<Vec<_>>(),
-                )
-            })
-            .flatten()
-            .take(2)
-            .collect::<Vec<_>>();
-        json!({"state":if matches.len() == 1 {"pin_pair"}
-            else if matches.is_empty() {"topological_element"} else {"ambiguous_pin_pair"},
-            "instance_paths":selected_paths,
-            "topology":{"definition_id":reference.definition_id.0,
-                "source_feature_id":reference.source_feature_id.0,
-                "producer_feature_id":reference.producer_feature_id.0,
-                "kind":match reference.kind {
-                    ketchup_model::topology::TopologicalElementKind::Face => "face",
-                    ketchup_model::topology::TopologicalElementKind::Edge => "edge",
-                    ketchup_model::topology::TopologicalElementKind::Vertex => "vertex",
-                }},
-            "program":program_pick::describe(app, &snapshot, &target.instance_path, reference),
-            "pin_pair":if matches.len() == 1 {matches.into_iter().next()} else {None}})
-    }
-
-    /// The selection an edit may be guarded by: root occurrences outside groups.
-    fn selection(app: &KetchupApp) -> Result<Vec<u64>, &'static str> {
-        let ids = Self::viewed_selection(app)?;
-        Self::root_ids(app, &ids)?;
-        Ok(ids)
-    }
-
-    /// The selection the window shows and an image frames: visible root
-    /// occurrences, members of groups included (the `selection` action selects
-    /// them by ID, e.g. the studs of one wall).
-    pub(crate) fn viewed_selection(app: &KetchupApp) -> Result<Vec<u64>, &'static str> {
-        if !app.selection.edit_context.is_empty()
-            || app.selection.selected_group.is_some()
-            || !app.selection.topological.is_empty()
-            || app.selected_instance_paths().iter().any(|p| !p.is_root())
-        {
-            return Err("unsupported_selection_scope");
-        }
-        let selected = app.selected_occurrence_ids();
-        if selected.len() > MAX_SELECTION {
-            return Err("selection_limit");
-        }
-        let ids: Vec<_> = selected.iter().map(|id| id.0).collect();
-        Self::visible_root_ids(app, &ids)?;
-        Ok(ids)
-    }
-
-    fn root_ids(app: &KetchupApp, ids: &[u64]) -> Result<(), &'static str> {
-        if ids.is_empty() {
-            return Ok(());
-        }
-        let snapshot = app.document.current();
-        for id in ids {
-            let occurrence = snapshot
-                .occurrence(OccurrenceId(*id))
-                .ok_or("entity_not_found")?;
-            if occurrence.parent().is_some() {
-                return Err("unsupported_selection_scope");
-            }
-        }
-        Self::visible_root_ids(app, ids)
-    }
-
-    fn visible_root_ids(app: &KetchupApp, ids: &[u64]) -> Result<(), &'static str> {
-        let snapshot = app.document.current();
-        for id in ids {
-            let occurrence = snapshot
-                .occurrence(OccurrenceId(*id))
-                .ok_or("entity_not_found")?;
-            let tag_hidden = occurrence
-                .tags()
-                .iter()
-                .any(|tag| snapshot.tag(*tag).is_some_and(|tag| !tag.visible()));
-            if !occurrence.visible() || tag_hidden {
-                return Err("selection_hidden");
-            }
-        }
-        let selectable: BTreeSet<_> = app
-            .active_scene_query()
-            .into_iter()
-            .filter(|o| o.visible && o.instance_path.is_root())
-            .map(|o| o.instance_path.root_occurrence().0)
-            .collect();
-        if ids.iter().any(|id| !selectable.contains(id)) {
-            return Err("unsupported_selection_scope");
-        }
-        Ok(())
-    }
     fn require_request_authority(cancelled: &AtomicBool) -> Result<(), &'static str> {
         if cancelled.load(Ordering::Acquire) {
             Err("request_cancelled")
@@ -2328,7 +2116,7 @@ impl LiveBridge {
         program
             .validate()
             .map_err(|error| failure("invalid_program", error.to_string(), json!({})))?;
-        Self::program_scope(app, &program)?;
+        let program = Self::scoped_program(app, program, requester)?;
         // A move, turn, delete, colour or mirror of program parts is written into the program instead
         // of detaching it; one the program cannot express is refused.
         let rewritten = app
@@ -2374,7 +2162,7 @@ impl LiveBridge {
             before: app.live_bridge_stamp(),
             selection,
             proposal,
-            program: rewritten,
+            program: rewritten.map(|edit| edit.source),
             candidate,
             save_path,
             timeout_ms,
@@ -2867,7 +2655,7 @@ impl LiveBridge {
         }
     }
 
-    /// `command` is `AppCommand::Undo` or `AppCommand::Redo`.
+    /// `command`, `AppCommand::Undo` or `AppCommand::Redo`, of a step; no view's place is one.
     fn undo_or_redo(
         app: &mut KetchupApp,
         expected: &Option<Stamp>,
@@ -2878,7 +2666,7 @@ impl LiveBridge {
         let undo = command == AppCommand::Undo;
         Self::guard(app, expected)?;
         Self::available(app, ui_busy)?;
-        if !app.command_enabled(command) {
+        if !(if undo { app.can_undo() } else { app.can_redo() }) {
             return Err(if undo {
                 "undo_unavailable"
             } else {
@@ -2964,7 +2752,7 @@ impl LiveBridge {
                 "image_protocol":{"version":IMAGE_PROTOCOL_VERSION,"capabilities":["capture_mode","capture_metadata","render_metadata","variable_size","selection_framing","detail_selection_framing"],"capture_modes":["offscreen","visible_viewport"],"default_capture_mode":"offscreen","framing_modes":["viewport","selection","detail_selection"],"default_framing":"viewport","min_side_px":MIN_IMAGE_SIDE_PX,"max_side_px":MAX_IMAGE_SIDE_PX,"default_side_px":512},
                 "busy":!self.busy_diagnostics(app, ui_busy).is_empty(),"busy_reasons":self.busy_diagnostics(app, ui_busy),"read_only":app.file.review_candidate.is_some(),
                 "selection":Self::viewed_selection(app).ok(),"selection_scope":"root_occurrences_only",
-                "selected_context":Self::selected_context(app),"picked_annotation":app.picked_annotation_summary(),
+                "selected_context":Self::selected_context(app),"picked_annotation":app.picked_annotation_summary(),"model_dimensions":app.model_dimensions_summary(),
                 "undo_steps":app.undo_step_count(),"redo_steps":app.redo_step_count(),
                 "pending_proposal_id":self.pending.as_ref().map(|p|p.id),
                 "limits":{"request_frame_bytes":MAX_REQUEST_FRAME_BYTES,"response_frame_bytes":MAX_RESPONSE_FRAME_BYTES,"image_frame_bytes":MAX_IMAGE_FRAME_BYTES,"queue":QUEUE_CAPACITY,"selection":MAX_SELECTION,"apply_verify_timeout_ms":MAX_APPLY_VERIFY_TIMEOUT_MS,"batch_jobs":limits::BATCH_JOBS},"methods":methods::METHODS}),
@@ -3104,7 +2892,7 @@ impl LiveBridge {
                 program
                     .validate()
                     .map_err(|error| failure("invalid_program", error.to_string(), json!({})))?;
-                Self::program_scope(app, &program)?;
+                let program = Self::scoped_program(app, program, self.requester(ui_busy))?;
                 let rewritten = app
                     .program_edit_source(&program)
                     .transpose()
@@ -3128,7 +2916,7 @@ impl LiveBridge {
                     epoch: app.document.mutation_epoch(),
                     selection,
                     proposal,
-                    program: rewritten,
+                    program: rewritten.map(|edit| edit.source),
                 });
                 Ok(value)
             }
