@@ -45,3 +45,12 @@ for side, face in ((left, "x+"), (right, "x-")):
 for i in range(SHELVES):
     for side in (left, right):
         joint("shelves/%d" % (i + 1), side, kind = "shelf_pins", max_gap = 2)
+
+# A click on a part shows what it is and what it is for.
+for side, name in ((left, "Left side"), (right, "Right side")):
+    describe(side, title = name, note = "Carries the bottom, the top and the pins the shelves rest on.")
+describe(bottom, title = "Bottom", note = "Joins the sides and carries what stands on it.")
+describe(top, title = "Top", note = "Joins the sides and closes the cabinet from above.")
+describe("carcass/back", title = "Back panel", note = "Closes the back and keeps the carcass square.")
+for i in range(SHELVES):
+    describe("shelves/%d" % (i + 1), title = "Shelf %d" % (i + 1), note = "Rests on pins, so it can be moved up or down.")

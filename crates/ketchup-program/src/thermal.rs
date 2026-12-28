@@ -196,6 +196,44 @@ pub struct ThermalCheck {
 }
 
 impl ThermalCheck {
+    /// Whether U (or R), the inner surface, the design state without condensation
+    /// and the annual balance are met; `None` for one left open.
+    fn met(&self) -> [Option<bool>; 4] {
+        let met = |status: &str| match status {
+            "pass" => Some(true),
+            "fail" => Some(false),
+            _ => None,
+        };
+        [
+            met(&self.transmittance),
+            met(&self.surface),
+            // Where vapour condenses is found, though it is no verdict.
+            met(&self.condensation).or((!self.condenses_in.is_empty()).then_some(false)),
+            match &self.annual_balance {
+                AnnualBalance::Calculated { .. } => Some(self.annual_balance.warning().is_none()),
+                AnnualBalance::NotVerified { reason } => {
+                    (*reason == BalanceSkip::NoCondensingInterface).then_some(true)
+                }
+            },
+        ]
+    }
+
+    /// Whether all that the issue of this build-up tells was found here and is
+    /// met in `other`: only then did an edit between the two bring or clear it.
+    pub(crate) fn told_is_met_in(&self, other: &Self) -> bool {
+        let failed = self.status == "fail";
+        let annual = self.annual_balance.warning().is_some();
+        (self.met().into_iter().zip(other.met()).enumerate())
+            .filter(|(index, (met, _))| {
+                if failed {
+                    *index < 2 && *met == Some(false)
+                } else {
+                    *met != Some(true) && (*index < 3 || annual)
+                }
+            })
+            .all(|(_, sides)| sides == (Some(false), Some(true)))
+    }
+
     pub(crate) fn surface_factors(&self) -> (Option<f64>, Option<f64>) {
         match (self.f_rsi, self.f_rsi_cr) {
             (Some(f), Some(cr)) => (Some(thousandths(f)), Some(thousandths(cr))),
@@ -251,7 +289,7 @@ impl ThermalReport {
                 .join(", ");
                 Issue {
                     source_lines: Vec::new(),
-                    subject: None,
+                    subject: Some(check.name.clone()),
                     severity: if failed {
                         Severity::Error
                     } else {

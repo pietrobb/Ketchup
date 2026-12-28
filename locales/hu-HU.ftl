@@ -738,6 +738,7 @@ feature-kind-removed = Másik testtel kivágott nyílás
 feature-kind-common = Az alkatrész erre a testre lett vágva
 feature-kind-joined = Az alkatrészhez csatolt test
 feature-not-described = A program nem mondja meg, mire való.
+part-not-described = Nincs leírva, mire való ez az alkatrész.
 part-card-pending = A program alkatrészleírásainak beolvasása még tart.
 part-card-failed = Az alkatrészeket leíró program már nem futtatható, ezért a leírásai nem jeleníthetők meg.
 selection-measures-size = Méret X × Y × Z: { $size } mm

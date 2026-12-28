@@ -1,4 +1,5 @@
 //! Separate accepted edits, declared intent and exact evidence; absence is not a pass.
+use ketchup_program::near_gap::NEAR_GAP;
 use ketchup_program::snap_fit::SnapStatus;
 use ketchup_program::{Issue, ProgramModel, Report, Severity};
 use serde_json::{Value, json};
@@ -201,6 +202,28 @@ fn snap_fit_summary(report: &Report, model: &ProgramModel) -> Value {
     })
 }
 
+/// The measured gaps under 1 mm the program does not say are meant; null without
+/// one. Whether each is a slip or meant is open until it is closed or stated.
+fn near_gaps(report: &Report) -> Value {
+    // The issue past the last one listed names no parts.
+    let (pairs, more): (Vec<_>, Vec<_>) = (report.issues.iter())
+        .filter(|issue| issue.kind == NEAR_GAP)
+        .partition(|issue| !issue.parts.is_empty());
+    if pairs.is_empty() && more.is_empty() {
+        return Value::Null;
+    }
+    json!({
+        "state": "incomplete",
+        "count": pairs.len(),
+        "more_left_out": !more.is_empty(),
+        "pairs": pairs.iter().take(8).map(|issue| json!({
+            "parts": issue.parts, "found": issue.message, "where_mm": issue.where_mm,
+        })).collect::<Vec<_>>(),
+        "missing": "Whether these gaps are meant: close each, or state it with expect_gap(a, b, mm), which then checks it, or by a joint() of the two with max_gap of at most 1 mm.",
+        "details": "program action=report section=issues: every near_gap with its place and hint",
+    })
+}
+
 /// Whether the issue says that a check is open, not that it found something. A
 /// member that only may not be carried is a warning.
 fn leaves_open(issue: &Issue) -> bool {
@@ -215,6 +238,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
     let unverified = report.issues.iter().any(leaves_open);
     let thermal = thermal_summary(report, model);
     let snap_fit = snap_fit_summary(report, model);
+    let near_gaps = near_gaps(report);
     let distances = exact.map(|value| &value["distance_measurements_state"]);
     let distance_incomplete = distances.is_some_and(|value| value == "incomplete");
     let required_exact_distances = !ketchup_program::exact::measured_pairs(model).is_empty();
@@ -326,6 +350,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
     } else if !exact_complete
         || partial
         || unverified
+        || !near_gaps.is_null()
         || distance_incomplete
         || tools_open
         || thermal["state"] == "incomplete"
@@ -366,6 +391,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
         "workshop_tools": tools,
         "thermal": thermal,
         "snap_fit": snap_fit,
+        "near_gaps": near_gaps,
         "not_assessed": not_assessed
     });
     name_unchecked_travel(&mut summary, model, None);
@@ -1073,6 +1099,68 @@ snap_fit('lid', clip, root = (0, 0, 4), tip = (0, 9.6, 4), bend = (1, 0, 0), def
         assert_eq!(state("member_not_carried", Warning), "incomplete");
         assert_eq!(state("member_not_carried", Error), "failed");
         assert_eq!(state("floating_part", Warning), "passed");
+    }
+
+    /// Review run 1869: a gap of 0.4 mm left the summary incomplete while it was
+    /// only suspected, and passed it, unnamed, once it was measured.
+    #[test]
+    fn a_measured_near_gap_is_no_pass_until_it_is_closed_or_stated() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let summarized = |x: f64, rest: &str| {
+            let source = format!(
+                "post = box('post', (50, 50, 500), grounded = True)
+shelf = box('shelf', (100, 50, 20), at = ({x}, 0, 100), grounded = True)
+{rest}"
+            );
+            let (evaluated, report) =
+                ketchup_program::run("gap.star", &source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.issues);
+            let kinds = (report.issues.iter())
+                .map(|issue| issue.kind)
+                .collect::<Vec<_>>();
+            (summary(&report, &evaluated.model, Some(&exact)), kinds)
+        };
+        let (measured, kinds) = summarized(50.5, "");
+        assert_eq!(kinds, ["near_gap"]);
+        assert_eq!(measured["state"], "incomplete", "{measured:#}");
+        let gaps = &measured["near_gaps"];
+        assert_eq!(gaps["count"], 1, "{measured:#}");
+        assert_eq!(gaps["pairs"][0]["parts"], json!(["post", "shelf"]));
+        let found = gaps["pairs"][0]["found"].as_str().unwrap();
+        assert!(found.contains("0.5 mm apart, under 1 mm"), "{measured:#}");
+        assert_eq!(
+            gaps["pairs"][0]["where_mm"],
+            json!([[50.0, 0.0, 100.0], [50.5, 50.0, 120.0]])
+        );
+
+        // Not measured yet: open as before, and no gap is claimed.
+        let bored = "hole(shelf, 'z+', at = (50, 25), diameter = 8, depth = 10)";
+        let (suspected, kinds) = summarized(50.5, bored);
+        assert_eq!(kinds, ["near_gap_unverified"]);
+        assert_eq!(suspected["state"], "incomplete", "{suspected:#}");
+        assert_eq!(suspected["near_gaps"], Value::Null);
+
+        // Stated as meant, or closed.
+        for (x, rest) in [
+            (50.5, "expect_gap(post, shelf, 0.5)"),
+            (50.5, "joint(post, shelf, kind = 'glue', max_gap = 0.5)"),
+            (50.0, ""),
+        ] {
+            let (passed, kinds) = summarized(x, rest);
+            assert_eq!(kinds, Vec::<&str>::new(), "{rest}");
+            assert_eq!(passed["state"], "passed", "{rest}{passed:#}");
+            assert_eq!(passed["near_gaps"], Value::Null);
+        }
+
+        // More pairs than are listed: the first are named and the rest told.
+        let row = "for i in range(120):
+    a = box('a%d' % i, (10, 10, 10), at = (1000 + i * 100, 0, 0), grounded = True)
+    b = box('b%d' % i, (10, 10, 10), at = (1010.4 + i * 100, 0, 0), grounded = True)";
+        let (many, _) = summarized(50.0, row);
+        assert_eq!(many["state"], "incomplete");
+        assert_eq!(many["near_gaps"]["count"], 100);
+        assert_eq!(many["near_gaps"]["more_left_out"], true);
+        assert_eq!(many["near_gaps"]["pairs"].as_array().unwrap().len(), 8);
     }
 
     #[test]

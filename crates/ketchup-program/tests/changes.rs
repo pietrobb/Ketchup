@@ -2304,3 +2304,111 @@ fn a_tongue_only_one_report_could_evaluate_is_neither_repaired_nor_spoiled() {
     assert_eq!(rows[1].0, ChangeKind::Added, "{rows:#?}");
     assert!(rows[1].2.contains("hook"), "{rows:#?}");
 }
+
+/// Review run 1865: a wall too weak that lost a lambda read as repaired, and
+/// one too weak all along as spoiled by the edit that gave it.
+#[test]
+fn a_build_up_is_told_as_repaired_or_spoiled_only_by_what_both_reports_checked() {
+    use ChangeKind::{Added, Changed, NotComparable, Removed};
+    const LAMBDA: &str = "'lambda': 0.04, ";
+    const AIR: &str = "phi_i=50, phi_e=84, ";
+    let wall = |name: &str, wool: f64, inside: &str, lambda: &str, air: &str| {
+        format!(
+            "thermal_check('{name}', element='wall', layers=[{{'name': 'plaster', 'thickness': 15, 'lambda': 0.75, 'mu': 10}}, {inside}{{'name': 'masonry', 'thickness': 240, 'lambda': 0.30, 'mu': 10}}, {{'name': 'wool', 'thickness': {wool}, {lambda}'mu': 1}}], theta_i=20, {air}theta_e=-15)\n"
+        )
+    };
+    let program =
+        |walls: &str| format!("site('SK')\nbox('block', (100, 100, 100), grounded=True)\n{walls}");
+    let one = |wool, lambda, air| program(&wall("S", wool, "", lambda, air));
+    let (weak, sound) = (one(20.0, LAMBDA, AIR), one(200.0, LAMBDA, AIR));
+    let unread = one(20.0, "", AIR);
+    let (weak_dry, sound_dry) = (one(20.0, LAMBDA, ""), one(200.0, LAMBDA, ""));
+    // Insulated from the inside, the masonry is cold and the vapour gets there.
+    let inside = "{'name': 'inner wool', 'thickness': 200, 'lambda': 0.04, 'mu': 1}, ";
+    let wet = program(&wall("S", 20.0, inside, LAMBDA, AIR));
+    let none = program("");
+    let two =
+        |a, b| program(&[wall("A", a, "", LAMBDA, AIR), wall("B", b, "", LAMBDA, AIR)].concat());
+    let (failed, open) = ("thermal_requirement_failed", "thermal_not_verified");
+    let kinds = |before: &str, after: &str| {
+        let changes = between(before, after);
+        [failed, open].map(|kind| {
+            let mut rows: Vec<_> = (told(&changes, kind).into_iter())
+                .map(|(change, _, _)| change)
+                .collect();
+            rows.sort_by_key(|change| *change as u8);
+            rows
+        })
+    };
+
+    // What only one could check is one row that says so on the other side.
+    for (before, after) in [(&weak, &unread), (&unread, &weak)] {
+        let changes = between(before, after);
+        let rows = told(&changes, failed);
+        assert_eq!(rows.len(), 1, "{changes:#?}");
+        assert_eq!(rows[0].0, NotComparable, "{rows:#?}");
+        for (side, source) in [&rows[0].1, &rows[0].2].into_iter().zip([before, after]) {
+            let says = if source == &unread {
+                "not verified"
+            } else {
+                "U fails"
+            };
+            assert!(side.contains(says), "{rows:#?}");
+        }
+        assert_eq!(told(&changes, open), []);
+    }
+    for (what, before, after, expected) in [
+        ("repaired", &weak, &sound, [vec![Removed], vec![]]),
+        ("spoiled", &sound, &weak, [vec![Added], vec![]]),
+        (
+            "not read any more",
+            &sound,
+            &unread,
+            [vec![], vec![NotComparable]],
+        ),
+        // U was checked both times, the humidity in neither.
+        (
+            "U repaired",
+            &weak_dry,
+            &sound_dry,
+            [vec![Removed], vec![NotComparable]],
+        ),
+        (
+            "U spoiled",
+            &sound_dry,
+            &weak_dry,
+            [vec![Added], vec![NotComparable]],
+        ),
+        // Condensation is found, not left open.
+        ("made wet", &sound, &wet, [vec![], vec![Added]]),
+        ("dried", &wet, &sound, [vec![], vec![Removed]]),
+        (
+            "U repaired, made wet",
+            &weak,
+            &wet,
+            [vec![Removed], vec![Added]],
+        ),
+        ("check added", &none, &unread, [vec![], vec![Added]]),
+        ("check deleted", &weak, &none, [vec![Removed], vec![]]),
+    ] {
+        assert_eq!(kinds(before, after), expected, "{what}");
+    }
+
+    // Two build-ups stay two.
+    let changes = between(&two(20.0, 200.0), &two(200.0, 20.0));
+    let rows = told(&changes, failed);
+    assert_eq!(rows.len(), 2, "{changes:#?}");
+    assert!(
+        rows.iter().all(|(change, ..)| *change != Changed),
+        "{rows:#?}"
+    );
+    for (change, was, is) in &rows {
+        assert!(
+            match change {
+                Removed => was.contains("\"A\""),
+                _ => is.contains("\"B\""),
+            },
+            "{rows:#?}"
+        );
+    }
+}

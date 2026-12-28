@@ -738,6 +738,7 @@ feature-kind-removed = Öffnung, von einem anderen Körper ausgeschnitten
 feature-kind-common = Das Teil wurde auf diesen Körper zugeschnitten
 feature-kind-joined = Mit dem Teil verbundener Körper
 feature-not-described = Das Programm sagt nicht, wofür es da ist.
+part-not-described = Es ist nicht beschrieben, wofür dieses Teil da ist.
 part-card-pending = Die Beschreibungen der Teile aus dem Programm werden noch gelesen.
 part-card-failed = Das Programm, das die Teile beschrieben hat, läuft nicht mehr; seine Beschreibungen können nicht angezeigt werden.
 selection-measures-size = Größe X × Y × Z: { $size } mm

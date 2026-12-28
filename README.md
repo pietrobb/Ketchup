@@ -38,7 +38,18 @@ The musician designed the desk around their own equipment. After assembly, we ad
 > [!NOTE]
 > Ketchup is young and changes quickly. It is usable for the jobs described below, but expect rough edges, and keep copies of important work: the file format can still change between versions. What it does not do yet is listed [near the end](#what-ketchup-does-not-do-yet).
 
-## What's new in 0.6.7
+## What's new in 0.7.0
+
+- **Groups and components:** a click takes the whole group and a double-click opens it. Move, copy, rotate, mirror, align and delete work on whole groups, also nested ones.
+- **Drawing and solids:** draw on the flat face under the pointer, also a sloped one. Fillet, Chamfer and Shell show the finished shape before you apply it. Offset, Sweep along a clicked path, guides and typed steps are new or work in more places.
+- **What a part is for:** click a part, a hole or a slot and Ketchup says what it is and what it is for, when the program describes it, and says so when nothing does. The list of parts can be searched.
+- **Snap-fits:** `snap_fit()` estimates whether a printed plastic tongue can be snapped in and opened without breaking.
+- **Checks:** parts that almost touch, loops that overwrite a variable and machining outside the limits of the workshop are reported instead of passed.
+- **DXF and DWG:** dimensions, marks and notes follow the lines they measure, and a dimension in a scaled drawing shows the size of the model.
+
+Files that use some of the new features need this version or newer; [CHANGELOG.md](CHANGELOG.md) names them.
+
+### Highlights from 0.6.7
 
 **File > Export > SKP (SketchUp 2017)** writes a native SketchUp model without SketchUp installed. SketchUp 2017 and newer open it (checked in SketchUp 2018 and 2023) in millimetres, with equal parts as shared components that keep their Ketchup names, positions and colours.
 
@@ -134,7 +145,7 @@ From the same model you get a numbered drawing set (**File → Drawings (PDF, DX
 
 Export a `.ketchup-view` package and send it. **Ketchup Viewer** opens it read-only: your customer can orbit the model, switch your saved scenes, pick a part to see its name, material, size and notes, show your dimensions, measure between points, and add comments with arrows and the camera position, then save them in a small file to send back to you, all without being able to change the geometry. The package carries geometry, materials and notes, not your design history or programs.
 
-On Windows the Viewer is installed with Ketchup and is also available as `Ketchup-Viewer-<version>-Portable.zip`; on a Mac it is a separate `Ketchup-Viewer-<version>-macOS.dmg` download. An Android app and a static web version share its code in `viewer/`. To build and host the web version, follow the [hosting guide](viewer/web/HOSTING.md); it is not included in the 0.6.7 downloads.
+On Windows the Viewer is installed with Ketchup and is also available as `Ketchup-Viewer-<version>-Portable.zip`; on a Mac it is a separate `Ketchup-Viewer-<version>-macOS.dmg` download. An Android app and a static web version share its code in `viewer/`. To build and host the web version, follow the [hosting guide](viewer/web/HOSTING.md); it is not included in the 0.7.0 downloads.
 
 ### Let your AI assistant model it
 
