@@ -3091,69 +3091,6 @@ impl KetchupApp {
         })
     }
 
-    pub(crate) fn topological_selection_at_screen(
-        &self,
-        pointer: Pos2,
-        rect: Rect,
-        selection: &SelectionId,
-    ) -> Option<SnapshotBoundTopologicalSelection> {
-        let ray = self.view_ray(pointer, rect)?;
-        let snapshot = self.document.current();
-        let topology_results = self.topology_results_for_snapshot(&snapshot)?;
-        let projection = ExactInteractionProjection::from_snapshot(&snapshot, topology_results);
-        if let ElementId::TopologicalEdge {
-            feature_id,
-            ordinal,
-        } = selection.element
-        {
-            return projection
-                .topological_pick_current(
-                    &snapshot,
-                    topology_results,
-                    &TopologicalPickLocator {
-                        instance_path: selection.instance_path.clone(),
-                        producer_feature_id: feature_id,
-                        kind: TopologicalElementKind::Edge,
-                        ordinal,
-                    },
-                )
-                .ok();
-        }
-        let hit = projection
-            .exact_surface_picks(ray)
-            .into_iter()
-            .find(|hit| {
-                let element = self.exact_hit_element(hit);
-                hit.definition_id == selection.definition_id
-                    && hit.instance_path == selection.instance_path
-                    && (!matches!(
-                        selection.element,
-                        ElementId::Face { .. } | ElementId::TopologicalFace(_)
-                    ) || element.as_ref() == Some(&selection.element))
-            })?;
-        match selection.element {
-            ElementId::Face { .. } | ElementId::TopologicalFace(_) => hit.topological_target,
-            ElementId::Edge(ordinal) | ElementId::EdgeMidpoint(ordinal) => {
-                let producer_feature_id = topology_results
-                    .get_render(&snapshot, selection.definition_id)?
-                    .producer_feature_id();
-                projection
-                    .topological_pick_current(
-                        &snapshot,
-                        topology_results,
-                        &TopologicalPickLocator {
-                            instance_path: selection.instance_path.clone(),
-                            producer_feature_id,
-                            kind: TopologicalElementKind::Edge,
-                            ordinal,
-                        },
-                    )
-                    .ok()
-            }
-            _ => None,
-        }
-    }
-
     pub(crate) fn exact_pick_at_screen(&self, pointer: Pos2, rect: Rect) -> Option<SelectionId> {
         self.pick_result_at_screen(pointer, rect, 8.0)
             .map(|result| result.primary.reference)

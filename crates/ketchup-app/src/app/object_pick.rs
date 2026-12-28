@@ -737,7 +737,10 @@ impl KetchupApp {
     ) {
         let pressed = target.map(|target| {
             let other = self.selection.clone();
-            self.select_pressed(target, pointer, viewport, additive);
+            let hit = self.topological_hit_at_screen(pointer, viewport, &target);
+            let pointed = (hit.as_ref()).and_then(|(face, point)| Some((face.clone(), (*point)?)));
+            self.select_pressed(target, hit.map(|(face, _)| face), additive);
+            self.selection.pointed = pointed;
             crate::gesture::PressedSelection {
                 revision: self.document_revision(),
                 other,
@@ -752,16 +755,14 @@ impl KetchupApp {
         });
     }
 
-    /// Selects `target` under `pointer`: a group or component whole, of a part the exact
-    /// face or edge there once it is known.
+    /// Selects `target` under the pointer: a group or component whole, of a part `face`, the
+    /// exact face or edge there once it is known.
     fn select_pressed(
         &mut self,
         target: SelectionId,
-        pointer: Pos2,
-        viewport: Rect,
+        face: Option<SnapshotBoundTopologicalSelection>,
         additive: bool,
     ) {
-        let face = self.topological_selection_at_screen(pointer, viewport, &target);
         let part = (self.object_of(&target.instance_path))
             .is_some_and(|object| object.is_part(&target.instance_path));
         if !part {

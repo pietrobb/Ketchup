@@ -133,6 +133,41 @@ impl Part {
             .collect()
     }
 
+    /// The body at `point` of a flat face looking along `normal`, told as in
+    /// [`Part::face_features`]: `Some(None)` where that is the part itself or several bodies are
+    /// there, `None` where no known face is.
+    #[must_use]
+    pub fn feature_at(&self, point: [f64; 3], normal: [f64; 3]) -> Option<Option<&Self>> {
+        let at = FaceSample {
+            corners: vec![point],
+            point,
+            normal,
+            label: None,
+        };
+        let slack = self.outline_slack();
+        let spans = self.face_spans();
+        (self.feature_of_spans(&spans, &at, PICK_NEAR_OUTLINE_MM))
+            .or_else(|| self.feature_of_spans(&spans, &at, slack))
+            .or_else(|| self.feature_lying_on(&self.face_frames(), &at, slack))
+    }
+
+    /// The body all of `frames` that the whole of `face` lies on are of; `None` when it lies on
+    /// none of them.
+    fn feature_lying_on(
+        &self,
+        frames: &[FaceFrame],
+        face: &FaceSample<'_>,
+        slack: f64,
+    ) -> Option<Option<&Self>> {
+        [PICK_NEAR_OUTLINE_MM, slack].into_iter().find_map(|slack| {
+            lying_on(frames, face, slack).next()?;
+            let owners = lying_on(frames, face, slack);
+            Some(alike(
+                owners.map(|frame| self.feature_of_face(&frame.name, None)),
+            ))
+        })
+    }
+
     /// What [`Part::feature_of_surface`] gives, when the untrimmed `spans` of the faces tell it:
     /// all of them that reach `face` are of one body, or of the part itself.
     fn feature_of_spans(
@@ -163,10 +198,8 @@ impl Part {
         as_built: bool,
     ) -> Option<&Self> {
         let owner = |frame: &FaceFrame| self.feature_of_face(&frame.name, None);
-        for slack in [PICK_NEAR_OUTLINE_MM, slack] {
-            if lying_on(frames, face, slack).next().is_some() {
-                return alike(lying_on(frames, face, slack).map(owner));
-            }
+        if let Some(told) = self.feature_lying_on(frames, face, slack) {
+            return told;
         }
         if on_surface(frames, face).next().is_none() {
             if !as_built {

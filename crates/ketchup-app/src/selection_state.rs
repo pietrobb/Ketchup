@@ -19,6 +19,10 @@ pub(crate) struct SelectionState {
     group_parts: BTreeSet<InstancePath>,
     /// The part and face the click that selected its group or component landed on.
     pub(crate) clicked: Option<(SelectionId, Option<SnapshotBoundTopologicalSelection>)>,
+    /// The exact face the last click of the Select tool landed on and where on it, in the
+    /// frame of its part: bodies that end flush share one face, and only the place tells them
+    /// apart.
+    pub(crate) pointed: Option<(SnapshotBoundTopologicalSelection, [f64; 3])>,
     pub(crate) edit_context: Vec<EditContext>,
     /// What was selected as an object of the open context before the last change of the
     /// document, with the revision the change made ([`KetchupApp::selected_whole`]).
@@ -59,6 +63,7 @@ impl SelectionState {
         self.groups.clear();
         self.group_parts.clear();
         self.clicked = None;
+        self.pointed = None;
     }
 
     /// Drops the face or edge selected, not the part it is of.
@@ -67,6 +72,7 @@ impl SelectionState {
         self.exact_references.clear();
         self.topological.clear();
         self.clicked = None;
+        self.pointed = None;
     }
 
     /// Whether the face `target` names is drawn as selected.
@@ -233,6 +239,7 @@ impl SelectionState {
         self.topological.clear();
         self.underlay = None;
         self.clicked = None;
+        self.pointed = None;
         let instance_path = selection.instance_path.clone();
         if additive && self.occurrences.contains(&instance_path) {
             self.occurrences.remove(&instance_path);
