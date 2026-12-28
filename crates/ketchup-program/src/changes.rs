@@ -24,7 +24,9 @@ pub enum ChangeKind {
     Changed,
     /// A report has the pair only from the boxes of its parts: one of the two,
     /// so that their difference says nothing of the edit, or both alike while
-    /// the edit changed a part, whose solid may sit otherwise now. So too what
+    /// the edit changed a part, whose solid may sit otherwise now. So too a
+    /// part in a recess whose numbers are the same though the edit changed one
+    /// of the two: its play is not measured. So too what
     /// carries what, where a report does not know whether a support carries:
     /// it neither came nor went, and the loads of the others are those
     /// without it. So too an issue whose check one of the reports left open
@@ -186,6 +188,19 @@ fn unmeasured(relation: &Relation) -> bool {
     }
 }
 
+/// Whether an edit of one of the parts may have changed how loosely they fit
+/// without a number of the relation telling: the play in a recess is not
+/// measured, only how deep the part reaches in and over what area it touches
+/// (review run 1904). A socket cut by the part itself has no play of its own.
+fn play_untold(relation: &Relation) -> bool {
+    match relation.status {
+        Some(OverlapStatus::Pocket | OverlapStatus::Removed) => true,
+        Some(OverlapStatus::Subtracted) => relation.area_mm2.is_none(),
+        Some(OverlapStatus::Joint) => relation.area_mm2.is_some() || relation.approx,
+        _ => false,
+    }
+}
+
 /// Whether the numbers of the two relations come from the same measurement.
 fn comparable(a: &Relation, b: &Relation) -> bool {
     let gaps = [a, b].map(|relation| (relation.kind == RelationKind::Gap, relation.gap_mm));
@@ -193,7 +208,11 @@ fn comparable(a: &Relation, b: &Relation) -> bool {
     // Boxes that overlap in one, solids that do in the other.
     let [a_open, b_open] =
         [a, b].map(|relation| relation.kind == RelationKind::Overlap && unmeasured(relation));
-    on_boxes(a) == on_boxes(b) && !one_gap_unknown && a_open == b_open
+    // The area alone differs, and one of the two reports does not know it.
+    let one_area_unknown = a.kind == RelationKind::Overlap
+        && a.area_mm2.is_some() != b.area_mm2.is_some()
+        && (a.kind, a.status, a.depth_mm) == (b.kind, b.status, b.depth_mm);
+    on_boxes(a) == on_boxes(b) && !one_gap_unknown && !one_area_unknown && a_open == b_open
 }
 
 /// The relation with its parts in name order, called as they are now.
@@ -239,7 +258,8 @@ fn relation_changes(before: &Report, renames: &Renames, after: &Report) -> Vec<C
     for parts in pairs {
         let (was, is) = (old.get(parts), new.get(parts));
         let same = was == is;
-        if same && !(is.is_some_and(unmeasured) && parts.iter().any(&edited)) {
+        let open = is.is_some_and(|is| unmeasured(is) || play_untold(is));
+        if same && !(open && parts.iter().any(&edited)) {
             continue;
         }
         let comparable = !same && was.zip(is).is_none_or(|(was, is)| comparable(was, is));
