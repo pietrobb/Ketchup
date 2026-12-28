@@ -200,23 +200,21 @@ pub fn unverified_parts(model: &ProgramModel) -> Vec<String> {
                         ProgramOperation::Pocket(_) | ProgramOperation::Cut(_)
                     )
                 });
-            let short = |outline: Recess<'_>| {
-                (part.material_test(true))
-                    .is_some_and(|material| outline::too_long(part, shop, &outline, &material))
-            };
-            // Whether a finish not worked out leaves a corner the cutter's radius
-            // only matters where some cutter leaves more than is accepted.
-            let rounder = |cutter: &ShopTool| {
-                cutter.diameter_mm / 2.0 > shop.corner_radius_mm + CONTACT_FIT_MM
-            };
             part.holes().next().is_some() && shop.drills.is_empty()
-                || !drawn.all_known() && shop.cutters.iter().any(rounder)
+                || !drawn.all_known() && radius_matters(shop)
                 || milled && shop.cutters.is_empty()
                 || (milled || shop.min_wall_mm.is_some()) && part.material_test(true).is_none()
-                || outline.is_some_and(short)
+                || outline::out_of_reach(&drawn, shop)
         })
         .map(|part| part.name.clone())
         .collect()
+}
+
+/// Whether some cutter leaves more in an inner corner than is accepted: only
+/// then does one whose finish is not worked out leave anything to check.
+fn radius_matters(shop: &Workshop) -> bool {
+    (shop.cutters.iter())
+        .any(|cutter| cutter.diameter_mm / 2.0 > shop.corner_radius_mm + CONTACT_FIT_MM)
 }
 
 /// The made parts with holes, pockets, cuts or an outline that turns inwards

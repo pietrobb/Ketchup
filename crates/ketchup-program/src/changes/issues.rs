@@ -27,6 +27,7 @@ use std::collections::{BTreeMap, BTreeSet};
 const COLLISION: &str = "collision";
 const FLOATING_PART: &str = "floating_part";
 const MEMBER_NOT_CARRIED: &str = "member_not_carried";
+const NO_CUTTER: &str = "no cutter gets in or reaches the floor, which is told first";
 
 /// The kinds that say a check which can find an issue of `kind` is open.
 fn open_kinds(kind: &str) -> &'static [&'static str] {
@@ -271,16 +272,27 @@ pub(super) fn issue_changes(
             }
         };
         let mut said = sides.map(|side| side.map(|issue| issue.message.clone()));
-        // The workshop's checks leave no issue when they are not made.
-        let unmade = row.missing().and_then(|side| {
-            let part = row.about.parts.first()?;
-            let told = unchecked[1 - side].get(part)?;
+        // The workshop's checks leave no issue when they are not made, or one of
+        // the operations checked alone.
+        let mut unmade = false;
+        for side in [0, 1] {
             let why =
-                (unchecked[side].get(part)?).why(issue.kind, issue.subject.as_deref(), told)?;
-            said[side] = Some(format!("not checked: {why}"));
-            Some(())
-        });
-        let change = if not_comparable || unmade.is_some() {
+                (row.sides[1 - side].zip(row.about.parts.first())).and_then(|(told, part)| {
+                    let [here, there] = [side, 1 - side].map(|side| unchecked[side].get(part));
+                    (here?.why(told.kind, told.subject.as_deref(), there?)).or_else(|| {
+                        let names = if side == 0 { renames } else { &kept };
+                        behind_a_tool([before, after][side], names, part, told).then_some(NO_CUTTER)
+                    })
+                });
+            if let Some(why) = why {
+                unmade = true;
+                let told = said[side]
+                    .take()
+                    .map_or_else(String::new, |told| told + "; ");
+                said[side] = Some(format!("{told}not checked: {why}"));
+            }
+        }
+        let change = if not_comparable || unmade {
             ChangeKind::NotComparable
         } else {
             kind_of(row.sides[0].is_some(), row.sides[1].is_some())
@@ -313,6 +325,21 @@ pub(super) fn issue_changes(
         )
     });
     changes
+}
+
+/// Whether `report` tells of no cutter for one of the operations whose inner
+/// corners `told` is about: their corners are told once that is accepted.
+fn behind_a_tool(report: &Report, renames: &Renames, part: &str, told: &Issue) -> bool {
+    let names = |issue: &Issue| -> BTreeSet<String> {
+        (issue.subject.iter())
+            .flat_map(|names| names.split(", ").map(ToOwned::to_owned))
+            .collect()
+    };
+    told.kind == INNER_CORNER_TOO_TIGHT
+        && (report.issues.iter())
+            .filter(|issue| [CUTTER_TOO_WIDE, TOOL_TOO_SHORT].contains(&issue.kind))
+            .filter(|issue| issue.parts.iter().any(|name| now(renames, name) == part))
+            .any(|issue| !names(issue).is_disjoint(&names(told)))
 }
 
 /// The checks of `workshop()` not made, by the names the parts have now.
