@@ -86,7 +86,7 @@ pub use program_part_change::{
     PartChange, RewrittenProgram, rewrite_rule_program_parts, rewrite_rule_program_parts_from,
 };
 pub use rule_exact_collisions::{
-    ExactBaseline, ProgramEdit, apply_exact_pairs, exact_check_past_deadline,
+    ExactBaseline, ProgramEdit, apply_exact_pairs, exact_check_past_deadline, refresh_hidden_parts,
     verify_rule_program_all, verify_rule_program_exact, verify_rule_program_exact_since,
 };
 pub use rule_groups::plan_rule_model_batch;

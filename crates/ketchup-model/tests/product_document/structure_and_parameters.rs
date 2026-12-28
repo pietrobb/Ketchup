@@ -2861,6 +2861,68 @@ fn adding_and_removing_a_drawing_keeps_the_program() {
     assert!(document.current_rule_program().is_none());
 }
 
+/// What was checked of a program's model holds while only its view changes, and no longer
+/// once its threads, its program or a part changes.
+#[test]
+fn only_view_changes_show_the_same_model() {
+    const LAYER: TagId = TagId(80);
+    let program = |source: &str| RuleProgramSource {
+        variants: Default::default(),
+        file_name: "shelf.star".to_owned(),
+        source: source.to_owned(),
+        overrides: Default::default(),
+    };
+    let mut document = seed_product_document();
+    let apply = |document: &mut DocumentStore, command| {
+        document
+            .apply_batch(&CommandBatch::new(vec![command]))
+            .unwrap();
+    };
+    let layer = |visible| CanonicalCommand::SetTagVisibility { id: LAYER, visible };
+    apply(
+        &mut document,
+        CanonicalCommand::CreateTag {
+            id: LAYER,
+            name: "cover".to_owned(),
+            visible: true,
+        },
+    );
+    assert!(!document.shows_model_of(document.current().revision_id()));
+    document
+        .bind_rule_program(program("box('a', (1, 1, 1))"))
+        .unwrap();
+    let checked = document.current().revision_id();
+    apply(&mut document, layer(false));
+    assert!(document.shows_model_of(checked));
+    apply(&mut document, layer(true));
+    document.undo().unwrap();
+    assert!(document.shows_model_of(checked));
+
+    let modeled = !document.current().modeled_threads();
+    apply(
+        &mut document,
+        CanonicalCommand::SetModeledThreads { modeled },
+    );
+    assert!(document.current_rule_program().is_some());
+    assert!(!document.shows_model_of(checked));
+    document.undo().unwrap();
+    assert!(document.shows_model_of(checked));
+
+    document
+        .replace_rule_program_source(program("box('a', (2, 1, 1))"))
+        .unwrap();
+    assert!(!document.shows_model_of(checked));
+    document.undo().unwrap();
+    apply(
+        &mut document,
+        CanonicalCommand::SetOccurrenceTags {
+            id: FIRST,
+            tags: [LAYER].into(),
+        },
+    );
+    assert!(!document.shows_model_of(checked));
+}
+
 #[test]
 fn canonical_tags_drive_visibility_persist_and_roll_back_atomically() {
     const HIDDEN: TagId = TagId(70);
