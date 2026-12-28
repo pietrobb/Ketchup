@@ -1,4 +1,5 @@
 //! Separate accepted edits, declared intent and exact evidence; absence is not a pass.
+use ketchup_program::snap_fit::SnapStatus;
 use ketchup_program::{Issue, ProgramModel, Report, Severity};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -161,6 +162,45 @@ fn thermal_summary(report: &Report, model: &ProgramModel) -> Value {
     })
 }
 
+/// The verdict of the `snap_fit()` tongues, each in the plastic of its part, and
+/// what the open ones miss; null for a program without them. One the report
+/// does not hold was not checked.
+fn snap_fit_summary(report: &Report, model: &ProgramModel) -> Value {
+    if model.snap_fits.is_empty() {
+        return Value::Null;
+    }
+    let checks = &report.snap_fit.tongues;
+    let failed = (checks.iter())
+        .filter(|check| matches!(check.status, SnapStatus::Fail | SnapStatus::Breaks))
+        .map(|check| {
+            json!({"name": check.name, "part": check.part, "material": check.material,
+                "status": check.status, "passes_in": check.passes_in()})
+        })
+        .collect::<Vec<_>>();
+    let open = (model.snap_fits.iter())
+        .filter_map(
+            |tongue| match checks.iter().find(|check| check.name == tongue.name) {
+                Some(check) if check.status == SnapStatus::NotEvaluated => {
+                    Some(json!({"name": check.name, "missing": check.missing}))
+                }
+                Some(_) => None,
+                None => Some(json!({"name": tongue.name,
+                    "missing": ["The checks of the program have not finished."]})),
+            },
+        )
+        .collect::<Vec<_>>();
+    json!({
+        "state": if !failed.is_empty() { "failed" } else if !open.is_empty() { "incomplete" } else { "passed" },
+        "method": "estimate_until_a_printed_piece_confirms_it",
+        "tongue_count": model.snap_fits.len(),
+        "failed_count": failed.len(),
+        "failed": failed.iter().take(8).collect::<Vec<_>>(),
+        "not_evaluated_count": open.len(),
+        "not_evaluated": open.iter().take(8).collect::<Vec<_>>(),
+        "details": "program action=report section=snap_fit: each tongue in every known plastic, snapping in and opening apart, with strain, margin and force",
+    })
+}
+
 /// Whether the issue says that a check is open, not that it found something. A
 /// member that only may not be carried is a warning.
 fn leaves_open(issue: &Issue) -> bool {
@@ -174,6 +214,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
     let exact_complete = exact.is_some_and(|value| value["state"] == "verified");
     let unverified = report.issues.iter().any(leaves_open);
     let thermal = thermal_summary(report, model);
+    let snap_fit = snap_fit_summary(report, model);
     let distances = exact.map(|value| &value["distance_measurements_state"]);
     let distance_incomplete = distances.is_some_and(|value| value == "incomplete");
     let required_exact_distances = !ketchup_program::exact::measured_pairs(model).is_empty();
@@ -273,12 +314,13 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
             "own_weight_left_out": &report.loads.own_weight.left_out
         })
     };
-    // A requested load, tool or thermal check is part of the verdict: an
-    // overloaded member or a missed workshop limit fails it.
+    // A requested load, tool, thermal or snap-fit check is part of the verdict:
+    // an overloaded member or a missed workshop limit fails it.
     let state = if report.errors > 0
         || load_state == Some("failed")
         || tools["state"] == "failed"
         || thermal["state"] == "failed"
+        || snap_fit["state"] == "failed"
     {
         "failed"
     } else if !exact_complete
@@ -287,6 +329,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
         || distance_incomplete
         || tools_open
         || thermal["state"] == "incomplete"
+        || snap_fit["state"] == "incomplete"
         || load_state == Some("incomplete")
     {
         "incomplete"
@@ -322,6 +365,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
         },
         "workshop_tools": tools,
         "thermal": thermal,
+        "snap_fit": snap_fit,
         "not_assessed": not_assessed
     });
     name_unchecked_travel(&mut summary, model, None);
@@ -939,6 +983,69 @@ thermal_check('wall S', element = 'wall', layers = [
             ketchup_program::run("box.star", "box('a', (10, 10, 10))", &BTreeMap::new()).unwrap();
         let said = summary(&report, &evaluated.model, Some(&exact));
         assert_eq!(said["thermal"], Value::Null);
+        assert_eq!(said["state"], "passed", "{said:#}");
+    }
+
+    /// A tongue that breaks fails the summary, one printed in an unknown
+    /// direction leaves it open, and only one that holds passes.
+    #[test]
+    fn a_snap_fit_tongue_passes_only_when_it_was_evaluated_and_holds() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let evaluate = |plastic: &str, layers: &str| {
+            let source = format!(
+                "clip = extrude('clip', profile = [(-20, -10), (20, -10), (20, 0), (1, 0), (1, 10.6), (0, 10.6), (0, 0), (-20, 0)], distance = 8, material = '{plastic}', grounded = True)
+snap_fit('lid', clip, root = (0, 0, 4), tip = (0, 9.6, 4), bend = (1, 0, 0), deflection = 0.7, repeated = False{layers})"
+            );
+            ketchup_program::run("clip.star", &source, &BTreeMap::new()).unwrap()
+        };
+        let across = ", layers = (0, 1, 0)";
+        for (plastic, layers, state) in [
+            ("PC-FR", "", "incomplete"),
+            ("PLA", across, "incomplete"),
+            ("PC-FR", across, "failed"),
+            ("PETG HF", across, "passed"),
+        ] {
+            let (evaluated, report) = evaluate(plastic, layers);
+            let said = summary(&report, &evaluated.model, Some(&exact));
+            assert_eq!(said["state"], state, "{said:#}");
+            let tongues = &said["snap_fit"];
+            assert_eq!(tongues["state"], state, "{said:#}");
+            assert_eq!(tongues["tongue_count"], 1);
+            if state == "failed" {
+                assert_eq!(tongues["failed"][0]["name"], "lid");
+                assert_eq!(
+                    tongues["failed"][0]["passes_in"],
+                    json!(["ASA", "PETG HF"]),
+                    "{said:#}"
+                );
+            }
+            if state == "incomplete" {
+                let missing = tongues["not_evaluated"][0]["missing"].to_string();
+                let named = if plastic == "PLA" { "PLA" } else { "layers=" };
+                assert!(missing.contains(named), "{missing}");
+            }
+            // A list cut short does not hide it.
+            let short = summary(&report.first(0, 0), &evaluated.model, Some(&exact));
+            assert_eq!(short["snap_fit"], *tongues);
+        }
+
+        // Checks that stopped bent no tongue, and passed none.
+        let (evaluated, _) = evaluate("PETG HF", across);
+        let stopped = ketchup_program::ProgramError {
+            code: "check_deadline",
+            message: "out of time".to_owned(),
+            location: None,
+        };
+        let report = ketchup_program::Report::unfinished(&evaluated, &stopped);
+        let said = summary(&report, &evaluated.model, Some(&exact));
+        assert_eq!(said["snap_fit"]["state"], "incomplete", "{said:#}");
+        assert_eq!(said["snap_fit"]["not_evaluated"][0]["name"], "lid");
+
+        // Not asked for.
+        let (evaluated, report) =
+            ketchup_program::run("box.star", "box('a', (10, 10, 10))", &BTreeMap::new()).unwrap();
+        let said = summary(&report, &evaluated.model, Some(&exact));
+        assert_eq!(said["snap_fit"], Value::Null);
         assert_eq!(said["state"], "passed", "{said:#}");
     }
 

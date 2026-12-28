@@ -1,5 +1,6 @@
 //! The builtins `workshop`, which declares the tools the parts are made with,
-//! and `accept_limit`, which states a miss of their limits as meant.
+//! `accept_limit`, which states a miss of their limits as meant, and
+//! `snap_fit`, which marks a printed tongue to check.
 use super::*;
 
 #[starlark_module]
@@ -194,6 +195,77 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
             );
         }
         model.accepted_limits.push(accepted);
+        Ok(NoneType)
+    }
+
+    /// Marks a printed snap-fit tongue of `part`: `root` on its surface where
+    /// it leaves the body, `tip` at the tip of its tooth, both as the part
+    /// stands now, and `bend`, the direction the tip gives way in, by
+    /// `deflection` mm. It is opened by `opening_deflection` (else as far) with
+    /// a force at `opening_at` (else the tip). `layers` is the direction the
+    /// layers are stacked in. The report's snap_fit section says for every
+    /// known plastic whether it holds.
+    fn snap_fit<'v>(
+        #[starlark(require = pos)] name: &str,
+        #[starlark(require = pos)] part: Value<'v>,
+        #[starlark(require = named)] root: Value<'v>,
+        #[starlark(require = named)] tip: Value<'v>,
+        #[starlark(require = named)] bend: Value<'v>,
+        #[starlark(require = named)] deflection: Value<'v>,
+        #[starlark(require = named)] opening_deflection: Option<Value<'v>>,
+        #[starlark(require = named)] opening_at: Option<Value<'v>>,
+        #[starlark(require = named, default = true)] repeated: bool,
+        #[starlark(require = named)] layers: Option<Value<'v>>,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<NoneType> {
+        let heap = eval.heap();
+        let part = part_name(part, heap)?;
+        let state = state(eval)?;
+        let mut model = state.model.borrow_mut();
+        let owner = model
+            .part(&part)
+            .ok_or_else(|| anyhow::anyhow!("snap_fit({name:?}): unknown part {part:?}"))?;
+        let point = |value: Value<'v>, what: &str| {
+            numbers::<3>(value, heap, &format!("snap_fit {what}")).map(|at| owner.to_local(at))
+        };
+        let turned = crate::frame::transposed(&owner.rotation);
+        let unit = |value: Value<'v>, what: &str| {
+            let given = numbers::<3>(value, heap, &format!("snap_fit {what}"))?;
+            ketchup_geometry::linalg::normalize(crate::frame::apply(&turned, given))
+                .ok_or_else(|| anyhow::anyhow!("snap_fit({name:?}): {what} must not be zero"))
+        };
+        let positive = |value: Value<'v>, what: &str| {
+            let value = number(value, &format!("snap_fit {what}"))?;
+            anyhow::ensure!(
+                value > 0.0,
+                "snap_fit({name:?}): {what} must be positive mm, got {value}"
+            );
+            Ok(value)
+        };
+        let deflection_mm = positive(deflection, "deflection")?;
+        let tip_mm = point(tip, "tip")?;
+        let tongue = crate::snap_fit::SnapTongue {
+            name: name.to_owned(),
+            root_mm: point(root, "root")?,
+            tip_mm,
+            bend: unit(bend, "bend")?,
+            deflection_mm,
+            opening_deflection_mm: given(opening_deflection)
+                .map_or(Ok(deflection_mm), |v| positive(v, "opening_deflection"))?,
+            opening_at_mm: given(opening_at).map_or(Ok(tip_mm), |v| point(v, "opening_at"))?,
+            repeated,
+            layers: given(layers).map(|v| unit(v, "layers")).transpose()?,
+            part,
+        };
+        if crate::snap_fit::runs_along(&tongue).is_none() {
+            anyhow::bail!(
+                "snap_fit({name:?}): tip must lie further along the tongue than root, not only in the direction of bend"
+            );
+        }
+        if model.snap_fits.iter().any(|earlier| earlier.name == name) {
+            anyhow::bail!("snap_fit({name:?}): a tongue of that name is checked already");
+        }
+        model.snap_fits.push(tongue);
         Ok(NoneType)
     }
 }

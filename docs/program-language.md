@@ -67,8 +67,8 @@ not their boxes (a trim, a profile), and such a gap is the least one. `not_compa
 a pair only one of the two reports measured on the exact solids, or neither did while the
 edit changed one of its parts: how it sits now is unverified, even where both sides read the
 same. So it does an issue whose check one of the reports left open (`motion_unverified`,
-`collision_unverified` and the like, as after opening or undo, when the state before is known by
-its boxes only, or a motion blocked by one part and not settled for another): the row of
+`collision_unverified`, `snap_fit_not_evaluated` and the like, as after opening or undo, when the
+state before is known by its boxes only, or a motion blocked by one part and not settled for another): the row of
 `motion_blocked` or `collision` has that open check on the other side,
 or the open one stands alone where the other report found nothing. It may have been there before
 the edit; `added` and `removed` are given where both reports settled the check, or a part of it
@@ -214,6 +214,7 @@ when they cannot be. The card stays when an edit by hand detaches the program.
 | `stock(material, lengths=None, sheets=None, kerf=0, trim=0, along=None)` | the stock lengths (bars) or sheets the made parts of a material are cut from, behind the library's `bar_stock` and `sheet_stock` and report section `cutting`. `along` declares which part attribute names the local axis (`"x"`, `"y"`) that runs along a sheet's length, e.g. the library's `"grain"`; for parts of that material only that attribute keeps the blank square to the axis, so name a direction attribute, never one such as `grid` |
 | `workshop(drills=None, cutters=None, depth_ratio=None, corner_radius=None, min_wall=None, materials=None)` | the tools the made parts are checked against, as `(diameter, reach)` or bare diameters with `depth_ratio`; `corner_radius` is the radius accepted in sharp inner corners, `min_wall` the least material beside and under machining (without it `tools.walls` lists the machined parts as not verified), `materials` the materials these tools make. Without it no tool warning is given and report section `machining` says `tools.state = "not_verified"`, as it does for a part changed by `subtract()`, `intersect()`, `union()`, `shell()` or `push_pull()`, whose recesses are not checked, for a body that is no extrusion, and for an outline that turns inwards along more than any cutter reaches. A slot, notch or inner corner drawn in the profile of `extrude()` is checked as the same `cut()` is, under the name `own outline`; an outline that only bulges out is not checked. An inner corner is read as `fillet()` or `chamfer()` leaves it; beside a curve, or named by one piece (`a#1`) of a side, it is not worked out and the part is `not_verified` |
 | `accept_limit(part, operations, kind=, value=, reason=, side=None, face=None)` | states one miss of a `workshop()` limit as meant and keeps the limit for everything else: `operations` is the id or name of the operation, or the two a wall stands between, `kind` the warning, `value` the worst measured value accepted in mm, `side` `"beside"` or `"under"` for a `wall_too_thin` at one operation, `face` the face of the part that wall ends at, or the sides it stands between: two of one operation, as `"segment4 and segment6"`, or one of each of two operations, as `"b.u_max and u.segment4"`. Without `face` only the thinnest wall on that side, or between those two operations, is accepted, and the others are still reported. The warning's hint gives the call. Sides without a name are numbered along the profile, so an edit that adds one renumbers those after it: name the sides of a profile whose walls are accepted. A worse value is reported again |
+| `snap_fit(name, part, root=, tip=, bend=, deflection=, opening_deflection=None, opening_at=None, repeated=True, layers=None)` | marks a tongue of a 3D-printed part and checks that it can be snapped in and opened without breaking. `root` is a point on its surface where it leaves the body, in the middle of its width, `tip` the tip of its tooth, `bend` the direction the tip gives way in, by `deflection` mm; it is opened by `opening_deflection` (else as far) with a force at `opening_at` (else the tip). `repeated=False` is a tongue snapped in once. `layers` is the direction the layers are stacked in. The section is measured on the real part and bent by plane finite elements. Report section `snap_fit` gives the strain, and for each plastic with known values (PC-FR, PC, PETG HF, ASA, along the layers and across them, from their data sheets) the status `pass`, `fail` or `breaks`, the margin and the force, for snapping in and opening apart. The plastic of the part (`material=`) decides the verdict; what is not known leaves it `not_evaluated`. The deflection is not derived from the assembly path |
 | `price(item, value, per, currency=None, source=None)` | the unit price of a material (per `m3`, `m2`, `m`, `piece`), a bought item (`piece`), a bar grade (`kg`, `m`, `piece`) or a machining operation (`operation`), behind the library's `price_list` and report section `quote` |
 
 A box's faces are `x-`, `x+`, `y-`, `y+`, `z-` and `z+` in the part's own
@@ -706,7 +707,7 @@ value at once; another value in `attributes=` stops the export, which names it.
 
 The file is split into topics by `#@topic id: title` lines (`basics`,
 `placement`, `profiles`, `machining`, `joinery`, `fasteners`, `intent`, `annotations`, `space`, `buildup`,
-`openings`, `loads`, `cutting`, `workshop`, `quote`, `cnc_dxf`, `member_check`, `validation`, `report`). Each
+`openings`, `loads`, `cutting`, `workshop`, `snap_fit`, `quote`, `cnc_dxf`, `member_check`, `validation`, `report`). Each
 topic holds the comments that document its builtins and the helpers that
 belong to it, so an AI reads the index and then only the topics it needs;
 concise topic answers contain signatures, rules and a short example; helper code is
@@ -784,6 +785,8 @@ outside it.
 | `loads_unverified` | warning | `area_load()`, `self_weight()` or `timber_design()` is declared, but no member is checked with it: the program has no `load_path()`, no part is a member of it, no part carries a tag of the load, or every part it is on stands on edge; never a pass (exit code 3) |
 | `own_weight_uncounted` | warning | the own weight of `load_path()` members, or of parts whose weight comes down on one or that rest on nothing and touch, nearly meet or hang from one, also through other parts, is in no `self_weight()`: what they load is `not_verified`, never a pass (exit code 3), though a member that fails without it still fails. Name their tags in `self_weight()`, or say with `weight_left_out()` why it is not counted |
 | `load_tag_unused` | warning | no part carries one tag of an `area_load()` or `self_weight()`, while another tag still loads parts |
+| `snap_fit_failed` | error | a `snap_fit()` tongue is strained more than its plastic allows, or past its elongation at break, when it is snapped in or opened; the message gives both values. An estimate, not a test |
+| `snap_fit_not_evaluated` | warning | a `snap_fit()` tongue was not judged: its plastic is unknown, `layers=` is missing or lies aslant to the tongue, or its section cannot be read from the part; never a pass (exit code 3) |
 | `import_unread` | warning | a bought part's STEP file is not read yet, so the part is a point: what it touches, where it collides and what it weighs are not checked; check or apply the program from its file |
 | `checks_unverified` | warning | the checks did not finish within the program worker's time, memory or size limit; the edit is still applied, and no collision, relation, joint or load was checked |
 | `report_truncated` | error or warning | the whole report did not fit one reply of the program worker, so it lists only its first issues (errors first) and relations; an error when an error was left out |
@@ -820,6 +823,10 @@ A declared motion whose travel neither `expect_motion()` nor the `motion` of the
 call covers from end to end is no failure, but `not_assessed` lists
 `motion_travel`, and `validation.motion_travel` names the motions, their travel
 and the ranges of it that were checked.
+In a program with `snap_fit()`, `validation.snap_fit` says `passed`, `failed` or
+`incomplete`, names the tongues that fail with the plastics they would hold in,
+and those not evaluated with what each misses; report section `snap_fit` has the
+whole table. It is an estimate until a printed piece confirms it.
 In a program with `thermal_check()`, `validation.thermal` says `passed`, `failed`
 or `incomplete` and names the build-ups left `not_verified` with what each
 misses; an open one leaves the summary `incomplete`. So does a bought part whose

@@ -8,6 +8,7 @@ mod fea_coupling;
 mod fea_error_text;
 mod fea_frame;
 mod fea_modal;
+pub mod fea_plane;
 pub mod fea_thermal;
 pub mod mechanism;
 mod sparse;

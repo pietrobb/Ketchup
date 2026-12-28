@@ -1,6 +1,7 @@
 # Panics and stderr writes clippy still finds in production code on macos (unwrap_used, expect_used, panic, print_stderr; <file> <lint> <count>, scripts/check_clippy_panics.py); may only shrink.
 # packages: ketchup-macos-open ketchup-mcp ketchup-viewer ketchup-viewer-macos
-# dependencies: ketchup-assistant ketchup-geometry ketchup-model ketchup-program ketchup-rejection ketchup-tolerance ketchup-view-format
+# dependencies: ketchup-analysis ketchup-assistant ketchup-geometry ketchup-model ketchup-program ketchup-rejection ketchup-tolerance ketchup-view-format
+crates/ketchup-analysis/src/fea.rs expect_used 8
 crates/ketchup-assistant/build.rs expect_used 4
 crates/ketchup-assistant/build.rs panic 8
 crates/ketchup-assistant/build.rs unwrap_used 8

@@ -9,6 +9,7 @@
 
 use ketchup_model::document::{ClassificationError, OccurrenceId, Snapshot};
 use ketchup_model::validation::MATERIAL_DIMENSION_V1;
+use ketchup_program::snap_fit::SnapFitRules;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -99,6 +100,8 @@ pub struct ValidationRules {
     pub hardware_manufacturing: HardwareManufacturingRule,
     pub room_placement: RoomPlacementRule,
     pub passage_clearance: PassageClearanceRule,
+    /// The printed plastics snap-fit tongues are judged for.
+    pub snap_fit: SnapFitRules,
 }
 
 /// Why a text is not a validation rule set.

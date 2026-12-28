@@ -2288,6 +2288,9 @@ pub struct ProgramModel {
     /// The build-ups `thermal_check()` checks.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub thermal: Vec<crate::thermal::Buildup>,
+    /// The printed tongues `snap_fit()` checks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub snap_fits: Vec<crate::snap_fit::SnapTongue>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub declared_issues: Vec<crate::validate::Issue>,
     /// Sets of tags that are alternative representations (`alternatives()`).

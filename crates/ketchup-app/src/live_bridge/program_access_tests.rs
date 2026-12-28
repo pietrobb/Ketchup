@@ -990,6 +990,54 @@ fn the_machining_section_says_whether_the_tools_were_checked() {
     }
 }
 
+/// The snap-fit section has every tongue in every known plastic, with what the
+/// estimate rests on.
+#[test]
+fn the_snap_fit_section_lists_every_tongue_in_every_known_plastic() {
+    let (mut app, mut bridge) = setup();
+    let source = "clip = extrude('clip', profile = [(-20, -10), (20, -10), (20, 0), (1, 0), (1, 10.6), (0, 10.6), (0, 0), (-20, 0)],\n\
+            distance = 8, material = 'PETG HF', grounded = True)\n\
+        snap_fit('lid', clip, root = (0, 0, 4), tip = (0, 9.6, 4), bend = (1, 0, 0), deflection = 0.7, layers = (0, 0, 1))\n\
+        snap_fit('side', clip, root = (0, 0, 4), tip = (0, 9.6, 4), bend = (1, 0, 0), deflection = 0.7)\n";
+    bridge
+        .execute(&mut app, apply_source(source), false)
+        .unwrap();
+    let rows = all_rows(&mut app, &mut bridge, ReportSection::SnapFit);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    let plastics = rows[0]["plastics"].as_array().unwrap();
+    assert_eq!(
+        (plastics.iter())
+            .map(|row| row["plastic"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["ASA", "PC", "PC-FR", "PETG HF"]
+    );
+    for row in plastics {
+        for bend in [&row["joining"], &row["opening"]] {
+            assert!(bend["margin"].as_f64().unwrap() > 0.0, "{row}");
+            assert!(bend["force_n"].as_f64().unwrap() > 0.0, "{row}");
+        }
+    }
+    // Without the direction it is printed in, nothing is said of it.
+    assert_eq!(rows[1]["status"], "not_evaluated", "{:?}", rows[1]);
+    assert_eq!(rows[1]["plastics"], json!([]));
+
+    let expected = app.live_bridge_stamp();
+    let page = bridge
+        .execute(
+            &mut app,
+            Request::ProgramReport {
+                expected,
+                section: ReportSection::SnapFit,
+                offset: 0,
+                limit: 50,
+            },
+            false,
+        )
+        .unwrap();
+    let basis = page["snap_fit_basis"].to_string();
+    assert!(basis.contains("an estimate until"), "{page}");
+}
+
 /// The report's quote section pages the priced lines, the total, then what
 /// has no price: 3 m of 120 x 60 is 0.0216 m3, at 480 a m3 10.37.
 #[test]

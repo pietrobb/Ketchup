@@ -21,6 +21,7 @@
 //! the printable structural calculation in Slovak (Czech) as HTML instead of
 //! the JSON report, with the same exit code.
 
+use ketchup_program::snap_fit::SnapStatus;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::process::ExitCode;
@@ -358,6 +359,32 @@ fn summary(model: &ketchup_program::ProgramModel, report: &ketchup_program::Repo
                 .filter(|b| b.status == "not_verified")
                 .map(|b| b.name.as_str())
                 .collect::<Vec<_>>(),
+        });
+    }
+    // So do the snap-fit tongues.
+    let tongues = &report.snap_fit.tongues;
+    if !tongues.is_empty() {
+        let named = |wanted: &[SnapStatus]| {
+            tongues
+                .iter()
+                .filter(|tongue| wanted.contains(&tongue.status))
+                .map(|tongue| tongue.name.as_str())
+                .collect::<Vec<_>>()
+        };
+        let failed = named(&[SnapStatus::Fail, SnapStatus::Breaks]);
+        let open = named(&[SnapStatus::NotEvaluated]);
+        value["snap_fit"] = json!({
+            "verdict": if !failed.is_empty() {
+                "fail"
+            } else if !open.is_empty() {
+                "not_evaluated"
+            } else {
+                "pass"
+            },
+            "estimate": true,
+            "checked": tongues.len(),
+            "fail": failed,
+            "not_evaluated": open,
         });
     }
     let workshop = report.workshop();
