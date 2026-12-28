@@ -198,7 +198,40 @@ pub enum Statics {
     NotVerified,
 }
 
+/// What the check of the machining against `workshop()` found, apart from `ok`:
+/// a missed limit is a warning (review run 1845: the window called it failed
+/// and the command line exited 0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkshopVerdict {
+    /// The program declares no `workshop()`.
+    None,
+    Pass,
+    /// Some machining misses a limit no `accept_limit()` states as meant.
+    Fail,
+    /// None is missed, but some machining, wall or finish was not checked.
+    NotVerified,
+}
+
 impl Report {
+    /// The verdict of the machining checks `workshop()` asks for.
+    #[must_use]
+    pub fn workshop(&self) -> WorkshopVerdict {
+        let bom = &self.bom;
+        if !bom.workshop_declared {
+            WorkshopVerdict::None
+        } else if !bom.limits_missed.is_empty() {
+            WorkshopVerdict::Fail
+        } else if bom.tools_unverified.is_empty()
+            && bom.walls_unverified.is_empty()
+            && bom.finishes_unverified.is_empty()
+        {
+            WorkshopVerdict::Pass
+        } else {
+            WorkshopVerdict::NotVerified
+        }
+    }
+
     /// The verdict of the member and joint checks and the loads.
     #[must_use]
     pub fn statics(&self) -> Statics {
@@ -231,9 +264,23 @@ impl Report {
     /// check is not verified (e.g. Glaser finds condensation, review
     /// 2026-11-20 ac TH-900) exits 3 like statics; a failed one is an error.
     /// So does a condition the program states that nothing settled (review run
-    /// 1816: a motion straight into another part exited 0 without the solids).
+    /// 1816: a motion straight into another part exited 0 without the solids),
+    /// the `max_gap` of a joint (review run 1851) and a free space (review run
+    /// 1855) among them. What the program does not state but every program is
+    /// checked for (collisions, near gaps, holes) stays a warning.
+    /// Machining that misses a limit of `workshop()` exits 1, machining not
+    /// checked against it 3.
     #[must_use]
     pub fn exit_code(&self) -> u8 {
+        match (self.exit_code_without_workshop(), self.workshop()) {
+            (0 | 3, WorkshopVerdict::Fail) => 1,
+            (0, WorkshopVerdict::NotVerified) => 3,
+            (code, _) => code,
+        }
+    }
+
+    /// [`Self::exit_code`] of everything but the machining checks.
+    pub(crate) fn exit_code_without_workshop(&self) -> u8 {
         let thermal_unverified = self
             .thermal
             .buildups
@@ -241,7 +288,9 @@ impl Report {
             .any(|check| check.status == "not_verified");
         let open = (self.issues.iter()).any(|issue| {
             [
+                clearance::FREE_SPACE_UNVERIFIED,
                 validate::IMPORT_UNREAD,
+                validate::JOINT_UNVERIFIED,
                 motion::MOTION_UNVERIFIED,
                 expect::EXPECTATION_UNVERIFIED,
             ]

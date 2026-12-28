@@ -86,6 +86,9 @@ pub struct Bom {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bar_schedule: Vec<BarRow>,
     pub machining: Vec<PartMachining>,
+    /// Whether the program declares a `workshop()`, which asks for the checks below.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub workshop_declared: bool,
     /// The made parts whose machining was not all checked against the tools of
     /// `workshop()`, as one with a boolean: not verified, not wrong.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -318,6 +321,7 @@ pub fn bom(model: &ProgramModel) -> Bom {
         hardware: hardware.into_values().collect(),
         bar_schedule,
         machining,
+        workshop_declared: !model.workshops.is_empty(),
         tools_unverified: crate::workshop::unverified_parts(model),
         walls_unverified: crate::workshop::walls_unverified(model),
         finishes_unverified: crate::workshop::finishes_unverified(model),

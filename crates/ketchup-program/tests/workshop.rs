@@ -2267,3 +2267,72 @@ fn an_outline_not_judged_leaves_its_part_unverified() {
         "revolve('plate',profile=[(0,0),(20,0),(20,300),(0,300)],axis=((0,0),(0,300)),angle=360)\n";
     assert_eq!(report(&format!("{shop}{leg}")), (vec![], open));
 }
+
+/// Review run 1845: the window called a missed limit failed and walls without a
+/// `min_wall` incomplete, while the command line exited 0 for both and its
+/// summary did not name the walls nobody checked.
+#[test]
+fn the_command_line_tells_missed_and_unchecked_limits_from_a_pass() {
+    let source = |shop: &str, depth: f64, more: &str| {
+        format!("{shop}{PLATE}pocket(p,'z+',rect=(50,30,110,70),depth={depth},id='seat')\n{more}")
+    };
+    let open = "workshop(cutters=[(8,20)],corner_radius=4)\n";
+    let shop = "workshop(cutters=[(8,20)],corner_radius=4,min_wall=4)\n";
+    let steel = "workshop(cutters=[(8,20)],corner_radius=4,min_wall=4,materials='steel')\n";
+    let meant =
+        "accept_limit(p,'seat',kind='wall_too_thin',value=0.5,side='under',reason='window')\n";
+    let named = |parts: &[&str]| serde_json::json!({"count": parts.len(), "parts": parts});
+    for (name, source, code, verdict) in [
+        ("open", source(open, 17.5, ""), 3, Some("not_verified")),
+        ("missed", source(shop, 17.5, ""), 1, Some("fail")),
+        ("kept", source(shop, 10.0, ""), 0, Some("pass")),
+        ("meant", source(shop, 17.5, meant), 0, Some("pass")),
+        (
+            "other_material",
+            source(steel, 10.0, ""),
+            3,
+            Some("not_verified"),
+        ),
+        ("no_workshop", source("", 10.0, ""), 0, None),
+    ] {
+        let file = std::env::temp_dir().join(format!(
+            "ketchup-workshop-exit-{}-{name}.star",
+            std::process::id()
+        ));
+        std::fs::write(&file, &source).unwrap();
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_ketchup-program"))
+            .arg("check")
+            .arg(&file)
+            .arg("--summary")
+            .output()
+            .unwrap();
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(output.status.code(), Some(code), "{name}: {output:?}");
+        let summary: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(summary["ok"], true, "{name}");
+        let tools = &summary["workshop_tools"];
+        assert_eq!(tools["verdict"].as_str(), verdict, "{name}: {summary:#}");
+        match name {
+            "open" => assert_eq!(tools["walls_without_min_wall"], named(&["plate"])),
+            "missed" => assert_eq!(
+                tools["limits_missed"],
+                serde_json::json!({"wall_too_thin": 1})
+            ),
+            "other_material" => assert_eq!(tools["tools_not_verified"], named(&["plate"])),
+            _ => {}
+        }
+        // The calculation gives the same code and does not blame the statics.
+        let report = run("workshop.star", &source, &BTreeMap::new()).unwrap().1;
+        let page = ketchup_program::calculation::document(
+            "workshop.star",
+            &report,
+            ketchup_program::calculation::Language::from_code("sk").unwrap(),
+        );
+        assert!(page.contains(&format!("(návratový kód {code})")), "{name}");
+        assert_eq!(page.contains("dielne"), code != 0, "{name}");
+        assert!(
+            !page.contains("niektorý prvok alebo spoj nevyhovuje"),
+            "{name}"
+        );
+    }
+}
