@@ -129,6 +129,31 @@ pub(super) fn name_unchecked_travel(
     };
 }
 
+/// What the checked motions of the program leave out or cannot prove, by its own
+/// `unchecked=` and `ignore=`; null when that is nothing.
+fn motions_not_proven(exact: Option<&Value>) -> Value {
+    let mut open = Vec::new();
+    for motion in exact
+        .and_then(|exact| exact["motions"].as_array())
+        .into_iter()
+        .flatten()
+    {
+        let listed = |field: &str| motion[field].as_array().into_iter().flatten();
+        open.extend(listed("unchecked_parts").map(
+            |part| json!({"motion": motion["motion"], "parts": [part], "reason": "unchecked_by_the_program"}),
+        ));
+        open.extend(listed("touching_not_proven").map(|pair| {
+            json!({"motion": motion["motion"], "reason": pair["reason"],
+                "parts": [pair["moving"]["name"], pair["obstacle"]["name"]]})
+        }));
+    }
+    if open.is_empty() {
+        return Value::Null;
+    }
+    json!({"count": open.len(), "parts": open.iter().take(8).collect::<Vec<_>>(),
+        "details": "exact_collisions.motions: unchecked_parts and touching_not_proven of each motion"})
+}
+
 /// The verdict of the `thermal_check()` build-ups, and what the open ones miss;
 /// null for a program without them. One the report does not hold was not checked.
 fn thermal_summary(report: &Report, model: &ProgramModel) -> Value {
@@ -368,7 +393,8 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
         "declared_intent": {
             "state": dimensions, "checks": intents,
             "method": "program_constraints_with_available_exact_evidence",
-            "scope": "declared_expectations_only"
+            "scope": "declared_expectations_only",
+            "motions_not_proven": motions_not_proven(exact)
         },
         "geometry": {
             "state": if exact_complete { "verified" } else if exact.is_some() { "incomplete" } else { "not_evaluated" },

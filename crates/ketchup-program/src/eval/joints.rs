@@ -349,7 +349,8 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
     /// States that a named motion runs its whole travel (`start` to `end`, by
     /// default its limits) with at least `clearance` mm to every other part;
     /// 0 allows contact but no collision. `ignore` lists parts and groups that
-    /// touch the moving parts by design. Checked on the exact solids after
+    /// touch the moving parts by design: they may touch, not collide. `unchecked`
+    /// lists those left out of the check. Checked on the exact solids after
     /// every edit; a blocked motion is a `motion_blocked` error.
     fn expect_motion<'v>(
         #[starlark(require = pos)] motion: &str,
@@ -357,6 +358,7 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
         #[starlark(require = named)] end: Option<Value<'v>>,
         #[starlark(require = named)] clearance: Option<Value<'v>>,
         #[starlark(require = named)] ignore: Option<Value<'v>>,
+        #[starlark(require = named)] unchecked: Option<Value<'v>>,
         #[starlark(require = named)] name: Option<Value<'v>>,
         #[starlark(require = named)] hint: Option<Value<'v>>,
         eval: &mut Evaluator<'v, '_, '_>,
@@ -372,12 +374,12 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
                 "expect_motion({motion:?}): clearance must be zero or more mm, got {clearance_mm}"
             );
         }
-        let ignore = match given(ignore) {
-            None => BTreeSet::new(),
-            Some(value) => items(value, heap, "expect_motion ignore")?
+        let listed = |value: Option<Value<'v>>, what: &str| match given(value) {
+            None => Ok(BTreeSet::new()),
+            Some(value) => items(value, heap, what)?
                 .into_iter()
                 .map(|part| part_name(part, heap))
-                .collect::<anyhow::Result<BTreeSet<_>>>()?,
+                .collect::<anyhow::Result<BTreeSet<_>>>(),
         };
         let condition = crate::motion::MotionCondition {
             name: text(name, "expect_motion name")?
@@ -386,19 +388,27 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
             from: travel(start, "expect_motion start")?,
             to: travel(end, "expect_motion end")?,
             clearance_mm,
-            ignore,
+            ignore: listed(ignore, "expect_motion ignore")?,
+            unchecked: listed(unchecked, "expect_motion unchecked")?,
             hint: text(hint, "expect_motion hint")?.unwrap_or_else(|| {
-                "Move or resize the part in the way, shorten the travel, or list a part that \
-                 touches the moving one by design in ignore=."
+                "Move or resize the part in the way or shorten the travel. A part in ignore= may \
+                 touch the moving one, not collide with it; one in unchecked= is left out of the \
+                 check, as one that is not really there or gives way."
                     .to_owned()
             }),
         };
         let state = state(eval)?;
         let mut model = state.model.borrow_mut();
-        for name in &condition.ignore {
-            if model.part(name).is_none() && !model.groups.iter().any(|group| &group.name == name) {
+        for (list, names) in [
+            ("ignore", &condition.ignore),
+            ("unchecked", &condition.unchecked),
+        ] {
+            let known = |name: &String| {
+                model.part(name).is_some() || model.groups.iter().any(|group| &group.name == name)
+            };
+            if let Some(name) = names.iter().find(|name| !known(name)) {
                 anyhow::bail!(
-                    "expect_motion({motion:?}): ignore names {name:?}, which is no part or group declared above"
+                    "expect_motion({motion:?}): {list} names {name:?}, which is no part or group declared above"
                 );
             }
         }

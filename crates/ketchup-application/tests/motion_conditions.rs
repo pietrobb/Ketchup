@@ -360,10 +360,10 @@ fn a_door_is_not_blocked_by_its_own_concept_version_but_still_by_a_post() {
 /// What is not there can be said in the program; hidden geometry the program
 /// did not make cannot be named in it, so it is left out and listed.
 #[test]
-fn a_hidden_part_is_let_off_by_ignore_and_foreign_hidden_geometry_is_named() {
+fn a_hidden_part_left_unchecked_and_foreign_hidden_geometry_are_named() {
     let _turn = crate::integration_support::file_turn();
     let post = "post=box('post',(50,50,700),at=(300,-420,0),grounded=True,tags=['site'])\n";
-    let ignored = TWO_MM.replace("[hinge]", "[hinge,post]");
+    let ignored = TWO_MM.replace("[hinge]", "[hinge],unchecked=[post]");
     let mut session = DocumentSession::new(SessionSettings::default());
     session
         .apply_rule_program(program(format!("{DOOR}{post}{ignored}")), false)
@@ -372,10 +372,7 @@ fn a_hidden_part_is_let_off_by_ignore_and_foreign_hidden_geometry_is_named() {
     let (issues, motions) = checked(&session);
     assert!(issues.is_empty(), "{issues:?} {motions}");
     assert_eq!(motions[0]["state"], "passed", "{motions}");
-    assert_eq!(
-        motions[0]["ignored_parts"],
-        serde_json::json!(["hinge", "post"])
-    );
+    assert_eq!(motions[0]["unchecked_parts"], serde_json::json!(["post"]));
     assert_eq!(motions[0]["hidden_outside_program"], serde_json::json!([]));
 
     let mut session = DocumentSession::new(SessionSettings::default());
@@ -556,7 +553,7 @@ fn a_part_fastened_to_the_moving_one_but_not_moving_with_it_leaves_the_motion_op
     assert_eq!(left["joint"], "knob screw", "{once}");
     assert_eq!(once["complete"], false, "{once}");
 
-    let (issues, motions) = check(format!("{alone}expect_motion('pull',ignore=[knob])\n"));
+    let (issues, motions) = check(format!("{alone}expect_motion('pull',unchecked=[knob])\n"));
     assert!(issues.is_empty(), "{issues:?} {motions}");
     assert_eq!(motions[0]["state"], "passed", "{motions}");
 
@@ -581,4 +578,72 @@ fn a_part_fastened_to_both_sides_of_a_motion_or_sliding_on_it_does_not_leave_it_
     let (issues, motions) = check(slides.to_owned());
     assert!(issues.is_empty(), "{issues:?} {motions}");
     assert_eq!(motions[0]["state"], "passed", "{motions}");
+}
+
+/// Review run 1887: a part listed in `ignore=` was not checked at all, so a drawer
+/// that ran through a stop in its runner group passed.
+#[test]
+fn a_part_that_may_touch_the_moving_one_may_not_be_run_into() {
+    let _turn = crate::integration_support::file_turn();
+    let drawer = |stop: &str, condition: &str| {
+        check(format!(
+            "runner=box('runner',(40,900,20),grounded=True)\nstop=box('stop',(40,30,60),at=(0,600,{stop}),grounded=True)\nrails=group('rails',[runner,stop])\ndrawer=box('drawer',(400,450,150),at=(0,0,20))\njoint(runner,drawer,kind='motion',name='pull',motion=slide((0,1,0),0,400))\nexpect_motion('pull',clearance=2,{condition})\n"
+        ))
+    };
+    let (issues, motions) = drawer("20", "ignore=[rails]");
+    assert_eq!(motions[0]["state"], "failed", "{motions}");
+    assert_eq!(issues.len(), 1, "{issues:?} {motions}");
+    assert_eq!(issues[0].kind, "motion_blocked");
+    assert_eq!(issues[0].parts, ["drawer", "stop"]);
+    assert!(
+        (issues[0].message).contains("drawer runs into stop, sharing 72000 mm\u{b3}")
+            && issues[0].message.contains("required: no collision"),
+        "{issues:?}"
+    );
+    assert!(issues[0].hint.contains("unchecked="), "{issues:?}");
+
+    // Under the drawer the stop and the runner touch it, nearer than the 2 mm.
+    let (issues, motions) = drawer("-40", "ignore=[rails]");
+    assert!(issues.is_empty(), "{issues:?} {motions}");
+    assert_eq!(motions[0]["state"], "passed", "{motions}");
+    assert_eq!(motions[0]["touching_not_proven"], serde_json::json!([]));
+
+    // Left out on purpose, and named.
+    let (issues, motions) = drawer("20", "ignore=[runner],unchecked=[stop]");
+    assert!(issues.is_empty(), "{issues:?} {motions}");
+    assert_eq!(motions[0]["state"], "passed", "{motions}");
+    assert_eq!(motions[0]["unchecked_parts"], serde_json::json!(["stop"]));
+}
+
+/// A door turning on what it touches is measured at poses; hardware let into it shares
+/// volume with it where it is modelled. Both are named, neither blocks the door.
+#[test]
+fn what_is_not_proven_of_a_hinge_is_named() {
+    let _turn = crate::integration_support::file_turn();
+    let let_in = DOOR.replace(
+        "(10,gap,40),at=(4,-gap,300)",
+        "(10,gap+10,40),at=(4,-gap-10,300)",
+    );
+    assert_ne!(let_in, DOOR);
+    for (door, reason) in [
+        (DOOR, "contact_measured_at_poses_only"),
+        (let_in.as_str(), "overlaps_as_modelled"),
+    ] {
+        let (issues, motions) = check(format!("{door}{TWO_MM}"));
+        assert!(issues.is_empty(), "{issues:?} {motions}");
+        assert_eq!(motions[0]["state"], "passed", "{motions}");
+        let open = motions[0]["touching_not_proven"].as_array().unwrap();
+        assert_eq!(open.len(), 1, "{motions}");
+        assert_eq!(open[0]["reason"], reason, "{motions}");
+        assert_eq!(open[0]["obstacle"]["name"], "hinge");
+        assert!(open[0]["checked_pose_count"].as_u64().unwrap() <= 33);
+    }
+    // Clear of the door as modelled, the arm is run into while it opens.
+    let arm = "arm=box('arm',(10,60,40),at=(300,-300,300),grounded=True)\n";
+    let (issues, motions) = check(format!(
+        "{DOOR}{arm}{}",
+        TWO_MM.replace("[hinge]", "[hinge,arm]")
+    ));
+    assert_eq!(issues.len(), 1, "{issues:?} {motions}");
+    assert_eq!(issues[0].parts, ["door", "arm"]);
 }

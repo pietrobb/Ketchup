@@ -102,6 +102,7 @@ fn check_access(
             tolerance_mm: snapshot.tolerance().linear_mm(),
             clearance_mm: 0.0,
             allow_contact: false,
+            max_queries: motion::MAX_MOTION_QUERIES,
         };
         let mut result = exact_motion_pair_with_worker(
             &pair,

@@ -22,6 +22,8 @@ pub struct ExactMotionPair {
     pub clearance_mm: f64,
     /// Permit the existing native contact tolerance only with a whole-interval hull proof.
     pub allow_contact: bool,
+    /// Most poses to measure, at most [`MAX_MOTION_QUERIES`].
+    pub max_queries: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -46,7 +48,7 @@ struct Enclosures {
     obstacle: Vec<pieces::Piece>,
 }
 
-const MAX_MOTION_QUERIES: usize = 256;
+pub const MAX_MOTION_QUERIES: usize = 256;
 const MAX_MOTION_DEPTH: u32 = 24;
 pub(super) const PLANES_METHOD: &str = "separating_planes_over_interval";
 
@@ -163,7 +165,7 @@ pub fn exact_motion_pair_with_worker(
         "position_unit": if matches!(pair.motion, AssemblyJointKind::Prismatic { .. }) { "mm" } else { "degrees" },
         "checked_pose_count": 0, "verified_intervals": [], "unresolved_intervals": [],
         "issues": [], "not_evaluated": [],
-        "resource_limits": {"max_queries": MAX_MOTION_QUERIES, "max_depth": MAX_MOTION_DEPTH}
+        "resource_limits": {"max_queries": pair.max_queries.min(MAX_MOTION_QUERIES), "max_depth": MAX_MOTION_DEPTH}
     });
     if !pair.tolerance_mm.is_finite()
         || pair.tolerance_mm < 0.0
@@ -212,7 +214,10 @@ pub fn exact_motion_pair_with_worker(
             unresolved.extend(pending.iter().map(|i| i.json()));
             break;
         }
-        let remaining = MAX_MOTION_QUERIES - checked;
+        let remaining = pair
+            .max_queries
+            .min(MAX_MOTION_QUERIES)
+            .saturating_sub(checked);
         if remaining == 0 {
             reasons.push(json!({"reason": "motion_query_limit"}));
             unresolved.extend(pending.iter().map(|i| i.json()));

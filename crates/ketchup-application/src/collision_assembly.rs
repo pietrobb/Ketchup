@@ -92,6 +92,7 @@ pub fn verify_rule_program_assembly(
             &request,
             &motion_program::MotionRules {
                 absent: &absent,
+                touching: &BTreeSet::new(),
                 allow_contact: true,
                 clearance_mm: 0.0,
                 fastened_moves: false,

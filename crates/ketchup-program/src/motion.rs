@@ -54,8 +54,11 @@ pub struct MotionCondition {
     pub to: Option<f64>,
     /// Least distance to every other part; 0 allows contact, not collision.
     pub clearance_mm: f64,
-    /// Parts and groups that touch the moving parts by design (pivots, runners).
+    /// Parts and groups that touch the moving parts by design (pivots, runners):
+    /// they may touch or come near, not collide.
     pub ignore: BTreeSet<String>,
+    /// Parts and groups left out of the check, each named in its result.
+    pub unchecked: BTreeSet<String>,
     pub hint: String,
 }
 
@@ -68,6 +71,8 @@ pub struct CoveredMotion<'m> {
     pub to: f64,
     /// The ignored parts, with the members of groups; those of the copy for a copy.
     pub ignored: BTreeSet<String>,
+    /// The parts left out of the check, told alike.
+    pub unchecked: BTreeSet<String>,
 }
 
 /// Issue kind of a motion condition the exact solids have not settled.
@@ -81,12 +86,13 @@ impl CoveredMotion<'_> {
         self.motion.unit()
     }
 
-    /// The condition in words, for messages.
+    /// The condition in words, for messages; `clearance_mm` is what the parts
+    /// spoken of keep.
     #[must_use]
-    pub fn requirement(&self) -> String {
+    pub fn requirement(&self, clearance_mm: f64) -> String {
         let text = crate::eval::number_text;
-        let required = if self.condition.clearance_mm > 0.0 {
-            format!("at least {} mm", text(self.condition.clearance_mm))
+        let required = if clearance_mm > 0.0 {
+            format!("at least {} mm", text(clearance_mm))
         } else {
             "no collision".to_owned()
         };
@@ -118,7 +124,7 @@ impl CoveredMotion<'_> {
                 "{}: motion {} is not verified ({reason}); required: {}",
                 self.condition.name,
                 self.motion.name,
-                self.requirement()
+                self.requirement(self.condition.clearance_mm)
             ),
             where_mm: None,
             hint,
@@ -308,27 +314,28 @@ impl ProgramModel {
             if !copy.is_empty() && !(motion.instanced && copy.ends_with('/')) {
                 return None;
             }
-            let ignored = condition
-                .ignore
-                .iter()
-                .flat_map(|name| {
-                    // A copy ignores its own pivot, not the original's.
-                    let copied = format!("{copy}{name}");
-                    let names = self.member_names(&copied);
-                    let known = names.len() > 1 || self.part(&copied).is_some();
-                    if known {
-                        names
-                    } else {
-                        self.member_names(name)
-                    }
-                })
-                .collect();
+            let members = |listed: &BTreeSet<String>| {
+                (listed.iter())
+                    .flat_map(|name| {
+                        // A copy ignores its own pivot, not the original's.
+                        let copied = format!("{copy}{name}");
+                        let names = self.member_names(&copied);
+                        let known = names.len() > 1 || self.part(&copied).is_some();
+                        if known {
+                            names
+                        } else {
+                            self.member_names(name)
+                        }
+                    })
+                    .collect()
+            };
             Some(CoveredMotion {
                 condition,
                 motion,
                 from: condition.from.unwrap_or(motion.limits.min()),
                 to: condition.to.unwrap_or(motion.limits.max()),
-                ignored,
+                ignored: members(&condition.ignore),
+                unchecked: members(&condition.unchecked),
             })
         })
     }

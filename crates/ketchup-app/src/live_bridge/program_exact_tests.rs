@@ -1099,6 +1099,29 @@ fn a_stated_motion_condition_is_checked_by_apply_validate_and_dry_run_without_be
     assert_eq!(third["validation"]["declared_intent"]["state"], "failed");
 }
 
+/// Review run 1887: with the post in `ignore=` the validation passed and named nothing.
+#[test]
+fn a_part_that_may_touch_the_door_fails_the_validation_when_it_is_run_into() {
+    let source = |lists: &str| {
+        format!(
+            "a=box('side',(18,500,700),grounded=True)\nd=box('door',(600,18,700),at=(0,-20,0))\npost=box('post',(50,50,700),at=(300,-420,0),grounded=True)\njoint(a,d,kind='motion',name='swing',motion=rotate_motion((0,0,1),-110,0,pivot=(0,-20,0)))\nexpect_motion('swing',clearance=2,{lists}=[post])\n"
+        )
+    };
+    let mut wire = Wire::new();
+    let failed = wire.apply_settled(apply(&source("ignore"), true));
+    let intent = &failed["validation"]["declared_intent"];
+    assert_eq!(intent["state"], "failed", "{failed}");
+    assert_eq!(intent["motions_not_proven"], Value::Null);
+    let passed = wire.apply_settled(apply(&source("unchecked"), false));
+    let intent = &passed["validation"]["declared_intent"];
+    assert_eq!(intent["state"], "passed", "{passed}");
+    assert_eq!(intent["motions_not_proven"]["count"], 1, "{passed}");
+    assert_eq!(
+        intent["motions_not_proven"]["parts"],
+        json!([{"motion": "swing", "parts": ["post"], "reason": "unchecked_by_the_program"}])
+    );
+}
+
 impl Wire {
     /// The answer of the apply `request` with its final exact verdict and issues, however late
     /// the check ends.
