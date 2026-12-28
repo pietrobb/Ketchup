@@ -147,8 +147,14 @@ fn blocked(covered: &CoveredMotion<'_>, result: &Value) -> Vec<Issue> {
                     Some(volume) => format!(" ({} mm\u{b3} as modelled)", round(volume)),
                     None => String::new(),
                 };
+                let elsewhere = match hit["common_volume_elsewhere_mm3"].as_f64() {
+                    Some(volume) => {
+                        format!(", at least {} mm\u{b3} of it elsewhere", round(volume))
+                    }
+                    None => String::new(),
+                };
                 format!(
-                    "{moving} runs into {obstacle}, sharing {} mm\u{b3}{let_in},",
+                    "{moving} runs into {obstacle}, sharing {} mm\u{b3}{let_in}{elsewhere},",
                     round(hit["common_volume_mm3"].as_f64().unwrap_or(0.0))
                 )
             };

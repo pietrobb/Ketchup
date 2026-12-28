@@ -76,6 +76,29 @@ impl ExactMotionPair {
         )
     }
 
+    /// `candidates` measuring only what the solids share besides what they share at `modelled`.
+    fn besides(
+        &self,
+        candidates: &[ExactPairCandidate],
+        modelled: f64,
+    ) -> Option<Vec<ExactPairCandidate>> {
+        let at = self.candidate(modelled)?;
+        let left = Transform::from_matrix(at.left_transform).ok()?;
+        let right = Transform::from_matrix(at.right_transform).ok()?;
+        let let_in = Some([
+            *left.rigid_inverse()?.compose(right).matrix(),
+            *right.rigid_inverse()?.compose(left).matrix(),
+        ]);
+        Some(
+            (candidates.iter())
+                .map(|candidate| ExactPairCandidate {
+                    let_in,
+                    ..candidate.clone()
+                })
+                .collect(),
+        )
+    }
+
     /// Where the solids meet, or the gap between them, at `position`.
     fn place_mm(&self, enclosures: &Enclosures, position: f64) -> Option<[[f64; 3]; 2]> {
         let place = self.motion.with_position(position)?.transform_from_zero()?;
@@ -99,6 +122,7 @@ impl ExactMotionPair {
             right_graph: 1,
             left_transform: *transform.compose(self.zero_transform).matrix(),
             right_transform: *self.obstacle_transform.matrix(),
+            let_in: None,
         })
     }
 
@@ -224,10 +248,12 @@ pub fn exact_motion_pair_with_worker(
             break;
         }
         let batch: Vec<_> = pending.drain(..pending.len().min(remaining)).collect();
-        let positions: Vec<_> = batch.iter().map(|interval| interval.midpoint()).collect();
+        let candidates = (batch.iter())
+            .map(|interval| pair.candidate(interval.midpoint()))
+            .collect();
         let answers = match pose_answers(
-            pair,
-            &positions,
+            pair.tolerance_mm,
+            candidates,
             &graphs,
             sources,
             &worker_path,
@@ -289,11 +315,11 @@ pub fn exact_motion_pair_with_worker(
     report
 }
 
-/// What the native worker measures of the pair at each of `positions`, in their order,
+/// What the native worker measures of each of `candidates`, one per pose, in their order,
 /// or why it did not get through them.
 fn pose_answers(
-    pair: &ExactMotionPair,
-    positions: &[f64],
+    tolerance_mm: f64,
+    candidates: Option<Vec<ExactPairCandidate>>,
     graphs: &[ExactBRepGraph],
     sources: &ketchup_model::persistence::Blobs,
     worker_path: &Option<PathBuf>,
@@ -303,20 +329,22 @@ fn pose_answers(
     let started = Instant::now();
     // Each pose carries its position: workers may answer ranges of the
     // batch in any order and in several parts.
-    let candidates = (positions.iter().enumerate())
-        .map(|(pose, position)| Some((pose, pose, pair.candidate(*position)?)))
-        .collect::<Option<Vec<_>>>()
-        .ok_or_else(|| json!({"reason": "invalid_intermediate_motion_pose"}))?;
+    let candidates: Vec<_> = (candidates
+        .ok_or_else(|| json!({"reason": "invalid_intermediate_motion_pose"}))?
+        .into_iter()
+        .enumerate())
+    .map(|(pose, candidate)| (pose, pose, candidate))
+    .collect();
+    let mut answers: Vec<_> = candidates.iter().map(|_| None).collect();
     let worker_cancelled = Arc::new(AtomicBool::new(false));
     let receiver = start_pair_batches(
         worker_path.clone(),
         candidates,
         graphs.to_vec(),
         sources.clone(),
-        pair.tolerance_mm,
+        tolerance_mm,
         Arc::clone(&worker_cancelled),
     );
-    let mut answers: Vec<_> = positions.iter().map(|_| None).collect();
     while answers.iter().any(Option::is_none) {
         let failure = match receive_pair_batch(
             &receiver,
@@ -350,15 +378,16 @@ const LET_IN_STEPS: u32 = 32;
 pub(super) enum LetIn {
     /// It shares none there.
     Not,
-    /// The shared volume never grew at the measured poses, this many.
+    /// At the measured poses, this many, it shared no more than that and nothing elsewhere.
     Kept(usize),
-    /// It grew: the first pose on each side of `modelled`, as issues of the pair.
+    /// It did: the first such pose on each side of `modelled`, as issues of the pair.
     RunInto(Vec<Value>, usize),
 }
 
 /// Hardware let into the moving part shares volume with it as modelled, and less or as
-/// much of it as the part moves on. Where that volume grows the part runs into something
-/// else of the obstacle, or deeper into it (review run 1895).
+/// much of it as the part moves on. Where that volume grows the part runs deeper into the
+/// obstacle (review run 1895); where it shares any besides it, into something else of the
+/// obstacle, however much of the first it has left behind (review run 1897).
 pub(super) fn run_into_beyond_modelled(
     pair: &ExactMotionPair,
     modelled: f64,
@@ -366,6 +395,7 @@ pub(super) fn run_into_beyond_modelled(
     timeout: Duration,
     cancelled: &AtomicBool,
 ) -> Result<LetIn, Value> {
+    let started = Instant::now();
     let step = (pair.to - pair.from) / f64::from(LET_IN_STEPS);
     let travel = (0..=LET_IN_STEPS).map(|i| pair.from + step * f64::from(i));
     let (before, after): (Vec<_>, Vec<_>) = travel
@@ -375,41 +405,58 @@ pub(super) fn run_into_beyond_modelled(
         .chain(before.iter().rev().copied())
         .chain(after)
         .collect();
-    let answers = pose_answers(
-        pair,
-        &positions,
-        &[pair.moving.clone(), pair.obstacle.clone()],
-        &BTreeMap::new(),
-        &crate::evaluation::exact_worker_or_installed(worker_path),
-        timeout,
-        cancelled,
-    )?;
-    let mut poses = Vec::with_capacity(positions.len());
-    for (position, answer) in positions.iter().zip(answers) {
-        let answer = answer.map_err(|cause| {
-            json!({"reason": "exact_pose_failed", "position": position, "cause": cause.to_string()})
-        })?;
-        poses.push((*position, answer));
-    }
-    let as_modelled = poses[0].1.common_volume_mm3;
-    if poses[0].1.relation != ExactPairRelation::Penetrating {
+    let worker_path = crate::evaluation::exact_worker_or_installed(worker_path);
+    let measured = |candidates: Option<Vec<ExactPairCandidate>>| {
+        let answers = pose_answers(
+            pair.tolerance_mm,
+            candidates,
+            &[pair.moving.clone(), pair.obstacle.clone()],
+            &BTreeMap::new(),
+            &worker_path,
+            timeout.saturating_sub(started.elapsed()),
+            cancelled,
+        )?;
+        (positions.iter().zip(answers))
+            .map(|(position, answer)| {
+                answer.map_err(|cause| {
+                    json!({"reason": "exact_pose_failed", "position": position, "cause": cause.to_string()})
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()
+    };
+    let candidates: Option<Vec<_>> = (positions.iter())
+        .map(|position| pair.candidate(*position))
+        .collect();
+    let besides = (candidates.as_deref()).and_then(|poses| pair.besides(poses, modelled));
+    let shared = measured(candidates)?;
+    if shared[0].relation != ExactPairRelation::Penetrating {
         return Ok(LetIn::Not);
     }
+    let elsewhere = measured(besides)?;
+    let as_modelled = shared[0].common_volume_mm3;
+    let negligible = APPROXIMATION * as_modelled.max(1.0);
+    let poses: Vec<_> = (positions.iter().zip(shared).zip(elsewhere))
+        .map(|((position, shared), elsewhere)| (*position, shared, elsewhere.common_volume_mm3))
+        .collect();
     let enclosures = pair.enclosures();
     let (before, after) = poses[1..].split_at(before.len());
     let mut issues = Vec::new();
     for side in [before, after] {
         let mut least = as_modelled;
-        let grown = side.iter().find(|(_, answer)| {
-            let grown = answer.common_volume_mm3 > least + APPROXIMATION * as_modelled.max(1.0);
-            least = least.min(answer.common_volume_mm3);
-            grown
+        let met = side.iter().find(|(_, shared, elsewhere)| {
+            let grown = shared.common_volume_mm3 > least + negligible;
+            least = least.min(shared.common_volume_mm3);
+            grown || *elsewhere > negligible
         });
-        issues.extend(grown.map(|(position, answer)| {
-            json!({"kind": "collision", "position": position,
+        issues.extend(met.map(|(position, shared, elsewhere)| {
+            let mut issue = json!({"kind": "collision", "position": position,
                 "where_mm": enclosures.as_ref().and_then(|e| pair.place_mm(e, *position)),
-                "common_volume_mm3": answer.common_volume_mm3,
-                "common_volume_as_modelled_mm3": as_modelled, "distance_mm": answer.distance_mm})
+                "common_volume_mm3": shared.common_volume_mm3,
+                "common_volume_as_modelled_mm3": as_modelled, "distance_mm": shared.distance_mm});
+            if *elsewhere > negligible {
+                issue["common_volume_elsewhere_mm3"] = json!(elsewhere);
+            }
+            issue
         }));
     }
     Ok(if issues.is_empty() {

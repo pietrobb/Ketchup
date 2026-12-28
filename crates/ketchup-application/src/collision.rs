@@ -1832,6 +1832,7 @@ fn self_queries(
                     right_graph: graph,
                     left_transform: *body.occurrence.transform.matrix(),
                     right_transform: *body.occurrence.transform.matrix(),
+                    let_in: None,
                 },
             ));
         }
@@ -1924,6 +1925,7 @@ impl ExactTally<'_> {
                     right_graph: r,
                     left_transform: *bodies[left].occurrence.transform.matrix(),
                     right_transform: *bodies[right].occurrence.transform.matrix(),
+                    let_in: None,
                 },
             ));
         }
@@ -2356,6 +2358,7 @@ box('alone', (50, 50, 18), at=(1000, 1000, 0))"
                         right_graph: index,
                         left_transform: *ketchup_model::document::Transform::identity().matrix(),
                         right_transform: *ketchup_model::document::Transform::identity().matrix(),
+                        let_in: None,
                     },
                 )
             })

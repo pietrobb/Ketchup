@@ -125,7 +125,7 @@ pub enum WorkerRequest {
     /// Starts a batch of pair queries; loaded graphs are addressed by slot.
     PairBegin,
     PairLoad(GraphInput),
-    PairQuery(PairQuery),
+    PairQuery(Box<PairQuery>),
     PairEnd,
     /// Runs a user's rule program. Only the program worker gets it: a process of
     /// its own in a job with a memory limit, killed on cancel and at the deadline.
@@ -188,6 +188,8 @@ pub struct PairQuery {
     pub faces: Option<[u32; 2]>,
     pub left_transform: [f64; 16],
     pub right_transform: [f64; 16],
+    /// See `ExactPairCandidate::let_in`.
+    pub let_in: Option<[[f64; 16]; 2]>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

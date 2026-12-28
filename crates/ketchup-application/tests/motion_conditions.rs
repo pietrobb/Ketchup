@@ -637,7 +637,7 @@ fn what_is_let_into_the_moving_part_may_not_be_run_into_elsewhere() {
     // The stop starts 150 mm ahead: 12.5 mm into it, besides the layer let in.
     assert!(
         (issues[0].message)
-            .contains("sharing 47500 mm\u{b3} (18000 mm\u{b3} as modelled), at 162.5 mm"),
+            .contains("sharing 47500 mm\u{b3} (18000 mm\u{b3} as modelled), at least 29500 mm\u{b3} of it elsewhere, at 162.5 mm"),
         "{issues:?}"
     );
     assert!(issues[0].where_mm.is_some(), "{issues:?}");
@@ -657,9 +657,9 @@ fn what_is_let_into_the_moving_part_may_not_be_run_into_elsewhere() {
     assert_eq!(issues.len(), 1, "{issues:?} {motions}");
     assert_eq!(issues[0].kind, "motion_blocked");
     assert!(
-        issues[0]
-            .message
-            .contains("sharing 100 mm\u{b3} (400 mm\u{b3} as modelled)"),
+        issues[0].message.contains(
+            "sharing 100 mm\u{b3} (400 mm\u{b3} as modelled), at least 100 mm\u{b3} of it elsewhere,"
+        ),
         "{issues:?}"
     );
 
@@ -703,4 +703,49 @@ fn what_is_not_proven_of_a_hinge_is_named() {
     ));
     assert_eq!(issues.len(), 1, "{issues:?} {motions}");
     assert_eq!(issues[0].parts, ["door", "arm"]);
+}
+
+/// Review run 1897: leaving what it was let into, a drawer shared ever less volume with its
+/// runner, so the pin it ran into on the way did not show in the sum and the motion passed.
+#[test]
+fn a_part_leaving_what_it_is_let_into_may_not_run_into_the_rest_of_it() {
+    let _turn = crate::integration_support::file_turn();
+    let layer = "layer=box('layer',(40,450,1),at=(0,0,20))\nlow=union(low,layer)\n";
+    let pin = "pin=box('pin',(10,10,3),at=(0,600,20))\nlow=union(low,pin)\n";
+    let drawer = |on_foot: &str| {
+        check(format!(
+            "foot=box('foot',(40,900,20),grounded=True)\nlow=foot\n{on_foot}drawer=box('drawer',(400,450,150),at=(0,0,20))\njoint(low,drawer,kind='motion',name='pull',motion=slide((0,1,0),0,400))\nexpect_motion('pull',clearance=2,ignore=[low])\n"
+        ))
+    };
+    let blocked = |on_foot: &str, message: &str| {
+        let (issues, motions) = drawer(on_foot);
+        assert_eq!(motions[0]["state"], "failed", "{motions}");
+        assert_eq!(issues.len(), 1, "{issues:?} {motions}");
+        assert_eq!(issues[0].kind, "motion_blocked");
+        assert!(issues[0].message.contains(message), "{issues:?}");
+        issues[0].where_mm.expect("where it runs into it")
+    };
+    let passes = |on_foot: &str| {
+        let (issues, motions) = drawer(on_foot);
+        assert!(issues.is_empty(), "{issues:?} {motions}");
+        assert_eq!(motions[0]["state"], "passed", "{motions}");
+        let open = &motions[0]["touching_not_proven"];
+        assert_eq!(open[0]["reason"], "overlaps_as_modelled", "{motions}");
+    };
+    blocked(pin, "sharing 300 mm\u{b3},");
+    passes(layer);
+    // Of the 300 mm3 of the pin, 100 pass where the drawer had the layer.
+    let place = blocked(
+        &format!("{layer}{pin}"),
+        "sharing 11800 mm\u{b3} (18000 mm\u{b3} as modelled), at least 200 mm\u{b3} of it elsewhere, at 162.5 mm",
+    );
+    assert!(place.0[1] <= 600.0 && place.1[1] >= 610.0, "{place:?}");
+
+    // Wholly inside the drawer as modelled, nothing of the peg is left to run into.
+    passes("peg=box('peg',(10,10,30),at=(20,200,20))\nlow=group('low',[low,peg])\n");
+    // The drawer front goes deeper into a stop than it is let into it.
+    blocked(
+        "stop=box('stop',(40,30,60),at=(0,445,20))\nlow=union(low,stop)\n",
+        "(12000 mm\u{b3} as modelled)",
+    );
 }

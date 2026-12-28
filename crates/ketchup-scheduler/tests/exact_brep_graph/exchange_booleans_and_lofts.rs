@@ -525,6 +525,7 @@ fn exact_pair_batch_reuses_graphs_and_handles_contact_containment_transforms_and
             right_graph: 1,
             left_transform: EXACT_PAIR_IDENTITY,
             right_transform: matrix,
+            let_in: None,
         }
     };
     let candidates = vec![
@@ -978,6 +979,7 @@ fn worker_binds_multiple_imported_sources_by_digest_for_boolean_and_mesh() {
         right_graph: 0,
         left_transform: ketchup_scheduler::pair_query::EXACT_PAIR_IDENTITY,
         right_transform: ketchup_scheduler::pair_query::EXACT_PAIR_IDENTITY,
+        let_in: None,
     };
     let pair_result = supervisor
         .query_exact_brep_pairs(
@@ -987,10 +989,8 @@ fn worker_binds_multiple_imported_sources_by_digest_for_boolean_and_mesh() {
             1e-7,
         )
         .unwrap();
-    assert_eq!(
-        pair_result[0].as_ref().unwrap().relation,
-        ketchup_scheduler::ExactPairRelation::Penetrating
-    );
+    let relation = pair_result[0].as_ref().unwrap().relation;
+    assert_eq!(relation, ketchup_scheduler::ExactPairRelation::Penetrating);
     let mut corrupt_sources = pair_sources.clone();
     Arc::make_mut(corrupt_sources.values_mut().next().unwrap())[0] ^= 1;
     assert!(
