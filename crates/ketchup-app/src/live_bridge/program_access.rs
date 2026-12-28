@@ -32,6 +32,7 @@ pub enum ReportSection {
     Joints,
     Loads,
     Members,
+    SnapFit,
 }
 
 pub(super) fn invalid(target: &str, reason: impl Into<String>, hint: &str) -> &'static str {
@@ -698,6 +699,12 @@ fn report_rows(report: &ketchup_program::Report, section: ReportSection) -> Vec<
         ReportSection::Joints => report.joints.iter().map(|row| json!(row)).collect(),
         ReportSection::Loads => report.loads.members.iter().map(|row| json!(row)).collect(),
         ReportSection::Members => report.design.members.iter().map(|row| json!(row)).collect(),
+        ReportSection::SnapFit => report
+            .snap_fit
+            .tongues
+            .iter()
+            .map(|row| json!(row))
+            .collect(),
     }
 }
 
@@ -773,6 +780,9 @@ fn report_page(
         "hint": "program_evaluation is not a new native geometry check; unverified is not wrong or passed."});
     if let ReportSection::Machining = section {
         extra["tools"] = super::program_validation_summary::workshop_tools(report);
+    }
+    if let ReportSection::SnapFit = section {
+        extra["snap_fit_basis"] = json!(report.snap_fit.basis);
     }
     page(section, &report_rows(report, section), offset, limit, extra)
 }

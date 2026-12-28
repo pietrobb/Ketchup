@@ -51,8 +51,15 @@ pub(super) fn point(harness: &mut Harness<'_, KetchupApp>, world: Vec3) -> Pos2 
         .input_mut()
         .events
         .push(egui::Event::PointerMoved(screen));
-    harness.step();
-    screen
+    // So are those of the parts, anew when a frame takes in their exact solids.
+    loop {
+        harness.state().wait_for_scene_snaps();
+        let solids = harness.state().exact.results.contents_stamp();
+        harness.step();
+        if harness.state().exact.results.contents_stamp() == solids {
+            return screen;
+        }
+    }
 }
 
 pub(super) fn click(harness: &mut Harness<'_, KetchupApp>, world: Vec3) {

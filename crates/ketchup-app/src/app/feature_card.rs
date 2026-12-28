@@ -1,17 +1,21 @@
-//! What the clicked face or edge belongs to: the described body that was cut out of the part or
-//! joined to it, or the described hole, pocket or cut. A face of the part itself, or of several
-//! bodies at once, has none. They stay when an edit detaches the program.
+//! What the clicked face or edge belongs to: the body that was cut out of the part or joined to
+//! it, or the hole, pocket or cut. A face of the part itself, or of several bodies at once, has
+//! none. They stay when an edit detaches the program.
 use super::kept_cards::CardsUnread;
 use crate::app_state::ExactCacheKey;
 use crate::live_bridge::program_pick;
 use crate::program_evaluation::Lookup;
 use crate::*;
 use ketchup_model::topology::TopologicalElementRef;
+use ketchup_program::FeatureKind;
 
-/// The body or operation a face comes from: its name in the program and what `describe()` says about it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The body or operation a face comes from: its name in the program, what it is and what
+/// `describe()` says about it.
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FeatureCard {
     pub(crate) body: String,
+    pub(crate) kind: FeatureKind,
+    pub(crate) size_mm: [f64; 3],
     pub(crate) title: Option<String>,
     pub(crate) note: Option<String>,
 }
@@ -23,7 +27,7 @@ pub(crate) struct FeatureCache {
 }
 
 impl KetchupApp {
-    /// The described body the one clicked face comes from; nothing while the program or the
+    /// The body the one clicked face comes from; nothing while the program or the
     /// solid is still being evaluated.
     pub(crate) fn clicked_feature(&self) -> Option<FeatureCard> {
         let face = match (
@@ -58,14 +62,16 @@ impl KetchupApp {
         }
         let path = &target.instance_path;
         let read = |part: &ketchup_program::model::Part, as_built| {
-            let part = part.with_described_machining();
-            program_pick::feature(self, &snapshot, path, &target.reference, &part, as_built).map(
-                |body| FeatureCard {
-                    body: body.name.clone(),
-                    title: body.title().map(str::to_owned),
-                    note: body.note().map(str::to_owned),
-                },
-            )
+            let part = part.with_features_told();
+            let body =
+                program_pick::feature(self, &snapshot, path, &target.reference, &part, as_built)?;
+            Some(FeatureCard {
+                body: body.name.clone(),
+                kind: body.feature_kind()?,
+                size_mm: body.size_mm,
+                title: body.title().map(str::to_owned),
+                note: body.note().map(str::to_owned),
+            })
         };
         let card = match &evaluated {
             Some(evaluated) => program_pick::part_name(&snapshot, path)
@@ -91,17 +97,40 @@ impl KetchupApp {
         card
     }
 
-    /// What the clicked face is of, under the card of its part.
+    /// What a feature without a title is, a hole with its size.
+    fn feature_kind_line(&self, card: &FeatureCard) -> String {
+        let [diameter, _, depth] = card
+            .size_mm
+            .map(|size| self.user_decimal(crate::selection_measures_ui::length(size)));
+        let sizes = BTreeMap::from([("diameter", diameter), ("depth", depth)]);
+        match card.kind {
+            FeatureKind::Hole => self.catalog.format("feature-kind-hole", &sizes),
+            FeatureKind::ThroughHole => self.catalog.format("feature-kind-through-hole", &sizes),
+            FeatureKind::Pocket => self.catalog.format("feature-kind-pocket", &sizes),
+            FeatureKind::Cut => self.catalog.text("feature-kind-cut"),
+            FeatureKind::Removed => self.catalog.text("feature-kind-removed"),
+            FeatureKind::Common => self.catalog.text("feature-kind-common"),
+            FeatureKind::Joined => self.catalog.text("feature-kind-joined"),
+        }
+    }
+
+    /// What the clicked face is of, under the card of its part. Without a description it says
+    /// what the feature is and that nothing tells what it is for.
     pub(super) fn show_clicked_feature_card(&self, ui: &mut egui::Ui) {
         let Some(card) = self.clicked_feature() else {
             return;
         };
+        let name = card.title.as_ref().unwrap_or(&card.body).clone();
         let line = self.catalog.format(
             "selection-clicked-feature",
-            &BTreeMap::from([("name", card.title.unwrap_or(card.body))]),
+            &BTreeMap::from([("name", name)]),
         );
         ui.add(egui::Label::new(egui::RichText::new(line).strong()).wrap());
-        if let Some(note) = card.note {
+        if card.title.is_none() {
+            ui.add(egui::Label::new(self.feature_kind_line(&card)).wrap());
+        }
+        let undescribed = || self.catalog.text("feature-not-described");
+        if let Some(note) = (card.note).or_else(|| card.title.is_none().then(undescribed)) {
             ui.add(egui::Label::new(note).wrap());
         }
     }
@@ -192,33 +221,54 @@ union(lid, lever)
         }
     }
 
-    /// Which of the described bodies the window names, title and note together. A connected
-    /// AI reads the same one.
+    /// The bodies of the tests nothing is said of.
+    const BARE: [&str; 3] = ["bez_popisu", "packa", "vyrez"];
+
+    /// Which of the bodies the window names: a described one by title and note together, one
+    /// nothing is said of by its name and that it is not described. A connected AI reads the
+    /// same one.
     fn shown(app: &mut KetchupApp) -> Vec<&'static str> {
         let mut harness = Harness::builder()
             .with_size(Vec2::new(1600.0, 1000.0))
             .build_state(|context, app: &mut &mut KetchupApp| app.ui(context), app);
         harness.run_steps(3);
         let read = LiveBridge::selected_context(harness.state())["card"]["feature"].clone();
-        let shown = [SLOT, CABLE, LEVER, HOOK]
+        let named = |name: &str| {
+            let line = harness.state().catalog.format(
+                "selection-clicked-feature",
+                &BTreeMap::from([("name", name.to_owned())]),
+            );
+            harness.query_by_label(&line).is_some()
+        };
+        let mut shown = [SLOT, CABLE, LEVER, HOOK]
             .into_iter()
-            .filter_map(|[title, note]| {
-                let line = harness.state().catalog.format(
-                    "selection-clicked-feature",
-                    &BTreeMap::from([("name", title.to_owned())]),
-                );
-                let titled = harness.query_by_label(&line).is_some();
+            .filter(|[title, note]| {
+                let titled = named(title);
                 assert_eq!(titled, harness.query_by_label(note).is_some(), "{title}");
-                titled.then_some([title, note])
+                titled
             })
+            .map(|[title, note]| (title, serde_json::json!([title, note])))
             .collect::<Vec<_>>();
-        let read = (!read.is_null()).then(|| [&read["title"], &read["note"]]);
+        let bare = BARE.into_iter().filter(|name| named(name));
+        let bare = bare.map(|name| (name, serde_json::json!([null, null])));
+        let bare = bare.collect::<Vec<_>>();
+        let undescribed = harness.state().catalog.text("feature-not-described");
         assert_eq!(
-            read.into_iter().collect::<Vec<_>>(),
-            shown,
+            bare.len(),
+            usize::from(harness.query_by_label(&undescribed).is_some()),
+            "{bare:?}"
+        );
+        for (name, _) in &bare {
+            assert_eq!(read["body"], *name, "read by the AI");
+        }
+        shown.extend(bare);
+        let read = (!read.is_null()).then(|| serde_json::json!([read["title"], read["note"]]));
+        assert_eq!(
+            read.iter().collect::<Vec<_>>(),
+            shown.iter().map(|(_, told)| told).collect::<Vec<_>>(),
             "read by the AI"
         );
-        shown.into_iter().map(|[title, _]| title).collect()
+        shown.into_iter().map(|(name, _)| name).collect()
     }
 
     #[test]
@@ -231,7 +281,9 @@ union(lid, lever)
         let told = |feature: serde_json::Value| serde_json::json!({"state": "ready", "title": LID, "notes": [], "feature": feature});
         assert_eq!(
             card(&app),
-            told(serde_json::json!({"body": "strbina", "title": SLOT[0], "note": SLOT[1]}))
+            told(
+                serde_json::json!({"body": "strbina", "kind": "removed_body", "title": SLOT[0], "note": SLOT[1]})
+            )
         );
         let side = face(&app, [50.0, 60.0, 5.0], [0.0, 1.0, 0.0]);
         assert!(app.select_topological_locator(side));
@@ -280,6 +332,126 @@ union(lid, lever)
             let locator = face(&app, point, normal);
             assert!(app.select_topological_locator(locator), "{point:?}");
             assert_eq!(shown(&mut app), expected, "{point:?}");
+        }
+    }
+
+    /// What the window and a connected AI say of a feature nothing is said of.
+    #[test]
+    fn a_feature_nothing_is_said_of_is_told_by_what_it_is() {
+        let source = r#"
+lid = box("kryt", (100, 60, 10))
+hole(lid, "z+", at=(20, 20), diameter=4.5, depth=6, id="slepa")
+hole(lid, "z+", at=(90, 50), diameter=4, depth=10, through=True, id="priechodna")
+pocket(lid, "z+", rect=(50, 20, 80, 26), depth=4, id="drazka")
+cut(lid, profile=[["s", (10, 40), (30, 40)], ["e", (30, 40), (30, 50)], ["n", (30, 50), (10, 50)], ["w", (10, 50), (10, 40)]], name="okno", through=True)
+subtract(lid, union(box("strbina", (4, 4, 20), at=(40, 5, -5), tool=True), box("koniec", (4, 4, 20), at=(44, 5, -5), tool=True)), name="strbina")
+latch = box("packa", (20, 10, 15), at=(70, 35, 10))
+union(lid, latch)
+intersect(lid, box("obalka", (104, 70, 60), at=(-5, -5, -5), tool=True))
+"#;
+        for finish in ["", "fillet(lid, edges=[(\"x-\", \"y-\")], radius=3)\n"] {
+            let mut app = app(&format!("{source}{finish}"));
+            app.window.decimal = crate::length_input::DecimalSeparator::Comma;
+            for (min, max, count, body, kind, key, sizes) in [
+                (
+                    [17.0, 17.0, 3.9],
+                    [23.0, 23.0, 9.5],
+                    2,
+                    "slepa",
+                    "hole",
+                    "feature-kind-hole",
+                    ["4,5", "6"],
+                ),
+                (
+                    [87.0, 47.0, 1.0],
+                    [93.0, 53.0, 9.5],
+                    1,
+                    "priechodna",
+                    "through_hole",
+                    "feature-kind-through-hole",
+                    ["4", ""],
+                ),
+                (
+                    [49.9, 19.9, 5.0],
+                    [80.1, 26.1, 9.5],
+                    5,
+                    "drazka",
+                    "pocket",
+                    "feature-kind-pocket",
+                    ["", "4"],
+                ),
+                (
+                    [9.9, 39.9, 1.0],
+                    [30.1, 50.1, 9.5],
+                    4,
+                    "okno",
+                    "cut",
+                    "feature-kind-cut",
+                    ["", ""],
+                ),
+                // Made of two bodies, it is one opening.
+                (
+                    [39.9, 4.9, 1.0],
+                    [48.1, 9.1, 9.5],
+                    4,
+                    "strbina",
+                    "removed_body",
+                    "feature-kind-removed",
+                    ["", ""],
+                ),
+                (
+                    [69.9, 34.9, 11.0],
+                    [70.1, 45.1, 24.0],
+                    1,
+                    "packa",
+                    "joined_body",
+                    "feature-kind-joined",
+                    ["", ""],
+                ),
+                (
+                    [98.9, 1.0, 1.0],
+                    [99.1, 59.0, 9.0],
+                    1,
+                    "obalka",
+                    "common_body",
+                    "feature-kind-common",
+                    ["", ""],
+                ),
+            ] {
+                let faces = faces_within(&app, min, max);
+                assert!(faces.len() >= count, "{body}: {}", faces.len());
+                for face in faces {
+                    assert!(app.select_topological_locator(face), "{body}");
+                    let feature = LiveBridge::selected_context(&app)["card"]["feature"].clone();
+                    assert_eq!(
+                        feature,
+                        serde_json::json!({"body": body, "kind": kind, "title": null, "note": null}),
+                        "{finish}"
+                    );
+                    let mut harness = Harness::builder()
+                        .with_size(Vec2::new(1600.0, 1000.0))
+                        .build_state(
+                            |context, app: &mut &mut KetchupApp| app.ui(context),
+                            &mut app,
+                        );
+                    harness.run_steps(3);
+                    let catalog = &harness.state().catalog;
+                    let [diameter, depth] = sizes.map(str::to_owned);
+                    for line in [
+                        catalog.format(
+                            "selection-clicked-feature",
+                            &BTreeMap::from([("name", body.to_owned())]),
+                        ),
+                        catalog.format(
+                            key,
+                            &BTreeMap::from([("diameter", diameter), ("depth", depth)]),
+                        ),
+                        catalog.text("feature-not-described"),
+                    ] {
+                        assert!(harness.query_by_label(&line).is_some(), "{body}: {line}");
+                    }
+                }
+            }
         }
     }
 
@@ -393,7 +565,7 @@ hole(lid, "z+", at=(90, 50), diameter=4, depth=10, through=True, id="bez_popisu"
             ([18.0, 18.0, 3.0], [22.0, 22.0, 9.5], 2, vec![CABLE[0]]),
             ([49.9, 19.9, 5.0], [80.1, 26.1, 9.5], 5, vec![SLOT[0]]),
             ([9.9, 39.9, 1.0], [30.1, 50.1, 9.5], 4, vec![HOOK[0]]),
-            ([88.0, 48.0, 1.0], [92.0, 52.0, 9.5], 1, vec![]),
+            ([88.0, 48.0, 1.0], [92.0, 52.0, 9.5], 1, vec!["bez_popisu"]),
             // A side of the lid itself.
             ([1.0, 60.0, 1.0], [99.0, 60.0, 9.0], 1, vec![]),
         ] {
@@ -491,7 +663,7 @@ hole(lid, "z+", at=(90, 50), diameter=4, depth=10, through=True, id="bez_popisu"
             // The hole in the floor of the groove: two described features meet at its rim.
             ([65.0, 23.0, 6.0], vec![LEVER[0]]),
             // The hole nothing is said of and an edge of the lid itself.
-            ([90.0, 50.0, 10.0], vec![]),
+            ([90.0, 50.0, 10.0], vec!["bez_popisu"]),
             ([40.0, 0.0, 10.0], vec![]),
         ];
         for source in [after, before] {
@@ -592,7 +764,7 @@ union(lid, lever, name="packa")
                     r#"["z+", "bez_popisu.y-"]"#,
                     [60.0, 43.9, 8.9],
                     [66.0, 45.1, 10.0],
-                    vec![],
+                    vec!["bez_popisu"],
                 ),
                 (
                     r#"["z+", "packa.x-"]"#,
@@ -787,13 +959,28 @@ hinge(d, s, count=2, margin=100, title="{}", note="{}", plate_title="{}", plate_
                     assert!(app.document.current_rule_program().is_none());
                     evaluate_exact(&mut app);
                 }
-                let body = |title| if bodies { vec![title] } else { vec![] };
+                let body = |title, name| vec![if bodies { title } else { name }];
                 for (min, max, count, expected) in [
                     ([74.9, 14.9, 11.0], [85.1, 25.1, 24.0], 4, vec![HOOK[0]]),
-                    ([69.9, 15.0, 11.0], [70.1, 25.0, 24.0], 1, body(LEVER[0])),
+                    (
+                        [69.9, 15.0, 11.0],
+                        [70.1, 25.0, 24.0],
+                        1,
+                        body(LEVER[0], "packa"),
+                    ),
                     // The floor and a wall of the recess.
-                    ([20.0, 30.0, 3.9], [30.0, 40.0, 7.1], 1, body(SLOT[0])),
-                    ([9.9, 30.0, 5.0], [10.1, 40.0, 9.0], 1, body(SLOT[0])),
+                    (
+                        [20.0, 30.0, 3.9],
+                        [30.0, 40.0, 7.1],
+                        1,
+                        body(SLOT[0], "vyrez"),
+                    ),
+                    (
+                        [9.9, 30.0, 5.0],
+                        [10.1, 40.0, 9.0],
+                        1,
+                        body(SLOT[0], "vyrez"),
+                    ),
                     ([1.0, 60.0, 1.0], [99.0, 60.0, 9.0], 1, vec![]),
                 ] {
                     let faces = faces_within(&app, min, max);

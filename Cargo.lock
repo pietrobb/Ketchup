@@ -2594,6 +2594,7 @@ version = "0.6.7"
 dependencies = [
  "allocative",
  "anyhow",
+ "ketchup-analysis",
  "ketchup-assistant",
  "ketchup-geometry",
  "ketchup-model",

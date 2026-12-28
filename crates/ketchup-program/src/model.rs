@@ -21,6 +21,9 @@ pub const CARD_TITLE: &str = "card:title";
 /// The part attribute holding what it is for.
 pub const CARD_NOTE: &str = "card:note";
 
+/// The attribute of a body [`Part::with_features_told`] gives: its [`crate::FeatureKind`].
+pub(crate) const CARD_KIND: &str = "card:kind";
+
 /// The attribute of a part with the [`CARD_TITLE`] or [`CARD_NOTE`] of its operation `id`.
 pub(crate) fn operation_card(key: &str, id: &str) -> String {
     format!("{key}@{id}")
@@ -2285,6 +2288,9 @@ pub struct ProgramModel {
     /// The build-ups `thermal_check()` checks.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub thermal: Vec<crate::thermal::Buildup>,
+    /// The printed tongues `snap_fit()` checks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub snap_fits: Vec<crate::snap_fit::SnapTongue>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub declared_issues: Vec<crate::validate::Issue>,
     /// Sets of tags that are alternative representations (`alternatives()`).

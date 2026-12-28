@@ -54,6 +54,7 @@ pub mod relations;
 pub mod sheet;
 pub mod shop_drawing;
 pub mod site;
+pub mod snap_fit;
 pub mod source_edit;
 pub mod source_statements;
 pub mod table;
@@ -74,6 +75,7 @@ pub use eval::{
 pub use exact::{ExactPair, ExactShapes, exact_candidates, needs_exact_check, rechecked};
 pub use execution_budget::{MAX_HEAP_BYTES as EVALUATION_HEAP_BYTES, MAX_TIME as EVALUATION_TIME};
 pub use face_at::FaceSample;
+pub use face_feature::FeatureKind;
 
 /// How long evaluating a program and every check of its model may take
 /// together, in the window's worker and in `ketchup-program check` alike
@@ -151,6 +153,9 @@ pub struct Report {
     /// The thermal check of every `thermal_check()` build-up.
     #[serde(default, skip_serializing_if = "thermal::ThermalReport::is_empty")]
     pub thermal: thermal::ThermalReport,
+    /// Every `snap_fit()` tongue in every plastic with known values.
+    #[serde(default, skip_serializing_if = "snap_fit::SnapFitReport::is_empty")]
+    pub snap_fit: snap_fit::SnapFitReport,
     pub log: Vec<String>,
     pub unused_overrides: Vec<String>,
     /// The counts of the whole report when this one lists only its first issues
@@ -266,8 +271,9 @@ impl Report {
     /// So does a condition the program states that nothing settled (review run
     /// 1816: a motion straight into another part exited 0 without the solids),
     /// the `max_gap` of a joint (review run 1851) and a free space (review run
-    /// 1855) among them. What the program does not state but every program is
-    /// checked for (collisions, near gaps, holes) stays a warning.
+    /// 1855) among them, and a `snap_fit()` tongue that is not evaluated. What
+    /// the program does not state but every program is checked for (collisions,
+    /// near gaps, holes) stays a warning.
     /// Machining that misses a limit of `workshop()` exits 1, machining not
     /// checked against it 3.
     #[must_use]
@@ -300,7 +306,7 @@ impl Report {
             _ if !self.unused_overrides.is_empty() => 2,
             (false, _) | (_, Statics::Failed) => 1,
             (true, Statics::NotVerified) => 3,
-            _ if thermal_unverified || open => 3,
+            _ if thermal_unverified || self.snap_fit.unverified() || open => 3,
             _ => 0,
         }
     }
@@ -355,6 +361,7 @@ impl Report {
             loads: loads::LoadReport::default(),
             design: member_check::DesignReport::default(),
             thermal: thermal::ThermalReport::default(),
+            snap_fit: snap_fit::SnapFitReport::default(),
             log: evaluated.log.clone(),
             unused_overrides: evaluated.unused_overrides.clone(),
             truncated: None,
@@ -384,7 +391,7 @@ impl Report {
     /// Takes the issues and relations [`refine`] re-derived. Refining checks
     /// collisions and relations only, so a report whose checks stopped keeps
     /// saying that joints and loads were not checked, and the issues of its
-    /// loads, cutting plans, thermal checks and loops stay.
+    /// loads, cutting plans, thermal checks, snap-fit tongues and loops stay.
     pub fn apply_refined(&mut self, refined: Refined) {
         let mut issues = refined.issues;
         issues.extend(
@@ -405,6 +412,8 @@ impl Report {
                         cutting::CUTTING_UNPLACED,
                         thermal::THERMAL_FAILED,
                         thermal::THERMAL_NOT_VERIFIED,
+                        snap_fit::SNAP_FIT_FAILED,
+                        snap_fit::SNAP_FIT_NOT_EVALUATED,
                         LOOP_OVERWRITES_VARIABLE,
                     ]
                     .contains(&issue.kind)
@@ -589,6 +598,8 @@ pub fn report(evaluated: &Evaluated) -> Report {
     issues.extend(cutting::issues(&bom.cutting));
     let thermal = thermal::thermal_checks(&evaluated.model);
     issues.extend(thermal.issues());
+    let snap_fit = snap_fit::snap_fit_checks(&evaluated.model);
+    issues.extend(snap_fit.issues());
     issues.extend(loop_overwrites::issues(&evaluated.loop_overwrites));
     let (relations, truncated) = relations::relations_with_faces(
         &evaluated.model,
@@ -613,6 +624,7 @@ pub fn report(evaluated: &Evaluated) -> Report {
         joints: joint_check::joint_checks(&evaluated.model, &loads),
         design: member_check::member_checks(&evaluated.model, &loads),
         thermal,
+        snap_fit,
         loads,
         log: evaluated.log.clone(),
         unused_overrides: evaluated.unused_overrides.clone(),
@@ -643,6 +655,7 @@ pub fn report_before_exact(evaluated: &Evaluated) -> Report {
         joints: joint_check::joint_checks(&evaluated.model, &loads),
         design: member_check::member_checks(&evaluated.model, &loads),
         thermal: thermal::thermal_checks(&evaluated.model),
+        snap_fit: snap_fit::snap_fit_checks(&evaluated.model),
         loads,
         log: evaluated.log.clone(),
         unused_overrides: evaluated.unused_overrides.clone(),
@@ -655,6 +668,7 @@ pub fn report_before_exact(evaluated: &Evaluated) -> Report {
     let mut issues = validate::collisions_only(&evaluated.model);
     issues.extend(report.loads.issues());
     issues.extend(report.thermal.issues());
+    issues.extend(report.snap_fit.issues());
     issues.extend(cutting::issues(&report.bom.cutting));
     issues.extend(loop_overwrites::issues(&evaluated.loop_overwrites));
     report.set_issues(issues);

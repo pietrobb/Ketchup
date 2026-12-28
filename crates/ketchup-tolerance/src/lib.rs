@@ -148,6 +148,11 @@ pub const MAX_JOINT_GAP_MM: f64 = 25.0;
 /// exact surface, so only rounding separates them.
 pub const PICK_MATCH_MM: f64 = 0.001;
 
+/// How far a corner of a picked face may lie outside the outline of a program's face that is
+/// told first, in mm. The slack of a long part's outline grows with the part and reaches the
+/// floors of the holes beside; a tenth of a millimetre is less than any wall left between two.
+pub const PICK_NEAR_OUTLINE_MM: f64 = 0.1;
+
 /// Growth of the box a pointer pick's triangle tree puts around each display triangle, as a
 /// share of the triangle's largest extent, on top of [`PICK_TRIANGLE_BOX_MARGIN_MM`]. Far
 /// more than the rounding by which the triangle test lets a hit lie outside its triangle,

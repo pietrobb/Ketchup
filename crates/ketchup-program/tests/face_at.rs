@@ -1,5 +1,5 @@
 //! A face picked on a part is named the way the program names it.
-use ketchup_program::{FaceSample, frame, model::Part, run};
+use ketchup_program::{FaceSample, FeatureKind, frame, model::Part, run};
 
 /// The name of the face of `part` with these `corners`.
 fn name(
@@ -206,4 +206,63 @@ fn a_revolved_face_is_found_from_its_radius() {
         name(&seat, &[[40.0, 20.0, -30.0]], [0.0, 1.0, 0.0], None).as_deref(),
         Some("top")
     );
+}
+
+/// A long board with a thousand holes closer to each other than the slack of its outline.
+fn drilled_board() -> Part {
+    let source = r#"
+b = box("b", (2000, 1000, 20))
+for i in range(1000):
+    hole(b, "z+", at=(10 + (i % 100) * 19, 10 + (i // 100) * 45), diameter=5, depth=10, id="h%d" % i)
+"#;
+    let (evaluated, _) = run("b.star", source, &Default::default()).expect("runs");
+    evaluated.model.part("b").unwrap().clone()
+}
+
+/// A side and the top of [`drilled_board`] are its own, the floor of a hole is that hole's.
+fn assert_the_hole_is_told(part: &Part) {
+    let sample = |corners: [[f64; 3]; 3], point, normal| FaceSample {
+        corners: corners.to_vec(),
+        point,
+        normal,
+        label: None,
+    };
+    let side = [[0.0, 0.0, 0.0], [0.0, 1000.0, 0.0], [0.0, 1000.0, 20.0]];
+    let top = [
+        [0.0, 0.0, 20.0],
+        [2000.0, 0.0, 20.0],
+        [2000.0, 1000.0, 20.0],
+    ];
+    let floor = [[31.5, 10.0, 10.0], [29.0, 12.5, 10.0], [26.5, 10.0, 10.0]];
+    let faces = [
+        sample(side, [0.0, 500.0, 10.0], [-1.0, 0.0, 0.0]),
+        sample(top, [500.0, 300.0, 20.0], [0.0, 0.0, 1.0]),
+        sample(floor, [29.0, 10.0, 10.0], [0.0, 0.0, 1.0]),
+    ];
+    let told = part.with_features_told();
+    let features = told.face_features(&faces, true).into_iter();
+    let features = features.map(|feature| {
+        let feature = feature?;
+        Some((feature.name.as_str(), feature.feature_kind()?))
+    });
+    assert_eq!(
+        features.collect::<Vec<_>>(),
+        [None, None, Some(("h1", FeatureKind::Hole))]
+    );
+}
+
+#[test]
+fn a_hole_among_a_thousand_of_a_long_board_is_told() {
+    assert_the_hole_is_told(&drilled_board());
+}
+
+/// A click does not wait for the outline of the board with every hole cut out of it.
+#[test]
+#[ignore = "time budget, run in the nightly release perf_ step"]
+fn perf_a_hole_among_a_thousand_is_told_at_once() {
+    let board = drilled_board();
+    let started = std::time::Instant::now();
+    assert_the_hole_is_told(&board);
+    let took = started.elapsed();
+    assert!(took.as_secs_f64() < 1.0, "{took:?}");
 }

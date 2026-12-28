@@ -32,7 +32,13 @@ fn validator_catalog_uses_existing_document_checks_without_running_or_editing() 
                 json!([existing["id"]])
             );
         }
-        for id in ["program_geometry", "motion", "assembly_path", "tool_access"] {
+        for id in [
+            "program_geometry",
+            "snap_fit",
+            "motion",
+            "assembly_path",
+            "tool_access",
+        ] {
             assert!(ids.contains(id));
         }
         for row in rows {
