@@ -146,6 +146,12 @@ def ask_until(ask, ready, seconds, every):
         time.sleep(every)
 
 
+def snap_fit_clip(material, layers=", layers=(0,1,0)"):
+    """A clip with one marked snap-fit tongue, 400 mm away from the other parts."""
+    return (f"clip=extrude('clip',profile=[(380,-10),(420,-10),(420,0),(401,0),(401,10.6),(400,10.6),(400,0),(380,0)],distance=8,material='{material}',grounded=True)\n"
+            f"snap_fit('lid',clip,root=(400,0,4),tip=(400,9.6,4),bend=(1,0,0),deflection=0.7,repeated=False{layers})\n")
+
+
 def test_validator_catalog_discovery_and_execution(mcp):
     before = mcp("inspect", action="status")
     catalog = mcp("list_validators")["result"]
@@ -157,12 +163,12 @@ def test_validator_catalog_discovery_and_execution(mcp):
         "anchoring", "assembly_path", "assembly_retention", "beam_deflection",
         "clearance_occupancy", "collision", "gravity_support", "group_connectivity",
         "hardware_manufacturing", "lateral_sway", "motion", "passage_clearance",
-        "program_geometry", "room_placement", "static_load", "tipping", "tool_access",
+        "program_geometry", "room_placement", "snap_fit", "static_load", "tipping", "tool_access",
     }
     assert {row["id"] for row in rows.values() if row["kind"] == "document"} == set(catalog["document_edit_route"]["supported_ids"])
     docs = catalog["documentation"]
     assert mcp(docs["tool"], **docs["arguments"])["text"]
-    mcp("program", action="apply", file_name="catalog.star", source="a=box('base',(2,2,2),at=(-100,0,0))\nb=box('moving',(2,2,2))\njoint(a,b,kind='motion',name='travel',motion=slide((0,1,0),0,100))\nassembly_step('travel',start=100,end=0)\nt=box('holder',(4,4,8),at=(200,0,10),tool=True)\ntool_access('approach',envelope=t,motion=slide((0,0,1),0,20),start=20)")
+    mcp("program", action="apply", file_name="catalog.star", source="a=box('base',(2,2,2),at=(-100,0,0))\nb=box('moving',(2,2,2))\njoint(a,b,kind='motion',name='travel',motion=slide((0,1,0),0,100))\nassembly_step('travel',start=100,end=0)\nt=box('holder',(4,4,8),at=(200,0,10),tool=True)\ntool_access('approach',envelope=t,motion=slide((0,0,1),0,20),start=20)\n" + snap_fit_clip("PETG HF"))
     before = mcp("inspect", action="status")
     assert mcp("list_validators")["result"] == catalog
     for row in rows.values():
@@ -173,7 +179,7 @@ def test_validator_catalog_discovery_and_execution(mcp):
             detail = detail[key]
         assert detail["state"] in {"passed", "failed", "not_evaluated", "incomplete"}, (row, detail)
         assert reply["result"]["canonical_mutation"] is False
-        if row["id"] in {"program_geometry", "collision", "motion", "assembly_path", "tool_access"}:
+        if row["id"] in {"program_geometry", "collision", "motion", "assembly_path", "tool_access", "snap_fit"}:
             assert detail["state"] == "passed", (row, detail)
         assert mcp("inspect", action="status") == before
     # Use a discovered validator to distinguish missing evidence, success and a real failure.
@@ -187,6 +193,29 @@ def test_validator_catalog_discovery_and_execution(mcp):
         assert detail["state"] == state, detail
         if state == "not_evaluated":
             assert detail["complete"] is False
+        assert mcp("inspect", action="status") == before
+
+
+def test_snap_fit_through_public_mcp(mcp):
+    # An unknown plastic or print direction is never a pass.
+    for material, layers, state in [
+        ("PETG HF", ", layers=(0,1,0)", "passed"),
+        ("PC-FR", ", layers=(0,1,0)", "failed"),
+        ("PC-FR", "", "incomplete"),
+        ("PLA", ", layers=(0,1,0)", "incomplete"),
+    ]:
+        mcp("program", action="apply", file_name="clip.star", source=snap_fit_clip(material, layers))
+        before = mcp("inspect", action="status")
+        validation = mcp("program", action="validate")["result"]["validation"]
+        assert validation["snap_fit"]["state"] == state, validation
+        assert validation["state"] == state, validation
+        if state == "failed":
+            assert validation["snap_fit"]["failed"][0]["passes_in"] == ["ASA", "PETG HF"], validation
+        report = mcp("program", action="report", section="snap_fit", expected=before["stamp"])["result"]
+        assert report["total"] == 1, report
+        assert "an estimate until" in json.dumps(report["snap_fit_basis"]), report
+        plastics = [row["plastic"] for row in report["rows"][0]["plastics"]]
+        assert plastics == (["ASA", "PC", "PC-FR", "PETG HF"] if layers else []), report
         assert mcp("inspect", action="status") == before
 
 

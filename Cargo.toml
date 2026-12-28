@@ -33,6 +33,11 @@ debug = false
 [profile.dev.package.sha2]
 opt-level = 3
 
+# Bending one snap_fit() tongue takes 25 s unoptimized and 1 to 2 s so, on every check
+# of the program.
+[profile.dev.package.ketchup-analysis]
+opt-level = 3
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
