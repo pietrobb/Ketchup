@@ -33,40 +33,46 @@ struct PickedFaces<'a> {
     names: Vec<Option<String>>,
 }
 
+/// The faces of a solid in the part's own frame, by ordinal.
+fn face_samples(package: &ExactBodyPackage) -> Vec<FaceSample<'_>> {
+    let mut samples = (package.topological_references().iter())
+        .filter(|reference| reference.kind == TopologicalElementKind::Face)
+        .map(|face| FaceSample {
+            corners: Vec::new(),
+            point: [0.0; 3],
+            normal: [0.0; 3],
+            // A label stands for the face in every feature: both names are it.
+            label: (face.source_element_id == face.producer_element_id)
+                .then_some(face.producer_element_id.as_str()),
+        })
+        .collect::<Vec<_>>();
+    let mut largest = vec![ROUNDING; samples.len()];
+    for (index, triangle) in package.triangles().iter().enumerate() {
+        let Some(face) = (package.triangle_face_ordinal(index)).map(mesh_index) else {
+            continue;
+        };
+        let Some(sample) = samples.get_mut(face) else {
+            continue;
+        };
+        let corners = (triangle.vertex_indices)
+            .map(|vertex| package.vertices()[mesh_index(vertex)].position_mm);
+        sample.corners.extend(corners);
+        let [a, b, c] = corners;
+        let across = |to: [f64; 3]| std::array::from_fn(|i| to[i] - a[i]);
+        let normal = cross(across(b), across(c));
+        let area = dot(normal, normal).sqrt();
+        if area > largest[face] {
+            largest[face] = area;
+            sample.point = std::array::from_fn(|i| (a[i] + b[i] + c[i]) / 3.0);
+            sample.normal = normal.map(|value| value / area);
+        }
+    }
+    samples
+}
+
 impl<'a> PickedFaces<'a> {
     fn of(part: &Part, package: &'a ExactBodyPackage) -> Self {
-        let mut samples = (package.topological_references().iter())
-            .filter(|reference| reference.kind == TopologicalElementKind::Face)
-            .map(|face| FaceSample {
-                corners: Vec::new(),
-                point: [0.0; 3],
-                normal: [0.0; 3],
-                // A label stands for the face in every feature: both names are it.
-                label: (face.source_element_id == face.producer_element_id)
-                    .then_some(face.producer_element_id.as_str()),
-            })
-            .collect::<Vec<_>>();
-        let mut largest = vec![ROUNDING; samples.len()];
-        for (index, triangle) in package.triangles().iter().enumerate() {
-            let Some(face) = (package.triangle_face_ordinal(index)).map(mesh_index) else {
-                continue;
-            };
-            let Some(sample) = samples.get_mut(face) else {
-                continue;
-            };
-            let corners = (triangle.vertex_indices)
-                .map(|vertex| package.vertices()[mesh_index(vertex)].position_mm);
-            sample.corners.extend(corners);
-            let [a, b, c] = corners;
-            let across = |to: [f64; 3]| std::array::from_fn(|i| to[i] - a[i]);
-            let normal = cross(across(b), across(c));
-            let area = dot(normal, normal).sqrt();
-            if area > largest[face] {
-                largest[face] = area;
-                sample.point = std::array::from_fn(|i| (a[i] + b[i] + c[i]) / 3.0);
-                sample.normal = normal.map(|value| value / area);
-            }
-        }
+        let samples = face_samples(package);
         let mut names = part.face_names(&samples);
         // The pieces are numbered after each operation: with a second one the numbers here
         // could be those of other pieces.
@@ -141,7 +147,7 @@ fn describe_face(
         );
     let holes = provenance::describe(model, part, sample);
     Some(
-        json!({"face": faces.named(ordinal), "holes": holes, "machining_provenance": {"state": if holes.is_empty() { "not_identified" } else { "surface_matches" }, "scope": "finished_hole_operations", "reason": if holes.is_empty() { json!("This face is not matched to a supported drilling operation; it may be an exterior, pocket or boolean surface. No ownership is inferred.") } else { Value::Null }},
+        json!({"face": faces.named(ordinal), "holes": holes, "machining_provenance": {"state": if holes.is_empty() { "not_identified" } else { "surface_matches" }, "scope": "finished_hole_operations", "reason": if holes.is_empty() { json!("This face is not matched to a supported drilling operation; it may be an exterior, pocket or boolean surface. No ownership is inferred from its shape; selected_context.card.feature names the described body the picked face comes from, when there is one.") } else { Value::Null }},
             "on_face": on_face,
             "point_local_mm": round(point),
             "normal_local": round(normal),
@@ -166,9 +172,7 @@ impl Picked<'_> {
 
     /// The two faces the picked edge lies between.
     fn edge_faces(&self) -> Option<&[u32]> {
-        (self.package.edge_evidence().iter())
-            .find(|evidence| evidence.edge_ordinal == self.ordinal)
-            .map(|evidence| evidence.adjacent_face_ordinals.as_slice())
+        faces_of_edge(self.package, self.ordinal)
     }
 }
 
@@ -181,22 +185,40 @@ fn picked<'a>(
 ) -> Option<Picked<'a>> {
     let program = app.document.current_rule_program()?;
     let name = part_name(snapshot, instance_path)?;
-    let occurrence = snapshot.resolve_instance_path(instance_path).ok()?;
     // Only the parts' geometry is read, from the window's kept evaluation. A
     // bridge request waits for it; Fillet/Chamfer asks only once it is ready.
     let model = app.program_evaluations.get_blocking(program).ok()?;
-    let package = (app.exact.topology_results).get_render(snapshot, occurrence.definition_id)?;
-    let alike = (package.topological_references().iter())
-        .filter(|candidate| candidate.kind == reference.kind);
-    let (ordinal, _) = (0_u32..)
-        .zip(alike)
-        .find(|(_, found)| *found == reference)?;
+    let (package, ordinal) = picked_element(app, snapshot, instance_path, reference)?;
     Some(Picked {
         model,
         name,
         package,
         ordinal,
     })
+}
+
+/// The solid of the picked part and which of its faces or edges is picked.
+fn picked_element<'a>(
+    app: &'a KetchupApp,
+    snapshot: &'a Snapshot,
+    instance_path: &InstancePath,
+    reference: &TopologicalElementRef,
+) -> Option<(&'a ExactBodyPackage, u32)> {
+    let occurrence = snapshot.resolve_instance_path(instance_path).ok()?;
+    let package = (app.exact.topology_results).get_render(snapshot, occurrence.definition_id)?;
+    let alike = (package.topological_references().iter())
+        .filter(|candidate| candidate.kind == reference.kind);
+    let (ordinal, _) = (0_u32..)
+        .zip(alike)
+        .find(|(_, found)| *found == reference)?;
+    Some((package, ordinal))
+}
+
+/// The two faces the edge `ordinal` lies between.
+fn faces_of_edge(package: &ExactBodyPackage, ordinal: u32) -> Option<&[u32]> {
+    (package.edge_evidence().iter())
+        .find(|evidence| evidence.edge_ordinal == ordinal)
+        .map(|evidence| evidence.adjacent_face_ordinals.as_slice())
 }
 
 /// The two program face names of a picked edge, or `None` when the edge
@@ -233,6 +255,54 @@ pub(crate) fn face_name(
     let picked = picked(app, snapshot, instance_path, reference)?;
     let faces = PickedFaces::of(picked.part()?, picked.package);
     Some(faces.own_name(picked.ordinal)?.to_owned())
+}
+
+/// Whether all of a face lies in one plane.
+fn is_flat(face: &FaceSample<'_>) -> bool {
+    face.corners.iter().all(|corner| {
+        let across = std::array::from_fn(|axis| corner[axis] - face.point[axis]);
+        dot(across, face.normal).abs() <= APPROXIMATION
+    })
+}
+
+/// The one body all of `found` are.
+fn the_one<'a>(mut found: impl Iterator<Item = &'a Part>) -> Option<&'a Part> {
+    let first = found.next()?;
+    found
+        .all(|other| std::ptr::eq(first, other))
+        .then_some(first)
+}
+
+/// The described body of `part` the picked face comes from. An edge is of the one described
+/// body beside it, as the mouth of a hole in the part; where two meet, of the one with the
+/// round face, as a hole in the floor of a pocket. `as_built` is false when the solid was
+/// changed since the program made it.
+pub(crate) fn feature<'a>(
+    app: &KetchupApp,
+    snapshot: &Snapshot,
+    instance_path: &InstancePath,
+    reference: &TopologicalElementRef,
+    part: &'a Part,
+    as_built: bool,
+) -> Option<&'a Part> {
+    let (package, ordinal) = picked_element(app, snapshot, instance_path, reference)?;
+    let sides = match reference.kind {
+        TopologicalElementKind::Face => std::slice::from_ref(&ordinal),
+        TopologicalElementKind::Edge => faces_of_edge(package, ordinal)?,
+        TopologicalElementKind::Vertex => return None,
+    };
+    let samples = face_samples(package);
+    let sides = (sides.iter())
+        .map(|side| samples.get(mesh_index(*side)).cloned())
+        .collect::<Option<Vec<_>>>()?;
+    let features = part.face_features(&sides, as_built);
+    let described = (sides.iter().zip(features))
+        .filter_map(|(side, feature)| Some((side, feature?)))
+        .collect::<Vec<_>>();
+    the_one(described.iter().map(|(_, feature)| *feature)).or_else(|| {
+        let round = described.iter().filter(|(side, _)| !is_flat(side));
+        the_one(round.map(|(_, feature)| *feature))
+    })
 }
 
 /// The program's view of the one picked face or edge, or `None` when no

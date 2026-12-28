@@ -61,6 +61,15 @@ def sheet_feature_control_frame(name, sheet, view, line, characteristic, toleran
 #     A readable name and what the part is for, in the user's language: shown when the user
 #     clicks the part and in the Viewer. The part's name and ID stay. Describe every part
 #     whose purpose its name does not say; shared parts before component().
+#     Describe a cutting tool or a joined body (slot, cable opening, lever, latch tooth)
+#     too, before its subtract()/union(): a click on its faces shows what it is for.
+#     Describe a hole, a pocket and a cut by what the call returns, whenever its purpose is
+#     not obvious; the part keeps its own title:
+#     describe(hole(lid, "z+", at=(20, 20), diameter=4, depth=6), title="Screw hole", note="Holds the lid.")
+#     describe(pocket(lid, "z+", rect=(50, 20, 80, 26), depth=4), title="Cable groove")
+#     describe(cut(lid, profile=window, through=True), title="Window", note="Shows the display.")
+#     See topic machining for groove(), hole_row(), pocket_shape(), boss() and the rest, topic
+#     joinery for the holes of dowels() and hinge().
 #   Every body (box, extrude, revolve, sweep, loft) takes material=, color=
 #   (0-255 channels), attributes= (a dict of strings), tags= and grounded=False.
 #   tags= names document tags (layers), one name or a list, e.g. tags=["concept", "roof"].
@@ -556,6 +565,7 @@ def distribute(parts, a, b, face = None):
 #     e.g. cut(board, profile=[["in", [150, -1], [158, -1]],
 #     ["right", [158, -1], [158, 301]], ["out", [158, 301], [150, 301]],
 #     ["left", [150, 301], [150, -1]]], depth=6, name="groove")
+#     Returns the cut: give it to describe() to say what the opening is for.
 #   push_pull(part, face=, distance= or to=, name=)
 #     moves one named planar face along its outward normal (negative = in),
 #     e.g. push_pull(board, face="end#2", distance=10, name="raise right half")
@@ -734,7 +744,8 @@ def round_thread(radius, name = "thread"):
 # round face along its inward normal, a pocket into any flat face, before or
 # after a mirror or boolean.
 #   hole(part, face, at=(u, v) | world=(x, y, z), diameter=, depth=, through=False, thread=, id=)
-#     Returns struct(part=part_name, id=operation_id), usable in joint_link(); callers may ignore it.
+#     Returns struct(part=part_name, id=operation_id), for joint_link() and for
+#     describe(), which says what the hole is for (see basics).
 #     thread=("M5", 10) taps an ISO metric coarse thread 10 mm deep (size from METRIC_COARSE_PITCH).
 #     The hole is then the tap drill METRIC_TAP_DRILL[size] (M8: 6.8; 6.75 is accepted too);
 #     omit diameter to drill it. The thread is listed in the machining report and the document.
@@ -746,21 +757,26 @@ def round_thread(radius, name = "thread"):
 #     Neutral manufacturing output preserves through intent; BTLx drills it through the stock (DepthLimited no); woodWOP/HOMAG through export is unsupported and rejected. Later/non-cuboid bores remain boolean cuts, not inferred machine drilling.
 #     On a round face at=(angle in degrees, v): a radial hole, see face(); keep 3 mm between opposite bores (report warns below 3 mm, errors when they meet).
 #   pocket(part, face, rect=(u_min, v_min, u_max, v_max), depth=, id=)
-#   pocket_shape(part, face, profile, depth, name=)  -> part: any closed
+#     Returns the same struct as hole(), for describe().
+#   pocket_shape(part, face, profile, depth, name=, title=, note=)  -> part: any closed
 #     profile (points or named segments in (u, v)) milled into any face of any
 #     part, e.g. pocket_shape(top, "y-", [(20, 5), (80, 5), (50, 35)], 6);
-#     its walls are "<name>.<segment>", its floor "<name>.start" or ".end"
-#   boss(part, face, profile, height, name=)  -> part: the same profile
-#     standing out of the face, joined in as one solid
+#     its walls are "<name>.<segment>", its floor "<name>.start" or ".end".
+#     title= and note= say what the pocket is for; describe() on the returned
+#     part would name the whole part
+#   boss(part, face, profile, height, name=, title=, note=)  -> part: the same
+#     profile standing out of the face, joined in as one solid and described alike
 #     Both take keep=[profile, ...], closed profiles in the same (u, v) that
 #     stay as they are: pocket_shape(door, "z+", border, 6, keep=[panel])
 #     mills a groove round a raised panel, boss(..., keep=[...]) adds a rim
-#   groove(part, face, along, width, depth, offset, margin=)
-#   rabbet(part, face, edge, width, depth)
+#   groove(part, face, along, width, depth, offset, margin=)  -> its pocket, for describe()
+#   rabbet(part, face, edge, width, depth)  -> its pocket, for describe()
 #   hole_row(part, face, start, step, count, diameter, depth, direction=)
-#   countersunk_hole(part, face, at, diameter, depth, head, angle=90, name=)
+#     -> the list of its holes, each for describe()
+#   countersunk_hole(part, face, at, diameter, depth, head, angle=90, name=, title=, note=)
 #     -> part: a hole (u, v) = at with a cone of `head` diameter at the face
-#     narrowing at the included `angle` down to `diameter`, for flat-head screws
+#     narrowing at the included `angle` down to `diameter`, for flat-head screws;
+#     title= and note= say what it is for
 #   circular_pattern(part, count, axis=(0, 0, 1), center=(0, 0, 0), angle=360,
 #     names=None)  -> the count - 1 new copies of part turned about the axis
 #     through `center`: evenly round a full turn, or spread over `angle`
@@ -793,7 +809,7 @@ def groove(part, face, along, width, depth, offset, margin = 0):
 
     `offset` is where the groove starts on the other in-plane axis, measured
     from the part's minimum corner; `margin` keeps it short of both ends
-    (0 = runs out at both ends).
+    (0 = runs out at both ends). Returns its pocket, for describe().
     """
     info = part_info(part)
     normal, u_axis, v_axis = face_axes(face)
@@ -806,10 +822,11 @@ def groove(part, face, along, width, depth, offset, margin = 0):
         rect = (run_min, offset, run_max, offset + width)
     else:
         rect = (offset, run_min, offset + width, run_max)
-    pocket(part, face, rect = rect, depth = depth)
+    return pocket(part, face, rect = rect, depth = depth)
 
 def rabbet(part, face, edge, width, depth):
-    """A rebate along one edge of a face. `edge` is "u-", "u+", "v-" or "v+"."""
+    """A rebate along one edge of a face. `edge` is "u-", "u+", "v-" or "v+".
+    Returns its pocket, for describe()."""
     info = part_info(part)
     normal, u_axis, v_axis = face_axes(face)
     u_size = info.size[u_axis]
@@ -824,21 +841,31 @@ def rabbet(part, face, edge, width, depth):
         rect = (0, v_size - width, u_size, v_size)
     else:
         fail("rabbet(): edge must be u-, u+, v- or v+")
-    pocket(part, face, rect = rect, depth = depth)
+    return pocket(part, face, rect = rect, depth = depth)
 
 def hole_row(part, face, start, step, count, diameter, depth, direction = "u"):
-    """A row of equal holes (shelf-pin rows, System 32). `start` is (u, v)."""
+    """A row of equal holes (shelf-pin rows, System 32). `start` is (u, v).
+    Returns the list of its holes, each for describe()."""
+    holes = []
     for i in range(count):
         if direction == "u":
             at = (start[0] + step * i, start[1])
         else:
             at = (start[0], start[1] + step * i)
-        hole(part, face, at = at, diameter = diameter, depth = depth)
+        holes.append(hole(part, face, at = at, diameter = diameter, depth = depth))
+    return holes
 
-def countersunk_hole(part, face, at, diameter, depth, head, angle = 90, name = None):
+def _described(tool, title, note):
+    """`tool`, told by describe() when a title or a note is given."""
+    if title != None or note != None:
+        describe(tool, title = title, note = note)
+    return tool
+
+def countersunk_hole(part, face, at, diameter, depth, head, angle = 90, name = None, title = None, note = None):
     """Drills a `diameter` hole `depth` mm deep into `face` at face
     coordinates `at`, its mouth widened by a cone `head` mm across at the face
-    whose sides meet at the included `angle` degrees. Returns `part`."""
+    whose sides meet at the included `angle` degrees. `title` and `note` say
+    what the hole is for. Returns `part`."""
     info = part_info(part)
     r, big = diameter / 2.0, head / 2.0
     if r <= 0 or depth <= 0:
@@ -873,7 +900,7 @@ def countersunk_hole(part, face, at, diameter, depth, head, angle = 90, name = N
          normal[2] * across[0] - normal[0] * across[2],
          normal[0] * across[1] - normal[1] * across[0])
     place(tool, origin = origin, z = across, x = x)
-    return subtract(part, tool, name = name)
+    return subtract(part, _described(tool, title, note), name = name)
 
 def circular_pattern(part, count, axis = (0, 0, 1), center = (0, 0, 0), angle = 360, names = None):
     """`count` - 1 copies of `part` turned about the world `axis` through
@@ -988,23 +1015,26 @@ def _ring_tool(part, face, profile, start, length, name, keep):
         subtract(tool, _shape_tool(part, face, inner, start - 1, length + 2, kept), name = kept)
     return tool
 
-def pocket_shape(part, face, profile, depth, name = "pocket", keep = []):
+def pocket_shape(part, face, profile, depth, name = "pocket", keep = [], title = None, note = None):
     """Removes a closed `profile` (points or named segments in face
     coordinates (u, v) of `face`) `depth` mm deep into `part`; it may run off
     the face edges. The closed profiles `keep` inside it stay at full height.
-    Works on any part, rotated or not, and after any other operation. Returns
-    `part`."""
+    Works on any part, rotated or not, and after any other operation. `title`
+    and `note` say what the pocket is for. Returns `part`."""
     if depth <= 0:
         fail("pocket_shape(%s): depth must be positive, got %s" % (part_info(part).name, depth))
-    return subtract(part, _ring_tool(part, face, profile, -depth, depth + 1, name, keep), name = name)
+    tool = _ring_tool(part, face, profile, -depth, depth + 1, name, keep)
+    return subtract(part, _described(tool, title, note), name = name)
 
-def boss(part, face, profile, height, name = "boss", keep = []):
+def boss(part, face, profile, height, name = "boss", keep = [], title = None, note = None):
     """Adds a closed `profile` (face coordinates of `face`) standing `height` mm
     out of `face`, joined into `part` as one solid. Over the closed profiles
-    `keep` inside it nothing is added. Returns `part`."""
+    `keep` inside it nothing is added. `title` and `note` say what it is for.
+    Returns `part`."""
     if height <= 0:
         fail("boss(%s): height must be positive, got %s" % (part_info(part).name, height))
-    return union(part, _ring_tool(part, face, profile, 0, height, name, keep), name = name)
+    tool = _ring_tool(part, face, profile, 0, height, name, keep)
+    return union(part, _described(tool, title, note), name = name)
 
 #@topic joinery: Joints, dowels and hardware
 #
@@ -1088,8 +1118,10 @@ def boss(part, face, profile, height, name = "boss", keep = []):
 #     and the part keeps its weight. Parts tagged `fixed` (cladding screwed to the
 #     studs, insulation held between them) hang from or lean on members as if joined,
 #     and what they touch below takes none of their load.
-#   dowels(a, b, dowel="8x35", count=, margin=50, spacing=250, clearance=1.5, rest=6, offset=0)
-#     drills matching holes into two touching parts and records the joint.
+#   dowels(a, b, dowel="8x35", count=, margin=50, spacing=250, clearance=1.5, rest=6, offset=0,
+#         title=, note=)
+#     drills matching holes into two touching parts and records the joint. title= and note= say,
+#     in the user's language, what its holes are for: shown when one is clicked, as describe() is.
 #     offset is signed mm along the selected row (positive towards increasing contact u/v).
 #     It shifts both mating patterns from the margin-based centres, without changing count or depth.
 #     Returns world centres and logs nonzero offsets; no automatic staggering or safety claim.
@@ -1101,7 +1133,8 @@ def boss(part, face, profile, height, name = "boss", keep = []):
 #     longer than its dowel end; e.g. 8x35 side-to-shelf: 12 mm + 26 mm.
 #   hinge(door, side, count=None, margin=None, cup=35, cup_depth=13,
 #         cup_edge=4, setback=37, pitch=32, plate_hole=5, plate_depth=12,
-#         max_gap=4, name=None)  -> world centres of the cups
+#         max_gap=4, name=None, title=, note=, plate_title=, plate_note=)
+#     -> world centres of the cups
 #     concealed cup hinges on the door edge next to `side`, inset or overlay:
 #     cup holes in the door's inner face (cup_edge mm from its edge), two
 #     mounting-plate holes per hinge in the side's inner face, setback mm
@@ -1109,6 +1142,8 @@ def boss(part, face, profile, height, name = "boss", keep = []):
 #     door across its reveal (up to max_gap mm), so it is not floating.
 #     count defaults by door height (<= 900 mm: 2, 1600: 3, 2000: 4, else 5),
 #     margin (door end to cup centre) to min(100, a quarter of the height).
+#     title= and note= say what the cup holes are for, plate_title= and plate_note= the same
+#     of the mounting-plate holes, as in dowels().
 #   contact(a, b) (see placement) finds the face they share.
 
 # name: (diameter, length) in mm
@@ -1403,7 +1438,8 @@ def joint_link(operations, hardware = []):
     """
     return struct(operations = operations, hardware = hardware)
 
-def dowels(a, b, dowel = "8x35", count = None, margin = 50, spacing = 250, clearance = 1.5, rest = 6, offset = 0):
+def dowels(a, b, dowel = "8x35", count = None, margin = 50, spacing = 250, clearance = 1.5, rest = 6, offset = 0,
+           title = None, note = None):
     """Dowels a and b along the face where they touch.
 
     Holes are drilled into both parts from the shared face, so moving a part
@@ -1417,7 +1453,8 @@ def dowels(a, b, dowel = "8x35", count = None, margin = 50, spacing = 250, clear
     consuming end margin; it never changes its count, direction or depths.
     Returned world centres and the printed offset announce the placement.
     Opposing-hole validation still reports unsafe placements; this does not
-    certify assembly feasibility or load capacity.
+    certify assembly feasibility or load capacity. `title` and `note` say what
+    the holes are for.
     """
     if dowel not in DOWELS:
         fail("dowels(): unknown dowel %r; use one of %s" % (dowel, sorted(DOWELS.keys())))
@@ -1444,6 +1481,8 @@ def dowels(a, b, dowel = "8x35", count = None, margin = 50, spacing = 250, clear
     for i, point in enumerate(points):
         first = hole(a, c.face_a, world = point, diameter = diameter, depth = depth_a, id = "dowel:%s:%d" % (part_info(b).name, i + 1))
         second = hole(b, c.face_b, world = point, diameter = diameter, depth = depth_b, id = "dowel:%s:%d" % (part_info(a).name, i + 1))
+        for made in [first, second]:
+            _described(made, title, note)
         links.append(joint_link([first, second]))
     joint(a, b, kind = "dowel", fasteners = points, fastener = "dowel " + dowel, links = links)
     if offset != 0:
@@ -1536,7 +1575,8 @@ def _own_axis(info, direction):
 HINGES_BY_HEIGHT = [(900, 2), (1600, 3), (2000, 4)]
 
 def hinge(door, side, count = None, margin = None, cup = 35, cup_depth = 13, cup_edge = 4,
-          setback = 37, pitch = 32, plate_hole = 5, plate_depth = 12, max_gap = 4, name = None):
+          setback = 37, pitch = 32, plate_hole = 5, plate_depth = 12, max_gap = 4, name = None,
+          title = None, note = None, plate_title = None, plate_note = None):
     """Concealed cup hinges hanging `door` on `side` (inset or overlay).
 
     The hinge edge is the door edge towards the side; the door's inner face is
@@ -1544,7 +1584,9 @@ def hinge(door, side, count = None, margin = None, cup = 35, cup_depth = 13, cup
     cup_edge mm from that edge; each hinge's mounting plate takes two holes in
     the side's face towards the door, setback mm behind the door's inner face
     and pitch mm apart. The hinge joint carries the door across a reveal of up
-    to max_gap mm. Each cup and its two plate holes are explicitly linked to their hinge. Returns the cup centres (world)."""
+    to max_gap mm. Each cup and its two plate holes are explicitly linked to their hinge.
+    `title` and `note` say what the cups are for, `plate_title` and `plate_note` the plate holes.
+    Returns the cup centres (world)."""
     di, si = part_info(door), part_info(side)
     to_side = vec_sub(vec_add(si.min, si.max), vec_add(di.min, di.max))
     across = getattr(si, "xyz"[_thinnest(si)])
@@ -1587,12 +1629,14 @@ def hinge(door, side, count = None, margin = None, cup = 35, cup_depth = 13, cup
         local[l] = height_at
         centre = _world(di, local)
         cups.append(centre)
-        operations = [hole(door, door_face, world = centre, diameter = cup, depth = cup_depth, id = "%s:cup:%d" % (label, i + 1))]
+        bored = hole(door, door_face, world = centre, diameter = cup, depth = cup_depth, id = "%s:cup:%d" % (label, i + 1))
+        operations = [_described(bored, title, note)]
         plate = vec_add(centre, vec_scale(inward, setback))
         plate = vec_add(plate, vec_scale(across, plane - _dot(plate, across)))
         for j, offset in enumerate([-pitch / 2.0, pitch / 2.0]):
-            operations.append(hole(side, side_face, world = vec_add(plate, vec_scale(along, offset)), diameter = plate_hole,
-                 depth = plate_depth, id = "%s:plate:%d.%d" % (label, i + 1, j + 1)))
+            drilled = hole(side, side_face, world = vec_add(plate, vec_scale(along, offset)), diameter = plate_hole,
+                 depth = plate_depth, id = "%s:plate:%d.%d" % (label, i + 1, j + 1))
+            operations.append(_described(drilled, plate_title, plate_note))
         links.append(joint_link(operations))
     # The reveal found, not one stated: over 1 mm, so that a hair of it is still a near_gap.
     joint(door, side, kind = "hinge", fasteners = cups, fastener = "hinge %s mm with plate" % cup, links = links, max_gap = max(gap + 0.5, 1.1), name = label)

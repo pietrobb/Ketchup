@@ -34,16 +34,21 @@ impl Part {
         } else {
             self.face_frames()
         };
-        let (min, max) = self.local_bounds();
-        let extent = (0..3).map(|i| max[i] - min[i]).fold(1.0, f64::max);
-        // The outlines of the faces are kept to chords, their surfaces are exact.
-        let slack = (0.01 * extent).max(0.1);
+        let slack = self.outline_slack();
         (faces.iter())
             .map(|face| match face.label {
                 Some(label) => self.face_of_label(label),
                 None => framed(&frames, face, slack).unwrap_or_else(|| self.curved_side(face)),
             })
             .collect()
+    }
+
+    /// How far a corner of a face may lie outside the outline of its frame: the outlines are
+    /// kept to chords, their surfaces are exact.
+    pub(crate) fn outline_slack(&self) -> f64 {
+        let (min, max) = self.local_bounds();
+        let extent = (0..3).map(|i| max[i] - min[i]).fold(1.0, f64::max);
+        (0.01 * extent).max(0.1)
     }
 
     /// The side of an extrusion or a revolved body that is neither flat nor round, a slope, a
@@ -85,15 +90,31 @@ impl Part {
     }
 }
 
+/// Those of `frames` whose surface, however far it goes on, `face` lies on.
+pub(crate) fn on_surface<'a>(
+    frames: &'a [FaceFrame],
+    face: &'a FaceSample<'_>,
+) -> impl Iterator<Item = &'a FaceFrame> {
+    frames.iter().filter(move |frame| {
+        dot(frame.normal_at(frame.coordinates(face.point)), face.normal) > 0.5
+            && (face.corners.iter()).all(|corner| frame.distance(*corner) <= PICK_MATCH_MM)
+    })
+}
+
+/// Those of `frames` the whole of `face` lies on.
+pub(crate) fn lying_on<'a>(
+    frames: &'a [FaceFrame],
+    face: &'a FaceSample<'_>,
+    slack: f64,
+) -> impl Iterator<Item = &'a FaceFrame> {
+    on_surface(frames, face)
+        .filter(move |frame| (face.corners.iter()).all(|corner| frame.contains(*corner, slack)))
+}
+
 /// The one of `frames` the whole of `face` lies on. `Some(None)` when it lies on several: it
 /// was joined of them and no name of one is its own.
 fn framed(frames: &[FaceFrame], face: &FaceSample<'_>, slack: f64) -> Option<Option<String>> {
-    let mut lies_on = frames.iter().filter(|frame| {
-        dot(frame.normal_at(frame.coordinates(face.point)), face.normal) > 0.5
-            && (face.corners.iter()).all(|corner| {
-                frame.distance(*corner) <= PICK_MATCH_MM && frame.contains(*corner, slack)
-            })
-    });
+    let mut lies_on = lying_on(frames, face, slack);
     let first = lies_on.next()?;
     let alone = lies_on.all(|other| other.name == first.name);
     Some(alone.then(|| first.name.clone()))

@@ -1933,7 +1933,7 @@ fn builtins(builder: &mut GlobalsBuilder) {
         #[starlark(require = named)] name: &str,
         #[starlark(require = named, default = false)] through: bool,
         eval: &mut Evaluator<'v, '_, '_>,
-    ) -> anyhow::Result<NoneType> {
+    ) -> anyhow::Result<Value<'v>> {
         let heap = eval.heap();
         let part_name = part_name(part, heap)?;
         let segments = profile_segments(profile, heap, "profile")?;
@@ -1969,7 +1969,7 @@ fn builtins(builder: &mut GlobalsBuilder) {
                     depth_mm,
                 }),
             )?;
-            Ok(NoneType)
+            Ok(card::operation_ref(heap, &part_name, name.to_owned()))
         })
     }
 

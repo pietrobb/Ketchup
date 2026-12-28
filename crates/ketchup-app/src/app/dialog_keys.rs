@@ -101,6 +101,9 @@ impl KetchupApp {
             self.command_search.query.clear();
             return true;
         }
+        if self.escape_part_search(context) {
+            return true;
+        }
         let panes = &mut self.window.panes;
         if std::mem::take(&mut panes.shortcuts_open) || std::mem::take(&mut panes.about_open) {
             return true;

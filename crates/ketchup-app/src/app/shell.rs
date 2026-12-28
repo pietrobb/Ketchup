@@ -308,6 +308,7 @@ impl KetchupApp {
                 refused: BTreeSet::new(),
                 topology_by_definition: std::cell::RefCell::new(None),
                 followed: std::cell::RefCell::new(None),
+                clicked_feature: std::cell::RefCell::new(None),
                 clicked_box_face: None,
                 published_epochs: None,
             },
@@ -1885,6 +1886,16 @@ pub(crate) fn dock_scroll_area() -> egui::ScrollArea {
 }
 
 pub(crate) fn section_header(ui: &mut egui::Ui, palette: Palette, title: &str) {
+    section_header_with(ui, palette, title, |_| {});
+}
+
+/// [`section_header`] with `beside` it what fits on its line.
+pub(crate) fn section_header_with(
+    ui: &mut egui::Ui,
+    palette: Palette,
+    title: &str,
+    beside: impl FnOnce(&mut egui::Ui),
+) {
     ui.add_space(9.0);
     ui.horizontal(|ui| {
         ui.label(
@@ -1893,6 +1904,7 @@ pub(crate) fn section_header(ui: &mut egui::Ui, palette: Palette, title: &str) {
                 .strong()
                 .color(palette.dim),
         );
+        beside(ui);
     });
     ui.add_space(4.0);
 }

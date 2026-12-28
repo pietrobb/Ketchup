@@ -1,8 +1,13 @@
 //! Definition-local groups are addressed by owner and instance path, never root group IDs.
+use super::part_search::PartSearch;
 use crate::*;
 
 impl KetchupApp {
-    pub(crate) fn show_local_component_outliner(&mut self, ui: &mut egui::Ui) -> bool {
+    pub(super) fn show_local_component_outliner(
+        &mut self,
+        ui: &mut egui::Ui,
+        search: Option<&PartSearch>,
+    ) -> bool {
         let Some(EditContext::Definition {
             definition_id,
             instance_path,
@@ -18,7 +23,29 @@ impl KetchupApp {
             return false;
         }
         let scene = self.active_scene_query();
-        self.show_local_group_level(ui, &snapshot, &instance_path, &scene);
+        let found = search.map(|search| {
+            // A group found by its name comes with what is in it.
+            let groups = (snapshot.local_groups())
+                .filter(|group| group.key().definition_id == definition_id)
+                .filter(|group| search.finds_text(group.name()))
+                .map(|group| group.key().local_id)
+                .collect::<BTreeSet<_>>();
+            let in_found_group = |path: &InstancePath| {
+                (path.steps().iter().skip(instance_path.steps().len()))
+                    .any(|step| matches!(step, InstancePathStep::Group(id) if groups.contains(id)))
+            };
+            (scene.iter())
+                .filter(|item| {
+                    let (path, name) = (&item.instance_path, item.occurrence_name.as_str());
+                    in_found_group(path) || search.finds(item.definition_id, path, &[name])
+                })
+                .map(|item| item.instance_path.clone())
+                .collect::<BTreeSet<_>>()
+        });
+        if let Some(found) = &found {
+            self.show_part_search_notice(ui, found.is_empty());
+        }
+        self.show_local_group_level(ui, &snapshot, &instance_path, &scene, found.as_ref());
         true
     }
 
@@ -28,6 +55,7 @@ impl KetchupApp {
         snapshot: &Snapshot,
         prefix: &InstancePath,
         scene: &[SceneOccurrence],
+        found: Option<&BTreeSet<InstancePath>>,
     ) {
         let Ok(resolved) = snapshot.resolve_instance_path(prefix) else {
             return;
@@ -40,6 +68,9 @@ impl KetchupApp {
             group.key().definition_id == resolved.definition_id && group.parent() == parent
         }) {
             let path = prefix.with_step(InstancePathStep::Group(group.key().local_id));
+            if found.is_some_and(|found| !found.iter().any(|part| path.is_prefix_of(part))) {
+                continue;
+            }
             let members = (scene.iter())
                 .filter(|item| path.is_prefix_of(&item.instance_path))
                 .count();
@@ -58,7 +89,7 @@ impl KetchupApp {
                 true,
             )
             .show_header(ui, |ui| ui.selectable_label(selected, label))
-            .body(|ui| self.show_local_group_level(ui, snapshot, &path, scene));
+            .body(|ui| self.show_local_group_level(ui, snapshot, &path, scene, found));
             if header.inner.double_clicked() {
                 self.enter_object(&object);
             } else if header.inner.clicked() {
@@ -73,6 +104,7 @@ impl KetchupApp {
                     item.instance_path.steps().last(),
                     Some(InstancePathStep::Occurrence(_))
                 )
+                && found.is_none_or(|found| found.contains(&item.instance_path))
         }) {
             let part = OutlinerOccurrence::of(item);
             crate::app::outliner::list_row(ui, &part.instance_path, |ui| {

@@ -21,9 +21,11 @@ const fn words_key(command: AppCommand) -> Option<&'static str> {
 const MAX_COMMAND_SEARCH_RESULTS: usize = 8;
 
 /// Lower case without diacritics, so "posun" finds "Posunúť".
-fn fold_for_search(text: &str) -> String {
+pub(super) fn fold_for_search(text: &str) -> String {
     text.to_lowercase()
         .chars()
+        // An accent written as a character of its own.
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
         .map(|c| match c {
             'á' | 'ä' | 'ă' | 'â' => 'a',
             'č' => 'c',

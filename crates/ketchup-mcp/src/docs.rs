@@ -180,6 +180,49 @@ mod tests {
         );
     }
 
+    /// A click on a hole or a slot tells only what the program said of it, and an AI writes
+    /// that only when these texts say how.
+    #[test]
+    fn the_docs_say_how_to_describe_every_kind_of_hole_pocket_and_cut() {
+        let text = |topic| {
+            library(Some(topic)).unwrap()["text"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let basics = text("basics");
+        for call in ["describe(hole(", "describe(pocket(", "describe(cut("] {
+            assert!(basics.contains(call), "basics: {call}");
+        }
+        let (profiles, machining, joinery) = (text("profiles"), text("machining"), text("joinery"));
+        for (topic, helper) in [
+            (&profiles, "cut"),
+            (&machining, "hole"),
+            (&machining, "pocket"),
+            (&machining, "pocket_shape"),
+            (&machining, "boss"),
+            (&machining, "groove"),
+            (&machining, "rabbet"),
+            (&machining, "hole_row"),
+            (&machining, "countersunk_hole"),
+            (&joinery, "dowels"),
+            (&joinery, "hinge"),
+        ] {
+            let start = topic.find(&format!("\n  {helper}(")).expect(helper) + 1;
+            let entry = topic[start..]
+                .lines()
+                .enumerate()
+                .take_while(|(index, line)| *index == 0 || line.starts_with("    "))
+                .map(|(_, line)| line)
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(
+                entry.contains("describe()") || entry.contains("title=, note="),
+                "{helper}: {entry}"
+            );
+        }
+    }
+
     #[test]
     fn index_lists_topics_with_helpers_and_examples() {
         let index = library(None).unwrap();

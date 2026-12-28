@@ -565,7 +565,7 @@ fn feature_level_changes(
         comparable.features = before.features.clone();
         // Tools are placed in the part's frame, so moving a part with booleans rebuilds it.
         if &comparable != before
-            || !after.booleans().eq(before.booleans())
+            || !after.booleans_shape_like(before)
             || (after.booleans().next().is_some()
                 && before.transform_matrix() != after.transform_matrix())
         {
@@ -855,7 +855,9 @@ pub(crate) fn program_feature_references_match(
         (ProgramOperation::FaceOffset(left), ProgramOperation::FaceOffset(right)) => {
             left.name == right.name && left.face == right.face
         }
-        (ProgramOperation::Boolean(left), ProgramOperation::Boolean(right)) => left == right,
+        (ProgramOperation::Boolean(left), ProgramOperation::Boolean(right)) => {
+            left.shapes_like(right)
+        }
         (ProgramOperation::Mirror(left), ProgramOperation::Mirror(right)) => left == right,
         (ProgramOperation::Shell(left), ProgramOperation::Shell(right)) => left == right,
         (ProgramOperation::Hole(left), ProgramOperation::Hole(right)) => {
@@ -899,6 +901,10 @@ pub(crate) fn program_feature_commands(
     before: &ketchup_program::model::Part,
     after: &ketchup_program::model::Part,
 ) -> Option<Vec<CanonicalCommand>> {
+    // Only what is said of the part, or of what was cut from it or joined to it, changed.
+    if before.solid_shapes_like(after) {
+        return Some(Vec::new());
+    }
     // ThroughAll has no numeric depth parameter. Rebuild changed parts with
     // explicit through intent, including intent-only and stock thickness edits.
     if before
