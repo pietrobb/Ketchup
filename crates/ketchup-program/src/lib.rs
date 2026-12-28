@@ -168,6 +168,9 @@ pub struct Report {
     /// The print of every part, to tell which parts an edit changed.
     #[serde(skip)]
     part_prints: BTreeMap<String, u64>,
+    /// The box of every part, to tell which parts reach into each other's.
+    #[serde(skip)]
+    part_boxes: BTreeMap<String, frame::Obb>,
     /// What the loads do not look at, so that it does not read as gone.
     #[serde(skip)]
     unread_supports: unread_supports::UnreadSupports,
@@ -339,6 +342,7 @@ impl Report {
     pub fn with_part_sources(mut self, evaluated: &Evaluated) -> Self {
         self.part_sources.clone_from(&evaluated.part_sources);
         self.part_prints = part_prints(&evaluated.model);
+        self.part_boxes = part_boxes(&evaluated.model);
         self.unread_supports = unread_supports::UnreadSupports::of(&evaluated.model);
         self
     }
@@ -367,6 +371,7 @@ impl Report {
             truncated: None,
             part_sources: evaluated.part_sources.clone(),
             part_prints: part_prints(&evaluated.model),
+            part_boxes: part_boxes(&evaluated.model),
             unread_supports: unread_supports::UnreadSupports::of(&evaluated.model),
             checks_pending: false,
         };
@@ -631,6 +636,7 @@ pub fn report(evaluated: &Evaluated) -> Report {
         truncated: None,
         part_sources: evaluated.part_sources.clone(),
         part_prints: part_prints(&evaluated.model),
+        part_boxes: part_boxes(&evaluated.model),
         unread_supports: unread_supports::UnreadSupports::of(&evaluated.model),
         checks_pending: false,
     }
@@ -662,6 +668,7 @@ pub fn report_before_exact(evaluated: &Evaluated) -> Report {
         truncated: None,
         part_sources: evaluated.part_sources.clone(),
         part_prints: part_prints(&evaluated.model),
+        part_boxes: part_boxes(&evaluated.model),
         unread_supports: unread_supports::UnreadSupports::of(&evaluated.model),
         checks_pending: true,
     };
@@ -699,6 +706,12 @@ fn part_prints(model: &ProgramModel) -> BTreeMap<String, u64> {
     };
     (model.parts.iter())
         .map(|part| (part.name.clone(), print(part)))
+        .collect()
+}
+
+fn part_boxes(model: &ProgramModel) -> BTreeMap<String, frame::Obb> {
+    (model.parts.iter())
+        .map(|part| (part.name.clone(), part.obb()))
         .collect()
 }
 
