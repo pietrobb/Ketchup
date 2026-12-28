@@ -741,6 +741,7 @@ feature-kind-removed = Deschidere tăiată de alt corp
 feature-kind-common = Piesa a fost tăiată după acest corp
 feature-kind-joined = Corp unit cu piesa
 feature-not-described = Programul nu spune la ce folosește.
+cut-not-described = Nu este descris la ce folosește.
 part-not-described = Nu este descris la ce folosește această piesă.
 part-card-pending = Descrierile pieselor din program sunt încă în curs de citire.
 part-card-failed = Programul care descria piesele nu mai rulează, de aceea descrierile lui nu pot fi afișate.

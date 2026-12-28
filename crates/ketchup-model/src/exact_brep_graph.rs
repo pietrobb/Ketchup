@@ -26,11 +26,13 @@ use std::fmt;
 
 mod bounds;
 mod compiler;
+mod cut_faces;
 mod geometry;
 mod threads;
 mod validation;
 pub use bounds::*;
 use compiler::*;
+pub use cut_faces::CutOfFace;
 use geometry::*;
 use threads::threads_previous_node;
 use validation::*;

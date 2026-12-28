@@ -91,6 +91,7 @@ pub(crate) mod guides_view;
 #[cfg(test)]
 #[path = "app/hidden_selection_tests.rs"]
 mod hidden_selection_tests;
+mod hand_cut;
 pub(crate) mod hole;
 mod hover_choice;
 mod hover_readout;

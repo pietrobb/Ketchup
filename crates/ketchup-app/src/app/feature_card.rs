@@ -1,6 +1,7 @@
 //! What the clicked face or edge belongs to: the body that was cut out of the part or joined to
 //! it, or the hole, pocket or cut. A face of the part itself has none; of bodies that end flush
-//! and share a face it is the one clicked. They stay when an edit detaches the program.
+//! and share a face it is the one clicked. They stay when an edit detaches the program. A cut
+//! made by hand is told by the document, see `hand_cut`.
 use super::kept_cards::CardsUnread;
 use crate::app_state::ExactCacheKey;
 use crate::live_bridge::program_pick;
@@ -18,6 +19,8 @@ pub(crate) struct FeatureCard {
     pub(crate) size_mm: [f64; 3],
     pub(crate) title: Option<String>,
     pub(crate) note: Option<String>,
+    /// Made by an edit, not by the program: `body` is then the name of the document's feature.
+    pub(crate) by_hand: bool,
 }
 
 /// The answer for one face of one state of the document and its exact solids.
@@ -81,6 +84,7 @@ impl KetchupApp {
                 size_mm: body.size_mm,
                 title: body.title().map(str::to_owned),
                 note: body.note().map(str::to_owned),
+                by_hand: false,
             })
         };
         let card = match &evaluated {
@@ -92,8 +96,12 @@ impl KetchupApp {
                     Ok(kept) => kept,
                     Err(CardsUnread::Pending | CardsUnread::Failed) => return None,
                 };
-                (kept.of(&snapshot, path, target.reference.definition_id))
-                    .and_then(|(part, as_built)| read(part, as_built))
+                let made = kept.of(&snapshot, path, target.reference.definition_id);
+                // A solid still as the program made it has nothing cut by hand.
+                let changed = made.is_none_or(|(_, as_built)| !as_built);
+                (made.and_then(|(part, as_built)| read(part, as_built))).or_else(|| {
+                    (changed.then(|| self.cut_by_hand(&snapshot, path, &target.reference)))?
+                })
             }
         };
         *cache = Some(FeatureCache {
@@ -131,16 +139,26 @@ impl KetchupApp {
         let Some(card) = self.clicked_feature() else {
             return;
         };
-        let name = card.title.as_ref().unwrap_or(&card.body).clone();
+        let kind = self.feature_kind_line(&card);
+        let name = if card.by_hand {
+            kind.clone()
+        } else {
+            card.title.as_ref().unwrap_or(&card.body).clone()
+        };
         let line = self.catalog.format(
             "selection-clicked-feature",
             &BTreeMap::from([("name", name)]),
         );
         ui.add(egui::Label::new(egui::RichText::new(line).strong()).wrap());
-        if card.title.is_none() {
-            ui.add(egui::Label::new(self.feature_kind_line(&card)).wrap());
+        if card.title.is_none() && !card.by_hand {
+            ui.add(egui::Label::new(kind).wrap());
         }
-        let note = (card.note).unwrap_or_else(|| self.catalog.text("feature-not-described"));
+        let unknown = if card.by_hand {
+            "cut-not-described"
+        } else {
+            "feature-not-described"
+        };
+        let note = (card.note).unwrap_or_else(|| self.catalog.text(unknown));
         ui.add(egui::Label::new(note).wrap());
     }
 }
@@ -1359,8 +1377,8 @@ hinge(d, s, count=2, margin=100, title="{}", note="{}", plate_title="{}", plate_
         assert_told(&mut opened, "after opening the file");
     }
 
-    /// The slot stays told in a lid drilled by hand; the hole is nobody's, though the sloping
-    /// cut has walls of its own on no surface the program names.
+    /// The slot stays told in a lid drilled by hand; the hole is told as a hole and takes over no
+    /// description, though the sloping cut has walls of its own on no surface the program names.
     #[test]
     fn a_hole_drilled_by_hand_takes_over_no_feature_and_takes_none_away() {
         let mut app = app(&format!(
@@ -1413,8 +1431,195 @@ box("plain", (20, 30, 40), at=(200, 0, 0))
                 kind: ketchup_model::topology::TopologicalElementKind::Face,
                 ordinal,
             }));
-            assert_eq!(shown(&mut app), Vec::<&str>::new());
+            let kind = "feature-kind-through-hole";
+            assert_cut_told(&mut app, "through_hole", kind, ["6", ""], "by hand");
         }
+    }
+
+    /// What the window and a connected AI say of a cut no program made.
+    fn assert_cut_told(app: &mut KetchupApp, kind: &str, key: &str, sizes: [&str; 2], at: &str) {
+        let read = LiveBridge::selected_context(app)["card"]["feature"].clone();
+        assert_eq!(read["kind"], kind, "{at}: {read}");
+        assert_eq!(
+            [&read["title"], &read["note"]],
+            [&serde_json::Value::Null; 2]
+        );
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(1600.0, 1000.0))
+            .build_state(|context, app: &mut &mut KetchupApp| app.ui(context), app);
+        harness.run_steps(3);
+        let catalog = &harness.state().catalog;
+        let [diameter, depth] = sizes.map(str::to_owned);
+        let name = catalog.format(
+            key,
+            &BTreeMap::from([("diameter", diameter), ("depth", depth)]),
+        );
+        for line in [
+            catalog.format(
+                "selection-clicked-feature",
+                &BTreeMap::from([("name", name)]),
+            ),
+            catalog.text("cut-not-described"),
+        ] {
+            assert!(harness.query_by_label(&line).is_some(), "{at}: {line}");
+        }
+        let program = catalog.text("feature-not-described");
+        assert!(harness.query_by_label(&program).is_none(), "{at}");
+    }
+
+    /// Review run 1896: a click in a hole drilled in the window told only of the part.
+    #[test]
+    fn a_hole_or_slot_made_by_hand_is_told_by_the_document() {
+        let mut app = KetchupApp::new();
+        app.window.decimal = crate::length_input::DecimalSeparator::Comma;
+        let block = crate::drawn_shape::tests::blocks(&mut app, &[Transform::identity()])[0];
+        evaluate_exact(&mut app);
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 800.0));
+        for (input, x) in [("6", 20.0), ("4,5 12", 40.0)] {
+            let click = app.project(Vec3::new(x, 30.0, 40.0), rect);
+            app.dispatch_command(AppCommand::Hole);
+            app.value_box.input = input.to_owned();
+            assert!(app.drill_hole_at_screen(click, rect), "{}", app.digest);
+            app.finish_window_edit();
+            app.cancel_or_deselect(false);
+            evaluate_exact(&mut app);
+        }
+        let corners = [[60.0, 20.0], [90.0, 20.0], [90.0, 26.0], [60.0, 26.0]];
+        let segments = (0..4).map(|index| ProfileSegment::Line {
+            start_mm: corners[index],
+            end_mm: corners[(index + 1) % 4],
+        });
+        let top = Transform::from_translation(0.0, 0.0, 40.0).expect("top");
+        assert!(app.create_segment_profile_at(
+            top,
+            segments.collect(),
+            true,
+            "model-default-box",
+            "model-default-profile"
+        ));
+        app.set_push_pull_distance_input("-7");
+        assert!(app.start_preview(), "{}", app.digest);
+        assert!(app.confirm_preview_and_wait(), "{}", app.digest);
+        evaluate_exact(&mut app);
+        assert!(app.document.current_rule_program().is_none());
+
+        let path = InstancePath::root(block);
+        let faces = |app: &KetchupApp| {
+            let snapshot = app.document.current();
+            let definition = snapshot.occurrence(block).expect("block").definition_id();
+            let package = (app.exact.topology_results)
+                .get_render(&snapshot, definition)
+                .expect("exact solid");
+            (package.face_evidence().iter())
+                .map(|face| {
+                    let locator = TopologicalPickLocator {
+                        instance_path: path.clone(),
+                        producer_feature_id: package.producer_feature_id(),
+                        kind: ketchup_model::topology::TopologicalElementKind::Face,
+                        ordinal: face.face_ordinal,
+                    };
+                    (face.centroid_mm, locator)
+                })
+                .collect::<Vec<_>>()
+        };
+        let through = ("through_hole", "feature-kind-through-hole", ["6", ""]);
+        let blind = ("hole", "feature-kind-hole", ["4,5", "12"]);
+        // How deep the slot is, its tool does not tell: it reaches past the face.
+        let slot = ("cut", "feature-kind-cut", ["", ""]);
+        let mut told = [0; 4];
+        for (centre, face) in faces(&app) {
+            assert!(app.select_topological_locator(face));
+            let inside = |[left, right]: [f64; 2]| (left..=right).contains(&centre[0]);
+            let of_part = centre[2] < 0.1
+                || centre[2] > 39.9
+                || [0.0, 100.0]
+                    .iter()
+                    .any(|side| (centre[0] - side).abs() < 0.1)
+                || [0.0, 60.0]
+                    .iter()
+                    .any(|side| (centre[1] - side).abs() < 0.1);
+            let (index, expected) = if of_part {
+                (0, None)
+            } else if inside([16.0, 24.0]) {
+                (1, Some(through))
+            } else if inside([37.0, 43.0]) {
+                (2, Some(blind))
+            } else {
+                (3, Some(slot))
+            };
+            told[index] += 1;
+            match expected {
+                Some((kind, key, sizes)) => {
+                    assert_cut_told(&mut app, kind, key, sizes, &format!("{centre:?}"));
+                }
+                None => assert!(
+                    LiveBridge::selected_context(&app)["card"]["feature"].is_null(),
+                    "{centre:?}"
+                ),
+            }
+        }
+        assert_eq!(
+            told,
+            [6, 1, 2, 5],
+            "faces of the block, both holes and the slot"
+        );
+
+        for (point, (kind, key, sizes)) in [
+            ([20.0, 30.0, 40.0], through),
+            ([40.0, 30.0, 40.0], blind),
+            ([75.0, 20.0, 40.0], slot),
+        ] {
+            app.selection.clear();
+            click_in_window(&mut app, point);
+            assert_cut_told(&mut app, kind, key, sizes, &format!("click at {point:?}"));
+        }
+
+        // The rims, which the Select tool often takes instead of the wall.
+        let snapshot = app.document.current();
+        let definition = snapshot.occurrence(block).expect("block").definition_id();
+        let package = Arc::clone(
+            (app.exact.topology_results.get_render(&snapshot, definition)).expect("exact solid"),
+        );
+        let mut rims = 0;
+        for edge in package.edge_evidence() {
+            let sides = &edge.adjacent_face_ordinals;
+            let centres = (package.face_evidence().iter())
+                .filter(|face| sides.contains(&face.face_ordinal))
+                .map(|face| face.centroid_mm)
+                .collect::<Vec<_>>();
+            let beside_top = centres.iter().any(|centre| centre[2] > 39.9);
+            let hole = (centres.iter())
+                .find(|[x, y, _]| (16.0..44.0).contains(x) && (28.0..32.0).contains(y));
+            let Some([x, ..]) = hole.filter(|_| beside_top) else {
+                continue;
+            };
+            assert!(app.select_topological_locator(TopologicalPickLocator {
+                instance_path: path.clone(),
+                producer_feature_id: package.producer_feature_id(),
+                kind: ketchup_model::topology::TopologicalElementKind::Edge,
+                ordinal: edge.edge_ordinal,
+            }));
+            let (kind, key, sizes) = if *x < 30.0 { through } else { blind };
+            assert_cut_told(&mut app, kind, key, sizes, &format!("rim at {x}"));
+            rims += 1;
+        }
+        assert_eq!(rims, 2);
+
+        // Of a stretched part the sizes are no longer those it was drilled with.
+        let name = (app
+            .document
+            .current()
+            .occurrence(block)
+            .expect("block")
+            .name())
+        .to_owned();
+        scale(&mut app, &name);
+        evaluate_exact(&mut app);
+        let (_, wall) = (faces(&app).into_iter())
+            .find(|([x, _, z], _)| (16.0..24.0).contains(x) && (5.0..35.0).contains(z))
+            .expect("the wall of the hole");
+        assert!(app.select_topological_locator(wall));
+        assert_cut_told(&mut app, "cut", "feature-kind-cut", ["", ""], "stretched");
     }
 
     #[test]
