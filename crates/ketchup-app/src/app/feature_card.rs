@@ -1,6 +1,6 @@
-//! What the clicked face belongs to: the described body that was cut out of the part or
-//! joined to it, or the described hole, pocket or cut. A face of the part itself, or of several bodies at once, has none. They stay
-//! when an edit detaches the program.
+//! What the clicked face or edge belongs to: the described body that was cut out of the part or
+//! joined to it, or the described hole, pocket or cut. A face of the part itself, or of several
+//! bodies at once, has none. They stay when an edit detaches the program.
 use super::kept_cards::CardsUnread;
 use crate::app_state::ExactCacheKey;
 use crate::live_bridge::program_pick;
@@ -432,6 +432,103 @@ hole(lid, "z+", at=(90, 50), diameter=4, depth=10, through=True, id="bez_popisu"
         ] {
             let mut app = app(&source);
             assert_machining_told(&mut app, mirrored, &source);
+        }
+    }
+
+    /// Clicks with the Select tool in the window where `point` is drawn; the kind of element it
+    /// selected.
+    fn click_in_window(
+        app: &mut KetchupApp,
+        point: [f64; 3],
+    ) -> Option<ketchup_model::topology::TopologicalElementKind> {
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(1600.0, 1000.0))
+            .build_state(|context, app: &mut &mut KetchupApp| app.ui(context), app);
+        harness.run_steps(3);
+        harness.state().hover.snap_parts.settled();
+        let [x, y, z] = point;
+        let pos = (harness.state().viewport_position(Vec3::new(x, y, z))).expect("on screen");
+        for event in [
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerMoved(pos),
+        ] {
+            harness.input_mut().events.push(event);
+            harness.step();
+            harness.state().hover.snap_parts.settled();
+        }
+        for pressed in [true, false] {
+            harness.input_mut().events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            harness.step();
+        }
+        let selected = harness.state().selection.topological.first();
+        selected.map(|(_, element)| element.target().reference.kind)
+    }
+
+    /// In the middle of a small hole and near a rim Select takes the edge, not the wall.
+    #[test]
+    fn a_click_on_the_mouth_of_a_hole_a_pocket_or_a_cut_names_it() {
+        use ketchup_model::topology::TopologicalElementKind::Edge;
+        let inner = format!(
+            "pin = hole(lid, \"z+\", at=(65, 23), diameter=3, depth=8, id=\"cap\")\ndescribe(pin, title=\"{}\", note=\"{}\")\n",
+            LEVER[0], LEVER[1]
+        );
+        let mut app = app(&machined(&inner));
+        let clicks = [
+            // The middle and the rim of the round hole.
+            ([20.0, 20.0, 10.0], vec![CABLE[0]]),
+            ([20.0, 22.0, 10.0], vec![CABLE[0]]),
+            // Top edges of the groove and of the window.
+            ([56.0, 20.0, 10.0], vec![SLOT[0]]),
+            ([56.0, 26.0, 10.0], vec![SLOT[0]]),
+            ([16.0, 50.0, 10.0], vec![HOOK[0]]),
+            // The hole in the floor of the groove: two described features meet at its rim.
+            ([65.0, 23.0, 6.0], vec![LEVER[0]]),
+            // The hole nothing is said of and an edge of the lid itself.
+            ([90.0, 50.0, 10.0], vec![]),
+            ([40.0, 0.0, 10.0], vec![]),
+        ];
+        let told = clicks.clone().map(|(point, _)| {
+            app.selection.clear();
+            let kind = click_in_window(&mut app, point);
+            (point, kind, shown(&mut app))
+        });
+        assert_eq!(
+            told,
+            clicks.map(|(point, expected)| (point, Some(Edge), expected))
+        );
+    }
+
+    #[test]
+    fn an_edge_between_two_flat_bodies_names_neither() {
+        let mut app = app(PROGRAM);
+        let lever = face(&app, [90.0, 15.0, 24.0], [1.0, 0.0, 0.0]);
+        let hook = face(&app, [92.0, 15.0, 23.0], [0.0, 0.0, 1.0]);
+        let end = face(&app, [94.0, 15.0, 20.5], [1.0, 0.0, 0.0]);
+        for (sides, expected) in [([&lever, &hook], vec![]), ([&hook, &end], vec![HOOK[0]])] {
+            let sides = sides.map(|side| side.ordinal);
+            let snapshot = app.document.current();
+            let part = snapshot.scene_query().into_iter().next().expect("part");
+            let package = (app.exact.topology_results)
+                .get_render(&snapshot, part.definition_id)
+                .expect("exact solid");
+            let edge = (package.edge_evidence().iter())
+                .find(|edge| {
+                    let beside = &edge.adjacent_face_ordinals;
+                    sides.iter().all(|side| beside.contains(side))
+                })
+                .expect("edge")
+                .edge_ordinal;
+            assert!(app.select_topological_locator(TopologicalPickLocator {
+                kind: ketchup_model::topology::TopologicalElementKind::Edge,
+                ordinal: edge,
+                ..hook.clone()
+            }));
+            assert_eq!(shown(&mut app), expected);
         }
     }
 
