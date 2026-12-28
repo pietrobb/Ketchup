@@ -68,6 +68,9 @@ def sheet_feature_control_frame(name, sheet, view, line, characteristic, toleran
 #     describe(hole(lid, "z+", at=(20, 20), diameter=4, depth=6), title="Screw hole", note="Holds the lid.")
 #     describe(pocket(lid, "z+", rect=(50, 20, 80, 26), depth=4), title="Cable groove")
 #     describe(cut(lid, profile=window, through=True), title="Window", note="Shows the display.")
+#     In a function that makes a part of several bodies, end with describe(part, whole=True):
+#     what was cut out of it and joined to it so far is then the part itself, and a click there
+#     shows the part, not a feature nobody described. The library's bolts, nuts and motors do.
 #     See topic machining for groove(), hole_row(), pocket_shape(), boss() and the rest, topic
 #     joinery for the holes of dowels() and hinge().
 #   Every body (box, extrude, revolve, sweep, loft) takes material=, color=
@@ -1949,8 +1952,10 @@ def _fastener_part(name, outline, height, at, norm, size, designation, tags, rol
     return extrude(name, profile = outline, distance = height, at = at, material = "steel", tags = tags,
                    attributes = attributes)
 
-def _turn_onto(part, at, axis):
-    """Turns `part` about `at` so that its local z runs along `axis`."""
+def _bought_part(part, at, axis):
+    """Ends a part bought whole: what it was made of here is the part itself, and it is
+    turned about `at` so that its local z runs along `axis`."""
+    describe(part, whole = True)
     if tuple(axis) != (0, 0, 1):
         across = (0, 0, 1) if abs(axis[2]) < 0.9 * vec_length(axis) else (1, 0, 0)
         place(part, origin = at, z = axis, x = across)
@@ -1965,7 +1970,7 @@ def _fastener_body(name, outline, bore, height, at, axis, norm, size, tags, role
     its seating face in local z=0 at `at`, turned so that local z runs along `axis`."""
     part = _fastener_part(name, outline, height, at, norm, size, "%s %s" % (norm, size), tags, role)
     cut(part, profile = _circle(bore / 2.0, "bore"), through = True, name = "bore")
-    return _turn_onto(part, at, axis)
+    return _bought_part(part, at, axis)
 
 def nut(name, size, norm = "ISO 4032", at = (0, 0, 0), axis = (0, 0, 1), tags = None, role = PURCHASED_ITEM):
     """A standard hexagon nut (simplified body) on the axis through `at`, seated at `at`."""
@@ -2016,7 +2021,7 @@ def bolt(name, size, length, norm = "ISO 4017", at = (0, 0, 0), axis = (0, 0, 1)
     shank = extrude("%s/shank" % name, profile = _circle(int(size[1:]) / 2.0, "shank"), distance = length,
                     at = (at[0], at[1], at[2] - length), tool = True)
     union(part, shank, name = "shank")
-    return _turn_onto(part, at, axis)
+    return _bought_part(part, at, axis)
 
 def threaded_rod(name, size, length, norm = "DIN 975", at = (0, 0, 0), axis = (0, 0, 1), tags = None, modeled_thread = None,
                  role = PURCHASED_ITEM):
@@ -2026,7 +2031,7 @@ def threaded_rod(name, size, length, norm = "DIN 975", at = (0, 0, 0), axis = (0
         fail("threaded_rod(): length must be positive, got %r" % length)
     designation = "%s %sx%s" % (norm, size, length)
     part = _fastener_part(name, _circle(d / 2.0, "rod"), length, at, norm, size, designation, tags, role, (size, 0, length), modeled_thread)
-    return _turn_onto(part, at, axis)
+    return _bought_part(part, at, axis)
 
 # Reinforcing bars B500B (EN 10080): nominal diameter: catalogue mass in kg/m. The library
 # weighs a bar by the nominal formula (below); the table is the catalogues' cross-check.
@@ -2075,7 +2080,7 @@ def rebar(name, diameter, length, grade = "B500B", at = (0, 0, 0), axis = (0, 0,
                        "source": _REBAR_SOURCE + ("; " + note if note else ""),
                        FABRICATION_ROLE: _role("rebar(%r)" % name, role),
                    })
-    return _turn_onto(part, at, axis)
+    return _bought_part(part, at, axis)
 
 #   bearing_dimensions(designation) -> published mounting dimensions and source;
 #     ball diameter/count are None (not specified), unknown designations fail.
@@ -2139,7 +2144,7 @@ def bearing_envelope(name, designation, at = (0, 0, 0), axis = (0, 0, 1), tags =
                        FABRICATION_ROLE: PURCHASED_ITEM,
                    })
     cut(part, profile = _circle(dimensions["bore_mm"] / 2.0, "bore"), through = True, name = "bore")
-    return _turn_onto(part, at, axis)
+    return _bought_part(part, at, axis)
 
 #   purchased(name, step, article, supplier, at=(0,0,0), z=(0,0,1), x=(1,0,0), part=None,
 #             qty=1, tags=None) -> part
@@ -2256,7 +2261,7 @@ def ball_screw_nut(name, designation, at = (0, 0, 0), axis = (0, 0, 1), tags = N
                    at = (at[0], at[1], at[2] + d["flange_thickness_mm"]), tool = True)
     cut(body, profile = _circle(d["screw_mm"] / 2.0, "bore"), through = True, name = "bore")
     union(flange, body, name = "body")
-    return _turn_onto(flange, at, axis)
+    return _bought_part(flange, at, axis)
 
 #   ball_screw_shaft_dimensions(designation) -> HIWIN ground stock shaft for a table 6.7 nut:
 #     nominal, lead, ball, PCD, core diameter, stock lengths; raceway and mass None.
@@ -2345,7 +2350,7 @@ def ball_screw_shaft(name, designation, length, thread_length, thread_start = No
                        "mass_basis": "not specified; envelope volume is not shaft material volume",
                        FABRICATION_ROLE: PURCHASED_ITEM,
                    })
-    return _turn_onto(part, at, axis)
+    return _bought_part(part, at, axis)
 
 #   stepper_motor_dimensions(designation) -> supplier dimensions, missing details None.
 #   stepper_motor(name, designation, at=(0,0,0), axis=(0,0,1), tags=None, mount_drill_depth=None) -> purchased part.
@@ -2423,7 +2428,7 @@ def stepper_motor(name, designation, at = (0, 0, 0), axis = (0, 0, 1), tags = No
     cut(shaft, profile = [(-radius, flat), (radius, flat), (radius, radius), (-radius, radius)],
         depth = d["shaft_flat_length_mm"], name = "flat")
     union(part, shaft, name = "shaft")
-    return _turn_onto(part, at, axis)
+    return _bought_part(part, at, axis)
 
 #   linear_rail_dimensions(designation) -> published rail mounting dimensions; section=None.
 #   linear_rail(name, designation, length, first_hole=None, section=None,
@@ -2503,7 +2508,7 @@ def linear_rail(name, designation, length, first_hole = None, section = None, se
         entry = (at[0], at[1] + d["height_mm"], at[2] + first_hole + i * d["pitch_mm"])
         hole(part, top_face, world = entry, diameter = d["hole_diameter_mm"], depth = d["height_mm"], through = True)
         hole(part, top_face, world = entry, diameter = d["counterbore_diameter_mm"], depth = d["counterbore_depth_mm"])
-    return _turn_onto(part, at, axis)
+    return _bought_part(part, at, axis)
 
 #   linear_carriage_dimensions(designation) -> published block dimensions; raceway_section=None.
 #   linear_carriage(name, designation, at=(0,0,0), axis=(0,0,1), tags=None, mount_drill_depth=None) -> part.
@@ -2586,7 +2591,7 @@ def linear_carriage(name, designation, at = (0, 0, 0), axis = (0, 0, 1), tags = 
         for z in [length / 2.0 - sz, length / 2.0 + sz]:
             hole(part, "top", world = (at[0] + x, at[1] + top, at[2] + z), depth = mount_drill_depth,
                  thread = (d["mount_thread"], d["mount_thread_length_mm"]), modeled_thread = False)
-    return _turn_onto(part, at, axis)
+    return _bought_part(part, at, axis)
 
 #   slot_profile_dimensions(designation) -> catalogue outer size; section=None, bore_mm=None.
 #   slot_profile(name, designation, length, section=None, section_source=None, cavities=None,
@@ -2649,7 +2654,7 @@ def slot_profile(name, designation, length, section = None, section_source = Non
             fail("slot_profile(): section must span x=+-width/2 and y=+-height/2 from the catalogue; correct the section datum or dimensions")
     for i, cavity in enumerate(cavities):
         cut(part, profile = cavity, through = True, name = "cavity%d" % (i + 1))
-    return _turn_onto(part, at, axis)
+    return _bought_part(part, at, axis)
 
 #@topic intent: Stating intent that the check measures (expect_*)
 #

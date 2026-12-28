@@ -100,6 +100,15 @@ fn a_part_is_found_by_its_name_title_and_note_without_case_and_diacritics() {
 }
 
 #[test]
+fn a_bought_part_is_found_by_its_designation() {
+    let source = format!("{PARTS}bolt(\"skrutka\", \"M8\", 40, at=(300, 0, 0))\n");
+    let mut harness = window(app(&source));
+    search(&mut harness, "iso m8x40");
+    let names = ["zapadka_1", "kryt", "plain", "skrutka"];
+    assert_eq!(shown(&harness, &names), ["skrutka"]);
+}
+
+#[test]
 fn typing_starts_no_tool_and_esc_empties_the_field_and_keeps_the_selection() {
     let mut harness = window(app(PARTS));
     let plain = root(harness.state(), "plain");

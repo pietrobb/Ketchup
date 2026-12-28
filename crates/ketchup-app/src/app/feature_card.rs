@@ -73,23 +73,28 @@ impl KetchupApp {
             return held.card.clone();
         }
         let path = &target.instance_path;
+        // `Some(None)` where the program says that it is the part itself.
         let read = |part: &ketchup_program::model::Part, as_built| {
             let part = part.with_features_told();
             let reference = &target.reference;
             let body =
                 program_pick::feature(self, &snapshot, path, reference, &part, point, as_built)?;
-            Some(FeatureCard {
+            if body.is_part_itself() {
+                return Some(None);
+            }
+            Some(Some(FeatureCard {
                 body: body.name.clone(),
                 kind: body.feature_kind()?,
                 size_mm: body.size_mm,
                 title: body.title().map(str::to_owned),
                 note: body.note().map(str::to_owned),
                 by_hand: false,
-            })
+            }))
         };
         let card = match &evaluated {
             Some(evaluated) => program_pick::part_name(&snapshot, path)
-                .and_then(|name| read(evaluated.model.part(&name)?, true)),
+                .and_then(|name| read(evaluated.model.part(&name)?, true))
+                .flatten(),
             // The part card says why when they cannot be told.
             None => {
                 let kept = match self.detached_features() {
@@ -99,7 +104,7 @@ impl KetchupApp {
                 let made = kept.of(&snapshot, path, target.reference.definition_id);
                 // A solid still as the program made it has nothing cut by hand.
                 let changed = made.is_none_or(|(_, as_built)| !as_built);
-                (made.and_then(|(part, as_built)| read(part, as_built))).or_else(|| {
+                (made.and_then(|(part, as_built)| read(part, as_built))).unwrap_or_else(|| {
                     (changed.then(|| self.cut_by_hand(&snapshot, path, &target.reference)))?
                 })
             }
@@ -305,7 +310,7 @@ union(lid, lever)
         assert!(card(&app).is_null(), "nothing is selected");
         let slot = face(&app, [25.0, 20.0, 5.0], [0.0, 1.0, 0.0]);
         assert!(app.select_topological_locator(slot));
-        let told = |feature: serde_json::Value| serde_json::json!({"state": "ready", "title": LID, "notes": [], "feature": feature});
+        let told = |feature: serde_json::Value| serde_json::json!({"state": "ready", "title": LID, "designation": null, "notes": [], "feature": feature});
         assert_eq!(
             card(&app),
             told(
@@ -1112,6 +1117,121 @@ describe(groove(lid, "z+", along="y", width=4, depth=3, offset=10, margin=5), ti
                 }
             }
         }
+    }
+
+    /// Every face of the part called "kryt".
+    fn all_faces(app: &KetchupApp) -> Vec<TopologicalPickLocator> {
+        faces_within(app, [-1000.0; 3], [1000.0; 3])
+    }
+
+    /// Review run 1909: the shank of a described bolt was told as a body joined to it nothing is
+    /// said of.
+    #[test]
+    fn a_click_on_any_face_of_a_bought_part_tells_the_part_alone() {
+        for (made, count) in [
+            ("bolt(\"kryt\", \"M8\", 40)", 10),
+            ("bolt(\"kryt\", \"M8\", 40, norm=\"ISO 4762\")", 12),
+            ("nut(\"kryt\", \"M8\")", 9),
+            ("washer(\"kryt\", \"M8\")", 4),
+            ("bearing_envelope(\"kryt\", \"6204\")", 4),
+            ("ball_screw_nut(\"kryt\", \"R16-5T3-FSI\")", 14),
+            (
+                "stepper_motor(\"kryt\", \"17HS19-2004S1\", mount_drill_depth=7.5)",
+                18,
+            ),
+            (
+                "linear_carriage(\"kryt\", \"MGN12H\", mount_drill_depth=7)",
+                18,
+            ),
+        ] {
+            let mut app = app(&format!(
+                "describe({made}, title=\"{LID}\", note=\"Drží kryt.\")\n\
+                 box(\"plain\", (20, 30, 40), at=(200, 0, 0))\n"
+            ));
+            for when in ["owned by the program", "detached"] {
+                if when == "detached" {
+                    scale(&mut app, "plain");
+                    assert!(app.document.current_rule_program().is_none());
+                    evaluate_exact(&mut app);
+                }
+                let faces = all_faces(&app);
+                assert!(faces.len() >= count, "{made}: {}", faces.len());
+                for face in faces {
+                    assert!(app.select_topological_locator(face), "{made}");
+                    let card = LiveBridge::selected_context(&app)["card"].clone();
+                    assert!(card["feature"].is_null(), "{made} {when}: {card}");
+                    assert_eq!(card["title"], LID, "{made} {when}");
+                }
+                assert_eq!(shown(&mut app), Vec::<&str>::new(), "{made} {when}");
+            }
+        }
+    }
+
+    #[test]
+    fn what_a_program_cuts_into_a_bought_part_is_told() {
+        let mut app = app(&format!(
+            r#"
+screw = bolt("kryt", "M8", 40)
+slot = box("strbina", (20, 1.5, 3), at=(-10, -0.75, 3.8), tool=True)
+describe(slot, title="{}", note="{}")
+subtract(screw, slot)
+subtract(screw, box("vyrez", (2, 20, 2), at=(-1, -10, -31), tool=True))
+"#,
+            SLOT[0], SLOT[1]
+        ));
+        for (min, max, count, expected) in [
+            ([-10.0, -0.8, 3.7], [10.0, 0.8, 5.2], 3, vec![SLOT[0]]),
+            ([-1.1, -4.0, -31.1], [1.1, 4.0, -28.9], 4, vec!["vyrez"]),
+            // The tip of the shank.
+            ([-1.0, -1.0, -40.1], [1.0, 1.0, -39.9], 1, vec![]),
+        ] {
+            let faces = faces_within(&app, min, max);
+            assert!(faces.len() >= count, "{expected:?}: {}", faces.len());
+            for face in faces {
+                assert!(app.select_topological_locator(face), "{expected:?}");
+                assert_eq!(shown(&mut app), expected);
+            }
+        }
+    }
+
+    /// The bore of the nut is no cut made by hand, though the nut was drilled by hand since.
+    #[test]
+    fn a_bought_part_drilled_by_hand_tells_the_drilled_hole_alone() {
+        let mut app = app(&format!(
+            "describe(nut(\"kryt\", \"M20\"), title=\"{LID}\")\n"
+        ));
+        let before = all_faces(&app).len();
+        let top = faces_within(&app, [-20.0, -20.0, 10.0], [20.0, 20.0, 30.0]);
+        assert_eq!(top.len(), 1, "the top of the nut");
+        let snapshot = app.document.current();
+        let part = snapshot.scene_query().into_iter().next().expect("nut");
+        let height = (app.exact.topology_results)
+            .get_render(&snapshot, part.definition_id)
+            .expect("exact solid")
+            .vertices()
+            .iter()
+            .map(|vertex| vertex.position_mm[2])
+            .fold(0.0, f64::max);
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 800.0));
+        let click = app.project(Vec3::new(0.0, 13.5, height), rect);
+        app.dispatch_command(AppCommand::Hole);
+        app.value_box.input = "2".to_owned();
+        assert!(app.drill_hole_at_screen(click, rect), "{}", app.digest);
+        app.finish_window_edit();
+        app.cancel_or_deselect(false);
+        evaluate_exact(&mut app);
+        assert!(app.document.current_rule_program().is_none());
+        let faces = all_faces(&app);
+        assert!(faces.len() > before);
+        let mut told = Vec::new();
+        for face in faces {
+            assert!(app.select_topological_locator(face));
+            let feature = LiveBridge::selected_context(&app)["card"]["feature"].clone();
+            if !feature.is_null() {
+                told.push(feature["kind"].clone());
+            }
+        }
+        assert_eq!(told, ["through_hole"]);
     }
 
     /// The holes a joint drills into both of its parts; the part clicked is the one called "kryt".

@@ -63,6 +63,10 @@ fn a_part_is_described_beside_its_name_and_the_cut_list_does_not_change() {
         ("describe(a, note=\" \")", "note must be"),
         ("describe(\"b\", note=\"x\")", "unknown part \"b\""),
         (
+            "describe(hole(a, \"z+\", at=(5,5), diameter=2, depth=3), whole=True)",
+            "is said of a part, not of its operation",
+        ),
+        (
             "box(\"b\", (1,1,1), attributes={\"card:note\": \"x\"})",
             "describe(part, title=, note=)",
         ),

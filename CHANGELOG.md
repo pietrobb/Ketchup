@@ -21,6 +21,11 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   and, for a drilled hole, its size as later edits left it, and says that nothing describes its
   purpose. Until now the
   card showed only the part.
+- A click on the shank of a library bolt, the bore of a nut or the shaft of a motor tells the
+  bought part. Until now the card added a feature nobody described, such as `screw/shank`. A
+  bought part without a title is told by its designation, such as ISO 4017 M8x40, and the
+  search over the parts finds it by that. Programs say the same of their own parts with
+  `describe(part, whole=True)`.
 
 ## 0.7.0 — 2026-12-28
 

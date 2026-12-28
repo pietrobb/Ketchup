@@ -290,7 +290,8 @@ fn the_one<'a>(mut found: impl Iterator<Item = &'a Part>) -> Option<&'a Part> {
 /// mouth of a hole in the part; where two meet, of the one with the round face, as a hole in
 /// the floor of a pocket, else of the one described. A flat or round face that flush bodies share
 /// is of the one at `point`, where it was clicked. `as_built` is false when the solid was
-/// changed since the program made it.
+/// changed since the program made it. What [`Part::is_part_itself`] is given only where there is
+/// nothing else: it is no feature, and no cut made by hand either.
 pub(crate) fn feature<'a>(
     app: &KetchupApp,
     snapshot: &Snapshot,
@@ -314,9 +315,12 @@ pub(crate) fn feature<'a>(
         return told;
     }
     let features = part.face_features(&sides, as_built);
-    let found = (sides.iter().zip(features))
+    let mut found = (sides.iter().zip(features))
         .filter_map(|(side, feature)| Some((side, feature?)))
         .collect::<Vec<_>>();
+    if !(found.iter()).all(|(_, feature)| feature.is_part_itself()) {
+        found.retain(|(_, feature)| !feature.is_part_itself());
+    }
     let bodies = || found.iter().map(|(_, feature)| *feature);
     let round = found.iter().filter(|(side, _)| !side.is_flat());
     the_one(bodies())

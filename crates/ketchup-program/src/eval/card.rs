@@ -2,7 +2,7 @@
 //! part's name, which stays its identity, under attribute keys with a namespace, so they
 //! reach neither the cut list nor the hardware list.
 use super::*;
-use crate::model::{CARD_NAMESPACE, CARD_NOTE, CARD_TITLE, operation_card};
+use crate::model::{CARD_NAMESPACE, CARD_NOTE, CARD_TITLE, CARD_WHOLE, operation_card};
 
 /// The longest note a `.ketchup-view` package takes.
 const MAX_NOTE_BYTES: usize = 65_536;
@@ -48,17 +48,25 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
     /// is not given stays as it was, and a copy made afterwards carries both. A body
     /// described before `subtract()` or `union()` is shown when a face it left is clicked,
     /// and so is what is said of the value `hole()`, `pocket()` or `cut()` returned.
+    /// `whole=True` says that what was cut out of the part and joined to it so far is the part
+    /// itself, as the shank of a bolt: a click there shows the part alone.
     fn describe<'v>(
         #[starlark(require = pos)] part: Value<'v>,
         #[starlark(require = named)] title: Option<Value<'v>>,
         #[starlark(require = named)] note: Option<Value<'v>>,
+        #[starlark(require = named, default = false)] whole: bool,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<NoneType> {
         let (name, operation) = described(part, eval.heap())?;
         let title = owned_text(title, "describe() title")?;
         let note = owned_text(note, "describe() note")?.map(|note| note.trim().to_owned());
-        if title.is_none() && note.is_none() {
-            anyhow::bail!("describe({name:?}): give title=, note= or both");
+        if title.is_none() && note.is_none() && !whole {
+            anyhow::bail!("describe({name:?}): give title=, note= or both, or whole=True");
+        }
+        if let (true, Some(id)) = (whole, &operation) {
+            anyhow::bail!(
+                "describe(): whole=True is said of a part, not of its operation {id:?}; give the part {name:?}"
+            );
         }
         if let Some(title) = &title {
             check_name("describe() title", title)?;
@@ -84,6 +92,12 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
                     };
                     part.attributes.insert(key, text);
                 }
+            }
+            if whole {
+                let made = (part.operations.iter())
+                    .map(|made| (operation_card(CARD_WHOLE, made.name()), "true".to_owned()))
+                    .collect::<Vec<_>>();
+                part.attributes.extend(made);
             }
             Ok(())
         })?;
