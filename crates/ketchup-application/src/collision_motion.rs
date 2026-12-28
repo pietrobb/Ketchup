@@ -82,9 +82,8 @@ impl ExactMotionPair {
         candidates: &[ExactPairCandidate],
         modelled: f64,
     ) -> Option<Vec<ExactPairCandidate>> {
-        let at = self.candidate(modelled)?;
-        let left = Transform::from_matrix(at.left_transform).ok()?;
-        let right = Transform::from_matrix(at.right_transform).ok()?;
+        let left = self.moving_at(modelled)?;
+        let right = self.obstacle_transform;
         let let_in = Some([
             *left.rigid_inverse()?.compose(right).matrix(),
             *right.rigid_inverse()?.compose(left).matrix(),
@@ -115,12 +114,17 @@ impl ExactMotionPair {
         Aabb::new(coordinates[0], coordinates[1]).ok()
     }
 
+    /// Where the moving solid is at `position`.
+    fn moving_at(&self, position: f64) -> Option<Transform> {
+        let travelled = self.motion.with_position(position)?.transform_from_zero()?;
+        Some(travelled.compose(self.zero_transform))
+    }
+
     fn candidate(&self, position: f64) -> Option<ExactPairCandidate> {
-        let transform = self.motion.with_position(position)?.transform_from_zero()?;
         Some(ExactPairCandidate {
             left_graph: 0,
             right_graph: 1,
-            left_transform: *transform.compose(self.zero_transform).matrix(),
+            left_transform: *self.moving_at(position)?.matrix(),
             right_transform: *self.obstacle_transform.matrix(),
             let_in: None,
         })

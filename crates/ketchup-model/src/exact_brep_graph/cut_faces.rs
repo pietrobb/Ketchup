@@ -60,10 +60,14 @@ impl Moved {
     }
 }
 
-/// `corners` before the body was placed by `matrix_bits`.
-fn placed_back(corners: &[[f64; 3]], matrix_bits: &[u64; 16]) -> Option<Vec<[f64; 3]>> {
-    let matrix = Transform::from_matrix(matrix_bits.map(f64::from_bits)).ok()?;
-    let back = matrix.inverse()?;
+/// The placement a node of the graph holds; its validation lets no other matrix in.
+fn placement(matrix_bits: &[u64; 16]) -> Option<Transform> {
+    Transform::from_matrix(matrix_bits.map(f64::from_bits)).ok()
+}
+
+/// `corners` before the body was placed by `placement`.
+fn placed_back(corners: &[[f64; 3]], placement: Transform) -> Option<Vec<[f64; 3]>> {
+    let back = placement.inverse()?;
     Some((corners.iter().map(|corner| back.transform_point(*corner))).collect())
 }
 
@@ -153,8 +157,9 @@ impl ExactBRepGraph {
             match &node.operation {
                 ExactBRepOperation::RigidTransform { matrix_bits, .. }
                 | ExactBRepOperation::Scale { matrix_bits, .. } => {
-                    corners = placed_back(&corners, matrix_bits)?;
-                    placements.push(Transform::from_matrix(matrix_bits.map(f64::from_bits)).ok()?);
+                    let placed = placement(matrix_bits)?;
+                    corners = placed_back(&corners, placed)?;
+                    placements.push(placed);
                     since.stretched |= matches!(node.operation, ExactBRepOperation::Scale { .. });
                 }
                 ExactBRepOperation::EdgeFinish { amount_bits, .. } => {
@@ -204,7 +209,8 @@ impl ExactBRepGraph {
             ExactBRepOperation::RigidTransform {
                 target,
                 matrix_bits,
-            } => placed_back(corners, matrix_bits)
+            } => placement(matrix_bits)
+                .and_then(|placed| placed_back(corners, placed))
                 .is_some_and(|corners| self.is_on_sweep(*target, &corners, moved, tolerance_mm)),
             _ => false,
         }

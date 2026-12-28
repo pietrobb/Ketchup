@@ -3,6 +3,7 @@
 //! nothing to tell what it is for.
 use super::feature_card::FeatureCard;
 use crate::live_bridge::program_pick;
+use crate::transform_operation::resolved;
 use crate::*;
 use ketchup_geometry::linalg::dot;
 use ketchup_model::exact_brep_graph::{CutOfFace, ExactBRepGraph};
@@ -115,7 +116,7 @@ impl KetchupApp {
             the_one(&round.copied().collect::<Vec<_>>())
         })?;
         let feature = snapshot.feature(cut.feature_id)?;
-        let placed = snapshot.resolve_instance_path(path).ok()?.world_transform;
+        let placed = resolved(snapshot, path)?.world_transform;
         // A tool pushed through a face reaches past it, and a stretched part has other sizes.
         let is_measured = matches!(feature.kind(), FeatureKind::Pad(_))
             && !cut.since.stretched
