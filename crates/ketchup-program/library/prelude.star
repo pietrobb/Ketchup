@@ -2692,21 +2692,24 @@ def slot_profile(name, designation, length, section = None, section_source = Non
 #   expect_inside(part, container, tolerance=0.1)  within the container
 # A motion is held to its condition over the whole travel, not at sampled poses:
 #   expect_motion("swing", start=None, end=None, clearance=0, ignore=[],
-#                 name=None, hint=None)
+#                 unchecked=[], name=None, hint=None)
 #     "swing" names a joint(a, b, kind="motion", name="swing", motion=...);
 #     start/end in its unit (mm or degrees), by default its limits. The moving
 #     parts keep `clearance` mm (met within 0.01 mm) to every other part, shown or
 #     hidden: hiding a layer never frees a door. Another version of the moving part
 #     by alternatives() and tags is not checked and is listed in
-#     alternatives_not_checked; any other part that is not really there goes to ignore=.
+#     alternatives_not_checked.
 #     clearance=0 lets a slide touch what it runs on but hit nothing. ignore= parts or
-#     groups that touch the moving ones by design (hinges, runners); list the
-#     whole hardware, it is then not checked at all. Copies of the motion in
+#     groups that touch the moving ones by design (hinges, runners): they may touch or
+#     come near, but running into one is motion_blocked. unchecked= parts left out of
+#     the check: not really there, or giving way (a folding hinge arm, a spring). The
+#     result names them in unchecked_parts, and in touching_not_proven the ignore=
+#     pairs measured at poses only or overlapping as modelled. Copies of the motion in
 #     instances are checked too. State it once: every apply, check and validate
 #     tests it on the exact solids and exact_collisions.motions gives the result.
 #     motion_blocked (error) names both parts, the position, the measured and the
 #     required mm; motion_unverified (warning) is never a pass: a bought part whose
-#     STEP file was not read leaves it so, unless ignore= lists it. So does a part
+#     STEP file was not read leaves it so, unless unchecked= lists it. So does a part
 #     joined to the moving one by a fastening joint() but not moving with it: move a
 #     group([drawer, front, knob]), not the drawer alone. Other motions stay at
 #     their modeled position.

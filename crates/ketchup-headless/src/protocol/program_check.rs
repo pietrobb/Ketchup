@@ -172,8 +172,14 @@ mod tests {
                 &["stop"][..],
             ),
             (
-                "ignored",
+                "may touch",
                 format!("{DOOR}{STOP}{}", swing("door", "hinge,stop")),
+                "incomplete",
+                &["stop"],
+            ),
+            (
+                "left out",
+                format!("{DOOR}{STOP}{}", swing("door", "hinge],unchecked=[stop")),
                 "passed",
                 &[],
             ),

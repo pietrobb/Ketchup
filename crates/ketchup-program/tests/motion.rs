@@ -187,6 +187,7 @@ fn a_motion_condition_that_cannot_be_checked_is_an_error_and_any_other_asks_for_
     for (condition, says) in [
         ("expect_motion('travel',clearance=-1)", "zero or more mm"),
         ("expect_motion('travel',ignore=['c'])", "no part or group"),
+        ("expect_motion('travel',unchecked=['c'])", "unchecked names"),
     ] {
         let source = format!("{parts}{condition}");
         let error = evaluate("refused.star", &source, &BTreeMap::new()).unwrap_err();

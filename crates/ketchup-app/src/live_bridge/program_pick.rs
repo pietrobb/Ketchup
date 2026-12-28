@@ -257,14 +257,6 @@ pub(crate) fn face_name(
     Some(faces.own_name(picked.ordinal)?.to_owned())
 }
 
-/// Whether all of a face lies in one plane.
-fn is_flat(face: &FaceSample<'_>) -> bool {
-    face.corners.iter().all(|corner| {
-        let across = std::array::from_fn(|axis| corner[axis] - face.point[axis]);
-        dot(across, face.normal).abs() <= APPROXIMATION
-    })
-}
-
 /// The one body all of `found` are.
 fn the_one<'a>(mut found: impl Iterator<Item = &'a Part>) -> Option<&'a Part> {
     let first = found.next()?;
@@ -275,7 +267,7 @@ fn the_one<'a>(mut found: impl Iterator<Item = &'a Part>) -> Option<&'a Part> {
 
 /// The body of `part` the picked face comes from. An edge is of the one body beside it, as the
 /// mouth of a hole in the part; where two meet, of the one with the round face, as a hole in
-/// the floor of a pocket, else of the one described. A flat face that bodies ending flush share
+/// the floor of a pocket, else of the one described. A flat or round face that flush bodies share
 /// is of the one at `point`, where it was clicked. `as_built` is false when the solid was
 /// changed since the program made it.
 pub(crate) fn feature<'a>(
@@ -301,7 +293,7 @@ pub(crate) fn feature<'a>(
         let [face] = sides.as_slice() else {
             return None;
         };
-        part.feature_at(point.filter(|_| is_flat(face))?, face.normal)
+        part.feature_at(face, point?)
     };
     // A label names every body the face was joined of, its corners only those at its outline.
     if sides.iter().all(|side| side.label.is_none())
@@ -314,7 +306,7 @@ pub(crate) fn feature<'a>(
         .filter_map(|(side, feature)| Some((side, feature?)))
         .collect::<Vec<_>>();
     let bodies = || found.iter().map(|(_, feature)| *feature);
-    let round = found.iter().filter(|(side, _)| !is_flat(side));
+    let round = found.iter().filter(|(side, _)| !side.is_flat());
     the_one(bodies())
         .or_else(|| the_one(round.map(|(_, feature)| *feature)))
         .or_else(|| the_one(bodies().filter(|body| body.is_described())))

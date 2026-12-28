@@ -64,6 +64,7 @@ pub(crate) fn settle_motion_conditions(
         result["unit"] = json!(covered.unit());
         result["required_clearance_mm"] = json!(covered.condition.clearance_mm);
         result["ignored_parts"] = json!(covered.ignored);
+        result["unchecked_parts"] = json!(covered.unchecked);
         results.push(result);
     }
     report.set_issues(issues);
@@ -90,7 +91,8 @@ fn check(
             to: covered.to,
         },
         &MotionRules {
-            absent: &covered.ignored,
+            absent: &covered.unchecked,
+            touching: &covered.ignored,
             allow_contact: clearance_mm == 0.0,
             clearance_mm,
             fastened_moves: true,
@@ -99,7 +101,7 @@ fn check(
         timeout,
         cancelled,
     );
-    // Listed as ignored_parts: they are there, only not checked.
+    // Listed as unchecked_parts: they are there, only not checked.
     if let Some(fields) = report.as_object_mut() {
         fields.remove("absent_parts");
     }
@@ -157,7 +159,7 @@ fn blocked(covered: &CoveredMotion<'_>, result: &Value) -> Vec<Issue> {
                     round(hit["position"].as_f64().unwrap_or(0.0)),
                     covered.unit(),
                     covered.motion.name,
-                    covered.requirement()
+                    covered.requirement(pair["required_clearance_mm"].as_f64().unwrap_or(0.0))
                 ),
                 parts: vec![name(&pair["moving"]), name(&pair["obstacle"])],
                 where_mm: serde_json::from_value(hit["where_mm"].clone()).ok(),
@@ -211,7 +213,7 @@ fn unverified(covered: &CoveredMotion<'_>, result: &Value) -> Issue {
             listed(&unread)
         );
         let hint = format!(
-            "{} List a part that touches the moving ones by design in ignore=.",
+            "{} List a part that need not be checked in unchecked=.",
             ketchup_program::expect::READ_THE_FILE
         );
         let mut issue = covered.unverified(&reason, hint);

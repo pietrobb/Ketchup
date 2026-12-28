@@ -4,7 +4,7 @@
 //! its kind and name.
 use crate::face_at::{FaceSample, lying_on, on_surface};
 use crate::face_label::{finish_faces, split_outside, split_suffix};
-use crate::faces::FaceFrame;
+use crate::faces::{FaceFrame, FaceKind};
 use crate::model::{
     CARD_KIND, CARD_NAMESPACE, CARD_NOTE, CARD_TITLE, Part, ProgramBoolean, ProgramBooleanKind,
     ProgramOperation, ProgramPartBody, operation_card,
@@ -133,22 +133,34 @@ impl Part {
             .collect()
     }
 
-    /// The body at `point` of a flat face looking along `normal`, told as in
-    /// [`Part::face_features`]: `Some(None)` where that is the part itself or several bodies are
-    /// there, `None` where no known face is.
+    /// The body at `point` of the flat or round `face`, told as in [`Part::face_features`]:
+    /// `Some(None)` where that is the part itself or several bodies are there, `None` where no
+    /// known face is.
     #[must_use]
-    pub fn feature_at(&self, point: [f64; 3], normal: [f64; 3]) -> Option<Option<&Self>> {
-        let at = FaceSample {
-            corners: vec![point],
-            point,
-            normal,
-            label: None,
-        };
+    pub fn feature_at(&self, face: &FaceSample<'_>, point: [f64; 3]) -> Option<Option<&Self>> {
         let slack = self.outline_slack();
         let spans = self.face_spans();
-        (self.feature_of_spans(&spans, &at, PICK_NEAR_OUTLINE_MM))
-            .or_else(|| self.feature_of_spans(&spans, &at, slack))
-            .or_else(|| self.feature_lying_on(&self.face_frames(), &at, slack))
+        let told = |point: [f64; 3], normal: [f64; 3]| {
+            let at = FaceSample {
+                corners: vec![point],
+                point,
+                normal,
+                label: None,
+            };
+            (self.feature_of_spans(&spans, &at, PICK_NEAR_OUTLINE_MM))
+                .or_else(|| self.feature_of_spans(&spans, &at, slack))
+                .or_else(|| self.feature_lying_on(&self.face_frames(), &at, slack))
+        };
+        if face.is_flat()
+            && let Some(told) = told(point, face.normal)
+        {
+            return Some(told);
+        }
+        // The point is on a triangle drawn inside the round face, not on the face.
+        let round = on_surface(&spans, face)
+            .find(|span| matches!(span.kind, FaceKind::Cylindrical { .. }))?;
+        let at = round.coordinates(point);
+        told(round.point(at), round.normal_at(at))
     }
 
     /// The body all of `frames` that the whole of `face` lies on are of; `None` when it lies on

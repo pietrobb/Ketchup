@@ -8,6 +8,14 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 - A motion stated by `expect_motion()`, or checked with the `motion` of a validation, no longer passes when a part fastened to the moving one is left standing, such as a knob screwed to a drawer but not in its group. It is reported as not verified, with the part and the joint.
 - A click on a lever, button or other body that ends flush with its part tells what it is and
   what it is for. Until now the card showed only the part, because the two share one face.
+  The same holds for the wall of a round button set flush on a round body.
+- Two round bodies of one radius set end to end can be joined with `union()`. The exact solid
+  was refused, because merging their walls left a face that was not valid.
+- `ignore=` of `expect_motion()` lets a hinge or a runner touch the moving part, but no longer
+  hides that the part runs into it: that is now `motion_blocked`. Until now an ignored part was
+  not checked at all. List a part that is not really there, or that gives way, in the new
+  `unchecked=`; the result and the validation summary name what was left out. A bought part
+  whose STEP file was not read also has to go there, or the motion stays not verified.
 
 ## 0.7.0 — 2026-12-28
 

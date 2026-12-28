@@ -2640,6 +2640,7 @@ box('beside', (100, 100, 18), at=(100, 300, 0))";
             tolerance_mm: 0.001,
             clearance_mm: 0.0,
             allow_contact: false,
+            max_queries: motion::MAX_MOTION_QUERIES,
         };
         let report = exact_motion_pair_with_worker(
             &pair,

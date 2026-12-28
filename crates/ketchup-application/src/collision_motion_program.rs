@@ -41,7 +41,7 @@ pub(super) const IMPORT_UNREAD: &str = "import_unread";
 /// Why a motion is open: a part fastened to what moves was left standing, so
 /// nobody knows what it hits (review run 1883).
 pub(super) const FASTENED_LEFT_BEHIND: &str = "fastened_part_does_not_move";
-pub(super) const LEFT_BEHIND_HINT: &str = "Put the part in the group() that the motion moves. If it stands still, ground it or join it to what it stands on; if it need not be checked, list it in ignore= of expect_motion().";
+pub(super) const LEFT_BEHIND_HINT: &str = "Put the part in the group() that the motion moves. If it stands still, ground it or join it to what it stands on; if it need not be checked, list it in unchecked= of expect_motion().";
 
 impl MotionScene {
     /// The unread parts that leave a motion of `moving` open: each one that
@@ -74,6 +74,9 @@ impl MotionScene {
 /// What a motion is held to and which parts do not take part.
 pub(super) struct MotionRules<'a> {
     pub(super) absent: &'a BTreeSet<String>,
+    /// Those that touch the moving ones by design: held to no clearance, but not
+    /// to be run into.
+    pub(super) touching: &'a BTreeSet<String>,
     pub(super) allow_contact: bool,
     pub(super) clearance_mm: f64,
     /// Whether what is fastened to the moving parts moves with them; not when
@@ -262,6 +265,7 @@ pub fn verify_rule_program_motion(
         request,
         &MotionRules {
             absent: &BTreeSet::new(),
+            touching: &BTreeSet::new(),
             allow_contact: false,
             clearance_mm: 0.0,
             fastened_moves: true,
@@ -297,6 +301,31 @@ fn clear_of(
         "verified_intervals": [{"interval": interval, "method": motion::PLANES_METHOD,
             "clearance_lower_bound_mm": least_mm}]})
     })
+}
+
+/// Poses measured of a pair that touches by design: turning about a pivot it stays in
+/// contact, which no number of poses settles, so both ends and every 1/32 of the travel do.
+const TOUCHING_QUERIES: usize = 33;
+
+/// Why the measured `pair`, which touches by design, is neither clear nor in the way: it
+/// shares volume already where it is modelled, as hardware let into the moving part does
+/// (the check of the standing model tells that), or nothing but the contact is open.
+fn touching_not_proven(
+    result: &Value,
+    overlaps_as_modelled: impl FnOnce() -> bool,
+) -> Option<&'static str> {
+    if result["state"] == "failed" {
+        return overlaps_as_modelled().then_some("overlaps_as_modelled");
+    }
+    let of_contact = [
+        "unresolved_motion_intervals",
+        "motion_query_limit",
+        "uncertified_motion_envelope",
+    ];
+    let mut reasons = result["not_evaluated"].as_array().into_iter().flatten();
+    (result["state"] == "incomplete"
+        && reasons.all(|reason| of_contact.iter().any(|open| reason["reason"] == *open)))
+    .then_some("contact_measured_at_poses_only")
 }
 
 /// The motion with every pair it was checked for; [`summarize_pairs`] shortens
@@ -364,12 +393,34 @@ pub(super) fn verify_motion_in_scene(
     let mut failed = false;
     let mut measured = 0;
     let tolerance_mm = snapshot.tolerance().linear_mm();
-    let least_mm = tolerance_mm.max(rules.clearance_mm - CONTACT_FIT_MM);
-    'pairs: for left in &movers {
-        let zero_transform = inverse.compose(left.occurrence.transform);
-        let mover = planes::enclosure(&left.graph, zero_transform);
-        for right in &obstacles {
-            if alternatives.skip(model, part(left), part(right)) {
+    let mut not_proven = Vec::new();
+    let placed: Vec<_> = (movers.iter())
+        .map(|left| {
+            let zero_transform = inverse.compose(left.occurrence.transform);
+            (
+                *left,
+                zero_transform,
+                planes::enclosure(&left.graph, zero_transform),
+            )
+        })
+        .collect();
+    // Contact meant is measured last, so it takes no time from what must stay clear.
+    'pairs: for by_design in [false, true] {
+        let (clearance_mm, allow_contact, max_queries) = if by_design {
+            (0.0, true, TOUCHING_QUERIES)
+        } else {
+            (
+                rules.clearance_mm,
+                rules.allow_contact,
+                motion::MAX_MOTION_QUERIES,
+            )
+        };
+        let least_mm = tolerance_mm.max(clearance_mm - CONTACT_FIT_MM);
+        let all =
+            (placed.iter()).flat_map(|left| obstacles.iter().map(move |right| (left, *right)));
+        for ((left, zero_transform, mover), right) in all {
+            let touches = named(left, rules.touching) || named(right, rules.touching);
+            if touches != by_design || alternatives.skip(model, part(left), part(right)) {
                 continue;
             }
             if measured >= MAX_PROGRAM_CHECK_PAIRS
@@ -389,25 +440,39 @@ pub(super) fn verify_motion_in_scene(
                 continue;
             }
             measured += 1;
-            let pair = ExactMotionPair {
+            let mut pair = ExactMotionPair {
                 moving: left.graph.clone(),
                 obstacle: right.graph.clone(),
-                zero_transform,
+                zero_transform: *zero_transform,
                 obstacle_transform: right.occurrence.transform,
                 motion: motion.kind,
                 from: request.from,
                 to: request.to,
                 tolerance_mm,
-                clearance_mm: rules.clearance_mm,
-                allow_contact: rules.allow_contact,
+                clearance_mm,
+                allow_contact,
+                max_queries,
             };
-            let mut result = exact_motion_pair_with_worker(
-                &pair,
-                &BTreeMap::new(),
-                worker_path.clone(),
-                timeout.saturating_sub(started.elapsed()),
-                Arc::clone(&cancelled),
-            );
+            let measure = |pair: &ExactMotionPair| {
+                exact_motion_pair_with_worker(
+                    pair,
+                    &BTreeMap::new(),
+                    worker_path.clone(),
+                    timeout.saturating_sub(started.elapsed()),
+                    Arc::clone(&cancelled),
+                )
+            };
+            let mut result = measure(&pair);
+            if by_design {
+                (pair.from, pair.to) = (motion.position, motion.position);
+                let reason = touching_not_proven(&result, || measure(&pair)["state"] == "failed");
+                if let Some(reason) = reason {
+                    not_proven.push(json!({"reason": reason,
+                        "moving": body_identity(left), "obstacle": body_identity(right),
+                        "checked_pose_count": result["checked_pose_count"]}));
+                    continue;
+                }
+            }
             result["moving"] = body_identity(left);
             result["obstacle"] = body_identity(right);
             failed |= result["state"] == "failed";
@@ -424,6 +489,7 @@ pub(super) fn verify_motion_in_scene(
     });
     report["complete"] = json!(complete);
     report["pairs"] = Value::Array(pairs);
+    report["touching_not_proven"] = Value::Array(not_proven);
     alternatives.report(&mut report);
     report["not_evaluated"] = json!(unavailable);
     report
