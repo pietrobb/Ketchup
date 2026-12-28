@@ -115,7 +115,10 @@ impl KetchupApp {
         let occurrences = snapshot
             .scene_query()
             .into_iter()
-            .filter(|occurrence| occurrence.visible)
+            .filter(|occurrence| match &self.live.client_parts {
+                Some(chosen) => chosen.holds(occurrence),
+                None => occurrence.visible,
+            })
             .filter(|occurrence| {
                 snapshot
                     .definition(occurrence.definition_id)
