@@ -5,6 +5,7 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 
 ## Unreleased
 
+- A motion stated by `expect_motion()`, or checked with the `motion` of a validation, no longer passes when a part fastened to the moving one is left standing, such as a knob screwed to a drawer but not in its group. It is reported as not verified, with the part and the joint.
 - A click on a lever, button or other body that ends flush with its part tells what it is and
   what it is for. Until now the card showed only the part, because the two share one face.
 

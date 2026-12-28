@@ -1,7 +1,8 @@
 //! Settles the motion conditions a program states (`expect_motion()`) on the
 //! exact solids, as part of every exact check of the program.
 use super::motion_program::{
-    IMPORT_UNREAD, MotionRules, MotionScene, bodies, summarize_pairs, verify_motion_in_scene,
+    FASTENED_LEFT_BEHIND, IMPORT_UNREAD, LEFT_BEHIND_HINT, MotionRules, MotionScene, bodies,
+    summarize_pairs, verify_motion_in_scene,
 };
 use super::*;
 use crate::program_isolation::CheckDeadline;
@@ -92,6 +93,7 @@ fn check(
             absent: &covered.ignored,
             allow_contact: clearance_mm == 0.0,
             clearance_mm,
+            fastened_moves: true,
         },
         worker_path,
         timeout,
@@ -176,8 +178,17 @@ fn leaves_open(result: &Value) -> bool {
     missed.is_some_and(|reasons| !reasons.is_empty()) || open_pair(result).is_some()
 }
 
-/// Most unread parts a message names; the issue lists them all.
-const NAMED_UNREAD_PARTS: usize = 5;
+/// Most parts a message names; the issue lists them all.
+const NAMED_PARTS: usize = 5;
+
+/// The first of `names` in a message, and how many more there are.
+fn listed(names: &[String]) -> String {
+    let more = match names.len().saturating_sub(NAMED_PARTS) {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    format!("{}{more}", names[..names.len().min(NAMED_PARTS)].join(", "))
+}
 
 fn unverified(covered: &CoveredMotion<'_>, result: &Value) -> Issue {
     let first = |value: &Value| {
@@ -187,18 +198,17 @@ fn unverified(covered: &CoveredMotion<'_>, result: &Value) -> Issue {
     };
     let open = open_pair(result);
     let mut parts = None;
-    let unread: Vec<String> = (result["not_evaluated"].as_array().into_iter().flatten())
-        .filter(|reason| reason["reason"] == IMPORT_UNREAD)
-        .filter_map(|reason| Some(reason["part"].as_str()?.to_owned()))
-        .collect();
+    let named = |kind: &str, field: &str| -> Vec<String> {
+        (result["not_evaluated"].as_array().into_iter().flatten())
+            .filter(|reason| reason["reason"] == kind)
+            .filter_map(|reason| Some(reason[field].as_str()?.to_owned()))
+            .collect()
+    };
+    let unread = named(IMPORT_UNREAD, "part");
     if !unread.is_empty() {
-        let more = match unread.len().saturating_sub(NAMED_UNREAD_PARTS) {
-            0 => String::new(),
-            more => format!(" and {more} more"),
-        };
         let reason = format!(
-            "not read from a STEP file yet, so of unknown shape: {}{more}",
-            unread[..unread.len().min(NAMED_UNREAD_PARTS)].join(", ")
+            "not read from a STEP file yet, so of unknown shape: {}",
+            listed(&unread)
         );
         let hint = format!(
             "{} List a part that touches the moving ones by design in ignore=.",
@@ -206,6 +216,19 @@ fn unverified(covered: &CoveredMotion<'_>, result: &Value) -> Issue {
         );
         let mut issue = covered.unverified(&reason, hint);
         issue.parts = unread;
+        return issue;
+    }
+    let left = named(FASTENED_LEFT_BEHIND, "part");
+    if !left.is_empty() {
+        let joined: Vec<String> = (left.iter().zip(named(FASTENED_LEFT_BEHIND, "joint")))
+            .map(|(part, joint)| format!("{part} (joint {joint})"))
+            .collect();
+        let reason = format!(
+            "fastened to the moving parts but left standing: {}",
+            listed(&joined)
+        );
+        let mut issue = covered.unverified(&reason, LEFT_BEHIND_HINT.to_owned());
+        issue.parts = left;
         return issue;
     }
     let reason = first(result)

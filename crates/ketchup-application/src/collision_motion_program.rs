@@ -38,6 +38,10 @@ pub(super) struct MotionScene {
 
 /// Why a motion or an approach is open: the file of a part near it was not read.
 pub(super) const IMPORT_UNREAD: &str = "import_unread";
+/// Why a motion is open: a part fastened to what moves was left standing, so
+/// nobody knows what it hits (review run 1883).
+pub(super) const FASTENED_LEFT_BEHIND: &str = "fastened_part_does_not_move";
+pub(super) const LEFT_BEHIND_HINT: &str = "Put the part in the group() that the motion moves. If it stands still, ground it or join it to what it stands on; if it need not be checked, list it in ignore= of expect_motion().";
 
 impl MotionScene {
     /// The unread parts that leave a motion of `moving` open: each one that
@@ -72,6 +76,9 @@ pub(super) struct MotionRules<'a> {
     pub(super) absent: &'a BTreeSet<String>,
     pub(super) allow_contact: bool,
     pub(super) clearance_mm: f64,
+    /// Whether what is fastened to the moving parts moves with them; not when
+    /// they are only being put in place.
+    pub(super) fastened_moves: bool,
 }
 
 /// Pairs of which only one part is made (`alternatives()`): not checked, as no
@@ -257,6 +264,7 @@ pub fn verify_rule_program_motion(
             absent: &BTreeSet::new(),
             allow_contact: false,
             clearance_mm: 0.0,
+            fastened_moves: true,
         },
         worker_path,
         timeout.saturating_sub(started.elapsed()),
@@ -339,6 +347,16 @@ pub(super) fn verify_motion_in_scene(
         .filter_map(|name| parts.get(name.as_str()).copied())
         .collect();
     unavailable.extend(scene.unread_parts(model, &moving_parts, rules.absent, &mut alternatives));
+    if rules.fastened_moves {
+        let left = model.left_behind(&motion.endpoints[0], &moving);
+        unavailable.extend(
+            (left.into_iter())
+                .filter(|(part, _)| !rules.absent.contains(*part))
+                .map(|(part, joint)| {
+                    json!({"reason": FASTENED_LEFT_BEHIND, "part": part, "joint": joint.name, "hint": LEFT_BEHIND_HINT})
+                }),
+        );
+    }
     if movers.is_empty() {
         unavailable.push(json!({"reason": "no_moving_solids"}));
     }
