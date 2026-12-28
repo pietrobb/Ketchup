@@ -143,8 +143,12 @@ fn blocked(covered: &CoveredMotion<'_>, result: &Value) -> Vec<Issue> {
                     round(depth(hit))
                 )
             } else {
+                let let_in = match hit["common_volume_as_modelled_mm3"].as_f64() {
+                    Some(volume) => format!(" ({} mm\u{b3} as modelled)", round(volume)),
+                    None => String::new(),
+                };
                 format!(
-                    "{moving} runs into {obstacle}, sharing {} mm\u{b3},",
+                    "{moving} runs into {obstacle}, sharing {} mm\u{b3}{let_in},",
                     round(hit["common_volume_mm3"].as_f64().unwrap_or(0.0))
                 )
             };

@@ -615,6 +615,63 @@ fn a_part_that_may_touch_the_moving_one_may_not_be_run_into() {
     assert_eq!(motions[0]["unchecked_parts"], serde_json::json!(["stop"]));
 }
 
+/// Review run 1895: a part let into the moving one was excused for the whole travel, so
+/// a drawer let 1 mm into its runner ran through the stop on it and passed.
+#[test]
+fn what_is_let_into_the_moving_part_may_not_be_run_into_elsewhere() {
+    let _turn = crate::integration_support::file_turn();
+    let drawer = |height: u32, stop_y: u32| {
+        check(format!(
+            "rail=box('rail',(40,900,{height}),grounded=True)\nstop=box('stop',(40,30,60),at=(0,{stop_y},20))\nrunner=union(rail,stop,name='with stop')\ndrawer=box('drawer',(400,450,150),at=(0,0,20))\njoint(runner,drawer,kind='motion',name='pull',motion=slide((0,1,0),0,400))\nexpect_motion('pull',clearance=2,ignore=[runner])\n"
+        ))
+    };
+    let (issues, motions) = drawer(20, 600);
+    assert_eq!(issues.len(), 1, "{issues:?} {motions}");
+    assert_eq!(issues[0].kind, "motion_blocked");
+
+    let (issues, motions) = drawer(21, 600);
+    assert_eq!(motions[0]["state"], "failed", "{motions}");
+    assert_eq!(issues.len(), 1, "{issues:?} {motions}");
+    assert_eq!(issues[0].kind, "motion_blocked");
+    assert_eq!(issues[0].parts, ["drawer", "rail"]);
+    // The stop starts 150 mm ahead: 12.5 mm into it, besides the layer let in.
+    assert!(
+        (issues[0].message)
+            .contains("sharing 47500 mm\u{b3} (18000 mm\u{b3} as modelled), at 162.5 mm"),
+        "{issues:?}"
+    );
+    assert!(issues[0].where_mm.is_some(), "{issues:?}");
+
+    // Out of reach of the whole travel, only the layer let in is left, and named.
+    let (issues, motions) = drawer(21, 860);
+    assert!(issues.is_empty(), "{issues:?} {motions}");
+    assert_eq!(motions[0]["state"], "passed", "{motions}");
+    let open = &motions[0]["touching_not_proven"];
+    assert_eq!(open[0]["reason"], "overlaps_as_modelled", "{motions}");
+    assert_eq!(open[0]["checked_pose_count"], 33, "{motions}");
+
+    // A catch leaves the drawer before a smaller part of the same piece is run into.
+    let (issues, motions) = check(
+        "foot=box('foot',(40,900,20),grounded=True)\ncatch=box('catch',(40,30,11),at=(0,-20,20))\npin=box('pin',(10,10,11),at=(0,600,20))\nlow=union(foot,catch)\nlow=union(low,pin)\ndrawer=box('drawer',(400,450,150),at=(0,0,30))\njoint(low,drawer,kind='motion',name='pull',motion=slide((0,1,0),0,400))\nexpect_motion('pull',clearance=2,ignore=[low])\n".to_owned(),
+    );
+    assert_eq!(issues.len(), 1, "{issues:?} {motions}");
+    assert_eq!(issues[0].kind, "motion_blocked");
+    assert!(
+        issues[0]
+            .message
+            .contains("sharing 100 mm\u{b3} (400 mm\u{b3} as modelled)"),
+        "{issues:?}"
+    );
+
+    // A lever turns on a round pin through it: the volume they share stays as it is.
+    let (issues, motions) = check(
+        "pin=revolve('pin',profile=[(0,0),(5,0),(5,40),(0,40)],axis=[(0,0),(0,1)],grounded=True)\nplace(pin,origin=(0,0,0),z=(0,-1,0),x=(1,0,0))\nlever=box('lever',(120,20,10),at=(-10,-10,15))\njoint(pin,lever,kind='motion',name='turn',motion=rotate_motion((0,0,1),-90,90,pivot=(0,0,0)))\nexpect_motion('turn',clearance=2,ignore=[pin])\n".to_owned(),
+    );
+    assert!(issues.is_empty(), "{issues:?} {motions}");
+    let open = &motions[0]["touching_not_proven"];
+    assert_eq!(open[0]["reason"], "overlaps_as_modelled", "{motions}");
+}
+
 /// A door turning on what it touches is measured at poses; hardware let into it shares
 /// volume with it where it is modelled. Both are named, neither blocks the door.
 #[test]
