@@ -101,6 +101,7 @@ fn a_joint_to_a_part_the_exact_check_skipped_as_apart_is_without_contact() {
 
 /// Review run 1755: a joint the boxes reach across but the solids perhaps do
 /// not is unverified until they are measured, and then judged by the distance.
+/// The exit code says the same (review run 1851: unverified exited 0).
 #[test]
 fn a_joint_the_boxes_do_not_settle_is_unverified_until_it_is_measured() {
     let post = "post = box('post', (60, 60, 800), grounded = True)\n";
@@ -118,6 +119,11 @@ fn a_joint_the_boxes_do_not_settle_is_unverified_until_it_is_measured() {
         found.into_iter().map(str::to_owned).collect::<Vec<_>>()
     };
     let far = &["joint_without_contact"][..];
+    let code = |said: &[&str]| match said {
+        [] => 0,
+        ["joint_unverified"] => 3,
+        _ => 1,
+    };
     for (post, z, max_gap, said, open) in [
         (&trimmed, 802.0, 3.0, &["joint_unverified"][..], true),
         (&trimmed, 800.0, 0.0, &["joint_unverified"], true),
@@ -131,6 +137,7 @@ fn a_joint_the_boxes_do_not_settle_is_unverified_until_it_is_measured() {
         let (evaluated, report) = joined(post, z, max_gap);
         let at = format!("{post} {z} {max_gap}: {:#?}", report.issues);
         assert_eq!(joint_kinds(&report), said, "{at}");
+        assert_eq!(report.exit_code(), code(said), "{at}");
         // Only what the boxes leave open is asked of the exact solids.
         let asked = ketchup_program::exact::distance_pairs(&evaluated.model);
         assert_eq!(!asked.is_empty(), open, "{asked:?} {at}");
@@ -164,6 +171,7 @@ fn a_joint_the_boxes_do_not_settle_is_unverified_until_it_is_measured() {
         let mut report = unmeasured.clone();
         report.apply_refined(ketchup_program::refine(&evaluated.model, &exact));
         assert_eq!(joint_kinds(&report), said, "{distance_mm:?}");
+        assert_eq!(report.exit_code(), code(said), "{distance_mm:?}");
     }
     let (evaluated, unmeasured) = joined(&trimmed, 804.0, 3.0);
     for (distance_mm, said, gap) in [

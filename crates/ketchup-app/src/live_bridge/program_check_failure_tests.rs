@@ -192,6 +192,119 @@ fn requests_that_edit_nothing_leave_an_answered_exact_check_running() {
     }
 }
 
+/// Industruino 2026-12-27: hiding a layer or showing a saved view right after an apply
+/// ended its exact check, though neither changes the model. The check runs on, and its
+/// verdict is read with the stamp the view change made, also when the user switches a
+/// layer in the window or takes it back; hidden_parts names what is hidden now. An edit
+/// of the model leaves the verdict behind.
+#[test]
+fn view_changes_leave_an_answered_exact_check_running_and_keep_its_verdict() {
+    let (mut app, mut bridge) = setup();
+    let source = "box('lid',(10,10,10),tags=['cover'])\nbox('base',(10,10,10),at=(50,0,0))";
+    let applied = bridge
+        .apply_program(
+            &mut app,
+            apply_source(source),
+            false,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+    let report = applied.report.clone();
+    let (sender, receiver) = mpsc::sync_channel(1);
+    let started = Instant::now() - PROGRAM_EXACT_RUNNING_AFTER;
+    let (job, response) = check_job(applied, started, receiver, false);
+    bridge.program_check_job = Some(job);
+    answer(&mut app, &mut bridge, &response);
+
+    let (queue, queued) = mpsc::sync_channel(4);
+    bridge.queue = queued;
+    let client = bridge.session;
+    app.live.bridge = Some(bridge);
+    let send = |app: &mut KetchupApp, request: Request| {
+        let (reply, answer) = mpsc::sync_channel(1);
+        let method = format!("{request:?}");
+        queue
+            .send(Queued {
+                session: client,
+                id: 2,
+                request,
+                connection_closed: false,
+                cancelled: Arc::default(),
+                reply,
+            })
+            .unwrap();
+        app.poll_live_bridge(&egui::Context::default());
+        let answer = answer.try_recv().unwrap();
+        assert_eq!(answer.error, None, "{method}: {:?}", answer.result);
+        answer
+    };
+    let hide = |visible| Request::TagVisibility {
+        expected: None,
+        name: "cover".into(),
+        visible,
+    };
+    for request in [
+        Request::SaveView {
+            expected: None,
+            name: "All".into(),
+            viewer: None,
+        },
+        hide(false),
+        Request::ShowView {
+            expected: None,
+            name: "All".into(),
+        },
+        hide(false),
+    ] {
+        let method = format!("{request:?}");
+        send(&mut app, request);
+        let bridge = app.live.bridge.as_ref().unwrap();
+        let Some(ProgramCheckJob::Checking(job)) = &bridge.program_check_job else {
+            panic!("{method} ended the check: {:?}", bridge.program_report);
+        };
+        assert!(!job.worker_cancelled.load(Ordering::Acquire), "{method}");
+    }
+
+    let verdict = json!({"state": "verified", "hidden_parts": [], "hidden_parts_total": 0});
+    sender.send((report, Some(verdict), None)).unwrap();
+    let exact = |app: &mut KetchupApp| {
+        let page = Request::ProgramReport {
+            expected: app.live_bridge_stamp(),
+            section: ReportSection::Issues,
+            offset: 0,
+            limit: 50,
+        };
+        let page = send(app, page).result.unwrap();
+        assert_eq!(page["basis"], "apply_report", "{page}");
+        page["exact_collisions"].clone()
+    };
+    let hidden = json!({"state": "verified", "hidden_parts": ["lid"], "hidden_parts_total": 1});
+    let shown = json!({"state": "verified", "hidden_parts": [], "hidden_parts_total": 0});
+    assert_eq!(exact(&mut app), hidden);
+    let cover = (app.document.current().tags())
+        .find(|tag| tag.name() == "cover")
+        .unwrap()
+        .id();
+    assert!(app.set_tag_visibility(cover, true));
+    assert_eq!(exact(&mut app), shown);
+    assert!(app.undo());
+    assert_eq!(exact(&mut app), hidden);
+
+    let bigger = source.replace("(10,10,10),at", "(20,10,10),at");
+    let reported = |app: &KetchupApp| {
+        let bridge = app.live.bridge.as_ref().unwrap();
+        bridge.program_report.as_ref().unwrap().0.clone()
+    };
+    let before = reported(&app);
+    let edited = RuleProgramSource {
+        source: bigger,
+        ..app.document.current_rule_program().unwrap().clone()
+    };
+    app.document.replace_rule_program_source(edited).unwrap();
+    app.poll_live_bridge(&egui::Context::default());
+    assert_eq!(reported(&app), before);
+}
+
 /// Boxes that overlap, one through a hole (unverified on boxes), one plainly,
 /// and a part far off: issues of other checks than collisions, and relations.
 const OVERLAPS: &str = "a=box('a',(10,10,10))\nhole(a,'z+',at=(5,5),diameter=2,depth=2)\n\

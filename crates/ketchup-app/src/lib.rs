@@ -53,13 +53,13 @@ use ketchup_interaction::{
         definition_requires_evaluated_geometry,
     },
 };
-use ketchup_manufacturing::blender_export::{MeshGlbInstance, model_glb_export};
+use ketchup_manufacturing::blender_export::MeshGlbInstance;
 use ketchup_manufacturing::dxf_export::export_visible_plan_dxf;
 use ketchup_manufacturing::fabrication::{
     BtlxExportOptions, BtlxProfileProcessingRequest, GeneralFabricationProjection,
     project_general_fabrication, project_production_scope_fabrication,
 };
-use ketchup_manufacturing::three_mf_export::{MeshThreeMfInstance, model_three_mf_export};
+use ketchup_manufacturing::three_mf_export::MeshThreeMfInstance;
 use ketchup_model::cam::{CamPlanId, CamPostprocessorDialect};
 #[cfg(test)]
 use ketchup_model::document::ParameterValueType;
@@ -1083,14 +1083,6 @@ struct OutlinerGroup {
     name: String,
     depth: u16,
     member_count: usize,
-}
-
-#[derive(Clone)]
-struct OutlinerDefinition {
-    id: DefinitionId,
-    name: String,
-    specification: String,
-    occurrences: Vec<OutlinerOccurrence>,
 }
 
 #[derive(Clone)]

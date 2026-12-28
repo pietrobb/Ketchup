@@ -13,7 +13,7 @@ use std::num::TryFromIntError;
 mod collada;
 mod edges;
 
-pub use collada::{DaeExport, model_dae_export};
+pub use collada::{DaeExport, model_dae_export, model_dae_export_including_hidden};
 
 const GLB_MAGIC: u32 = 0x4654_6c67;
 const GLB_JSON_CHUNK: u32 = 0x4e4f_534a;
@@ -116,9 +116,18 @@ pub fn model_glb_export(
     export_model(snapshot, instances, false)
 }
 
+/// [`model_glb_export`] of the supplied geometry even when the current layer state hides it.
+pub fn model_glb_export_including_hidden(
+    snapshot: &Snapshot,
+    instances: &[MeshGlbInstance<'_>],
+) -> Result<ExactGlbExport, ExactProductError> {
+    export_model(snapshot, instances, false)
+}
+
 /// Scene packages need the supplied geometry even when the current layer state
-/// hides it. Placements, visibility and source currency are still validated.
-pub(crate) fn model_glb_export_including_hidden(
+/// hides it, and the edges the Viewer draws, which other readers may refuse.
+/// Placements, visibility and source currency are still validated.
+pub(crate) fn scene_glb_export(
     snapshot: &Snapshot,
     instances: &[MeshGlbInstance<'_>],
 ) -> Result<ExactGlbExport, ExactProductError> {

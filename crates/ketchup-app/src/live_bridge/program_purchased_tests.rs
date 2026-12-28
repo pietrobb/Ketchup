@@ -650,6 +650,8 @@ fn bought_parts_collide_with_boards_and_export_with_them() {
                 image: None,
                 cam_dialect: None,
                 cam_operations: None,
+                parts: None,
+                tags: None,
                 overwrite: false,
             }),
             Duration::from_secs(120),

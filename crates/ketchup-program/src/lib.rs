@@ -39,6 +39,7 @@ pub mod joint_check;
 pub mod joint_kind;
 pub mod load_path;
 pub mod loads;
+mod loop_overwrites;
 mod material;
 pub mod member_check;
 pub mod model;
@@ -102,6 +103,7 @@ pub fn check_time_limit(total: std::time::Duration) -> ProgramError {
     }
 }
 
+pub use loop_overwrites::{LOOP_OVERWRITES_VARIABLE, LoopOverwrite};
 pub use model::{
     ProgramFeature, ProgramFeatureKind, ProgramFeatureParameter, ProgramModel,
     ProgramParameterValueType, ProgramPartBody, ProgramProfileSegment,
@@ -197,7 +199,40 @@ pub enum Statics {
     NotVerified,
 }
 
+/// What the check of the machining against `workshop()` found, apart from `ok`:
+/// a missed limit is a warning (review run 1845: the window called it failed
+/// and the command line exited 0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkshopVerdict {
+    /// The program declares no `workshop()`.
+    None,
+    Pass,
+    /// Some machining misses a limit no `accept_limit()` states as meant.
+    Fail,
+    /// None is missed, but some machining, wall or finish was not checked.
+    NotVerified,
+}
+
 impl Report {
+    /// The verdict of the machining checks `workshop()` asks for.
+    #[must_use]
+    pub fn workshop(&self) -> WorkshopVerdict {
+        let bom = &self.bom;
+        if !bom.workshop_declared {
+            WorkshopVerdict::None
+        } else if !bom.limits_missed.is_empty() {
+            WorkshopVerdict::Fail
+        } else if bom.tools_unverified.is_empty()
+            && bom.walls_unverified.is_empty()
+            && bom.finishes_unverified.is_empty()
+        {
+            WorkshopVerdict::Pass
+        } else {
+            WorkshopVerdict::NotVerified
+        }
+    }
+
     /// The verdict of the member and joint checks and the loads.
     #[must_use]
     pub fn statics(&self) -> Statics {
@@ -230,9 +265,23 @@ impl Report {
     /// check is not verified (e.g. Glaser finds condensation, review
     /// 2026-11-20 ac TH-900) exits 3 like statics; a failed one is an error.
     /// So does a condition the program states that nothing settled (review run
-    /// 1816: a motion straight into another part exited 0 without the solids).
+    /// 1816: a motion straight into another part exited 0 without the solids),
+    /// the `max_gap` of a joint (review run 1851) and a free space (review run
+    /// 1855) among them. What the program does not state but every program is
+    /// checked for (collisions, near gaps, holes) stays a warning.
+    /// Machining that misses a limit of `workshop()` exits 1, machining not
+    /// checked against it 3.
     #[must_use]
     pub fn exit_code(&self) -> u8 {
+        match (self.exit_code_without_workshop(), self.workshop()) {
+            (0 | 3, WorkshopVerdict::Fail) => 1,
+            (0, WorkshopVerdict::NotVerified) => 3,
+            (code, _) => code,
+        }
+    }
+
+    /// [`Self::exit_code`] of everything but the machining checks.
+    pub(crate) fn exit_code_without_workshop(&self) -> u8 {
         let thermal_unverified = self
             .thermal
             .buildups
@@ -240,7 +289,9 @@ impl Report {
             .any(|check| check.status == "not_verified");
         let open = (self.issues.iter()).any(|issue| {
             [
+                clearance::FREE_SPACE_UNVERIFIED,
                 validate::IMPORT_UNREAD,
+                validate::JOINT_UNVERIFIED,
                 motion::MOTION_UNVERIFIED,
                 expect::EXPECTATION_UNVERIFIED,
             ]
@@ -253,6 +304,12 @@ impl Report {
             _ if thermal_unverified || open => 3,
             _ => 0,
         }
+    }
+
+    /// Whether the program this report describes makes a part called `name`.
+    #[must_use]
+    pub fn has_part(&self, name: &str) -> bool {
+        self.part_prints.contains_key(name)
     }
 
     /// Replaces the issues (e.g. after an exact check) and recounts them. A
@@ -307,7 +364,7 @@ impl Report {
             unread_supports: unread_supports::UnreadSupports::of(&evaluated.model),
             checks_pending: false,
         };
-        report.set_issues(vec![Issue {
+        let mut issues = vec![Issue {
             severity: Severity::Warning,
             kind: CHECKS_UNVERIFIED,
             parts: Vec::new(),
@@ -319,14 +376,16 @@ impl Report {
             hint: "Ask for the report again, or check fewer parts at a time.".to_owned(),
             source_lines: Vec::new(),
             subject: None,
-        }]);
+        }];
+        issues.extend(loop_overwrites::issues(&evaluated.loop_overwrites));
+        report.set_issues(issues);
         report
     }
 
     /// Takes the issues and relations [`refine`] re-derived. Refining checks
     /// collisions and relations only, so a report whose checks stopped keeps
     /// saying that joints and loads were not checked, and the issues of its
-    /// loads, cutting plans and thermal checks stay.
+    /// loads, cutting plans, thermal checks and loops stay.
     pub fn apply_refined(&mut self, refined: Refined) {
         let mut issues = refined.issues;
         issues.extend(
@@ -347,6 +406,7 @@ impl Report {
                         cutting::CUTTING_UNPLACED,
                         thermal::THERMAL_FAILED,
                         thermal::THERMAL_NOT_VERIFIED,
+                        LOOP_OVERWRITES_VARIABLE,
                     ]
                     .contains(&issue.kind)
                 })
@@ -530,6 +590,7 @@ pub fn report(evaluated: &Evaluated) -> Report {
     issues.extend(cutting::issues(&bom.cutting));
     let thermal = thermal::thermal_checks(&evaluated.model);
     issues.extend(thermal.issues());
+    issues.extend(loop_overwrites::issues(&evaluated.loop_overwrites));
     let (relations, truncated) = relations::relations_with_faces(
         &evaluated.model,
         &issues,
@@ -596,6 +657,7 @@ pub fn report_before_exact(evaluated: &Evaluated) -> Report {
     issues.extend(report.loads.issues());
     issues.extend(report.thermal.issues());
     issues.extend(cutting::issues(&report.bom.cutting));
+    issues.extend(loop_overwrites::issues(&evaluated.loop_overwrites));
     report.set_issues(issues);
     report
 }

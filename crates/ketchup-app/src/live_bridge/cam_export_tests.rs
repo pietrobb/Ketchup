@@ -156,6 +156,8 @@ fn cam_export_of(
         cam_dialect: cam_dialect.map(str::to_owned),
         cam_operations: cam_operations
             .map(|operations| serde_json::from_value(operations).unwrap()),
+        parts: None,
+        tags: None,
         overwrite: false,
     })
 }

@@ -60,6 +60,9 @@ pub(crate) struct LiveState {
     /// Holds the request's cancel flag, set once the client's connection ends.
     pub(crate) client_export: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub(crate) client_overwrite: bool,
+    /// The parts that export writes instead of the visible ones, when the client chose them.
+    pub(crate) client_parts:
+        Option<std::sync::Arc<live_bridge::interchange::chosen_parts::ChosenParts>>,
     /// Whether a client's export may replace a file it did not write: asked in
     /// the window after the request is answered, not while it waits.
     pub(crate) replace_asks: live_bridge::consent::replace_consent::ReplaceAsks,
@@ -331,6 +334,8 @@ pub(crate) struct Panes {
 /// The right dock's pages.
 #[derive(Default)]
 pub(crate) struct Dock {
+    /// What is typed in the search over the list of parts.
+    pub(crate) part_search: String,
     /// The program page brings the selected part's lines into view again.
     pub(crate) reveal_program_lines: bool,
     /// The Properties card of objects picked in a drawing scrolls into view.

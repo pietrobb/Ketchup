@@ -261,6 +261,9 @@ pub struct Evaluated {
     /// it was made from; the rest are its own (review 2026-10-24 WB-23).
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub inherited_sources: BTreeMap<String, Vec<SourceLines>>,
+    /// Variables a loop outside the functions gave another value by mistake.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub loop_overwrites: Vec<crate::LoopOverwrite>,
 }
 
 impl Evaluated {
@@ -2730,17 +2733,9 @@ fn evaluate_bounded(
 ) -> Result<Evaluated, ProgramError> {
     let (globals, prelude) = library()?;
     crate::nesting::refuse_too_deep(file_name, source)?;
-    let ast = AstModule::parse(file_name, source.to_owned(), &dialect())
-        .map_err(|error| {
-            // Before a trailing newline the parser reports an unclosed bracket at 1:1;
-            // without it the same error points at the program's real end.
-            let trimmed = source.trim_end();
-            match AstModule::parse(file_name, trimmed.to_owned(), &dialect()) {
-                Err(located) if trimmed.len() < source.len() => located,
-                _ => error,
-            }
-        })
+    let ast = error_location::parse(file_name, source)
         .map_err(|error| located_error("syntax_error", file_name, source, &error))?;
+    let loop_overwrites = crate::loop_overwrites::loop_overwrites(&ast);
     let state = std::rc::Rc::new(State {
         file_name: file_name.to_owned(),
         overrides: overrides.clone(),
@@ -2820,6 +2815,7 @@ fn evaluate_bounded(
         unused_overrides,
         part_sources,
         inherited_sources,
+        loop_overwrites,
     })
 }
 

@@ -84,6 +84,20 @@ pub fn model_three_mf_export(
     snapshot: &Snapshot,
     instances: &[MeshThreeMfInstance<'_>],
 ) -> Result<ExactThreeMfExport, ExactProductError> {
+    if instances
+        .iter()
+        .any(|instance| !instance.occurrence.visible)
+    {
+        return Err(ExactProductError::StaleResult);
+    }
+    model_three_mf_export_including_hidden(snapshot, instances)
+}
+
+/// [`model_three_mf_export`] of the supplied geometry even when the current layer state hides it.
+pub fn model_three_mf_export_including_hidden(
+    snapshot: &Snapshot,
+    instances: &[MeshThreeMfInstance<'_>],
+) -> Result<ExactThreeMfExport, ExactProductError> {
     model_three_mf_export_with_limits(snapshot, instances, THREE_MF_EXPORT_LIMITS)
 }
 
@@ -100,7 +114,7 @@ fn model_three_mf_export_with_limits(
     }
     if instances
         .iter()
-        .any(|instance| !instance.occurrence.visible || !instance.source.is_current(snapshot))
+        .any(|instance| !instance.source.is_current(snapshot))
     {
         return Err(ExactProductError::StaleResult);
     }

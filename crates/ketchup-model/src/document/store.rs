@@ -363,6 +363,27 @@ impl DocumentStore {
         self.revisions[self.cursor].rule_program()
     }
 
+    /// Whether the current revision is the model of revision `id` only seen differently:
+    /// between them nothing but the view changed (a layer shown or hidden, a view saved),
+    /// so what was checked of one holds for the other. The revisions keep one binding of
+    /// the program, the same features and the same threads.
+    #[must_use]
+    pub fn shows_model_of(&self, id: u64) -> bool {
+        let current = &self.revisions[self.cursor];
+        let Some(earlier) = self.revisions.iter().rfind(|revision| revision.id == id) else {
+            return false;
+        };
+        let (Some(before), Some(after)) = (&earlier.rule_program, &current.rule_program) else {
+            return false;
+        };
+        Arc::ptr_eq(&before.source, &after.source)
+            && earlier.snapshot.modeled_threads() == current.snapshot.modeled_threads()
+            && super::product_validation::same_entries(
+                &earlier.snapshot.product.features,
+                &current.snapshot.product.features,
+            )
+    }
+
     /// The program an edit in the Undo history detached: `None` while a program
     /// owns the document or when none ever did. Undo back to it restores it.
     #[must_use]
