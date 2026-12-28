@@ -269,8 +269,10 @@ impl Report {
     /// 2026-11-20 ac TH-900) exits 3 like statics; a failed one is an error.
     /// So does a condition the program states that nothing settled (review run
     /// 1816: a motion straight into another part exited 0 without the solids),
-    /// the `max_gap` of a joint among them (review run 1851), and a
-    /// `snap_fit()` tongue that is not evaluated.
+    /// the `max_gap` of a joint (review run 1851) and a free space (review run
+    /// 1855) among them, and a `snap_fit()` tongue that is not evaluated. What
+    /// the program does not state but every program is checked for (collisions,
+    /// near gaps, holes) stays a warning.
     /// Machining that misses a limit of `workshop()` exits 1, machining not
     /// checked against it 3.
     #[must_use]
@@ -291,6 +293,7 @@ impl Report {
             .any(|check| check.status == "not_verified");
         let open = (self.issues.iter()).any(|issue| {
             [
+                clearance::FREE_SPACE_UNVERIFIED,
                 validate::IMPORT_UNREAD,
                 validate::JOINT_UNVERIFIED,
                 motion::MOTION_UNVERIFIED,

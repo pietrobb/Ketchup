@@ -414,8 +414,8 @@ fn verdict(out: &mut String, report: &Report, l: Language) {
         _ => (
             l.says("NEOVERENÉ", "NEOVĚŘENO"),
             l.says(
-                "nič nie je nevyhovujúce, ale niektorý prvok, spoj alebo tepelná kontrola skladby nie je overená, alebo jazýček západky nie je vyhodnotený, alebo zaťaženie nedosiahlo žiadny prvok, alebo nie je overená podmienka, ktorú uvádza program (pohyb, vzdialenosť, dotyk); pozri Upozornenia.",
-                "nic není nevyhovující, ale některý prvek, spoj nebo tepelná kontrola skladby není ověřena, nebo jazýček západky není vyhodnocen, nebo zatížení nedosáhlo žádný prvek, nebo není ověřena podmínka, kterou uvádí program (pohyb, vzdálenost, dotyk); viz Upozornění.",
+                "nič nie je nevyhovujúce, ale niektorý prvok, spoj alebo tepelná kontrola skladby nie je overená, alebo jazýček západky nie je vyhodnotený, alebo zaťaženie nedosiahlo žiadny prvok, alebo nie je overená podmienka, ktorú uvádza program (pohyb, vzdialenosť, dotyk, voľný priestor); pozri Upozornenia.",
+                "nic není nevyhovující, ale některý prvek, spoj nebo tepelná kontrola skladby není ověřena, nebo jazýček západky není vyhodnocen, nebo zatížení nedosáhlo žádný prvek, nebo není ověřena podmínka, kterou uvádí program (pohyb, vzdálenost, dotyk, volný prostor); viz Upozornění.",
             ),
         ),
     };

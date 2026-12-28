@@ -38,7 +38,7 @@ the declared `workshop()` (`workshop_tools` in the summary names the parts, also
 member (`statics_verdict` in the summary), a bought part's STEP file is not read
 (`import_unread`) or a condition the program states is still open (`motion_unverified`,
 `expectation_unverified`, `joint_unverified`: this command measures no exact solids, the window and
-`program_check` do), while `ok` only says that no error was found; 2 when the program cannot be evaluated, when evaluating it and its
+`program_check` do; `free_space_unverified`, which no check measures), while `ok` only says that no error was found; 2 when the program cannot be evaluated, when evaluating it and its
 checks take longer than 60 s together (`time_limit`; the error names the usual causes,
 loops and many parts close together, and what to change), or
 not as asked: a `--set` name the program has no `param()` of is listed in
@@ -762,6 +762,8 @@ outside it.
 | `accepted_limit_unused` | warning | an `accept_limit()` matches no finding: the part keeps the limit now, or the operations, kind, side or face are not those of the warning |
 | `joint_without_contact` | error | a joint connects parts whose finished solids are further apart than its `max_gap`, with the measured gap; `at least` marks the gap of their boxes, given while cut or shaped solids are not measured: they may be further apart |
 | `joint_unverified` | warning | the boxes of the joined parts are within its `max_gap`, but a cut, boolean or shape may leave their solids further apart and they were not measured; never a pass (exit code 3), and no reason to move the parts: apply or validate in the window measures them |
+| `free_space_occupied` | error | a part reaches into a space of `keep_clear()`, `free_space()` or a helper built on them; the message gives the overlap of their boxes. Holes, pockets and cuts too small to empty that overlap do not excuse the part |
+| `free_space_unverified` | warning | the box of a part reaches into such a space, but its shape, holes or cuts may leave the space free; never a pass (exit code 3). No check measures it, also not in the window: move the part, or name it in `ignore=` if it belongs there |
 | `param_out_of_range` | error | a parameter's default is outside its `min`/`max` (an override outside them stops the program at `param()`) |
 | `program_condition_failed` | error | `check(condition, message, parts=[...], hint=...)` found a library design problem; evaluation continues and the condition is returned |
 | `loop_overwrites_variable` | warning | a `for` outside the functions gives a variable set before it another value, and a later line, or a function called there, uses what the loop left in it; the message names the variable and the lines. A sum or another value the loop carries on, a variable nothing used before that it sets only in some passes or in a loop left by `break` (a search), and one that starts as `None` are meant and not told; nor is one set again before it is used |
@@ -786,6 +788,10 @@ outside it.
 | `import_unread` | warning | a bought part's STEP file is not read yet, so the part is a point: what it touches, where it collides and what it weighs are not checked; check or apply the program from its file |
 | `checks_unverified` | warning | the checks did not finish within the program worker's time, memory or size limit; the edit is still applied, and no collision, relation, joint or load was checked |
 | `report_truncated` | error or warning | the whole report did not fit one reply of the program worker, so it lists only its first issues (errors first) and relations; an error when an error was left out |
+
+Of the open checks, only those of something the program states change the exit code to 3.
+`collision_unverified`, `near_gap_unverified`, `group_contact_unverified` and
+`hole_unverified`, which every program is checked for, leave it at 0: read them in `issues`.
 
 Automatic checks use native solids where machining (holes, pockets, booleans)
 or another shape change makes a part differ from its box near another part.
