@@ -3,7 +3,6 @@
 //! says nothing of the edit: what it found may have been there before.
 
 use super::{Change, ChangeKind, Renames, by_parts, comparable, edited, kind_of, now, unmeasured};
-use crate::Report;
 use crate::clearance::{FREE_SPACE_OCCUPIED, FREE_SPACE_UNVERIFIED};
 use crate::connectivity::{DISCONNECTED_GROUP, GROUP_CONTACT_UNVERIFIED};
 use crate::expect::EXPECTATION_UNVERIFIED;
@@ -18,6 +17,7 @@ use crate::validate::{
 use crate::workshop::{
     CUTTER_TOO_WIDE, DRILL_MISSING, INNER_CORNER_TOO_TIGHT, TOOL_TOO_SHORT, WALL_TOO_THIN,
 };
+use crate::{LOOP_OVERWRITES_VARIABLE, Report};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -135,9 +135,11 @@ fn differing<'a>(before: &'a Report, renames: &'a Renames, after: &'a Report) ->
     let mut rows = Vec::new();
     for ((_, about), [mut was, mut is]) in listed {
         is.retain(|issue| {
-            let same = was
-                .iter()
-                .position(|old| old.message == issue.message && old.severity == issue.severity);
+            // The message of an overwritten variable names lines, which an edit above moves.
+            let same = was.iter().position(|old| {
+                (old.message == issue.message || issue.kind == LOOP_OVERWRITES_VARIABLE)
+                    && old.severity == issue.severity
+            });
             same.map(|index| was.remove(index)).is_none()
         });
         // Those of the same operations are one row, the rest as they come.
