@@ -3,6 +3,7 @@
 //! and use a door, or a zone where one kind of part never goes. A part that
 //! reaches into it is an error, like a collision; editing is never blocked.
 
+use crate::certain_overlap::certain_overlap_mm3;
 use crate::contact::polygon::{area, boolean};
 use crate::model::{
     Part, ProgramBooleanKind, ProgramModel, ProgramPartBody, ProgramProfileSegment,
@@ -91,11 +92,13 @@ fn reaches_in(zone: &Part, part: &Part) -> Option<bool> {
     if shared <= CONTACT_FIT_MM * ((hi[0] - lo[0]) + (hi[1] - lo[1])) {
         return Some(false);
     }
-    // Holes, pockets and subtracted tools might still empty the shared volume.
-    (part.booleans().next().is_none()
-        && part.holes().next().is_none()
-        && part.pockets().next().is_none())
-    .then_some(true)
+    // Holes, pockets and subtracted tools might still empty the shared volume,
+    // unless they are too small to (review run 1855: one 8 mm hole excused a
+    // post in the space).
+    let machined = part.booleans().next().is_some()
+        || part.holes().next().is_some()
+        || part.pockets().next().is_some();
+    (!machined || certain_overlap_mm3(zone, part).is_some()).then_some(true)
 }
 
 /// `+ 0.0` folds `-0.0` into `0.0`, as in `validate.rs`.
@@ -146,7 +149,8 @@ pub(crate) fn issues(model: &ProgramModel, issues: &mut Vec<Issue>) {
                     FREE_SPACE_UNVERIFIED,
                     format!(
                         "the bounding box of {} reaches into the free space {} ({size}); \
-                         whether its solid does was not decided",
+                         whether its solid does was not decided, and no check measures it: \
+                         move the part, or name it in ignore= if it belongs there",
                         part.name, space.name
                     ),
                 ),

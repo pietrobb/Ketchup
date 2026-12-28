@@ -28,6 +28,55 @@ fn changed(from: &str, to: &str) -> String {
     HOUSE.replacen(from, to, 1)
 }
 
+/// Review run 1855: a post in the free space exited 1, the same post with one
+/// small hole 0. What the hole cannot remove still stands there; only what
+/// nothing decides is a warning, and that is no pass either.
+#[test]
+fn a_drilled_part_in_a_free_space_is_an_error_and_an_undecided_one_no_pass() {
+    let post = "post = box('post', (60, 60, 800), grounded = True)\n";
+    let hole = "hole(post, 'z+', at = (30, 30), diameter = 8, depth = 20)\n";
+    let trimmed = "trim(post, (0, 0, 700), (0, 0, 1))\n";
+    let landing = "free_space('landing', (900, 900, 2000), at = (-400, -400, 0))\n";
+    let elsewhere = "free_space('landing', (900, 900, 2000), at = (1000, 1000, 0))\n";
+    // Only the end of the post that the trim took off, or the drilled core.
+    let above = "free_space('landing', (900, 900, 200), at = (-400, -400, 750))\n";
+    let in_hole = "free_space('landing', (4, 4, 10), at = (28, 28, 785))\n";
+    let seat = "seat = revolve('seat', profile = [(0, 0), (150, 0), (150, 20), (0, 20)], \
+                axis = [(0, 0), (0, 1)], at = (0, 0, 20))\nrotate(seat, axis = (1, 0, 0), angle = 90)\n\
+                free_space('landing', (40, 40, 200), at = (115, 115, 0))\n";
+    let ignored =
+        "free_space('landing', (900, 900, 2000), at = (-400, -400, 0), ignore = [post])\n";
+    for (source, said, code) in [
+        (format!("{post}{landing}"), &["free_space_occupied"][..], 1),
+        (
+            format!("{post}{hole}{landing}"),
+            &["free_space_occupied"],
+            1,
+        ),
+        (format!("{post}{hole}{elsewhere}"), &[], 0),
+        (format!("{post}{hole}{ignored}"), &[], 0),
+        (
+            format!("{post}{hole}{in_hole}"),
+            &["free_space_unverified"],
+            3,
+        ),
+        (seat.to_owned(), &["free_space_unverified"], 3),
+        (
+            format!("{post}{trimmed}{landing}"),
+            &["free_space_occupied"],
+            1,
+        ),
+        (format!("{post}{trimmed}{above}"), &[], 0),
+    ] {
+        let report = run("test.star", &source, &BTreeMap::new())
+            .unwrap_or_else(|error| panic!("{error}"))
+            .1;
+        let kinds: Vec<_> = report.issues.iter().map(|issue| issue.kind).collect();
+        assert_eq!(kinds, said, "{source}{:#?}", report.issues);
+        assert_eq!(report.exit_code(), code, "{source}");
+    }
+}
+
 #[test]
 #[ignore = "large-house: runs in full suite"]
 fn large_house_the_house_keeps_its_landings_headroom_stove_space_and_bed_free() {
