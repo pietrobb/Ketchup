@@ -257,8 +257,26 @@ pub(crate) fn face_name(
     Some(faces.own_name(picked.ordinal)?.to_owned())
 }
 
-/// The described body of `part` the picked face comes from, or an edge when both faces beside
-/// it do. `as_built` is false when the solid was changed since the program made it.
+/// Whether all of a face lies in one plane.
+fn is_flat(face: &FaceSample<'_>) -> bool {
+    face.corners.iter().all(|corner| {
+        let across = std::array::from_fn(|axis| corner[axis] - face.point[axis]);
+        dot(across, face.normal).abs() <= APPROXIMATION
+    })
+}
+
+/// The one body all of `found` are.
+fn the_one<'a>(mut found: impl Iterator<Item = &'a Part>) -> Option<&'a Part> {
+    let first = found.next()?;
+    found
+        .all(|other| std::ptr::eq(first, other))
+        .then_some(first)
+}
+
+/// The described body of `part` the picked face comes from. An edge is of the one described
+/// body beside it, as the mouth of a hole in the part; where two meet, of the one with the
+/// round face, as a hole in the floor of a pocket. `as_built` is false when the solid was
+/// changed since the program made it.
 pub(crate) fn feature<'a>(
     app: &KetchupApp,
     snapshot: &Snapshot,
@@ -277,11 +295,14 @@ pub(crate) fn feature<'a>(
     let sides = (sides.iter())
         .map(|side| samples.get(mesh_index(*side)).cloned())
         .collect::<Option<Vec<_>>>()?;
-    let mut features = part.face_features(&sides, as_built).into_iter();
-    let first = features.next()??;
-    features
-        .all(|other| other.is_some_and(|other| std::ptr::eq(first, other)))
-        .then_some(first)
+    let features = part.face_features(&sides, as_built);
+    let described = (sides.iter().zip(features))
+        .filter_map(|(side, feature)| Some((side, feature?)))
+        .collect::<Vec<_>>();
+    the_one(described.iter().map(|(_, feature)| *feature)).or_else(|| {
+        let round = described.iter().filter(|(side, _)| !is_flat(side));
+        the_one(round.map(|(_, feature)| *feature))
+    })
 }
 
 /// The program's view of the one picked face or edge, or `None` when no
