@@ -2,6 +2,7 @@
 //! Axis 0 of the section is the direction the tip gives way in, axis 1 runs
 //! along the tongue from its root.
 
+use super::open::Open;
 use super::{SnapTongue, TongueSize, runs_along};
 use crate::material::{KnownTest, leaves};
 use crate::model::Part;
@@ -91,14 +92,14 @@ struct Measured {
     size: TongueSize,
 }
 
-fn measure(solid: &Solid<'_>, frame: &Frame, length_mm: f64) -> Result<Measured, String> {
+fn measure(solid: &Solid<'_>, frame: &Frame, length_mm: f64) -> Result<Measured, Open> {
     let half = length_mm / 2.0;
     // The root is given on a surface, so the tongue is on one side of it.
     let start = [CONTACT_FIT_MM, -CONTACT_FIT_MM]
         .map(|step| 2.0 * step)
         .into_iter()
         .find(|&bent| solid.has(frame.at([bent, half])))
-        .ok_or("half way from root= to tip= there is no material beside the line between them")?;
+        .ok_or(Open::NothingBetween)?;
     let inside = frame.at([start, half]);
     let back = scale(frame.bend, -1.0);
     let sides = [
@@ -107,10 +108,10 @@ fn measure(solid: &Solid<'_>, frame: &Frame, length_mm: f64) -> Result<Measured,
     ];
     let thickness_mm = sides[1] - sides[0];
     if thickness_mm * 2.0 > length_mm {
-        return Err(format!(
-            "the tongue is {thickness_mm:.2} mm thick and only {length_mm:.2} mm long: it does \
-             not bend as a strip"
-        ));
+        return Err(Open::TooThick {
+            thickness_mm,
+            length_mm,
+        });
     }
     let middle = f64::midpoint(sides[0], sides[1]);
     let widths = [thickness_mm, half, length_mm - thickness_mm].map(|along| {
@@ -123,10 +124,10 @@ fn measure(solid: &Solid<'_>, frame: &Frame, length_mm: f64) -> Result<Measured,
     let width_mm = widths.iter().copied().fold(f64::INFINITY, f64::min);
     let widest = widths.iter().copied().fold(0.0, f64::max);
     if widest - width_mm > WIDTH_VARIES * widest {
-        return Err(format!(
-            "the tongue is {width_mm:.2} to {widest:.2} mm wide; only one of even width is \
-             calculated"
-        ));
+        return Err(Open::UnevenWidth {
+            narrowest_mm: width_mm,
+            widest_mm: widest,
+        });
     }
     Ok(Measured {
         sides,
@@ -139,11 +140,11 @@ fn measure(solid: &Solid<'_>, frame: &Frame, length_mm: f64) -> Result<Measured,
 }
 
 /// The cells over a length, rounded up.
-fn cells_over(length_mm: f64, cell_mm: f64) -> Result<u32, String> {
+fn cells_over(length_mm: f64, cell_mm: f64) -> Result<u32, Open> {
     let least = length_mm / cell_mm - CONTACT_FIT_MM;
     (0..=u32::from(u16::MAX))
         .find(|&count| f64::from(count) >= least)
-        .ok_or_else(|| "the tongue is too long for its thickness to be calculated".to_owned())
+        .ok_or(Open::TooLong)
 }
 
 /// Bends the tongue as the program says it is snapped in and opened.
@@ -154,8 +155,8 @@ pub(super) fn bend_tongue(
     part: &Part,
     tongue: &SnapTongue,
     poisson_ratio: f64,
-) -> Result<BentTongue, String> {
-    let along = runs_along(tongue).ok_or("root= and tip= do not say which way the tongue runs")?;
+) -> Result<BentTongue, Open> {
+    let along = runs_along(tongue).ok_or(Open::TipOverRoot)?;
     let frame = Frame {
         root: tongue.root_mm,
         bend: tongue.bend,
@@ -163,18 +164,13 @@ pub(super) fn bend_tongue(
         across: cross(along, tongue.bend),
     };
     let solid = Solid {
-        test: part.known_solid(),
+        test: part.solid_test(),
         unknown: Cell::new(false),
-    };
-    let not_followed = || {
-        "the shape of the part is not followed there (a shell, a swept or lofted body, or a \
-         pushed face)"
-            .to_owned()
     };
     let tip = frame.of(tongue.tip_mm);
     let measured = measure(&solid, &frame, tip[1]);
     if solid.unknown.get() {
-        return Err(not_followed());
+        return Err(Open::NotFollowed);
     }
     let Measured { sides, size } = measured?;
 
@@ -201,9 +197,9 @@ pub(super) fn bend_tongue(
         .map(|[column, row]| solid.has(frame.at([centre(0, column), centre(1, row)])))
         .collect::<Vec<_>>();
     if solid.unknown.get() {
-        return Err(not_followed());
+        return Err(Open::NotFollowed);
     }
-    let count = |cells: u32| usize::try_from(cells).map_err(|error| error.to_string());
+    let count = |cells: u32| usize::try_from(cells).map_err(Open::Grid);
     let section = PlaneSection {
         origin_mm,
         cell_mm,
@@ -223,7 +219,7 @@ pub(super) fn bend_tongue(
             },
             &AtomicBool::new(false),
         )
-        .map_err(|error| error.to_string())
+        .map_err(Open::Bending)
     };
     let strained = |bent: &PlaneBending| {
         bent.surface_strain([0.0, size.length_mm - thickness], MEAN_OVER_MM)
@@ -231,7 +227,7 @@ pub(super) fn bend_tongue(
                 strain_percent: 100.0 * strain,
                 force_per_width_and_modulus: bent.force_per_width_and_modulus,
             })
-            .ok_or_else(|| "the tongue does not reach from the root to the tip".to_owned())
+            .ok_or(Open::NotReached)
     };
     let pressed_at = |force_at_mm: [f64; 2], movement_mm: f64| {
         bend(force_at_mm, movement_mm).and_then(|bent| strained(&bent))

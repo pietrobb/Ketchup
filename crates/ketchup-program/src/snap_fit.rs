@@ -6,11 +6,13 @@
 //! [`section`]; what the program does not give, or the solid does not tell,
 //! leaves the tongue not evaluated, never passed.
 
+mod open;
 mod section;
 
 use crate::model::{Part, ProgramModel};
 use crate::validate::{Issue, Severity};
 use ketchup_geometry::linalg::{dot, normalize, scale, sub};
+use open::Open;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -160,6 +162,9 @@ pub struct SnapCheck {
     pub part: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub material: Option<String>,
+    /// The plastic of the rules the material names; the one the tongue is judged in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plastic: Option<String>,
     pub repeated: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direction: Option<LayerDirection>,
@@ -223,9 +228,31 @@ fn plastic_of<'r>(rules: &'r SnapFitRules, material: &str) -> Option<&'r str> {
 }
 
 impl SnapCheck {
-    fn own<'s>(&'s self, rules: &SnapFitRules) -> Option<&'s SnapPlastic> {
-        let own = plastic_of(rules, self.material.as_deref()?)?;
-        self.plastics.iter().find(|row| row.plastic == own)
+    fn not_evaluated(tongue: &SnapTongue, material: Option<String>) -> Self {
+        Self {
+            name: tongue.name.clone(),
+            part: tongue.part.clone(),
+            material,
+            plastic: None,
+            repeated: tongue.repeated,
+            direction: None,
+            size: None,
+            joining_strain_percent: None,
+            opening_strain_percent: None,
+            plastics: Vec::new(),
+            status: SnapStatus::NotEvaluated,
+            missing: Vec::new(),
+        }
+    }
+
+    fn lacks(&mut self, why: &Open) {
+        self.missing.push(why.to_string());
+    }
+
+    /// The row of the plastic the part is made of.
+    fn own(&self) -> Option<&SnapPlastic> {
+        let own = self.plastic.as_ref()?;
+        self.plastics.iter().find(|row| row.plastic == *own)
     }
 
     /// The plastics the tongue can be both snapped in and opened in.
@@ -253,40 +280,31 @@ impl SnapCheck {
                 "Give what is missing; until then nothing says that the tongue holds.",
             ),
             SnapStatus::Fail | SnapStatus::Breaks => {
-                let material = self.material.as_deref().unwrap_or_default();
-                let bends = self
-                    .plastics
-                    .iter()
-                    .find(|row| {
-                        let named = material.split(" (").next().unwrap_or(material).trim();
-                        row.plastic.eq_ignore_ascii_case(named)
-                    })
-                    .map(|row| [&row.joining, &row.opening]);
-                let strains = [self.joining_strain_percent, self.opening_strain_percent];
-                let what = bends
-                    .into_iter()
-                    .flatten()
-                    .zip(["snapping in", "opening"])
-                    .zip(strains)
-                    .filter(|((bend, _), _)| bend.status != SnapStatus::Pass)
-                    .map(|((bend, what), strain)| {
-                        let verb = if bend.status == SnapStatus::Breaks {
-                            "breaks it"
-                        } else {
-                            "strains it too far"
-                        };
-                        format!(
-                            "{what} {verb} ({:.2} %, allowed {:.2} %)",
-                            strain.unwrap_or_default(),
-                            bend.allowed_percent
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ");
+                let own = self.own()?;
+                let plastic = &own.plastic;
+                let what = [
+                    ("snapping in", &own.joining, self.joining_strain_percent?),
+                    ("opening", &own.opening, self.opening_strain_percent?),
+                ]
+                .into_iter()
+                .filter(|(_, bend, _)| bend.status != SnapStatus::Pass)
+                .map(|(what, bend, strain)| {
+                    let verb = if bend.status == SnapStatus::Breaks {
+                        "breaks it"
+                    } else {
+                        "strains it too far"
+                    };
+                    format!(
+                        "{what} {verb} ({strain:.2} %, allowed {:.2} %)",
+                        bend.allowed_percent
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
                 (
                     Severity::Error,
                     SNAP_FIT_FAILED,
-                    format!("{subject} in {material}: {what}; an estimate, not a test"),
+                    format!("{subject} in {plastic}: {what}; an estimate, not a test"),
                     "Make the tongue longer or thinner, lower the tooth, press nearer the tip, \
                      lay the tongue in the layers, or take a plastic that passes in the table.",
                 )
@@ -313,9 +331,9 @@ pub(crate) fn runs_along(tongue: &SnapTongue) -> Option<[f64; 3]> {
 }
 
 /// How the layers lie to the tongue, or why no value holds for them.
-fn direction(tongue: &SnapTongue, along: [f64; 3]) -> Result<LayerDirection, String> {
+fn direction(tongue: &SnapTongue, along: [f64; 3]) -> Result<LayerDirection, Open> {
     let Some(layers) = tongue.layers else {
-        return Err("no layers=: the direction the part is printed in".to_owned());
+        return Err(Open::NoLayers);
     };
     let cosine = dot(layers, along).abs();
     if cosine <= DIRECTION_SINE {
@@ -323,11 +341,7 @@ fn direction(tongue: &SnapTongue, along: [f64; 3]) -> Result<LayerDirection, Str
     } else if cosine >= (1.0 - DIRECTION_SINE * DIRECTION_SINE).sqrt() {
         Ok(LayerDirection::Z)
     } else {
-        Err(
-            "the layers lie aslant to the tongue; the data sheets give values only along and \
-             across them"
-                .to_owned(),
-        )
+        Err(Open::LayersAslant)
     }
 }
 
@@ -354,45 +368,28 @@ fn bend(
 }
 
 fn check(tongue: &SnapTongue, part: Option<&Part>, rules: &SnapFitRules) -> SnapCheck {
-    let mut check = SnapCheck {
-        name: tongue.name.clone(),
-        part: tongue.part.clone(),
-        material: part.and_then(|part| part.material.clone()),
-        repeated: tongue.repeated,
-        direction: None,
-        size: None,
-        joining_strain_percent: None,
-        opening_strain_percent: None,
-        plastics: Vec::new(),
-        status: SnapStatus::NotEvaluated,
-        missing: Vec::new(),
-    };
+    let material = part.and_then(|part| part.material.clone());
+    let mut check = SnapCheck::not_evaluated(tongue, material.clone());
     let Some(part) = part else {
-        check.missing.push(format!(
-            "the program has no part {:?} any more",
-            tongue.part
-        ));
+        check.lacks(&Open::NoPart(tongue.part.clone()));
         return check;
     };
-    match &check.material {
-        None => check.missing.push("the part has no material".to_owned()),
-        Some(material) if plastic_of(rules, material).is_none() => check.missing.push(format!(
-            "no values for {material:?}; known are {}",
-            rules
-                .plastics
-                .keys()
-                .map(String::as_str)
-                .collect::<Vec<_>>()
-                .join(", ")
-        )),
-        Some(_) => {}
+    match material {
+        None => check.lacks(&Open::NoMaterial),
+        Some(material) => match plastic_of(rules, &material) {
+            Some(plastic) => check.plastic = Some(plastic.to_owned()),
+            None => check.lacks(&Open::UnknownPlastic {
+                material,
+                known: rules.plastics.keys().cloned().collect(),
+            }),
+        },
     }
-    match runs_along(tongue).map(|along| direction(tongue, along)) {
-        Some(Ok(direction)) => check.direction = Some(direction),
-        Some(Err(reason)) => check.missing.push(reason),
-        None => check
-            .missing
-            .push("the tip lies straight over the root in the direction of bending".to_owned()),
+    match runs_along(tongue)
+        .ok_or(Open::TipOverRoot)
+        .and_then(|along| direction(tongue, along))
+    {
+        Ok(direction) => check.direction = Some(direction),
+        Err(why) => check.lacks(&why),
     }
     // Without the direction of the layers no strain says anything.
     let Some(direction) = check.direction else {
@@ -400,8 +397,8 @@ fn check(tongue: &SnapTongue, part: Option<&Part>, rules: &SnapFitRules) -> Snap
     };
     let bent = match section::bend_tongue(part, tongue, rules.poisson_ratio) {
         Ok(bent) => bent,
-        Err(reason) => {
-            check.missing.push(reason);
+        Err(why) => {
+            check.lacks(&why);
             return check;
         }
     };
@@ -432,7 +429,7 @@ fn check(tongue: &SnapTongue, part: Option<&Part>, rules: &SnapFitRules) -> Snap
             }
         })
         .collect();
-    if let Some(own) = check.own(rules) {
+    if let Some(own) = check.own() {
         let statuses = [own.joining.status, own.opening.status];
         check.status = [SnapStatus::Breaks, SnapStatus::Fail]
             .into_iter()
@@ -472,23 +469,16 @@ pub fn snap_fit_checks(model: &ProgramModel) -> SnapFitReport {
     }
     let tongues = match SnapFitRules::library() {
         Ok(rules) => checks(model, &rules),
-        Err(error) => model
-            .snap_fits
-            .iter()
-            .map(|tongue| SnapCheck {
-                name: tongue.name.clone(),
-                part: tongue.part.clone(),
-                material: None,
-                repeated: tongue.repeated,
-                direction: None,
-                size: None,
-                joining_strain_percent: None,
-                opening_strain_percent: None,
-                plastics: Vec::new(),
-                status: SnapStatus::NotEvaluated,
-                missing: vec![format!("the library's plastics cannot be read: {error}")],
-            })
-            .collect(),
+        Err(error) => {
+            let why = Open::Rules(error);
+            let mut checks = model
+                .snap_fits
+                .iter()
+                .map(|tongue| SnapCheck::not_evaluated(tongue, None))
+                .collect::<Vec<_>>();
+            checks.iter_mut().for_each(|check| check.lacks(&why));
+            checks
+        }
     };
     SnapFitReport {
         basis: BASIS.map(str::to_owned).to_vec(),

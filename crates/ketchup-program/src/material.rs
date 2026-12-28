@@ -14,8 +14,9 @@ use crate::faces::profile_outline;
 use crate::frame;
 use crate::model::{
     Hole, Part, Pocket, ProgramBooleanKind, ProgramCut, ProgramOperation, ProgramPartBody,
+    ProgramShell,
 };
-use ketchup_geometry::linalg::{add, cross, dot, length, scale, sub};
+use ketchup_geometry::linalg::{add, cross, dot, length, point_segment_distance2, scale, sub};
 use ketchup_model::tolerance::CONTACT_FIT_MM;
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -184,33 +185,21 @@ impl Part {
     }
 
     /// Whether a point in the finished part's frame is in its solid, whichever
-    /// operations made it: its body, holes, pockets, cuts and booleans. A body
-    /// that is neither an extrusion nor fully revolved counts as its box, a
-    /// shell as solid; rounded and chamfered edges are left out.
-    pub(crate) fn solid_test(&self) -> PointTest<'_> {
-        let test = self.test(Voids::All, Some(true));
-        Box::new(move |at| test(at) != Some(false))
-    }
-
-    /// As [`Part::solid_test`], but `None` for a point where the solid is not
-    /// followed (see [`Part::known_test`]).
-    pub(crate) fn known_solid(&self) -> KnownTest<'_> {
+    /// operations made it: its body, holes, pockets, cuts, booleans and the
+    /// [`Part::hollow`] of a shell; rounded and chamfered edges are left out.
+    /// `None` as for [`Part::known_test`].
+    pub(crate) fn solid_test(&self) -> KnownTest<'_> {
         self.known_test(Voids::All)
     }
 
     /// As [`Part::solid_test`] less what `voids` leaves out, but `None` for a
     /// point where the solid is not followed: in the box of a body that is
-    /// neither an extrusion nor fully revolved, of a shell, or of a part with
-    /// a face pushed that its bounds do not follow or that something was taken
-    /// off before; and in a tool that has such a body.
+    /// neither an extrusion nor fully revolved, of a shell (but for its hollow
+    /// among all voids), or of a part with a face pushed that its bounds do not
+    /// follow or that something was taken off before; and in a tool that has
+    /// such a body.
     fn known_test(&self, voids: Voids) -> KnownTest<'_> {
-        self.test(voids, None)
-    }
-
-    /// `unsure`: the answer in a body that is not followed; `None` takes a
-    /// shell and a pushed face for one too.
-    fn test(&self, voids: Voids, unsure: Option<bool>) -> KnownTest<'_> {
-        let followed = unsure.is_some() || self.followed();
+        let followed = self.followed(voids);
         let (body, mut z): (KnownTest<'_>, _) = match &self.body {
             ProgramPartBody::Extrusion {
                 segments,
@@ -254,7 +243,7 @@ impl Part {
                 let (min, max) = self.body_bounds();
                 let body = move |at: [f64; 3]| {
                     let inside = (0..3).all(|i| (min[i]..=max[i]).contains(&at[i]));
-                    if inside { unsure } else { Some(false) }
+                    if inside { None } else { Some(false) }
                 };
                 (Box::new(body), [min[2], max[2]])
             }
@@ -297,7 +286,7 @@ impl Part {
                     // A recess in what is joined or kept is one of the part.
                     let filled = voids == Voids::Shape && !ends.contains(&index);
                     let voids = if filled { Voids::Shape } else { Voids::All };
-                    let tool = boolean.tool.test(voids, unsure);
+                    let tool = boolean.tool.known_test(voids);
                     steps.push(Box::new(move |at| {
                         let inside = tool(boolean.tool.to_local(self.to_world(*at)));
                         match boolean.kind {
@@ -310,6 +299,11 @@ impl Part {
                             },
                         }
                     }));
+                }
+                ProgramOperation::Shell(shell) if followed && voids == Voids::All => {
+                    if let Some(hollow) = self.hollow(index, shell) {
+                        steps.push(Box::new(move |at| Made::out_if(Some(hollow(*at)))));
+                    }
                 }
                 _ => {}
             }
@@ -336,11 +330,15 @@ impl Part {
     }
 
     /// Whether the body is as its profile and the faces pushed say: not hollow,
-    /// and no face pushed that is not followed or was no longer whole.
-    fn followed(&self) -> bool {
+    /// unless its [`Part::hollow`] is among the `voids`, and no face pushed
+    /// that is not followed or was no longer whole.
+    fn followed(&self, voids: Voids) -> bool {
         let mut whole = true;
-        self.operations.iter().all(|operation| match operation {
-            ProgramOperation::Shell(_) => false,
+        (self.operations.iter().enumerate()).all(|(index, operation)| match operation {
+            ProgramOperation::Shell(shell) => {
+                whole = false;
+                voids == Voids::All && self.hollow(index, shell).is_some()
+            }
             ProgramOperation::FaceOffset(offset) => whole && extent::follows(self, &offset.face),
             ProgramOperation::Mirror(_) | ProgramOperation::Hole(_) => true,
             _ => {
@@ -349,11 +347,56 @@ impl Part {
             }
         })
     }
+
+    /// Whether a point of the body is in the hollow `shell`, operation `index`,
+    /// leaves in it: no nearer than its thickness to any face left closed.
+    /// `None` unless the body is an extrusion that at most lost its edges
+    /// before, open at faces of its own.
+    fn hollow(
+        &self,
+        index: usize,
+        shell: &ProgramShell,
+    ) -> Option<impl Fn([f64; 3]) -> bool + use<>> {
+        let ProgramPartBody::Extrusion {
+            segments,
+            distance_mm,
+            caps,
+        } = &self.body
+        else {
+            return None;
+        };
+        let whole = (self.operations[..index].iter())
+            .all(|operation| matches!(operation, ProgramOperation::Finish(_)));
+        let own = |face: &String| {
+            caps.contains(face) || segments.iter().any(|segment| segment.name == *face)
+        };
+        if !whole || !shell.open.iter().all(own) {
+            return None;
+        }
+        let closed = |face: &String| !shell.open.contains(face);
+        let sides: Vec<Vec<[f64; 2]>> = (segments.iter())
+            .filter(|segment| closed(&segment.name))
+            .map(|segment| {
+                let mut side = profile_outline(std::slice::from_ref(segment));
+                side.push(segment.end_mm);
+                side
+            })
+            .collect();
+        let ends: Vec<f64> = (caps.iter().zip([0.0, *distance_mm]))
+            .filter(|(cap, _)| closed(cap))
+            .map(|(_, z)| z)
+            .collect();
+        let thickness = shell.thickness_mm;
+        Some(move |at: [f64; 3]| {
+            ends.iter().all(|z| (at[2] - z).abs() >= thickness)
+                && (sides.iter().flat_map(|side| side.windows(2))).all(|edge| {
+                    point_segment_distance2([at[0], at[1]], edge[0], edge[1]) >= thickness
+                })
+        })
+    }
 }
 
-/// Whether a point is in a solid.
-pub(crate) type PointTest<'a> = Box<dyn Fn([f64; 3]) -> bool + 'a>;
-/// As [`PointTest`]; `None` where that is not known.
+/// Whether a point is in a solid; `None` where that is not known.
 pub(crate) type KnownTest<'a> = Box<dyn Fn([f64; 3]) -> Option<bool> + 'a>;
 
 /// What of a part counts as not there.
