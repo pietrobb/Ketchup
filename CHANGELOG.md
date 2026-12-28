@@ -5,6 +5,9 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 
 ## Unreleased
 
+- A click on a lever, button or other body that ends flush with its part tells what it is and
+  what it is for. Until now the card showed only the part, because the two share one face.
+
 ## 0.7.0 — 2026-12-28
 
 **Groups and components**

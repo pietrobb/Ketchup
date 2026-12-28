@@ -3097,6 +3097,18 @@ impl KetchupApp {
         rect: Rect,
         selection: &SelectionId,
     ) -> Option<SnapshotBoundTopologicalSelection> {
+        self.topological_hit_at_screen(pointer, rect, selection)
+            .map(|(picked, _)| picked)
+    }
+
+    /// [`Self::topological_selection_at_screen`] and, on a face, where it was hit in the frame
+    /// of its part.
+    pub(crate) fn topological_hit_at_screen(
+        &self,
+        pointer: Pos2,
+        rect: Rect,
+        selection: &SelectionId,
+    ) -> Option<(SnapshotBoundTopologicalSelection, Option<[f64; 3]>)> {
         let ray = self.view_ray(pointer, rect)?;
         let snapshot = self.document.current();
         let topology_results = self.topology_results_for_snapshot(&snapshot)?;
@@ -3117,7 +3129,8 @@ impl KetchupApp {
                         ordinal,
                     },
                 )
-                .ok();
+                .ok()
+                .map(|edge| (edge, None));
         }
         let hit = projection
             .exact_surface_picks(ray)
@@ -3132,7 +3145,11 @@ impl KetchupApp {
                     ) || element.as_ref() == Some(&selection.element))
             })?;
         match selection.element {
-            ElementId::Face { .. } | ElementId::TopologicalFace(_) => hit.topological_target,
+            ElementId::Face { .. } | ElementId::TopologicalFace(_) => {
+                let placed = snapshot.resolve_instance_path(&hit.instance_path).ok()?;
+                let point = inverse_transform_point(placed.world_transform, hit.position_mm);
+                Some((hit.topological_target?, point.map(Vec3::to_array)))
+            }
             ElementId::Edge(ordinal) | ElementId::EdgeMidpoint(ordinal) => {
                 let producer_feature_id = topology_results
                     .get_render(&snapshot, selection.definition_id)?
@@ -3149,6 +3166,7 @@ impl KetchupApp {
                         },
                     )
                     .ok()
+                    .map(|edge| (edge, None))
             }
             _ => None,
         }
