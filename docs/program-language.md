@@ -66,8 +66,10 @@ once their check ended; `approx: true` marks a number read off the boxes of part
 not their boxes (a trim, a profile), and such a gap is the least one. `not_comparable` marks
 a pair only one of the two reports measured on the exact solids, or neither did while the
 edit changed one of its parts: how it sits now is unverified, even where both sides read the
-same. So it does a part in a recess (`pocket`, `removed`, `joint`) with the same depth and area
-though the edit changed one of the two: its play in the recess is not measured. So it does an issue whose check one of the reports left open (`motion_unverified`,
+same. So it does a part in a recess (`pocket`, `removed`, `joint`, or a `contact` or `gap` where one
+part reaches into the box of the other, as in the groove of a profile or a `cut()`) with the same
+numbers though the edit changed one of the two: its play in the recess is not measured, a gap is
+only the least one. So it does an issue whose check one of the reports left open (`motion_unverified`,
 `collision_unverified`, `snap_fit_not_evaluated`, `thermal_not_verified` and the like, as after opening or undo, when the
 state before is known by its boxes only, or a motion blocked by one part and not settled for another): the row of
 `motion_blocked` or `collision` has that open check on the other side,

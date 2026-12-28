@@ -290,6 +290,8 @@ pin = extrude(\"pin\", profile=[[\"a\", [{high}, 50], [{low}, 50], {{\"through\"
 
 /// Review run 1904: a pocket made wider or deeper under a part that still touches
 /// it read the same before and after, as if nothing had changed between the two.
+/// Review run 1906: so did one in a recess of an outline or a cut, which is a plain
+/// contact or gap of the solids.
 #[test]
 fn a_changed_fit_of_a_part_in_its_pocket_is_told() {
     const FAR: &str = "box(\"far\", (10, 10, 10), at=(900, 0, 0), grounded=True)\n";
@@ -308,6 +310,16 @@ fn a_changed_fit_of_a_part_in_its_pocket_is_told() {
             "subtract(board, box(\"t\", ({wide}, 60, 12), at=(50, 20, 6), tool=True))"
         ))
     };
+    let cut = |(x0, y0, x1, y1): (u32, u32, u32, u32)| {
+        seat(&format!(
+            "cut(board, profile=[({x0}, {y0}), ({x1}, {y0}), ({x1}, {y1}), ({x0}, {y1})], depth=12, name=\"seat\")"
+        ))
+    };
+    let channel = |(left, right): (u32, u32), y: i32| {
+        format!(
+            "extrude(\"board\", profile=[(0, 0), (60, 0), (60, 30), ({right}, 30), ({right}, 10), ({left}, 10), ({left}, 30), (0, 30)], distance=100, grounded=True)\nbox(\"peg\", (20, 20, 100), at=(20, {y}, 0), grounded=True)\n"
+        )
+    };
     let snug = pocket("50, 20, 70, 80", 12);
     let mut wire = Wire::new();
     let mut found = Vec::new();
@@ -321,6 +333,27 @@ fn a_changed_fit_of_a_part_in_its_pocket_is_told() {
         ),
         ("wider tool", tool(20), tool(30)),
         ("edited elsewhere", snug.clone(), format!("{snug}{FAR}")),
+        ("looser cut", cut((48, 18, 72, 82)), cut((45, 15, 75, 85))),
+        (
+            "looser channel",
+            channel((15, 45), 10),
+            channel((12, 48), 10),
+        ),
+        (
+            "channel wider on one side, off its floor",
+            channel((15, 45), 12),
+            channel((15, 48), 12),
+        ),
+        (
+            "channel, edited elsewhere",
+            channel((15, 45), 10),
+            format!("{}{FAR}", channel((15, 45), 10)),
+        ),
+        (
+            "under the channel",
+            channel((15, 45), -20),
+            channel((12, 48), -20),
+        ),
     ] {
         for (source, new) in [(from, true), (to, false)] {
             let applied = wire
@@ -361,6 +394,16 @@ fn a_changed_fit_of_a_part_in_its_pocket_is_told() {
             ("looser all round", row("not_comparable", 1200.0, 1200.0)),
             ("wider tool", row("changed", 3120.0, 2400.0)),
             ("edited elsewhere", None),
+            ("looser cut", row("not_comparable", 1200.0, 1200.0)),
+            ("looser channel", row("not_comparable", 2000.0, 2000.0)),
+            // The gap is the least one: 2 mm to the floor in both.
+            (
+                "channel wider on one side, off its floor",
+                Some(("not_comparable".to_owned(), None, None))
+            ),
+            ("channel, edited elsewhere", None),
+            // Their boxes only meet: there is no recess to be loose in.
+            ("under the channel", None),
         ]
     );
 }
