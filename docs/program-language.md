@@ -784,7 +784,9 @@ Automatic checks use native solids where machining (holes, pockets, booleans)
 or another shape change makes a part differ from its box near another part.
 Declared minimum distances are measured even when bounds are far apart. Parts
 on a hidden layer count like the shown ones; `exact_collisions.hidden_parts`
-names them, so a collision with a part nobody sees can be found.
+names them, so a collision with a part nobody sees can be found. Showing or
+hiding a tag, saving a view and showing one change no part: the exact check an
+apply left running goes on, and its answer is read with the stamp they give.
 The headless commands and window use these answers for collisions, contacts,
 joints, expectations and relations. `program action=validate expected=<stamp>`
 checks all program parts without editing; its summary distinguishes incomplete

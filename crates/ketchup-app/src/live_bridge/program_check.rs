@@ -365,8 +365,10 @@ fn unfinished(reason: &str) -> Value {
 
 /// How a client gets the verdict of a check its apply answered before.
 const EXACT_CHECK_RUNNING_NEXT: &str = "program action=report with this stamp answers busy \
-    while the check runs, then pages its exact_collisions; the next request that edits or \
-    starts a job ends the check, and the report then names exact_check_superseded.";
+    while the check runs, then pages its exact_collisions; the next request that edits the \
+    model or starts a job ends the check, and the report then names exact_check_superseded. \
+    Showing or hiding a tag and saving or showing a view leave it running: use the stamp \
+    they answer with.";
 
 /// Whether `request` leaves the document as it is, so a check an apply answered before
 /// runs on: reads, and a picture, view, selection, section or save, which an AI commonly
@@ -399,7 +401,54 @@ pub(super) const fn edits_nothing(request: &Request) -> bool {
     )
 }
 
+/// Whether `request` changes the document but not its model: what is shown of it and its
+/// saved views. The check of the model runs on, and [`LiveBridge::follow_view_changes`]
+/// takes its answer to the revision the request makes.
+pub(super) const fn changes_only_the_view(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::SaveView { .. } | Request::ShowView { .. } | Request::TagVisibility { .. }
+    )
+}
+
 impl LiveBridge {
+    /// Takes the last report of the program, with the verdict of its exact check, to the
+    /// current revision when only the view changed since, whoever changed it: a layer
+    /// switched through MCP or in the window, a view shown, or an Undo of either.
+    pub(super) fn follow_view_changes(&mut self, app: &KetchupApp) {
+        let follows = |stamp: &Stamp| {
+            stamp.mutation_epoch != app.document.mutation_epoch()
+                && stamp.document_id == app.document.current().document_id().0
+                && app.document.shows_model_of(stamp.revision)
+        };
+        if let Some((stamp, report, _, exact)) = &mut self.program_report
+            && follows(stamp)
+        {
+            *stamp = app.live_bridge_stamp();
+            if let Some(exact) = exact {
+                let shown = app.document.current();
+                ketchup_application::refresh_hidden_parts(exact, &shown, report);
+            }
+        }
+        if let Some((stamp, _)) = &mut self.program_baseline
+            && follows(stamp)
+        {
+            *stamp = app.live_bridge_stamp();
+        }
+    }
+
+    /// Ends a check whose apply already answered when `queued` needs the window or changes
+    /// the model.
+    pub(super) fn supersede_check_for(&mut self, queued: &Queued) {
+        // Another client's request would find the window busy with the check.
+        let same_client = self.session == queued.session;
+        if !(edits_nothing(&queued.request)
+            || same_client && changes_only_the_view(&queued.request))
+        {
+            self.supersede_answered_check();
+        }
+    }
+
     /// Ends a check whose apply already answered, so the request that needs the
     /// window gets it instead of busy. The report's own checks stop with it,
     /// and a report still waiting for them says they did not finish.
