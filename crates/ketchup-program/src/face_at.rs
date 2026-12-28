@@ -19,6 +19,17 @@ pub struct FaceSample<'a> {
     pub label: Option<&'a str>,
 }
 
+impl FaceSample<'_> {
+    /// Whether all of the face lies in one plane.
+    #[must_use]
+    pub fn is_flat(&self) -> bool {
+        self.corners.iter().all(|corner| {
+            let across = std::array::from_fn(|axis| corner[axis] - self.point[axis]);
+            dot(across, self.normal).abs() <= APPROXIMATION
+        })
+    }
+}
+
 impl Part {
     /// The program's name of each of `faces`: "x-" ... "z+" on a box, "start", "end" or a
     /// segment name on a profile part, "<operation>.<face>" for one an operation left. `None`

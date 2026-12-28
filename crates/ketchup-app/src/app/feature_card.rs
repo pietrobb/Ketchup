@@ -572,6 +572,48 @@ union(lid, bare)
         }
     }
 
+    /// Review run 1886: round bodies set end to end share their wall, and a click on it told
+    /// only the part. Two whole rounds did not even join: their merged wall was not valid.
+    #[test]
+    fn a_click_on_a_round_wall_shared_by_flush_bodies_names_the_one_under_it() {
+        let circle = r#"[["a", (-10, 0), (10, 0), {"center": (0, 0)}], ["b", (10, 0), (-10, 0), {"center": (0, 0)}]]"#;
+        let turned = r#"[["a", (0, -10), (0, 10), {"center": (0, 0)}], ["b", (0, 10), (0, -10), {"center": (0, 0)}]]"#;
+        let half = r#"[["a", (-10, 0), (10, 0), {"center": (0, 0)}], ["right", (10, 0), (10, 12)], ["back", (10, 12), (-10, 12)], ["left", (-10, 12), (-10, 0)]]"#;
+        // With a finished edge the exact kernel names the faces.
+        let bevel = "chamfer(stem, edges=[(\"start\", \"back\")], distance=1)\n";
+        let mut told = Vec::new();
+        let mut expected = Vec::new();
+        for (case, stem, button, finish) in [
+            ("round", circle, circle, ""),
+            ("round, turned", circle, turned, ""),
+            ("half round", half, half, ""),
+            ("half round, finished", half, half, bevel),
+        ] {
+            let mut app = app(&format!(
+                "stem = extrude(\"kryt\", profile={stem}, distance=30)\ndescribe(stem, title=\"{LID}\")\n{finish}button = extrude(\"packa\", profile={button}, distance=15, at=(0, 0, 30))\ndescribe(button, title=\"{}\", note=\"{}\")\nunion(stem, button)\nbox(\"plain\", (20, 30, 5), at=(200, 0, 0))\n",
+                LEVER[0], LEVER[1]
+            ));
+            for detached in [false, true] {
+                if detached {
+                    scale(&mut app, "plain");
+                    assert!(app.document.current_rule_program().is_none());
+                    evaluate_exact(&mut app);
+                }
+                for (z, body) in [(38.0, vec![LEVER[0]]), (15.0, vec![])] {
+                    for degrees in [245.0_f64, 290.0] {
+                        let (sin, cos) = degrees.to_radians().sin_cos();
+                        app.selection.clear();
+                        click_in_window(&mut app, [10.0 * cos, 10.0 * sin, z]);
+                        assert!(app.selection.pointed.is_some(), "{case}: {z} {degrees}");
+                        told.push((case, detached, z, shown(&mut app)));
+                        expected.push((case, detached, z, body.clone()));
+                    }
+                }
+            }
+        }
+        assert_eq!(told, expected);
+    }
+
     /// All corners of the shared face are those of the body around the other one.
     #[test]
     fn a_click_on_a_flush_body_inside_another_names_the_one_under_it() {

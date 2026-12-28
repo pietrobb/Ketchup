@@ -254,21 +254,27 @@ std::unique_ptr<NativeOperationResult> boolean_bodies_native(
       return finish(result, std::move(history));
     }
     if (operation_kind == 1) {
-      BRepAlgoAPI_Fuse operation;
-      configure_boolean(operation, target.impl().shape, tool.impl().shape);
-      operation.Build();
-      if (operation.IsDone() && !operation.HasErrors()) {
-        operation.SimplifyResult(true, true);
-      }
-      if (!operation.IsDone() || operation.HasErrors()) {
-        return error_result(STATUS_INVALID_SHAPE, "OCCT body union did not complete");
-      }
-      const TopoDS_Shape result = operation.Shape();
-      std::vector<HistoryRecord> history;
-      const ShapeIndex result_index(result);
-      append_propagated_history(history, operation, result_index, target.impl());
-      append_propagated_history(history, operation, result_index, tool.impl());
-      return finish(result, std::move(history));
+      const auto fuse = [&](bool simplified) {
+        BRepAlgoAPI_Fuse operation;
+        configure_boolean(operation, target.impl().shape, tool.impl().shape);
+        operation.Build();
+        if (simplified && operation.IsDone() && !operation.HasErrors()) {
+          operation.SimplifyResult(true, true);
+        }
+        if (!operation.IsDone() || operation.HasErrors()) {
+          return error_result(STATUS_INVALID_SHAPE, "OCCT body union did not complete");
+        }
+        const TopoDS_Shape result = operation.Shape();
+        std::vector<HistoryRecord> history;
+        const ShapeIndex result_index(result);
+        append_propagated_history(history, operation, result_index, target.impl());
+        append_propagated_history(history, operation, result_index, tool.impl());
+        return finish(result, std::move(history));
+      };
+      auto united = fuse(true);
+      // Merging the walls of round bodies set end to end can leave a face that is
+      // not valid; the union itself is, with the walls as the bodies had them.
+      return united->valid() ? std::move(united) : fuse(false);
     }
     if (operation_kind == 2) {
       BRepAlgoAPI_Common operation;
