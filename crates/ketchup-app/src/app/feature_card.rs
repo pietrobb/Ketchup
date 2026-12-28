@@ -535,6 +535,125 @@ hole(lid, "z+", at=(90, 50), diameter=4, depth=10, through=True, id="bez_popisu"
         }
     }
 
+    /// A rounded or bevelled mouth is told like the sharp one it replaced.
+    #[test]
+    fn a_click_on_a_finished_mouth_names_what_the_sharp_one_did() {
+        let source = format!(
+            r#"
+lid = box("kryt", (100, 60, 10))
+describe(lid, title="{LID}")
+recess = box("vyrez", (50, 20, 10), at=(5, 15, 6), tool=True)
+describe(recess, title="{}", note="{}")
+subtract(lid, recess, name="vyrez")
+slot = box("strbina", (30, 6, 20), at=(10, 20, -5), tool=True)
+describe(slot, title="{}", note="{}")
+subtract(lid, slot, name="strbina")
+bare = box("bez_popisu", (6, 6, 20), at=(60, 45, -5), tool=True)
+subtract(lid, bare, name="bez_popisu")
+lever = box("packa", (20, 10, 15), at=(70, 10, 10))
+describe(lever, title="{}", note="{}")
+hook = box("zubok", (4, 10, 5), at=(90, 10, 18))
+describe(hook, title="{}", note="{}")
+union(lever, hook, name="zubok")
+INNER
+union(lid, lever, name="packa")
+"#,
+            CABLE[0], CABLE[1], SLOT[0], SLOT[1], LEVER[0], LEVER[1], HOOK[0], HOOK[1]
+        );
+        for finish in ["fillet", "chamfer"] {
+            let size = if finish == "fillet" {
+                "radius=1"
+            } else {
+                "distance=1"
+            };
+            let inner = format!("{finish}(lever, edges=[[\"x+#2\", \"zubok.z+\"]], {size})");
+            let edges = [
+                // The mouth of the recess, that of the slot in the bottom and in the floor of
+                // the recess, that of the cut nothing is said of and the root of the lever.
+                (
+                    r#"["z+", "vyrez.y-"]"#,
+                    [6.0, 13.9, 8.9],
+                    [54.0, 15.1, 10.0],
+                    vec![CABLE[0]],
+                ),
+                (
+                    r#"["z-", "strbina.y-"]"#,
+                    [11.0, 18.9, 0.0],
+                    [39.0, 20.1, 1.1],
+                    vec![SLOT[0]],
+                ),
+                (
+                    r#"["vyrez.z-", "strbina.y+"]"#,
+                    [11.0, 25.9, 4.9],
+                    [39.0, 27.1, 6.0],
+                    vec![],
+                ),
+                (
+                    r#"["z+", "bez_popisu.y-"]"#,
+                    [60.0, 43.9, 8.9],
+                    [66.0, 45.1, 10.0],
+                    vec![],
+                ),
+                (
+                    r#"["z+", "packa.x-"]"#,
+                    [68.9, 11.0, 9.9],
+                    [70.1, 19.0, 11.1],
+                    vec![LEVER[0]],
+                ),
+                // Made on the lever before it was joined: inside it two described bodies meet.
+                (
+                    inner.as_str(),
+                    [88.9, 11.0, 21.9],
+                    [91.1, 19.0, 24.1],
+                    vec![LEVER[0]],
+                ),
+            ];
+            let told = edges.clone().map(|(edge, min, max, _)| {
+                let source = if edge == inner {
+                    source.replace("INNER", &inner)
+                } else {
+                    source.replace("INNER", "")
+                        + &format!("{finish}(lid, edges=[{edge}], {size})\n")
+                };
+                let mut app = app(&source);
+                let snapshot = app.document.current();
+                let part = snapshot.scene_query().into_iter().next().expect("lid");
+                let package = (app.exact.topology_results)
+                    .get_render(&snapshot, part.definition_id)
+                    .expect("exact solid");
+                let slanted = (package.face_evidence().iter())
+                    .filter(|face| face.unit_normal.iter().all(|along| along.abs() < 0.99))
+                    .map(|face| face.face_ordinal)
+                    .collect::<Vec<_>>();
+                let mut faces = faces_within(&app, min, max);
+                faces.retain(|face| slanted.contains(&face.ordinal));
+                assert_eq!(faces.len(), 1, "{finish} {edge}");
+                assert!(app.select_topological_locator(faces.remove(0)), "{edge}");
+                (edge, shown(&mut app))
+            });
+            let expected = edges.map(|(edge, _, _, expected)| (edge, expected));
+            assert_eq!(told, expected, "{finish}");
+        }
+    }
+
+    #[test]
+    fn a_click_on_the_finished_mouth_of_a_cut_names_it() {
+        for finish in ["fillet", "chamfer"] {
+            let size = if finish == "fillet" {
+                "radius=1"
+            } else {
+                "distance=1"
+            };
+            let mut app = app(&machined(&format!(
+                "{finish}(lid, edges=[[\"z+\", \"okno.s\"]], {size})\n"
+            )));
+            let mut faces = faces_within(&app, [11.0, 38.9, 8.9], [29.0, 39.99, 9.99]);
+            assert_eq!(faces.len(), 1, "{finish}");
+            assert!(app.select_topological_locator(faces.remove(0)), "{finish}");
+            assert_eq!(shown(&mut app), [HOOK[0]], "{finish}");
+        }
+    }
+
     /// What the library mills and joins is told like the rest, also under a name with a `+`,
     /// which the kernel puts between the names of faces that became one.
     #[test]
