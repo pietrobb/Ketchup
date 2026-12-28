@@ -823,6 +823,9 @@ A declared motion whose travel neither `expect_motion()` nor the `motion` of the
 call covers from end to end is no failure, but `not_assessed` lists
 `motion_travel`, and `validation.motion_travel` names the motions, their travel
 and the ranges of it that were checked.
+A measured `near_gap` leaves the summary `incomplete` until the gap is closed or
+stated as meant; `validation.near_gaps` counts them and gives the first pairs
+with the gap, the limit and the place. The issue stays a warning and blocks no edit.
 In a program with `snap_fit()`, `validation.snap_fit` says `passed`, `failed` or
 `incomplete`, names the tongues that fail with the plastics they would hold in,
 and those not evaluated with what each misses; report section `snap_fit` has the
