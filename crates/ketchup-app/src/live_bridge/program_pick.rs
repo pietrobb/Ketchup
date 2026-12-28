@@ -34,7 +34,7 @@ struct PickedFaces<'a> {
 }
 
 /// The faces of a solid in the part's own frame, by ordinal.
-fn face_samples(package: &ExactBodyPackage) -> Vec<FaceSample<'_>> {
+pub(crate) fn face_samples(package: &ExactBodyPackage) -> Vec<FaceSample<'_>> {
     let mut samples = (package.topological_references().iter())
         .filter(|reference| reference.kind == TopologicalElementKind::Face)
         .map(|face| FaceSample {

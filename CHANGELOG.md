@@ -18,7 +18,8 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   `unchecked=`; the result and the validation summary name what was left out. A bought part
   whose STEP file was not read also has to go there, or the motion stays not verified.
 - A click on a hole or slot made by hand, with the tools or by a connected AI, tells what it is
-  and, for a drilled hole, its size, and says that nothing describes its purpose. Until now the
+  and, for a drilled hole, its size as later edits left it, and says that nothing describes its
+  purpose. Until now the
   card showed only the part.
 
 ## 0.7.0 — 2026-12-28

@@ -1467,9 +1467,9 @@ box("plain", (20, 30, 40), at=(200, 0, 0))
         assert!(harness.query_by_label(&program).is_none(), "{at}");
     }
 
-    /// Review run 1896: a click in a hole drilled in the window told only of the part.
-    #[test]
-    fn a_hole_or_slot_made_by_hand_is_told_by_the_document() {
+    /// A block of 100 by 60 by 40 mm with a hole through it, one 12 mm deep and a slot 7 mm deep,
+    /// all made in the window from the top.
+    fn block_cut_by_hand() -> (KetchupApp, OccurrenceId) {
         let mut app = KetchupApp::new();
         app.window.decimal = crate::length_input::DecimalSeparator::Comma;
         let block = crate::drawn_shape::tests::blocks(&mut app, &[Transform::identity()])[0];
@@ -1484,7 +1484,14 @@ box("plain", (20, 30, 40), at=(200, 0, 0))
             app.cancel_or_deselect(false);
             evaluate_exact(&mut app);
         }
-        let corners = [[60.0, 20.0], [90.0, 20.0], [90.0, 26.0], [60.0, 26.0]];
+        sink(&mut app, [60.0, 20.0], [90.0, 26.0], "-7");
+        assert!(app.document.current_rule_program().is_none());
+        (app, block)
+    }
+
+    /// Draws a rectangle on the top of the block and pushes it in.
+    fn sink(app: &mut KetchupApp, [left, front]: [f64; 2], [right, back]: [f64; 2], by: &str) {
+        let corners = [[left, front], [right, front], [right, back], [left, back]];
         let segments = (0..4).map(|index| ProfileSegment::Line {
             start_mm: corners[index],
             end_mm: corners[(index + 1) % 4],
@@ -1497,37 +1504,48 @@ box("plain", (20, 30, 40), at=(200, 0, 0))
             "model-default-box",
             "model-default-profile"
         ));
-        app.set_push_pull_distance_input("-7");
+        push(app, by);
+    }
+
+    /// Push/Pull of what is picked.
+    fn push(app: &mut KetchupApp, by: &str) {
+        app.set_push_pull_distance_input(by);
         assert!(app.start_preview(), "{}", app.digest);
         assert!(app.confirm_preview_and_wait(), "{}", app.digest);
-        evaluate_exact(&mut app);
-        assert!(app.document.current_rule_program().is_none());
+        evaluate_exact(app);
+    }
 
+    /// The faces of the block by their centres.
+    fn faces(app: &KetchupApp, block: OccurrenceId) -> Vec<([f64; 3], TopologicalPickLocator)> {
+        let snapshot = app.document.current();
+        let definition = snapshot.occurrence(block).expect("block").definition_id();
+        let package = (app.exact.topology_results)
+            .get_render(&snapshot, definition)
+            .expect("exact solid");
+        (package.face_evidence().iter())
+            .map(|face| {
+                let locator = TopologicalPickLocator {
+                    instance_path: InstancePath::root(block),
+                    producer_feature_id: package.producer_feature_id(),
+                    kind: ketchup_model::topology::TopologicalElementKind::Face,
+                    ordinal: face.face_ordinal,
+                };
+                (face.centroid_mm, locator)
+            })
+            .collect()
+    }
+
+    /// Review run 1896: a click in a hole drilled in the window told only of the part.
+    #[test]
+    fn a_hole_or_slot_made_by_hand_is_told_by_the_document() {
+        let (mut app, block) = block_cut_by_hand();
         let path = InstancePath::root(block);
-        let faces = |app: &KetchupApp| {
-            let snapshot = app.document.current();
-            let definition = snapshot.occurrence(block).expect("block").definition_id();
-            let package = (app.exact.topology_results)
-                .get_render(&snapshot, definition)
-                .expect("exact solid");
-            (package.face_evidence().iter())
-                .map(|face| {
-                    let locator = TopologicalPickLocator {
-                        instance_path: path.clone(),
-                        producer_feature_id: package.producer_feature_id(),
-                        kind: ketchup_model::topology::TopologicalElementKind::Face,
-                        ordinal: face.face_ordinal,
-                    };
-                    (face.centroid_mm, locator)
-                })
-                .collect::<Vec<_>>()
-        };
         let through = ("through_hole", "feature-kind-through-hole", ["6", ""]);
         let blind = ("hole", "feature-kind-hole", ["4,5", "12"]);
         // How deep the slot is, its tool does not tell: it reaches past the face.
         let slot = ("cut", "feature-kind-cut", ["", ""]);
         let mut told = [0; 4];
-        for (centre, face) in faces(&app) {
+        for (centre, face) in faces(&app, block) {
             assert!(app.select_topological_locator(face));
             let inside = |[left, right]: [f64; 2]| (left..=right).contains(&centre[0]);
             let of_part = centre[2] < 0.1
@@ -1615,11 +1633,153 @@ box("plain", (20, 30, 40), at=(200, 0, 0))
         .to_owned();
         scale(&mut app, &name);
         evaluate_exact(&mut app);
-        let (_, wall) = (faces(&app).into_iter())
+        let (_, wall) = (faces(&app, block).into_iter())
             .find(|([x, _, z], _)| (16.0..24.0).contains(x) && (5.0..35.0).contains(z))
             .expect("the wall of the hole");
         assert!(app.select_topological_locator(wall));
         assert_cut_told(&mut app, "cut", "feature-kind-cut", ["", ""], "stretched");
+    }
+
+    /// Review run 1898: after a later Push/Pull a hole was told as deep as it was drilled, or not
+    /// at all.
+    #[test]
+    fn a_hole_made_by_hand_is_told_as_deep_as_later_edits_leave_it() {
+        const TOP: [f64; 3] = [50.0, 30.0, 40.0];
+        const FLOOR: [f64; 3] = [40.0, 30.0, 28.0];
+        const BOTTOM: [f64; 3] = [50.0, 30.0, 0.0];
+        let lower_top = [50.0, 30.0, 35.0];
+        let hole = |depth: &'static str| ("hole", "feature-kind-hole", ["4,5", depth]);
+        let through = |diameter| ("through_hole", "feature-kind-through-hole", [diameter, ""]);
+        let cut = ("cut", "feature-kind-cut", ["", ""]);
+        for (pushes, expected, has_floor) in [
+            (vec![(TOP, "-5")], hole("7"), true),
+            (vec![(TOP, "10")], hole("22"), true),
+            (vec![(TOP, "-5"), (lower_top, "10")], hole("17"), true),
+            (vec![(FLOOR, "-3")], hole("15"), true),
+            (vec![(FLOOR, "3")], hole("9"), true),
+            // The bottom of the block comes above the floor of the hole.
+            (vec![(BOTTOM, "-30")], through("4,5"), false),
+        ] {
+            let (mut app, block) = block_cut_by_hand();
+            for (at, by) in &pushes {
+                // The slot draws the centre of the top aside.
+                let near = |centre: &[f64; 3]| {
+                    let off = |axis: usize| (centre[axis] - at[axis]).abs();
+                    off(0) < 2.0 && off(1) < 2.0 && off(2) < 0.1
+                };
+                let (_, face) = (faces(&app, block).into_iter())
+                    .find(|(centre, _)| near(centre))
+                    .expect("the face to push");
+                assert!(app.select_topological_locator(face));
+                push(&mut app, by);
+                let snapshot = app.document.current();
+                let last = snapshot.features().last().expect("push").kind();
+                assert!(matches!(last, FeatureKind::FaceOffset { .. }), "{last:?}");
+            }
+            let all = faces(&app, block);
+            let heights = || all.iter().map(|(centre, _)| centre[2]);
+            let ends = [
+                heights().fold(f64::INFINITY, f64::min),
+                heights().fold(f64::NEG_INFINITY, f64::max),
+            ];
+            let mut told = [0; 4];
+            for (centre, face) in all {
+                let at = format!("{pushes:?}: {centre:?}");
+                assert!(app.select_topological_locator(face));
+                let is_at = |axis: usize, sides: [f64; 2]| {
+                    sides.iter().any(|side| (centre[axis] - side).abs() < 0.1)
+                };
+                let (index, expected) =
+                    if is_at(0, [0.0, 100.0]) || is_at(1, [0.0, 60.0]) || is_at(2, ends) {
+                        (0, None)
+                    } else if (16.0..24.0).contains(&centre[0]) {
+                        (1, Some(through("6")))
+                    } else if (37.0..43.0).contains(&centre[0]) {
+                        (2, Some(expected))
+                    } else {
+                        (3, Some(cut))
+                    };
+                told[index] += 1;
+                match expected {
+                    Some((kind, key, sizes)) => assert_cut_told(&mut app, kind, key, sizes, &at),
+                    None => assert!(
+                        LiveBridge::selected_context(&app)["card"]["feature"].is_null(),
+                        "{at}"
+                    ),
+                }
+            }
+            assert_eq!([told[0], told[3]], [6, 5], "{pushes:?}");
+            // A pulled face can leave the wall of a hole in it in two pieces.
+            assert!(
+                told[1] > 0 && told[2] > usize::from(has_floor),
+                "{pushes:?}: {told:?}"
+            );
+        }
+    }
+
+    /// A pocket milled round the mouth of a hole leaves it shallower, a chamfer of its rim does
+    /// not.
+    #[test]
+    fn a_hole_made_by_hand_keeps_its_depth_under_a_chamfer_but_not_under_a_pocket() {
+        for (chamfer, pocket, depth) in [(false, true, "7"), (true, false, "12"), (true, true, "7")]
+        {
+            let (mut app, block) = block_cut_by_hand();
+            if chamfer {
+                let snapshot = app.document.current();
+                let definition = snapshot.occurrence(block).expect("block").definition_id();
+                let package = Arc::clone(
+                    (app.exact.topology_results.get_render(&snapshot, definition))
+                        .expect("exact solid"),
+                );
+                let centre = |ordinal: &u32| {
+                    let mut faces = package.face_evidence().iter();
+                    let face = faces.find(|face| face.face_ordinal == *ordinal);
+                    face.expect("face").centroid_mm
+                };
+                let rim = (package.edge_evidence().iter())
+                    .find(|edge| {
+                        let sides = edge.adjacent_face_ordinals.iter().map(centre);
+                        let sides = sides.collect::<Vec<_>>();
+                        sides.iter().any(|side| side[2] > 39.9)
+                            && (sides.iter())
+                                .any(|side| (side[0] - 40.0).abs() < 0.5 && side[2] < 39.0)
+                    })
+                    .expect("the rim of the hole");
+                let rim = TopologicalPickLocator {
+                    instance_path: InstancePath::root(block),
+                    producer_feature_id: package.producer_feature_id(),
+                    kind: ketchup_model::topology::TopologicalElementKind::Edge,
+                    ordinal: rim.edge_ordinal,
+                };
+                assert!(
+                    app.prepare_general_finish(rim, GeneralFinishKind::Chamfer, 1.0),
+                    "{}",
+                    app.digest
+                );
+                assert!(
+                    app.confirm_general_finish() || app.wait_for_confirmation(),
+                    "{}",
+                    app.digest
+                );
+                evaluate_exact(&mut app);
+            }
+            if pocket {
+                sink(&mut app, [34.0, 24.0], [46.0, 36.0], "-5");
+            }
+            let at = format!("chamfer {chamfer}, pocket {pocket}");
+            // The wall of the hole and its floor, below the chamfer and the pocket.
+            let of_hole = (faces(&app, block).into_iter())
+                .filter(|([x, y, z], _)| {
+                    (x - 40.0).abs() < 0.5 && (y - 30.0).abs() < 0.5 && (27.0..34.9).contains(z)
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(of_hole.len(), 2, "{at}");
+            for (_, face) in of_hole {
+                assert!(app.select_topological_locator(face));
+                let sizes = ["4,5", depth];
+                assert_cut_told(&mut app, "hole", "feature-kind-hole", sizes, &at);
+            }
+        }
     }
 
     #[test]
