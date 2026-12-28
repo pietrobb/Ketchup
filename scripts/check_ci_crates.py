@@ -14,7 +14,9 @@ names (review 2026-10-24 CI-20): not a job or step whose `if:` asks for the nigh
 `schedule` or a manual `workflow_dispatch` (directly or through an env variable
 set from it) without naming `pull_request` or `push`, not one with
 `continue-on-error` other than `false`, and not a `cargo test` given a test name
-filter, `--ignored` or `--list` after `--`.
+filter, `--ignored` or `--list` after `--`. A job on macOS alone counts although it is
+nightly: a pull request's macOS steps run on the owner's Mac before its merge (AGENTS.md
+section 8, owner 2026-12-28).
 
 Each crate is also checked on its systems (review 2026-10-29 CI-62: the crates
 with OCCT were compiled on Windows only, so code for the other systems broke
@@ -170,7 +172,10 @@ def running_steps(job):
 def pull_request_steps(job, nightly):
     """The steps of a job that can fail a pull request: none when the job's own head cannot."""
     head, *steps = STEP.split(job)
-    if not fails_a_pull_request(head.split("\n    steps:", 1)[0], nightly):
+    own = head.split("\n    steps:", 1)[0]
+    if job_systems(job) == {"macOS"} and not NEVER.search(own):
+        own = CONDITION.sub("", own)
+    if not fails_a_pull_request(own, nightly):
         return []
     return [step for step in steps if fails_a_pull_request(step, nightly)]
 
