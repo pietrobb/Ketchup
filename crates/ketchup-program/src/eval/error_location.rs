@@ -2,6 +2,7 @@
 //! the lines around it and the calls that led there.
 use serde::{Deserialize, Serialize};
 use starlark::codemap::FileSpan;
+use starlark::syntax::AstModule;
 
 /// Lines shown on each side of the failing line.
 const CONTEXT_LINES: usize = 2;
@@ -54,6 +55,20 @@ fn position(span: &FileSpan) -> Position {
         line: begin.line + 1,
         column: begin.column + 1,
     }
+}
+
+/// Parses `source` (the program named `file_name`), or tells the error where the program
+/// ends when it does not close a bracket.
+pub(super) fn parse(file_name: &str, source: &str) -> Result<AstModule, starlark::Error> {
+    AstModule::parse(file_name, source.to_owned(), &super::dialect()).map_err(|error| {
+        // Before a trailing newline the parser reports an unclosed bracket at 1:1;
+        // without it the same error points at the program's real end.
+        let trimmed = source.trim_end();
+        match AstModule::parse(file_name, trimmed.to_owned(), &super::dialect()) {
+            Err(located) if trimmed.len() < source.len() => located,
+            _ => error,
+        }
+    })
 }
 
 /// Locates `error` in `source` (the program named `file_name`), or `None`

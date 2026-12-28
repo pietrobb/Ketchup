@@ -39,6 +39,7 @@ pub mod joint_check;
 pub mod joint_kind;
 pub mod load_path;
 pub mod loads;
+mod loop_overwrites;
 mod material;
 pub mod member_check;
 pub mod model;
@@ -102,6 +103,7 @@ pub fn check_time_limit(total: std::time::Duration) -> ProgramError {
     }
 }
 
+pub use loop_overwrites::{LOOP_OVERWRITES_VARIABLE, LoopOverwrite};
 pub use model::{
     ProgramFeature, ProgramFeatureKind, ProgramFeatureParameter, ProgramModel,
     ProgramParameterValueType, ProgramPartBody, ProgramProfileSegment,
@@ -318,7 +320,7 @@ impl Report {
             unread_supports: unread_supports::UnreadSupports::of(&evaluated.model),
             checks_pending: false,
         };
-        report.set_issues(vec![Issue {
+        let mut issues = vec![Issue {
             severity: Severity::Warning,
             kind: CHECKS_UNVERIFIED,
             parts: Vec::new(),
@@ -330,14 +332,16 @@ impl Report {
             hint: "Ask for the report again, or check fewer parts at a time.".to_owned(),
             source_lines: Vec::new(),
             subject: None,
-        }]);
+        }];
+        issues.extend(loop_overwrites::issues(&evaluated.loop_overwrites));
+        report.set_issues(issues);
         report
     }
 
     /// Takes the issues and relations [`refine`] re-derived. Refining checks
     /// collisions and relations only, so a report whose checks stopped keeps
     /// saying that joints and loads were not checked, and the issues of its
-    /// loads, cutting plans, thermal checks and snap-fit tongues stay.
+    /// loads, cutting plans, thermal checks, snap-fit tongues and loops stay.
     pub fn apply_refined(&mut self, refined: Refined) {
         let mut issues = refined.issues;
         issues.extend(
@@ -360,6 +364,7 @@ impl Report {
                         thermal::THERMAL_NOT_VERIFIED,
                         snap_fit::SNAP_FIT_FAILED,
                         snap_fit::SNAP_FIT_NOT_EVALUATED,
+                        LOOP_OVERWRITES_VARIABLE,
                     ]
                     .contains(&issue.kind)
                 })
@@ -545,6 +550,7 @@ pub fn report(evaluated: &Evaluated) -> Report {
     issues.extend(thermal.issues());
     let snap_fit = snap_fit::snap_fit_checks(&evaluated.model);
     issues.extend(snap_fit.issues());
+    issues.extend(loop_overwrites::issues(&evaluated.loop_overwrites));
     let (relations, truncated) = relations::relations_with_faces(
         &evaluated.model,
         &issues,
@@ -614,6 +620,7 @@ pub fn report_before_exact(evaluated: &Evaluated) -> Report {
     issues.extend(report.thermal.issues());
     issues.extend(report.snap_fit.issues());
     issues.extend(cutting::issues(&report.bom.cutting));
+    issues.extend(loop_overwrites::issues(&evaluated.loop_overwrites));
     report.set_issues(issues);
     report
 }
