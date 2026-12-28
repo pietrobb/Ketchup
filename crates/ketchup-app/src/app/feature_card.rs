@@ -477,7 +477,9 @@ hole(lid, "z+", at=(90, 50), diameter=4, depth=10, through=True, id="bez_popisu"
             "pin = hole(lid, \"z+\", at=(65, 23), diameter=3, depth=8, id=\"cap\")\ndescribe(pin, title=\"{}\", note=\"{}\")\n",
             LEVER[0], LEVER[1]
         );
-        let mut app = app(&machined(&inner));
+        let after = machined(&inner);
+        let before = machined("").replace("groove = pocket", &format!("{inner}groove = pocket"));
+        assert_ne!(before, machined(""));
         let clicks = [
             // The middle and the rim of the round hole.
             ([20.0, 20.0, 10.0], vec![CABLE[0]]),
@@ -492,15 +494,16 @@ hole(lid, "z+", at=(90, 50), diameter=4, depth=10, through=True, id="bez_popisu"
             ([90.0, 50.0, 10.0], vec![]),
             ([40.0, 0.0, 10.0], vec![]),
         ];
-        let told = clicks.clone().map(|(point, _)| {
-            app.selection.clear();
-            let kind = click_in_window(&mut app, point);
-            (point, kind, shown(&mut app))
-        });
-        assert_eq!(
-            told,
-            clicks.map(|(point, expected)| (point, Some(Edge), expected))
-        );
+        for source in [after, before] {
+            let mut app = app(&source);
+            let told = clicks.clone().map(|(point, _)| {
+                app.selection.clear();
+                let kind = click_in_window(&mut app, point);
+                (point, kind, shown(&mut app))
+            });
+            let expected = (clicks.clone()).map(|(point, expected)| (point, Some(Edge), expected));
+            assert_eq!(told, expected, "{source}");
+        }
     }
 
     #[test]
