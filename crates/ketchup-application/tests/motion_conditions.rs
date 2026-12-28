@@ -506,3 +506,79 @@ box('open',(50,50,700),at=(480,-260,0),grounded=True)
         );
     }
 }
+
+/// A drawer on a runner with a knob screwed to its side, past a post that the
+/// drawer clears by 5 mm and the knob does not.
+const KNOB: &str = r#"
+runner=box("runner",(40,900,20),grounded=True)
+drawer=box("drawer",(400,450,150),at=(0,0,20))
+knob=box("knob",(30,30,30),at=(400,410,80))
+joint(drawer,knob,kind="screw",name="knob screw")
+box("post",(20,30,300),at=(405,600,0),grounded=True)
+"#;
+const PULL: &str = "motion=slide((0,1,0),0,400))\n";
+
+/// Review run 1883: the knob screwed to the drawer was left standing when the
+/// drawer was pulled, and the motion passed.
+#[test]
+fn a_part_fastened_to_the_moving_one_but_not_moving_with_it_leaves_the_motion_open() {
+    let _turn = crate::integration_support::file_turn();
+    let alone = format!("{KNOB}joint(runner,drawer,kind='motion',name='pull',{PULL}");
+    let (issues, motions) = check(format!("{alone}expect_motion('pull')\n"));
+    assert_eq!(motions[0]["state"], "incomplete", "{issues:?} {motions}");
+    assert_eq!(issues.len(), 1, "{issues:?} {motions}");
+    assert_eq!(issues[0].kind, "motion_unverified");
+    assert_eq!(issues[0].parts, ["knob"]);
+    assert!(issues[0].message.contains("knob screw"), "{issues:?}");
+
+    // The one-off check of the same motion says so too.
+    let mut session = DocumentSession::new(SessionSettings::default());
+    session
+        .apply_rule_program(program(alone.clone()), false)
+        .unwrap();
+    let held = session.rule_program().unwrap();
+    let (evaluated, _) =
+        ketchup_program::run(&held.file_name, &held.source, &held.overrides).unwrap();
+    let once = verify_rule_program_motion(
+        &session.snapshot(),
+        &evaluated.model,
+        &ProgramMotionCheck {
+            name: "pull".into(),
+            from: 0.,
+            to: 400.,
+        },
+        None,
+        Duration::from_secs(600),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let left = &once["not_evaluated"][0];
+    assert_eq!(left["part"], "knob", "{once}");
+    assert_eq!(left["joint"], "knob screw", "{once}");
+    assert_eq!(once["complete"], false, "{once}");
+
+    let (issues, motions) = check(format!("{alone}expect_motion('pull',ignore=[knob])\n"));
+    assert!(issues.is_empty(), "{issues:?} {motions}");
+    assert_eq!(motions[0]["state"], "passed", "{motions}");
+
+    let (issues, motions) = check(format!(
+        "{KNOB}front=group('front',[drawer,knob])\njoint(runner,front,kind='motion',name='pull',{PULL}expect_motion('pull')\n"
+    ));
+    assert_eq!(issues.len(), 1, "{issues:?} {motions}");
+    assert_eq!(issues[0].kind, "motion_blocked");
+    assert_eq!(issues[0].parts, ["knob", "post"]);
+}
+
+/// What is fastened to the standing side too, such as a hinge, stands with it.
+#[test]
+fn a_part_fastened_to_both_sides_of_a_motion_or_sliding_on_it_does_not_leave_it_open() {
+    let _turn = crate::integration_support::file_turn();
+    let hinged = "joint(door,hinge,kind='screw')\njoint(hinge,side,kind='screw')\n";
+    let (issues, motions) = check(format!("{DOOR}{hinged}{TWO_MM}"));
+    assert!(issues.is_empty(), "{issues:?} {motions}");
+    assert_eq!(motions[0]["state"], "passed", "{motions}");
+
+    let slides = "runner=box('runner',(40,900,20))\ndrawer=box('drawer',(400,450,150),at=(0,0,20))\nbase=box('base',(400,900,20),at=(0,0,-20),grounded=True)\njoint(runner,drawer,kind='drawer runner')\njoint(base,runner,kind='screw')\njoint(base,drawer,kind='motion',name='pull',motion=slide((0,1,0),0,400))\nexpect_motion('pull')\n";
+    let (issues, motions) = check(slides.to_owned());
+    assert!(issues.is_empty(), "{issues:?} {motions}");
+    assert_eq!(motions[0]["state"], "passed", "{motions}");
+}

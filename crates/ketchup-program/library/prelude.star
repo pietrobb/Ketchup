@@ -2706,8 +2706,10 @@ def slot_profile(name, designation, length, section = None, section_source = Non
 #     tests it on the exact solids and exact_collisions.motions gives the result.
 #     motion_blocked (error) names both parts, the position, the measured and the
 #     required mm; motion_unverified (warning) is never a pass: a bought part whose
-#     STEP file was not read leaves it so, unless ignore= lists it. Other motions
-#     stay at their modeled position.
+#     STEP file was not read leaves it so, unless ignore= lists it. So does a part
+#     joined to the moving one by a fastening joint() but not moving with it: move a
+#     group([drawer, front, knob]), not the drawer alone. Other motions stay at
+#     their modeled position.
 #     E.g. expect_motion("swing", clearance=2, ignore=[hinge_top, hinge_bottom])
 # The other helpers are built on one generic builtin:
 #   expect(name, terms=[(coefficient, measure), ...], op="==", value=0,

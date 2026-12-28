@@ -1,11 +1,14 @@
 //! Program poses use the canonical kinematics, separately from reference geometry.
-use crate::{ProgramModel, frame, model::ProgramInstance};
+use crate::{
+    ProgramModel, frame,
+    model::{Joint, ProgramInstance},
+};
 use ketchup_model::{
     assembly_joint::{AssemblyJointAxis, AssemblyJointKind, AssemblyJointLimits},
     document::Transform,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct ProgramMotion {
@@ -191,6 +194,26 @@ impl ProgramMotion {
     }
 }
 
+/// What `ties` lead to from the parts `from`, directly or through others, each
+/// with the joint that leads to it; a barred part is neither named nor passed.
+fn fastened_to<'m>(
+    from: &BTreeSet<String>,
+    ties: &BTreeMap<&'m str, Vec<(&'m str, &'m Joint)>>,
+    barred: impl Fn(&str) -> bool,
+) -> BTreeMap<&'m str, &'m Joint> {
+    let mut reached = BTreeMap::new();
+    let mut pending: Vec<&str> = from.iter().map(String::as_str).collect();
+    while let Some(part) = pending.pop() {
+        for &(next, joint) in ties.get(part).into_iter().flatten() {
+            if !barred(next) && !reached.contains_key(next) {
+                reached.insert(next, joint);
+                pending.push(next);
+            }
+        }
+    }
+    reached
+}
+
 impl ProgramModel {
     /// Includes the endpoint itself, groups and all their leaf members.
     pub fn member_names(&self, endpoint: &str) -> BTreeSet<String> {
@@ -204,6 +227,27 @@ impl ProgramModel {
             }
         }
         names
+    }
+
+    /// The parts fastened to those `moving` that a motion against `anchor`
+    /// leaves standing where they are, each with the joint that leads to it.
+    /// A part that the standing side holds too is not among them; the standing side is the anchor, what is grounded and what is
+    /// fastened to either.
+    #[must_use]
+    pub fn left_behind(&self, anchor: &str, moving: &BTreeSet<String>) -> BTreeMap<&str, &Joint> {
+        let mut ties: BTreeMap<&str, Vec<(&str, &Joint)>> = BTreeMap::new();
+        for joint in self.joints.iter().filter(|joint| joint.fastens()) {
+            let [a, b] = joint.parts.each_ref().map(String::as_str);
+            ties.entry(a).or_default().push((b, joint));
+            ties.entry(b).or_default().push((a, joint));
+        }
+        let mut standing = self.member_names(anchor);
+        standing.extend(self.grounded_parts());
+        standing.retain(|part| !moving.contains(part));
+        let held = fastened_to(&standing, &ties, |part| moving.contains(part));
+        fastened_to(moving, &ties, |part| {
+            moving.contains(part) || standing.contains(part) || held.contains_key(part)
+        })
     }
 
     /// Every motion the conditions of the program cover, with its travel.

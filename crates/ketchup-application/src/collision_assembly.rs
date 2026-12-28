@@ -94,6 +94,7 @@ pub fn verify_rule_program_assembly(
                 absent: &absent,
                 allow_contact: true,
                 clearance_mm: 0.0,
+                fastened_moves: false,
             },
             worker_path.clone(),
             timeout.saturating_sub(started.elapsed()),

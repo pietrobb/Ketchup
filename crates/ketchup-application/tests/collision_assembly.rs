@@ -119,6 +119,22 @@ fn rigid_group_checks_every_member_against_preinstalled_parts() {
     );
 }
 
+/// Review run 1883: what the inserted part is then screwed to already stands
+/// there; only in a motion of the finished product would it have to move along.
+#[test]
+fn a_part_may_be_inserted_against_the_part_it_is_then_screwed_to() {
+    let _turn = crate::integration_support::file_turn();
+    let mut session = DocumentSession::default();
+    apply(
+        &mut session,
+        &format!(
+            "{GEOMETRY}p=box('plate',(2,2,2),at=(22,0,0))\njoint(b,p,kind='screw')\n{INSERT}{STOP}"
+        ),
+    );
+    let report = check(&session);
+    assert_eq!(report["state"], "passed", "{report}");
+}
+
 /// Review runs 1747 and 1749: an insertion goes through the concept version of
 /// the part, not through a real part, shown or hidden.
 #[test]
