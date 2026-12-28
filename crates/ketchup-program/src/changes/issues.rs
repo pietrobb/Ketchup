@@ -17,7 +17,8 @@ use crate::validate::{
     PURCHASED_ASSEMBLY_CONTACT, Severity,
 };
 use crate::workshop::{
-    CUTTER_TOO_WIDE, DRILL_MISSING, INNER_CORNER_TOO_TIGHT, TOOL_TOO_SHORT, WALL_TOO_THIN,
+    CUTTER_TOO_WIDE, DRILL_MISSING, INNER_CORNER_TOO_TIGHT, TOOL_TOO_SHORT, Unchecked,
+    WALL_TOO_THIN,
 };
 use crate::{LOOP_OVERWRITES_VARIABLE, Report};
 use serde_json::json;
@@ -205,6 +206,8 @@ pub(super) fn issue_changes(
         relations: [by_parts(before, renames), by_parts(after, &Renames::new())],
     };
     let edited = edited(before, renames, after);
+    let kept = Renames::new();
+    let unchecked = [unchecked(before, renames), unchecked(after, &kept)];
     let present: [BTreeSet<&str>; 2] = [
         (before.part_prints.keys())
             .map(|name| now(renames, name))
@@ -267,12 +270,22 @@ pub(super) fn issue_changes(
                 _ => false,
             }
         };
-        let change = if not_comparable {
+        let mut said = sides.map(|side| side.map(|issue| issue.message.clone()));
+        // The workshop's checks leave no issue when they are not made.
+        let unmade = row.missing().and_then(|side| {
+            let part = row.about.parts.first()?;
+            let told = unchecked[1 - side].get(part)?;
+            let why =
+                (unchecked[side].get(part)?).why(issue.kind, issue.subject.as_deref(), told)?;
+            said[side] = Some(format!("not checked: {why}"));
+            Some(())
+        });
+        let change = if not_comparable || unmade.is_some() {
             ChangeKind::NotComparable
         } else {
             kind_of(row.sides[0].is_some(), row.sides[1].is_some())
         };
-        changes.push(told_as(change, issue, &row.about, sides));
+        changes.push(told_as(change, issue, &row.about, said));
     }
     for (index, row) in open.iter().enumerate() {
         let Some(issue) = row.sides[1].or(row.sides[0]) else {
@@ -287,7 +300,8 @@ pub(super) fn issue_changes(
         } else {
             ChangeKind::NotComparable
         };
-        changes.push(told_as(change, issue, &row.about, row.sides));
+        let said = (row.sides).map(|side| side.map(|issue| issue.message.clone()));
+        changes.push(told_as(change, issue, &row.about, said));
     }
     // What is wrong now before what was put right, errors first; what the edit
     // may have nothing to do with last.
@@ -301,11 +315,18 @@ pub(super) fn issue_changes(
     changes
 }
 
+/// The checks of `workshop()` not made, by the names the parts have now.
+fn unchecked<'a>(report: &'a Report, renames: &'a Renames) -> BTreeMap<&'a str, &'a Unchecked> {
+    (report.unchecked.iter())
+        .map(|(name, unchecked)| (now(renames, name), unchecked))
+        .collect()
+}
+
 fn told_as(
     change: ChangeKind,
     issue: &Issue,
     about: &About<'_>,
-    [was, is]: [Option<&Issue>; 2],
+    [was, is]: [Option<String>; 2],
 ) -> Change {
     Change {
         change,
@@ -313,8 +334,8 @@ fn told_as(
         severity: Some(issue.severity),
         joint: None,
         parts: about.parts.iter().map(|&part| part.to_owned()).collect(),
-        before: was.map(|issue| json!(issue.message)),
-        after: is.map(|issue| json!(issue.message)),
+        before: was.map(|message| json!(message)),
+        after: is.map(|message| json!(message)),
     }
 }
 

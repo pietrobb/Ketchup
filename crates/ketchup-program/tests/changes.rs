@@ -2225,6 +2225,182 @@ fn a_thin_wall_behind_a_hole_the_other_report_left_open_is_not_blamed_on_the_edi
     }
 }
 
+/// Review run 1912: a finding of the workshop's checks read as put right by an
+/// edit after which the check could not be made, and as brought by the way back.
+#[test]
+fn a_workshop_finding_only_one_report_could_check_is_neither_repaired_nor_spoiled() {
+    use ChangeKind::{Added, NotComparable, Removed};
+    const PLATE: &str = "p = box('plate', (200, 100, 18), grounded=True)\n";
+    const SEAT: &str =
+        "subtract(p, box('t', (20, 20, 10), at=(160, 40, 9), tool=True), name='seat')\n";
+    let program = |shop: &str, machining: &str| format!("{shop}\n{PLATE}{machining}\n");
+    let pocket = |rect: &str| format!("pocket(p, 'z+', rect=({rect}), depth=10, id='win')\n");
+    let hole = |diameter: u32, depth: u32| {
+        format!("hole(p, 'z+', at=(50, 50), diameter={diameter}, depth={depth}, id='h')\n")
+    };
+    let seated = |machining: &str| format!("{machining}{SEAT}");
+    let walls = "workshop(cutters=[(8, 20)], corner_radius=4, min_wall=4)";
+    let unlimited = "workshop(cutters=[(8, 20)], corner_radius=4)";
+    let corners = "workshop(cutters=[(20, 20)], corner_radius=1)";
+    let short = "workshop(cutters=[(8, 5)], corner_radius=4)";
+    let drills = "workshop(drills=[(8, 12)])";
+    let (thin, clear, slot) = (
+        pocket("1, 30, 110, 70"),
+        pocket("20, 30, 110, 70"),
+        pocket("20, 30, 110, 36"),
+    );
+    let through = "hole(p, 'z+', at=(50, 50), diameter=8, depth=18, through=True, id='h')\n";
+    let mut failed = Vec::new();
+    for (what, kind, before, after, change) in [
+        (
+            "wall, seat",
+            "wall_too_thin",
+            program(walls, &thin),
+            program(walls, &seated(&thin)),
+            NotComparable,
+        ),
+        (
+            "wall, no limit",
+            "wall_too_thin",
+            program(walls, &thin),
+            program(unlimited, &thin),
+            NotComparable,
+        ),
+        (
+            "wall, no workshop",
+            "wall_too_thin",
+            program(walls, &thin),
+            program("", &thin),
+            NotComparable,
+        ),
+        (
+            "wall, moved",
+            "wall_too_thin",
+            program(walls, &thin),
+            program(walls, &clear),
+            Removed,
+        ),
+        (
+            "wall, no pocket",
+            "wall_too_thin",
+            program(walls, &thin),
+            program(walls, ""),
+            Removed,
+        ),
+        (
+            "corner, seat",
+            "inner_corner_too_tight",
+            program(corners, &clear),
+            program(corners, &seated(&clear)),
+            NotComparable,
+        ),
+        (
+            "corner, cutter",
+            "inner_corner_too_tight",
+            program(corners, &clear),
+            program(unlimited, &clear),
+            Removed,
+        ),
+        (
+            "slot, seat",
+            "cutter_too_wide",
+            program(unlimited, &slot),
+            program(unlimited, &seated(&slot)),
+            NotComparable,
+        ),
+        (
+            "slot, no cutters",
+            "cutter_too_wide",
+            program(unlimited, &slot),
+            program(drills, &slot),
+            NotComparable,
+        ),
+        (
+            "slot, wider",
+            "cutter_too_wide",
+            program(unlimited, &slot),
+            program(unlimited, &clear),
+            Removed,
+        ),
+        (
+            "reach, seat",
+            "tool_too_short",
+            program(short, &clear),
+            program(short, &seated(&clear)),
+            NotComparable,
+        ),
+        (
+            "reach, longer",
+            "tool_too_short",
+            program(short, &clear),
+            program(unlimited, &clear),
+            Removed,
+        ),
+        (
+            "drill, seat and diameter",
+            "drill_missing",
+            program(drills, &hole(7, 10)),
+            program(drills, &seated(&hole(8, 10))),
+            Removed,
+        ),
+        (
+            "drill, no drills",
+            "drill_missing",
+            program(drills, &hole(7, 10)),
+            program(unlimited, &hole(7, 10)),
+            NotComparable,
+        ),
+        (
+            "bore, shell",
+            "tool_too_short",
+            program(drills, through),
+            program(
+                drills,
+                &format!("{through}shell(p, thickness=5, open=['z-'])\n"),
+            ),
+            NotComparable,
+        ),
+        (
+            "bore, seat and depth",
+            "tool_too_short",
+            program(drills, &hole(8, 15)),
+            program(drills, &seated(&hole(8, 10))),
+            Removed,
+        ),
+    ] {
+        let back = if change == Removed { Added } else { change };
+        for (way, from, to, change) in [
+            ("on", &before, &after, change),
+            ("back", &after, &before, back),
+        ] {
+            let rows = told(&between(from, to), kind);
+            let right = matches!(rows.as_slice(), [(told, was, is)]
+                if *told == change && (change != NotComparable
+                    || was.starts_with("not checked: ") != is.starts_with("not checked: ")));
+            if !right {
+                failed.push((what, way, rows));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+
+    // Of a part the edit also renamed.
+    let after = program(walls, &seated(&thin)).replace(
+        "box('plate', (200, 100, 18), grounded=True)",
+        "continue_part(box('board', (200, 100, 18), grounded=True), was='plate')",
+    );
+    let (evaluated, after) = run("changes.star", &after, &BTreeMap::new()).unwrap();
+    let renames = renamed_by(Renames::new(), &evaluated.model);
+    let before = report(&program(walls, &thin));
+    let rows = told(
+        &ReportChanges::between(&before, &renames, &after),
+        "wall_too_thin",
+    );
+    assert_eq!(rows.len(), 1, "{rows:#?}");
+    assert_eq!(rows[0].0, NotComparable, "{rows:#?}");
+    assert!(rows[0].2.contains("a boolean"), "{rows:#?}");
+}
+
 /// Review run 1859: a tongue that failed and lost its layers read as repaired,
 /// and one that was too weak all along as spoiled by the edit that gave them.
 #[test]

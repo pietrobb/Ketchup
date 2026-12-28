@@ -5,6 +5,10 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 
 ## Unreleased
 
+- When an edit of a program keeps a `workshop()` check from being made, for example a `subtract()` on
+  a plate with a thin wall, the answer to the edit no longer says that the wall was put right. It
+  says that the two states cannot be compared and why the check was not made.
+
 ## 0.7.1 — 2026-12-29
 
 - A motion stated by `expect_motion()`, or checked with the `motion` of a validation, no longer passes when a part fastened to the moving one is left standing, such as a knob screwed to a drawer but not in its group. It is reported as not verified, with the part and the joint.

@@ -33,12 +33,14 @@ mod bores;
 mod faces_met;
 mod finishes;
 mod outline;
+mod unchecked;
 mod walls;
 mod width;
 
 pub use accepted::{ACCEPTED_LIMIT_UNUSED, AcceptedLimit, LimitAccepted, WallSide};
 pub(crate) use accepted::{Exceptions, KINDS, Miss};
 pub(crate) use finishes::{Drawn, drawn};
+pub(crate) use unchecked::{Unchecked, unchecked};
 
 /// No declared drill or cutter makes a hole of this diameter.
 pub const DRILL_MISSING: &str = "drill_missing";
@@ -442,17 +444,14 @@ fn assumed(tool: &str, diameter: f64, reach: f64) -> String {
     )
 }
 
-fn drilled(
+/// The tools that make `hole`, how deep they reach, and how deep they have to:
+/// `None` when what is left of the part on its line is not known.
+fn drilling<'a>(
     part: &Part,
-    shop: &Workshop,
+    shop: &'a Workshop,
     hole: &Hole,
-    entry: [f64; 3],
-    inward: [f64; 3],
-    found: &mut Vec<Finding>,
-) {
-    if shop.drills.is_empty() {
-        return;
-    }
+    (entry, inward): ([f64; 3], [f64; 3]),
+) -> (Vec<&'a ShopTool>, f64, Option<f64>) {
     let world = crate::frame::apply(&part.rotation, inward);
     let span = part.reach(world) - dot(part.to_world(entry), world);
     let mut depth = if hole.through {
@@ -472,11 +471,28 @@ fn drilled(
     if hole.through && reach < depth - CONTACT_FIT_MM {
         match part.last_material(entry, inward, hole.diameter_mm / 2.0, 0.0, depth) {
             Some(crossed) => depth = crossed,
-            // Not known: `unverified_parts` lists the part.
-            None if unjudged(part) && !fitting.is_empty() => return,
+            // `unverified_parts` lists the part.
+            None if unjudged(part) && !fitting.is_empty() => return (fitting, reach, None),
             None => {}
         }
     }
+    (fitting, reach, Some(depth))
+}
+
+fn drilled(
+    part: &Part,
+    shop: &Workshop,
+    hole: &Hole,
+    entry: [f64; 3],
+    inward: [f64; 3],
+    found: &mut Vec<Finding>,
+) {
+    if shop.drills.is_empty() {
+        return;
+    }
+    let (fitting, reach, Some(depth)) = drilling(part, shop, hole, (entry, inward)) else {
+        return;
+    };
     let place = [entry, add(entry, scale(inward, depth))];
     let miss = |kind, measured_mm, limit_mm, assumes| Miss {
         kind,
