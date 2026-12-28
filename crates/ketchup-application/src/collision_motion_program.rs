@@ -1,4 +1,5 @@
 //! Bind a declared program motion to canonical solids and full instance paths.
+use super::motion::LetIn;
 use super::*;
 use ketchup_model::document::Transform;
 use ketchup_program::{ProgramModel, model::Part, motion::ProgramMotion};
@@ -307,25 +308,16 @@ fn clear_of(
 /// contact, which no number of poses settles, so both ends and every 1/32 of the travel do.
 const TOUCHING_QUERIES: usize = 33;
 
-/// Why the measured `pair`, which touches by design, is neither clear nor in the way: it
-/// shares volume already where it is modelled, as hardware let into the moving part does
-/// (the check of the standing model tells that), or nothing but the contact is open.
-fn touching_not_proven(
-    result: &Value,
-    overlaps_as_modelled: impl FnOnce() -> bool,
-) -> Option<&'static str> {
-    if result["state"] == "failed" {
-        return overlaps_as_modelled().then_some("overlaps_as_modelled");
-    }
+/// Whether nothing but the contact is open of a measured pair that touches by design.
+fn only_contact_open(result: &Value) -> bool {
     let of_contact = [
         "unresolved_motion_intervals",
         "motion_query_limit",
         "uncertified_motion_envelope",
     ];
     let mut reasons = result["not_evaluated"].as_array().into_iter().flatten();
-    (result["state"] == "incomplete"
-        && reasons.all(|reason| of_contact.iter().any(|open| reason["reason"] == *open)))
-    .then_some("contact_measured_at_poses_only")
+    result["state"] == "incomplete"
+        && reasons.all(|reason| of_contact.iter().any(|open| reason["reason"] == *open))
 }
 
 /// The motion with every pair it was checked for; [`summarize_pairs`] shortens
@@ -440,7 +432,7 @@ pub(super) fn verify_motion_in_scene(
                 continue;
             }
             measured += 1;
-            let mut pair = ExactMotionPair {
+            let pair = ExactMotionPair {
                 moving: left.graph.clone(),
                 obstacle: right.graph.clone(),
                 zero_transform: *zero_transform,
@@ -453,19 +445,42 @@ pub(super) fn verify_motion_in_scene(
                 allow_contact,
                 max_queries,
             };
-            let measure = |pair: &ExactMotionPair| {
-                exact_motion_pair_with_worker(
-                    pair,
-                    &BTreeMap::new(),
-                    worker_path.clone(),
-                    timeout.saturating_sub(started.elapsed()),
-                    Arc::clone(&cancelled),
-                )
-            };
-            let mut result = measure(&pair);
+            let mut result = exact_motion_pair_with_worker(
+                &pair,
+                &BTreeMap::new(),
+                worker_path.clone(),
+                timeout.saturating_sub(started.elapsed()),
+                Arc::clone(&cancelled),
+            );
             if by_design {
-                (pair.from, pair.to) = (motion.position, motion.position);
-                let reason = touching_not_proven(&result, || measure(&pair)["state"] == "failed");
+                let mut reason =
+                    only_contact_open(&result).then_some("contact_measured_at_poses_only");
+                if result["state"] == "failed" {
+                    let let_in = motion::run_into_beyond_modelled(
+                        &pair,
+                        motion.position,
+                        worker_path.clone(),
+                        timeout.saturating_sub(started.elapsed()),
+                        &cancelled,
+                    );
+                    match let_in {
+                        Ok(LetIn::Not) => {}
+                        Ok(LetIn::Kept(poses)) => {
+                            reason = Some("overlaps_as_modelled");
+                            result["checked_pose_count"] = json!(poses);
+                        }
+                        Ok(LetIn::RunInto(issues, poses)) => {
+                            result["issues"] = json!(issues);
+                            result["checked_pose_count"] = json!(poses);
+                        }
+                        // It collides, but whether only where it is let in is not known.
+                        Err(cause) => {
+                            result["state"] = json!("incomplete");
+                            result["issues"] = json!([]);
+                            result["not_evaluated"] = json!([cause]);
+                        }
+                    }
+                }
                 if let Some(reason) = reason {
                     not_proven.push(json!({"reason": reason,
                         "moving": body_identity(left), "obstacle": body_identity(right),

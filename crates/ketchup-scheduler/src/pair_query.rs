@@ -21,6 +21,10 @@ pub struct ExactPairCandidate {
     pub right_graph: usize,
     pub left_transform: [f64; 16],
     pub right_transform: [f64; 16],
+    /// Leaves out what the two share where one is let into the other: the right body placed
+    /// in the frame of the left one there, and the left in that of the right. That volume is
+    /// cut out of both, so the answer tells only what they share besides it.
+    pub let_in: Option<[[f64; 16]; 2]>,
 }
 
 /// One candidate's answer: its exact relation, or the geometry error OCCT gave
@@ -143,6 +147,7 @@ impl ExactWorkerSupervisor {
                     || pair.right_graph >= graphs.len()
                     || !valid_pair_transform(&pair.left_transform)
                     || !valid_pair_transform(&pair.right_transform)
+                    || !(pair.let_in.iter().flatten()).all(valid_pair_transform)
             })
         {
             return Err(invalid());
@@ -236,9 +241,10 @@ impl ExactWorkerSupervisor {
                     faces,
                     left_transform: candidate.left_transform,
                     right_transform: candidate.right_transform,
+                    let_in: candidate.let_in,
                 };
                 match self.client.call(
-                    &WorkerRequest::PairQuery(query),
+                    &WorkerRequest::PairQuery(Box::new(query)),
                     cancelled,
                     EXACT_BREP_GRAPH_REQUEST_TIMEOUT,
                 ) {

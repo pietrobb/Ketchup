@@ -3,6 +3,7 @@ use super::*;
 use ketchup_geometry::prismatic::Aabb;
 use ketchup_model::assembly_joint::AssemblyJointKind;
 use ketchup_model::document::Transform;
+use ketchup_model::tolerance::APPROXIMATION;
 
 /// One moving solid against one fixed solid. `zero_transform` places the moving
 /// graph in the joint's frame at position zero; the axis is expressed in that frame.
@@ -75,6 +76,28 @@ impl ExactMotionPair {
         )
     }
 
+    /// `candidates` measuring only what the solids share besides what they share at `modelled`.
+    fn besides(
+        &self,
+        candidates: &[ExactPairCandidate],
+        modelled: f64,
+    ) -> Option<Vec<ExactPairCandidate>> {
+        let left = self.moving_at(modelled)?;
+        let right = self.obstacle_transform;
+        let let_in = Some([
+            *left.rigid_inverse()?.compose(right).matrix(),
+            *right.rigid_inverse()?.compose(left).matrix(),
+        ]);
+        Some(
+            (candidates.iter())
+                .map(|candidate| ExactPairCandidate {
+                    let_in,
+                    ..candidate.clone()
+                })
+                .collect(),
+        )
+    }
+
     /// Where the solids meet, or the gap between them, at `position`.
     fn place_mm(&self, enclosures: &Enclosures, position: f64) -> Option<[[f64; 3]; 2]> {
         let place = self.motion.with_position(position)?.transform_from_zero()?;
@@ -91,13 +114,19 @@ impl ExactMotionPair {
         Aabb::new(coordinates[0], coordinates[1]).ok()
     }
 
+    /// Where the moving solid is at `position`.
+    fn moving_at(&self, position: f64) -> Option<Transform> {
+        let travelled = self.motion.with_position(position)?.transform_from_zero()?;
+        Some(travelled.compose(self.zero_transform))
+    }
+
     fn candidate(&self, position: f64) -> Option<ExactPairCandidate> {
-        let transform = self.motion.with_position(position)?.transform_from_zero()?;
         Some(ExactPairCandidate {
             left_graph: 0,
             right_graph: 1,
-            left_transform: *transform.compose(self.zero_transform).matrix(),
+            left_transform: *self.moving_at(position)?.matrix(),
             right_transform: *self.obstacle_transform.matrix(),
+            let_in: None,
         })
     }
 
@@ -202,7 +231,6 @@ pub fn exact_motion_pair_with_worker(
     ];
     let bounds = pair.bounds();
     let enclosures = pair.enclosures();
-    let worker_cancelled = Arc::new(AtomicBool::new(false));
     let mut checked = 0;
     let mut verified = Vec::new();
     let mut unresolved = Vec::new();
@@ -224,63 +252,27 @@ pub fn exact_motion_pair_with_worker(
             break;
         }
         let batch: Vec<_> = pending.drain(..pending.len().min(remaining)).collect();
-        // Each pose carries its position: workers may answer ranges of the
-        // batch in any order and in several parts.
-        let candidates: Option<Vec<_>> = batch
-            .iter()
-            .enumerate()
-            .map(|(pose, interval)| Some((pose, pose, pair.candidate(interval.midpoint())?)))
+        let candidates = (batch.iter())
+            .map(|interval| pair.candidate(interval.midpoint()))
             .collect();
-        let Some(candidates) = candidates else {
-            reasons.push(json!({"reason": "invalid_intermediate_motion_pose"}));
-            unresolved.extend(batch.iter().chain(&pending).map(|i| i.json()));
-            break;
-        };
-        let receiver = start_pair_batches(
-            worker_path.clone(),
-            candidates,
-            graphs.clone(),
-            sources.clone(),
+        let answers = match pose_answers(
             pair.tolerance_mm,
-            Arc::clone(&worker_cancelled),
-        );
-        let mut answers: Vec<_> = batch.iter().map(|_| None).collect();
-        let mut answered = 0;
-        let mut failure = None;
-        while answered < batch.len() {
-            match receive_pair_batch(
-                &receiver,
-                Some(&cancelled),
-                &worker_cancelled,
-                timeout.saturating_sub(started.elapsed()),
-            ) {
-                Ok(Ok(entries)) => {
-                    for (pose, _, answer) in entries {
-                        if let Some(slot) = answers.get_mut(pose).filter(|slot| slot.is_none()) {
-                            *slot = Some(answer);
-                            answered += 1;
-                        }
-                    }
-                }
-                Ok(Err(error)) => failure = Some(error.evidence()),
-                Err(error) => {
-                    failure = Some(
-                        json!({"reason": "motion_worker_wait_failed", "cause": error.to_string()}),
-                    );
-                }
-            }
-            if failure.is_some() {
+            candidates,
+            &graphs,
+            sources,
+            &worker_path,
+            timeout.saturating_sub(started.elapsed()),
+            &cancelled,
+        ) {
+            Ok(answers) => answers,
+            Err(reason) => {
+                reasons.push(reason);
+                unresolved.extend(batch.iter().chain(&pending).map(|i| i.json()));
                 break;
             }
-        }
-        if let Some(reason) = failure {
-            worker_cancelled.store(true, Ordering::Release);
-            reasons.push(reason);
-            unresolved.extend(batch.iter().chain(&pending).map(|i| i.json()));
-            break;
-        }
-        checked += answered;
-        for (interval, answer) in batch.into_iter().zip(answers.into_iter().flatten()) {
+        };
+        checked += answers.len();
+        for (interval, answer) in batch.into_iter().zip(answers) {
             let answer = match answer {
                 Ok(answer) => answer,
                 // OCCT could not measure this pose: it stays unresolved, the rest go on.
@@ -325,6 +317,157 @@ pub fn exact_motion_pair_with_worker(
     }
     report["not_evaluated"] = json!(reasons);
     report
+}
+
+/// What the native worker measures of each of `candidates`, one per pose, in their order,
+/// or why it did not get through them.
+fn pose_answers(
+    tolerance_mm: f64,
+    candidates: Option<Vec<ExactPairCandidate>>,
+    graphs: &[ExactBRepGraph],
+    sources: &ketchup_model::persistence::Blobs,
+    worker_path: &Option<PathBuf>,
+    timeout: Duration,
+    cancelled: &AtomicBool,
+) -> Result<Vec<ExactPairAnswer>, Value> {
+    let started = Instant::now();
+    // Each pose carries its position: workers may answer ranges of the
+    // batch in any order and in several parts.
+    let candidates: Vec<_> = (candidates
+        .ok_or_else(|| json!({"reason": "invalid_intermediate_motion_pose"}))?
+        .into_iter()
+        .enumerate())
+    .map(|(pose, candidate)| (pose, pose, candidate))
+    .collect();
+    let mut answers: Vec<_> = candidates.iter().map(|_| None).collect();
+    let worker_cancelled = Arc::new(AtomicBool::new(false));
+    let receiver = start_pair_batches(
+        worker_path.clone(),
+        candidates,
+        graphs.to_vec(),
+        sources.clone(),
+        tolerance_mm,
+        Arc::clone(&worker_cancelled),
+    );
+    while answers.iter().any(Option::is_none) {
+        let failure = match receive_pair_batch(
+            &receiver,
+            Some(cancelled),
+            &worker_cancelled,
+            timeout.saturating_sub(started.elapsed()),
+        ) {
+            Ok(Ok(entries)) => {
+                for (pose, _, answer) in entries {
+                    if let Some(slot) = answers.get_mut(pose).filter(|slot| slot.is_none()) {
+                        *slot = Some(answer);
+                    }
+                }
+                continue;
+            }
+            Ok(Err(error)) => error.evidence(),
+            Err(error) => {
+                json!({"reason": "motion_worker_wait_failed", "cause": error.to_string()})
+            }
+        };
+        worker_cancelled.store(true, Ordering::Release);
+        return Err(failure);
+    }
+    Ok(answers.into_iter().flatten().collect())
+}
+
+/// Steps of the travel [`run_into_beyond_modelled`] measures.
+const LET_IN_STEPS: u32 = 32;
+
+/// How a pair that shares volume where it is modelled, at `modelled`, meets over the travel.
+pub(super) enum LetIn {
+    /// It shares none there.
+    Not,
+    /// At the measured poses, this many, it shared no more than that and nothing elsewhere.
+    Kept(usize),
+    /// It did: the first such pose on each side of `modelled`, as issues of the pair.
+    RunInto(Vec<Value>, usize),
+}
+
+/// Hardware let into the moving part shares volume with it as modelled, and less or as
+/// much of it as the part moves on. Where that volume grows the part runs deeper into the
+/// obstacle (review run 1895); where it shares any besides it, into something else of the
+/// obstacle, however much of the first it has left behind (review run 1897).
+pub(super) fn run_into_beyond_modelled(
+    pair: &ExactMotionPair,
+    modelled: f64,
+    worker_path: Option<PathBuf>,
+    timeout: Duration,
+    cancelled: &AtomicBool,
+) -> Result<LetIn, Value> {
+    let started = Instant::now();
+    let step = (pair.to - pair.from) / f64::from(LET_IN_STEPS);
+    let travel = (0..=LET_IN_STEPS).map(|i| pair.from + step * f64::from(i));
+    let (before, after): (Vec<_>, Vec<_>) = travel
+        .filter(|position| *position != modelled)
+        .partition(|position| *position < modelled);
+    let positions: Vec<_> = std::iter::once(modelled)
+        .chain(before.iter().rev().copied())
+        .chain(after)
+        .collect();
+    let worker_path = crate::evaluation::exact_worker_or_installed(worker_path);
+    let measured = |candidates: Option<Vec<ExactPairCandidate>>| {
+        let answers = pose_answers(
+            pair.tolerance_mm,
+            candidates,
+            &[pair.moving.clone(), pair.obstacle.clone()],
+            &BTreeMap::new(),
+            &worker_path,
+            timeout.saturating_sub(started.elapsed()),
+            cancelled,
+        )?;
+        (positions.iter().zip(answers))
+            .map(|(position, answer)| {
+                answer.map_err(|cause| {
+                    json!({"reason": "exact_pose_failed", "position": position, "cause": cause.to_string()})
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()
+    };
+    let candidates: Option<Vec<_>> = (positions.iter())
+        .map(|position| pair.candidate(*position))
+        .collect();
+    let besides = (candidates.as_deref()).and_then(|poses| pair.besides(poses, modelled));
+    let shared = measured(candidates)?;
+    if shared[0].relation != ExactPairRelation::Penetrating {
+        return Ok(LetIn::Not);
+    }
+    let elsewhere = measured(besides)?;
+    let as_modelled = shared[0].common_volume_mm3;
+    let negligible = APPROXIMATION * as_modelled.max(1.0);
+    let poses: Vec<_> = (positions.iter().zip(shared).zip(elsewhere))
+        .map(|((position, shared), elsewhere)| (*position, shared, elsewhere.common_volume_mm3))
+        .collect();
+    let enclosures = pair.enclosures();
+    let (before, after) = poses[1..].split_at(before.len());
+    let mut issues = Vec::new();
+    for side in [before, after] {
+        let mut least = as_modelled;
+        let met = side.iter().find(|(_, shared, elsewhere)| {
+            let grown = shared.common_volume_mm3 > least + negligible;
+            least = least.min(shared.common_volume_mm3);
+            grown || *elsewhere > negligible
+        });
+        issues.extend(met.map(|(position, shared, elsewhere)| {
+            let mut issue = json!({"kind": "collision", "position": position,
+                "where_mm": enclosures.as_ref().and_then(|e| pair.place_mm(e, *position)),
+                "common_volume_mm3": shared.common_volume_mm3,
+                "common_volume_as_modelled_mm3": as_modelled, "distance_mm": shared.distance_mm});
+            if *elsewhere > negligible {
+                issue["common_volume_elsewhere_mm3"] = json!(elsewhere);
+            }
+            issue
+        }));
+    }
+    Ok(if issues.is_empty() {
+        LetIn::Kept(poses.len())
+    } else {
+        LetIn::RunInto(issues, poses.len())
+    })
 }
 
 fn graph_failure(graphs: &[ExactBRepGraph]) -> Option<Value> {

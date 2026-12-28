@@ -12,10 +12,15 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 - Two round bodies of one radius set end to end can be joined with `union()`. The exact solid
   was refused, because merging their walls left a face that was not valid.
 - `ignore=` of `expect_motion()` lets a hinge or a runner touch the moving part, but no longer
-  hides that the part runs into it: that is now `motion_blocked`. Until now an ignored part was
+  hides that the part runs into it: that is now `motion_blocked`. A part let into the moving one
+  as modelled may stay in it, but not be run into further on. Until now an ignored part was
   not checked at all. List a part that is not really there, or that gives way, in the new
   `unchecked=`; the result and the validation summary name what was left out. A bought part
   whose STEP file was not read also has to go there, or the motion stays not verified.
+- A click on a hole or slot made by hand, with the tools or by a connected AI, tells what it is
+  and, for a drilled hole, its size as later edits left it, and says that nothing describes its
+  purpose. Until now the
+  card showed only the part.
 
 ## 0.7.0 — 2026-12-28
 

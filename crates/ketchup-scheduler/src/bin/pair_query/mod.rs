@@ -19,6 +19,8 @@ thread_local! {
 pub(super) struct PairQuerySession {
     active: bool,
     bodies: Vec<(String, Rc<ketchup_exact::ExactOpOutput>)>,
+    /// Slots of the bodies [`Self::rest`] cut, None where nothing is left.
+    rests: BTreeMap<String, Option<usize>>,
     /// Placed copies of the batch's bodies, under a byte budget like the graph
     /// outputs; a copy that left is placed again when a query needs it.
     transformed: output_cache::OutputCache<ketchup_exact::ExactOpOutput>,
@@ -30,6 +32,7 @@ impl Default for PairQuerySession {
         Self {
             active: false,
             bodies: Vec::new(),
+            rests: BTreeMap::new(),
             transformed: output_cache::OutputCache::new(
                 MAX_EXACT_PAIR_CANDIDATES * 2,
                 output_cache::MAX_CACHED_GRAPH_OUTPUT_BYTES,
@@ -128,6 +131,47 @@ impl PairQuerySession {
         Ok(placed)
     }
 
+    /// The slot of the body in `slot` without what `other`, placed by `matrix` in its frame,
+    /// shares with it; None when that is all of it.
+    fn rest(
+        &mut self,
+        backend: &ExactBackend,
+        slot: usize,
+        other: usize,
+        matrix: [f64; 16],
+    ) -> Result<Option<usize>, WorkerFailure> {
+        let key = format!(
+            "{}-{}:{:?}",
+            self.bodies[slot].0,
+            self.bodies[other].0,
+            matrix.map(f64::to_bits)
+        );
+        if let Some(rest) = self.rests.get(&key) {
+            return Ok(*rest);
+        }
+        let body = Rc::clone(&self.bodies[slot].1);
+        let other = self.placed(backend, other, matrix)?;
+        let shared = backend
+            .query_body_pair(&body.body, &other.body, 0.0)
+            .map_err(|error| geometry_failure(&error))?;
+        let volume = body.body.topology.volume_mm3;
+        let rest = if volume - shared.common_volume_mm3 <= APPROXIMATION * volume {
+            None
+        } else {
+            let rest = backend
+                .boolean_bodies(
+                    &body.body,
+                    &other.body,
+                    ketchup_exact::ExactBodyBooleanOperation::Cut,
+                )
+                .map_err(|error| geometry_failure(&error))?;
+            self.bodies.push((key.clone(), Rc::new(rest)));
+            Some(self.bodies.len() - 1)
+        };
+        self.rests.insert(key, rest);
+        Ok(rest)
+    }
+
     fn try_query(&mut self, backend: &ExactBackend, query: &PairQuery) -> WorkerResult {
         if !self.active
             || self.queries >= MAX_EXACT_PAIR_CANDIDATES
@@ -136,11 +180,9 @@ impl PairQuerySession {
         {
             return Err(WorkerFailure::invalid_request());
         }
-        let (Some((left_digest, _)), Some((right_digest, _))) =
-            (self.bodies.get(query.left), self.bodies.get(query.right))
-        else {
+        if query.left.max(query.right) >= self.bodies.len() {
             return Err(WorkerFailure::invalid_request());
-        };
+        }
         if let Some([left_face, right_face]) = query.faces {
             let distance_mm = backend
                 .query_face_pair(
@@ -161,9 +203,27 @@ impl PairQuerySession {
                 distance_mm,
             }));
         }
+        let (left, right) = match query.let_in {
+            None => (query.left, query.right),
+            Some([right_in_left, left_in_right]) => {
+                let left = self.rest(backend, query.left, query.right, right_in_left)?;
+                let right = self.rest(backend, query.right, query.left, left_in_right)?;
+                let (Some(left), Some(right)) = (left, right) else {
+                    self.queries += 1;
+                    return Ok(WorkerReply::Pair(PairMeasure {
+                        common_volume_mm3: 0.0,
+                        common_thickness_mm: 0.0,
+                        common_contact_area_mm2: 0.0,
+                        contact_patches: Vec::new(),
+                        distance_mm: 0.0,
+                    }));
+                };
+                (left, right)
+            }
+        };
         let cache_key = (
-            left_digest.clone(),
-            right_digest.clone(),
+            self.bodies[left].0.clone(),
+            self.bodies[right].0.clone(),
             query.left_transform.map(f64::to_bits),
             query.right_transform.map(f64::to_bits),
             query.tolerance_mm.to_bits(),
@@ -172,8 +232,8 @@ impl PairQuerySession {
         let measure = match cached {
             Some(measure) => measure,
             None => {
-                let left = self.placed(backend, query.left, query.left_transform)?;
-                let right = self.placed(backend, query.right, query.right_transform)?;
+                let left = self.placed(backend, left, query.left_transform)?;
+                let right = self.placed(backend, right, query.right_transform)?;
                 let result = backend
                     .query_body_pair(&left.body, &right.body, query.tolerance_mm)
                     .map_err(|error| geometry_failure(&error))?;
@@ -250,6 +310,7 @@ mod tests {
             faces: None,
             left_transform: EXACT_PAIR_IDENTITY,
             right_transform: EXACT_PAIR_IDENTITY,
+            let_in: None,
         };
         assert_eq!(
             session.query(&backend, &query),

@@ -738,6 +738,7 @@ feature-kind-removed = Opening cut by another body
 feature-kind-common = The part was trimmed to this body
 feature-kind-joined = Body joined to the part
 feature-not-described = The program does not say what it is for.
+cut-not-described = No description says what it is for.
 part-not-described = No description says what this part is for.
 part-card-pending = The program's descriptions of the parts are still being read.
 part-card-failed = The program that described the parts no longer runs, so what it said about them cannot be shown.

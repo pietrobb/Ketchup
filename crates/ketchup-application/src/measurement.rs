@@ -143,6 +143,7 @@ impl SelectedFaceMeasurement {
                 right_graph: 1,
                 left_transform,
                 right_transform,
+                let_in: None,
             },
             tolerance: snapshot.tolerance(),
         })

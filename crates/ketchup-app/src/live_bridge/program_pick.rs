@@ -34,7 +34,7 @@ struct PickedFaces<'a> {
 }
 
 /// The faces of a solid in the part's own frame, by ordinal.
-fn face_samples(package: &ExactBodyPackage) -> Vec<FaceSample<'_>> {
+pub(crate) fn face_samples(package: &ExactBodyPackage) -> Vec<FaceSample<'_>> {
     let mut samples = (package.topological_references().iter())
         .filter(|reference| reference.kind == TopologicalElementKind::Face)
         .map(|face| FaceSample {
@@ -257,6 +257,27 @@ pub(crate) fn face_name(
     Some(faces.own_name(picked.ordinal)?.to_owned())
 }
 
+/// The solid of the picked part and the faces a pick on it is of: the picked one, or the two an
+/// edge lies between.
+pub(crate) fn picked_faces<'a>(
+    app: &'a KetchupApp,
+    snapshot: &'a Snapshot,
+    instance_path: &InstancePath,
+    reference: &TopologicalElementRef,
+) -> Option<(&'a ExactBodyPackage, Vec<FaceSample<'a>>)> {
+    let (package, ordinal) = picked_element(app, snapshot, instance_path, reference)?;
+    let sides = match reference.kind {
+        TopologicalElementKind::Face => std::slice::from_ref(&ordinal),
+        TopologicalElementKind::Edge => faces_of_edge(package, ordinal)?,
+        TopologicalElementKind::Vertex => return None,
+    };
+    let samples = face_samples(package);
+    let sides = (sides.iter())
+        .map(|side| samples.get(mesh_index(*side)).cloned())
+        .collect::<Option<Vec<_>>>()?;
+    Some((package, sides))
+}
+
 /// The one body all of `found` are.
 fn the_one<'a>(mut found: impl Iterator<Item = &'a Part>) -> Option<&'a Part> {
     let first = found.next()?;
@@ -279,16 +300,7 @@ pub(crate) fn feature<'a>(
     point: Option<[f64; 3]>,
     as_built: bool,
 ) -> Option<&'a Part> {
-    let (package, ordinal) = picked_element(app, snapshot, instance_path, reference)?;
-    let sides = match reference.kind {
-        TopologicalElementKind::Face => std::slice::from_ref(&ordinal),
-        TopologicalElementKind::Edge => faces_of_edge(package, ordinal)?,
-        TopologicalElementKind::Vertex => return None,
-    };
-    let samples = face_samples(package);
-    let sides = (sides.iter())
-        .map(|side| samples.get(mesh_index(*side)).cloned())
-        .collect::<Option<Vec<_>>>()?;
+    let (_, sides) = picked_faces(app, snapshot, instance_path, reference)?;
     let there = || {
         let [face] = sides.as_slice() else {
             return None;

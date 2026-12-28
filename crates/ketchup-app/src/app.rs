@@ -88,6 +88,7 @@ pub(crate) mod guide_tool;
 #[path = "app/guide_tool_tests.rs"]
 mod guide_tool_tests;
 pub(crate) mod guides_view;
+mod hand_cut;
 #[cfg(test)]
 #[path = "app/hidden_selection_tests.rs"]
 mod hidden_selection_tests;

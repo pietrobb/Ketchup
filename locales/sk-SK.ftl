@@ -741,6 +741,7 @@ feature-kind-removed = Otvor vyrezaný iným telesom
 feature-kind-common = Diel bol orezaný podľa tohto telesa
 feature-kind-joined = Teleso pripojené k dielu
 feature-not-described = Program nehovorí, na čo slúži.
+cut-not-described = Nie je popísané, na čo slúži.
 part-not-described = Nie je popísané, na čo tento dielec slúži.
 part-card-pending = Popisy dielov z programu sa ešte načítavajú.
 part-card-failed = Program, ktorý diely popisoval, sa už nedá spustiť, preto sa jeho popisy nedajú zobraziť.
