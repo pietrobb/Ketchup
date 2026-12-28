@@ -60,15 +60,15 @@ impl KetchupApp {
 
     /// The card of the part at `path`. A note typed for this one occurrence replaces the
     /// program's; the note of its component follows. Typed notes that cannot be read are
-    /// said to be so.
+    /// said to be so, and so are descriptions of the program that are not read yet or cannot be.
     pub(crate) fn part_card(&self, path: &InstancePath) -> PartCard {
         let ProgramCard { title, note } = self.program_card(path);
-        let note = note.or_else(|| self.unread_program_card());
+        let unread = self.unread_program_card(path);
         let Some(settings) = self.stored_viewer_settings().ok() else {
             let unreadable = self.catalog.text("viewer-notes-unreadable");
             return PartCard {
                 title,
-                notes: note.into_iter().chain([unreadable]).collect(),
+                notes: note.into_iter().chain(unread).chain([unreadable]).collect(),
             };
         };
         let typed = Some(settings.occurrence_note(path))
@@ -83,7 +83,10 @@ impl KetchupApp {
             .filter(|note| !note.is_empty());
         PartCard {
             title,
-            notes: typed.or(note).into_iter().chain(shared).collect(),
+            notes: (typed.or(note).into_iter())
+                .chain(unread)
+                .chain(shared)
+                .collect(),
         }
     }
 
@@ -103,17 +106,15 @@ impl KetchupApp {
         }
     }
 
-    /// Says that the descriptions of a program an edit detached are not read yet or
-    /// cannot be, so that a part does not look as if it had none.
-    fn unread_program_card(&self) -> Option<String> {
-        if self.document.current_rule_program().is_some() {
-            return None;
-        }
-        let key = match self.detached_cards().err()? {
-            CardsUnread::Pending => "part-card-pending",
-            CardsUnread::Failed => "part-card-failed",
+    /// Says that the descriptions of the program are not read yet or cannot be, so that a part
+    /// does not look as if it had none. Of a component it does not; see [`Self::show_part_card`].
+    fn unread_program_card(&self, path: &InstancePath) -> Option<String> {
+        let key = match self.part_card_state() {
+            "pending" => "part-card-pending",
+            "failed" => "part-card-failed",
+            _ => return None,
         };
-        Some(self.catalog.text(key))
+        (!self.holds_parts(path)).then(|| self.catalog.text(key))
     }
 
     /// Whether the object at `path` is made of parts of its own, which `describe()` cannot name.
@@ -503,6 +504,67 @@ mod tests {
         held.send(evaluation).expect("evaluation");
         assert_eq!(app.part_card(&part).title.as_deref(), Some(TITLE));
         assert_eq!(app.part_card(&part).notes, [NOTE]);
+    }
+
+    /// Review run 1892: after Open, Undo or Redo the program owns the parts while it is still
+    /// being evaluated, and a click told neither what the part is nor why not.
+    #[test]
+    fn the_card_says_that_the_program_of_the_model_is_still_being_read_or_no_longer_runs() {
+        let component = "b = box(\"plain\", (20, 30, 40), at=(20, 0, 0))\n\
+             component(\"celok\", [a, b])\ninstance(\"druhy\", \"celok\", at=(100, 0, 0))\n";
+        let mut told = Vec::new();
+        let mut expected = Vec::new();
+        for (case, more) in [("a part", ""), ("a part of a component", component)] {
+            for runs in [true, false] {
+                let mut app = described(more);
+                let program = (app.document.current_rule_program().expect("program")).clone();
+                let mut evaluated = program.clone();
+                if !runs {
+                    evaluated.source.push_str("fail(\"koniec\")\n");
+                }
+                let evaluation =
+                    crate::program_evaluation::ProgramEvaluations::evaluate_for_test(&evaluated);
+                assert_eq!(evaluation.is_ok(), runs);
+                let [pending, failed, undescribed] = [
+                    "part-card-pending",
+                    "part-card-failed",
+                    "part-not-described",
+                ]
+                .map(|key| app.catalog.text(key));
+                let held = app.program_evaluations.hold(&program);
+                let mut harness = if more.is_empty() {
+                    let part = root(&app, "zapadka_1").root_occurrence();
+                    app.selection.select_occurrence(part, false);
+                    let mut harness = Harness::builder()
+                        .with_size(Vec2::new(1600.0, 1000.0))
+                        .build_state(
+                            |context, app: &mut &mut KetchupApp| app.ui(context),
+                            &mut app,
+                        );
+                    harness.run_steps(3);
+                    harness
+                } else {
+                    click(&mut app, "druhy/zapadka_1")
+                };
+                let lines = |harness: &Harness<&mut KetchupApp>| {
+                    [TITLE, NOTE, &pending, &failed, &undescribed]
+                        .map(|line| harness.query_all_by_label(line).count())
+                };
+                assert!(harness.state().document.current_rule_program().is_some());
+                told.push((case, runs, "held", lines(&harness)));
+                expected.push((case, runs, "held", [0, 0, 1, 0, 0]));
+                held.send(evaluation).expect("evaluation");
+                harness.run_steps(3);
+                told.push((case, runs, "done", lines(&harness)));
+                let done = if runs {
+                    [1, 1, 0, 0, 0]
+                } else {
+                    [0, 0, 0, 1, 0]
+                };
+                expected.push((case, runs, "done", done));
+            }
+        }
+        assert_eq!(told, expected);
     }
 
     #[test]

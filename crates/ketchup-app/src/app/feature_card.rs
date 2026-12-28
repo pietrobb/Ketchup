@@ -299,6 +299,40 @@ union(lid, lever)
         assert_eq!(card(&app), told(serde_json::Value::Null));
     }
 
+    /// Also beside a note typed for the part, which says nothing of the slot.
+    #[test]
+    fn a_click_in_a_slot_says_that_its_program_is_still_being_read() {
+        for typed in [false, true] {
+            let mut app = app(PROGRAM);
+            let slot = face(&app, [25.0, 20.0, 5.0], [0.0, 1.0, 0.0]);
+            assert!(app.select_topological_locator(slot));
+            if typed {
+                let path = app.selected_instance_paths().first().expect("part").clone();
+                assert!(app.set_viewer_occurrence_note(&path, "Len tento"));
+            }
+            let pending = app.catalog.text("part-card-pending");
+            let program = (app.document.current_rule_program().expect("program")).clone();
+            let evaluation =
+                crate::program_evaluation::ProgramEvaluations::evaluate_for_test(&program);
+            let held = app.program_evaluations.hold(&program);
+            // Only the window: a connected AI waits for the evaluation.
+            let mut harness = Harness::builder()
+                .with_size(Vec2::new(1600.0, 1000.0))
+                .build_state(
+                    |context, app: &mut &mut KetchupApp| app.ui(context),
+                    &mut app,
+                );
+            harness.run_steps(3);
+            assert!(harness.query_by_label(SLOT[1]).is_none());
+            assert_eq!(harness.query_all_by_label(&pending).count(), 1, "{typed}");
+            held.send(evaluation).expect("evaluation");
+            harness.run_steps(3);
+            assert_eq!(harness.query_all_by_label(&pending).count(), 0, "{typed}");
+            drop(harness);
+            assert_eq!(shown(&mut app), [SLOT[0]]);
+        }
+    }
+
     #[test]
     fn a_click_on_a_face_names_the_cut_or_the_joined_body_that_made_it() {
         let mut app = app(PROGRAM);
