@@ -5,7 +5,7 @@ use ketchup_program::snap_fit::{
     LayerDirection, PrintedStrength, SNAP_FIT_FAILED, SNAP_FIT_NOT_EVALUATED, SnapCheck,
     SnapFitRules, SnapStatus,
 };
-use ketchup_program::{Report, run};
+use ketchup_program::{LOOP_OVERWRITES_VARIABLE, Report, WorkshopVerdict, run};
 use std::collections::BTreeMap;
 
 fn report(source: &str) -> Report {
@@ -282,4 +282,54 @@ fn a_tongue_that_cannot_be_meant_is_refused() {
     assert!(marked("bend = (1, 0, 0)", "bend = (0, 0, 0)").contains("must not be zero"));
     let twice = format!("{}snap_fit(\"lid\", clip, {MARKS})\n", short(""));
     assert!(error(&twice).contains("checked already"));
+}
+
+/// A tongue, the machining and a loop are judged beside each other: none hides
+/// what another found, before the exact check or after it. A printed part needs
+/// a workshop() of its own beside that of the boards, or it stays unverified.
+#[test]
+fn a_tongue_the_workshop_and_a_loop_each_keep_their_verdict() {
+    let open = short("");
+    let holds = short(", repeated = False, layers = (0, 0, 1)");
+    let shop = |limits: &str, tongue: &str| {
+        format!(
+            "workshop(drills = [(5, 40)], materials = \"board\"{limits})\nworkshop(cutters = [(1, 40)], corner_radius = 1, min_wall = 0.5, materials = \"PC-FR (white)\")\n{tongue}Y = 0\nfor i in range(2):\n    Y = 10 * i\nplate = box(\"plate\", (200, 100, 18), at = (300, Y, 0), material = \"board\")\nhole(plate, \"z+\", at = (50, 50), diameter = 5, depth = 14)\n"
+        )
+    };
+    let missed = shop(", min_wall = 4", &open).replace("diameter = 5", "diameter = 6");
+    for (source, workshop, tongue_open, code) in [
+        (
+            shop(", min_wall = 4", &holds),
+            WorkshopVerdict::Pass,
+            false,
+            0,
+        ),
+        (
+            shop(", min_wall = 4", &open),
+            WorkshopVerdict::Pass,
+            true,
+            3,
+        ),
+        (shop("", &holds), WorkshopVerdict::NotVerified, false, 3),
+        (missed, WorkshopVerdict::Fail, true, 1),
+    ] {
+        let evaluated = ketchup_program::evaluate("snap.star", &source, &BTreeMap::new()).unwrap();
+        let whole = ketchup_program::report(&evaluated);
+        let mut refined = ketchup_program::report_before_exact(&evaluated);
+        refined.apply_refined(ketchup_program::refine(
+            &evaluated.model,
+            &Default::default(),
+        ));
+        for report in [&whole, &refined] {
+            let told = |kind: &str| report.issues.iter().any(|issue| issue.kind == kind);
+            assert_eq!(report.workshop(), workshop, "{source}{:#?}", report.bom);
+            assert_eq!(told(SNAP_FIT_NOT_EVALUATED), tongue_open, "{source}");
+            assert!(
+                told(LOOP_OVERWRITES_VARIABLE),
+                "{source}{:#?}",
+                report.issues
+            );
+            assert_eq!(report.exit_code(), code, "{source}{:#?}", report.issues);
+        }
+    }
 }

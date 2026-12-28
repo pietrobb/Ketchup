@@ -367,7 +367,22 @@ fn signatures(out: &mut String, l: Language) {
 /// report (og:R1110-PG-402: a lost load exited 3 while the page read as passing).
 fn verdict(out: &mut String, report: &Report, l: Language) {
     let code = report.exit_code();
+    let by_workshop = code != report.exit_code_without_workshop();
     let (word, why) = match code {
+        1 if by_workshop => (
+            l.says("NEVYHOVUJE", "NEVYHOVUJE"),
+            l.says(
+                "obrábanie niektorého dielu nedodržiava limity dielne (workshop()); nevyhovujúci prvok ani spoj kontrola nenašla; pozri Upozornenia.",
+                "obrábění některého dílu nedodržuje limity dílny (workshop()); nevyhovující prvek ani spoj kontrola nenašla; viz Upozornění.",
+            ),
+        ),
+        3 if by_workshop => (
+            l.says("NEOVERENÉ", "NEOVĚŘENO"),
+            l.says(
+                "nič nie je nevyhovujúce, ale obrábanie niektorého dielu nie je overené podľa dielne (workshop()); diely vymenuje ketchup-program check --summary.",
+                "nic není nevyhovující, ale obrábění některého dílu není ověřeno podle dílny (workshop()); díly vyjmenuje ketchup-program check --summary.",
+            ),
+        ),
         0 if report.statics() == Statics::None => (
             l.says("BEZ STATICKÉHO POSUDKU", "BEZ STATICKÉHO POSUDKU"),
             l.says(

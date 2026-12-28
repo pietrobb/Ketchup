@@ -4,9 +4,11 @@
 //! Evaluates a rule program and prints one JSON report on stdout: issues,
 //! parameters, cut list, hardware and machining. Exit code 0 when the program
 //! evaluates without error-level issues and its statics, if any, are verified;
-//! 1 when it has error-level issues or a member or joint fails; 3 when nothing
-//! fails but some member or joint is not verified, some load reaches no member
-//! or a condition the program states is not verified; 2 when it cannot be evaluated, its checks take longer than the
+//! 1 when it has error-level issues, a member or joint fails or machining misses
+//! a limit of `workshop()`; 3 when nothing
+//! fails but some member or joint is not verified, some load reaches no member,
+//! a condition the program states is not verified or machining is not checked
+//! against the declared `workshop()`; 2 when it cannot be evaluated, its checks take longer than the
 //! window's deadline (`time_limit`, 60 s), or not as asked: a `--set` name the
 //! program has no parameter of, said on stderr with the parameter it is likely
 //! meant for.
@@ -384,6 +386,27 @@ fn summary(model: &ketchup_program::ProgramModel, report: &ketchup_program::Repo
             "fail": failed,
             "not_evaluated": open,
         });
+    }
+    let workshop = report.workshop();
+    if workshop != ketchup_program::WorkshopVerdict::None {
+        let bom = &report.bom;
+        value["workshop_tools"] = json!({"verdict": workshop});
+        if !bom.limits_missed.is_empty() {
+            let missed: BTreeMap<_, _> = (bom.limits_missed.iter())
+                .map(|(kind, parts)| (kind, parts.len()))
+                .collect();
+            value["workshop_tools"]["limits_missed"] = json!(missed);
+        }
+        for (key, open) in [
+            ("tools_not_verified", &bom.tools_unverified),
+            ("walls_without_min_wall", &bom.walls_unverified),
+            ("finishes_not_measured", &bom.finishes_unverified),
+        ] {
+            if !open.is_empty() {
+                let parts: Vec<_> = open.iter().take(NAMED_PARTS).collect();
+                value["workshop_tools"][key] = json!({"count": open.len(), "parts": parts});
+            }
+        }
     }
     if !report.unused_overrides.is_empty() {
         value["unused_overrides"] = json!(report.unused_overrides);

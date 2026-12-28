@@ -30,11 +30,14 @@ The full example is [`examples/programs/cabinet.star`](../examples/programs/cabi
 | AI agent (MCP, `ketchup-app --mcp`) | `program` with `action=apply` in the open window; `action=docs` lists the library topics, `name=<topic>` returns one |
 
 `ketchup-program check` exits with 0 when the program has no error-level issue and its
-statics, if it has any, are verified; 1 for an error-level issue or a failing member or
-joint; 3 when nothing fails but a member or joint is not verified, a load reaches no
+statics, if it has any, are verified; 1 for an error-level issue, a failing member or
+joint or machining that misses a limit of `workshop()` no `accept_limit()` states as meant;
+3 when nothing fails but a member or joint is not verified, machining is not checked against
+the declared `workshop()` (`workshop_tools` in the summary names the parts, also those whose
+`workshop()` gives no `min_wall`), a load reaches no
 member (`statics_verdict` in the summary), a bought part's STEP file is not read
 (`import_unread`) or a condition the program states is still open (`motion_unverified`,
-`expectation_unverified`: this command measures no exact solids, the window and
+`expectation_unverified`, `joint_unverified`: this command measures no exact solids, the window and
 `program_check` do), while `ok` only says that no error was found; 2 when the program cannot be evaluated, when evaluating it and its
 checks take longer than 60 s together (`time_limit`; the error names the usual causes,
 loops and many parts close together, and what to change), or
@@ -758,7 +761,7 @@ outside it.
 | `wall_too_thin` | warning | machining leaves less than `workshop(min_wall=…)` beside it, under a pocket or cut, between two pockets or cuts, between one and a hole (measured where they come nearest, corner to corner too; where the hole runs into it they are one shape, and only its other sides count, from where a rounded corner there ends, not one that opens out from there at more than about 45°, or faster than the side the hole runs into), between two holes from one side or at an angle to each other, or between any of them and an edge as `chamfer()` or `fillet()` leaves it; the wall behind a blind hole is `hole_wall_too_thin`, the one between holes from opposite sides `opposing_holes_wall_too_thin`. One warning for each operation, side (`beside`, `under`) and face of the part the wall ends at, for each two sides of one cut or of the part's own outline a wall stands between, or for each side of one operation and side of another, at its thinnest place. The sides of two operations are named as in `chamfer()`: `u.segment4` of a cut and `u.start` its floor; of a pocket `b.u_min`, `b.v_min`, `b.u_max`, `b.v_max` after the values of its `rect`, and `b.floor`; of a finish the edge, `bevel.z+/x-`. A hole is round and has none, so two holes have one wall. A wall that carries on along the next face or side in about the same direction is one; round a corner it is another, also when as thick, and a rounded corner no thinner than the wall beside it is a part of that |
 | `accepted_limit_unused` | warning | an `accept_limit()` matches no finding: the part keeps the limit now, or the operations, kind, side or face are not those of the warning |
 | `joint_without_contact` | error | a joint connects parts whose finished solids are further apart than its `max_gap`, with the measured gap; `at least` marks the gap of their boxes, given while cut or shaped solids are not measured: they may be further apart |
-| `joint_unverified` | warning | the boxes of the joined parts are within its `max_gap`, but a cut, boolean or shape may leave their solids further apart and they were not measured; never a pass, and no reason to move the parts |
+| `joint_unverified` | warning | the boxes of the joined parts are within its `max_gap`, but a cut, boolean or shape may leave their solids further apart and they were not measured; never a pass (exit code 3), and no reason to move the parts: apply or validate in the window measures them |
 | `param_out_of_range` | error | a parameter's default is outside its `min`/`max` (an override outside them stops the program at `param()`) |
 | `program_condition_failed` | error | `check(condition, message, parts=[...], hint=...)` found a library design problem; evaluation continues and the condition is returned |
 | `loop_overwrites_variable` | warning | a `for` outside the functions gives a variable set before it another value, and a later line, or a function called there, uses what the loop left in it; the message names the variable and the lines. A sum or another value the loop carries on, a variable nothing used before that it sets only in some passes or in a loop left by `break` (a search), and one that starts as `None` are meant and not told; nor is one set again before it is used |
