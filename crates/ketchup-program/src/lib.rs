@@ -261,7 +261,8 @@ impl Report {
     /// check is not verified (e.g. Glaser finds condensation, review
     /// 2026-11-20 ac TH-900) exits 3 like statics; a failed one is an error.
     /// So does a condition the program states that nothing settled (review run
-    /// 1816: a motion straight into another part exited 0 without the solids).
+    /// 1816: a motion straight into another part exited 0 without the solids),
+    /// the `max_gap` of a joint among them (review run 1851).
     /// Machining that misses a limit of `workshop()` exits 1, machining not
     /// checked against it 3.
     #[must_use]
@@ -283,6 +284,7 @@ impl Report {
         let open = (self.issues.iter()).any(|issue| {
             [
                 validate::IMPORT_UNREAD,
+                validate::JOINT_UNVERIFIED,
                 motion::MOTION_UNVERIFIED,
                 expect::EXPECTATION_UNVERIFIED,
             ]
