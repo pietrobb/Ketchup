@@ -148,6 +148,9 @@ reproduced failure that they catch, or explicit approval by the owner.
    commit: a push sooner than CI finishes (~30 min) cancels the run before it. The hook
    `scripts/hooks/pre-push` runs fmt, every `scripts/check_*.py` and clippy before each push;
    install it once per clone with `git config core.hooksPath scripts/hooks`.
+   GitHub runs the macOS jobs of `ci.yml` only nightly and by hand (owner 2026-12-28), and
+   "CI passed" does not wait for them: before a merge, run their steps on the owner's Mac on
+   the pull request's head commit and merge only when they pass.
 2. The named-product check passes, once `scripts/check_no_named_products.py` exists. It is a
    ratchet: the baseline may only shrink.
 3. Manual smoke test:
