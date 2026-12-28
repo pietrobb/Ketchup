@@ -11,6 +11,7 @@ use crate::near_gap::{NEAR_GAP, NEAR_GAP_UNVERIFIED};
 use crate::opposing_holes::WALL_TOO_THIN as OPPOSING_WALL_TOO_THIN;
 use crate::relations::{Relation, RelationKind};
 use crate::snap_fit::{SNAP_FIT_FAILED, SNAP_FIT_NOT_EVALUATED};
+use crate::thermal::{THERMAL_FAILED, THERMAL_NOT_VERIFIED};
 use crate::validate::{
     COLLISION_UNVERIFIED, HOLE_UNVERIFIED, HOLE_WALL_TOO_THIN, Issue, JOINT_UNVERIFIED,
     PURCHASED_ASSEMBLY_CONTACT, Severity,
@@ -39,6 +40,7 @@ fn open_kinds(kind: &str) -> &'static [&'static str] {
         FREE_SPACE_OCCUPIED => &[FREE_SPACE_UNVERIFIED],
         DISCONNECTED_GROUP => &[GROUP_CONTACT_UNVERIFIED],
         SNAP_FIT_FAILED => &[SNAP_FIT_NOT_EVALUATED],
+        THERMAL_FAILED => &[THERMAL_NOT_VERIFIED],
         _ if OF_ONE_HOLE.contains(&kind) => &[HOLE_UNVERIFIED],
         _ => &[],
     }
@@ -114,6 +116,22 @@ impl Row<'_> {
     fn is_open(&self) -> bool {
         self.sides.iter().flatten().any(|issue| is_open(issue))
     }
+}
+
+/// Whether the row is of a build-up whose criteria it tells of are open in one
+/// of the reports. One with an open criterion may be decided in the others: U
+/// put right is put right, though the humidity is not given.
+fn thermal_left_open(row: &Row<'_>, reports: [&Report; 2]) -> bool {
+    let (Some(side), Some(issue)) = (row.missing(), row.sides.iter().flatten().next()) else {
+        return false;
+    };
+    let check = |side: usize| {
+        (reports[side].thermal.buildups.iter())
+            .find(|check| Some(&check.name) == issue.subject.as_ref())
+    };
+    [THERMAL_FAILED, THERMAL_NOT_VERIFIED].contains(&issue.kind)
+        && (check(1 - side).zip(check(side)))
+            .is_some_and(|(told, other)| !told.told_is_met_in(other))
 }
 
 /// Issues of one kind about the same are one row whose message changed; those
@@ -201,7 +219,11 @@ pub(super) fn issue_changes(
                 .zip(kind)
                 .is_none_or(|(side, kind)| !cut[side].contains(kind))
         })
-        .partition(Row::is_open);
+        .partition(|row| {
+            let open = |issue: &&Issue| issue.kind == THERMAL_NOT_VERIFIED;
+            row.is_open()
+                || (row.sides.iter().flatten().any(open) && thermal_left_open(row, [before, after]))
+        });
     let came_or_went = |row: &Row<'_>| {
         (row.about.parts.iter()).any(|part| present[0].contains(part) != present[1].contains(part))
     };
@@ -215,7 +237,8 @@ pub(super) fn issue_changes(
         // A motion one report found blocked, while the other knew no such part.
         let with_part = issue.kind == MOTION_BLOCKED && came_or_went(&row);
         let not_comparable = if let Some(side) = row.missing().filter(|_| !with_part) {
-            let kinds = open_kinds(issue.kind);
+            let decided = issue.kind == THERMAL_FAILED && !thermal_left_open(&row, [before, after]);
+            let kinds = if decided { &[] } else { open_kinds(issue.kind) };
             for (index, other) in open.iter().enumerate() {
                 let left_open = other.sides[side].filter(|other| kinds.contains(&other.kind));
                 if left_open.is_some() && same_check(issue.kind, &row.about, &other.about) {
