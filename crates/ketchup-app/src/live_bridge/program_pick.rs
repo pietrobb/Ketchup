@@ -275,7 +275,8 @@ fn the_one<'a>(mut found: impl Iterator<Item = &'a Part>) -> Option<&'a Part> {
 
 /// The body of `part` the picked face comes from. An edge is of the one body beside it, as the
 /// mouth of a hole in the part; where two meet, of the one with the round face, as a hole in
-/// the floor of a pocket, else of the one described. `as_built` is false when the solid was
+/// the floor of a pocket, else of the one described. A flat face that bodies ending flush share
+/// is of the one at `point`, where it was clicked. `as_built` is false when the solid was
 /// changed since the program made it.
 pub(crate) fn feature<'a>(
     app: &KetchupApp,
@@ -283,6 +284,7 @@ pub(crate) fn feature<'a>(
     instance_path: &InstancePath,
     reference: &TopologicalElementRef,
     part: &'a Part,
+    point: Option<[f64; 3]>,
     as_built: bool,
 ) -> Option<&'a Part> {
     let (package, ordinal) = picked_element(app, snapshot, instance_path, reference)?;
@@ -295,6 +297,18 @@ pub(crate) fn feature<'a>(
     let sides = (sides.iter())
         .map(|side| samples.get(mesh_index(*side)).cloned())
         .collect::<Option<Vec<_>>>()?;
+    let there = || {
+        let [face] = sides.as_slice() else {
+            return None;
+        };
+        part.feature_at(point.filter(|_| is_flat(face))?, face.normal)
+    };
+    // A label names every body the face was joined of, its corners only those at its outline.
+    if sides.iter().all(|side| side.label.is_none())
+        && let Some(told) = there()
+    {
+        return told;
+    }
     let features = part.face_features(&sides, as_built);
     let found = (sides.iter().zip(features))
         .filter_map(|(side, feature)| Some((side, feature?)))
@@ -304,6 +318,7 @@ pub(crate) fn feature<'a>(
     the_one(bodies())
         .or_else(|| the_one(round.map(|(_, feature)| *feature)))
         .or_else(|| the_one(bodies().filter(|body| body.is_described())))
+        .or_else(|| there().flatten())
 }
 
 /// The program's view of the one picked face or edge, or `None` when no

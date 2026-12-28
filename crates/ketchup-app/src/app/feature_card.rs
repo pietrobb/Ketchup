@@ -1,6 +1,6 @@
 //! What the clicked face or edge belongs to: the body that was cut out of the part or joined to
-//! it, or the hole, pocket or cut. A face of the part itself, or of several bodies at once, has
-//! none. They stay when an edit detaches the program.
+//! it, or the hole, pocket or cut. A face of the part itself has none; of bodies that end flush
+//! and share a face it is the one clicked. They stay when an edit detaches the program.
 use super::kept_cards::CardsUnread;
 use crate::app_state::ExactCacheKey;
 use crate::live_bridge::program_pick;
@@ -22,7 +22,12 @@ pub(crate) struct FeatureCard {
 
 /// The answer for one face of one state of the document and its exact solids.
 pub(crate) struct FeatureCache {
-    key: (ExactCacheKey, InstancePath, TopologicalElementRef),
+    key: (
+        ExactCacheKey,
+        InstancePath,
+        TopologicalElementRef,
+        Option<[f64; 3]>,
+    ),
     card: Option<FeatureCard>,
 }
 
@@ -47,6 +52,9 @@ impl KetchupApp {
             None => None,
         };
         let target = face.target();
+        let point = (self.selection.pointed.as_ref())
+            .filter(|(pointed, _)| pointed.target() == target)
+            .map(|(_, point)| *point);
         let exact = (
             snapshot.document_id(),
             snapshot.revision_id(),
@@ -57,14 +65,16 @@ impl KetchupApp {
             && held.key.0 == exact
             && held.key.1 == target.instance_path
             && held.key.2 == target.reference
+            && held.key.3 == point
         {
             return held.card.clone();
         }
         let path = &target.instance_path;
         let read = |part: &ketchup_program::model::Part, as_built| {
             let part = part.with_features_told();
+            let reference = &target.reference;
             let body =
-                program_pick::feature(self, &snapshot, path, &target.reference, &part, as_built)?;
+                program_pick::feature(self, &snapshot, path, reference, &part, point, as_built)?;
             Some(FeatureCard {
                 body: body.name.clone(),
                 kind: body.feature_kind()?,
@@ -91,6 +101,7 @@ impl KetchupApp {
                 exact,
                 target.instance_path.clone(),
                 target.reference.clone(),
+                point,
             ),
             card: card.clone(),
         });
@@ -483,8 +494,9 @@ intersect(lid, box("obalka", (104, 70, 60), at=(-5, -5, -5), tool=True))
         }
     }
 
+    /// Selected otherwise than by a click, as from a list or by an AI.
     #[test]
-    fn a_face_shared_by_two_bodies_names_neither() {
+    fn a_face_shared_by_two_bodies_names_neither_when_no_place_on_it_was_clicked() {
         // The lever ends flush with the lid, so their tops are one face.
         let source = r#"
 lid = box("kryt", (100, 60, 10))
@@ -502,6 +514,128 @@ union(lid, lever)
             assert!(app.select_topological_locator(top));
             assert_eq!(shown(&mut app), Vec::<&str>::new());
         }
+    }
+
+    /// Bodies that end flush share one face; a click on it is told by the body under it.
+    #[test]
+    fn a_click_on_a_face_shared_by_flush_bodies_names_the_one_under_it() {
+        // Away from the origin, so that the frame of the part is not that of the model.
+        let source = format!(
+            r#"
+lid = box("kryt", (100, 60, 10), at=(30, 20, 5))
+describe(lid, title="{LID}")
+lever = box("packa", (20, 40, 10), at=(130, 20, 5))
+describe(lever, title="{}", note="{}")
+union(lid, lever)
+button = box("zubok", (20, 15, 10), at=(130, 60, 5))
+describe(button, title="{}", note="{}")
+union(lid, button)
+bare = box("bez_popisu", (20, 30, 10), at=(10, 20, 5))
+union(lid, bare)
+"#,
+            LEVER[0], LEVER[1], HOOK[0], HOOK[1]
+        );
+        let grouped = "base = box(\"krabica\", (100, 60, 5), at=(30, 20, 0))\ngroup(\"celok\", [lid, base])\n";
+        for rest in [
+            "",
+            "fillet(lid, edges=[(\"x-\", \"y+\")], radius=3)\n",
+            grouped,
+        ] {
+            let mut app = app(&format!(
+                "{source}{rest}box(\"plain\", (20, 30, 5), at=(200, 0, 0))\n"
+            ));
+            for when in ["owned by the program", "detached"] {
+                if when == "detached" {
+                    scale(&mut app, "plain");
+                    assert!(app.document.current_rule_program().is_none());
+                    evaluate_exact(&mut app);
+                }
+                for (point, expected) in [
+                    ([140.0, 40.0, 15.0], vec![LEVER[0]]),
+                    ([140.0, 70.0, 15.0], vec![HOOK[0]]),
+                    ([20.0, 35.0, 15.0], vec!["bez_popisu"]),
+                    ([80.0, 50.0, 15.0], vec![]),
+                ] {
+                    app.selection.clear();
+                    click_in_window(&mut app, point);
+                    let (clicked, _) = app.selection.pointed.clone().expect("a face clicked");
+                    assert_eq!(shown(&mut app), expected, "{when}: {point:?}\n{rest}");
+                    // The next choice of the same face is no click on that place.
+                    if rest.is_empty() {
+                        let (picked, face) = app.selection.topological[0].clone();
+                        assert_eq!(face.target(), clicked.target());
+                        app.selection.select_topological(picked, face, false);
+                        assert_eq!(shown(&mut app), Vec::<&str>::new(), "{when}: {point:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// All corners of the shared face are those of the body around the other one.
+    #[test]
+    fn a_click_on_a_flush_body_inside_another_names_the_one_under_it() {
+        let describe = |part: &str, [title, note]: [&str; 2]| {
+            format!("describe({part}, title=\"{title}\", note=\"{note}\")\n")
+        };
+        let window = "subtract(lever, box(\"okno\", (20, 16, 20), at=(40, 22, 8), tool=True))\n";
+        let button = |window: &str| {
+            [
+                "lid = box(\"kryt\", (100, 60, 10))\n",
+                "lever = box(\"packa\", (60, 40, 15), at=(20, 10, 10))\n",
+                &describe("lever", LEVER),
+                window,
+                "union(lid, lever, name=\"packa\")\n",
+                "button = box(\"zubok\", (20, 16, 15), at=(40, 22, 10))\n",
+                &describe("button", HOOK),
+                "union(lid, button, name=\"zubok\")\n",
+            ]
+            .concat()
+        };
+        let around_the_lid = [
+            "lid = box(\"kryt\", (20, 16, 10), at=(40, 22, 0))\n",
+            "lever = box(\"packa\", (60, 40, 10), at=(20, 10, 0))\n",
+            &describe("lever", LEVER),
+            "subtract(lever, box(\"okno\", (20, 16, 20), at=(40, 22, -5), tool=True))\n",
+            "union(lid, lever, name=\"packa\")\n",
+        ]
+        .concat();
+        let mut told = Vec::new();
+        let mut expected = Vec::new();
+        for (case, source, top, inside) in [
+            ("in a window", button(window), 25.0, vec![HOOK[0]]),
+            ("the part itself", around_the_lid, 10.0, vec![]),
+            // Both bodies are there.
+            ("overlapping", button(""), 25.0, vec![]),
+        ] {
+            for finish in [
+                "",
+                "fillet(lid, edges=[(\"packa.x-\", \"packa.y+\")], radius=3)\n",
+            ] {
+                let mut app = app(&format!(
+                    "{source}{finish}box(\"plain\", (20, 30, 5), at=(200, 0, 0))\n"
+                ));
+                for detached in [false, true] {
+                    if detached {
+                        scale(&mut app, "plain");
+                        assert!(app.document.current_rule_program().is_none());
+                        evaluate_exact(&mut app);
+                    }
+                    let faces = [[50.0, 30.0, top], [28.0, 16.0, top]].map(|point| {
+                        app.selection.clear();
+                        click_in_window(&mut app, point);
+                        let (clicked, _) = app.selection.pointed.clone().expect("a face clicked");
+                        told.push((case, !finish.is_empty(), detached, shown(&mut app)));
+                        clicked.target().reference.clone()
+                    });
+                    assert_eq!(faces[0], faces[1], "{case}: one face");
+                    for body in [inside.clone(), vec![LEVER[0]]] {
+                        expected.push((case, !finish.is_empty(), detached, body));
+                    }
+                }
+            }
+        }
+        assert_eq!(told, expected);
     }
 
     /// Round, sloping and swept walls are told apart like flat ones.

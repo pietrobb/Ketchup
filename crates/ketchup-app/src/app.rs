@@ -232,6 +232,7 @@ mod thread_display_tests;
 pub(crate) mod tool_gesture;
 mod tool_rail;
 mod tool_snaps;
+mod topological_hit;
 mod transform;
 mod ui_fonts;
 pub(crate) mod underlay;
