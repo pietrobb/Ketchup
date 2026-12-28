@@ -147,7 +147,7 @@ fn describe_face(
         );
     let holes = provenance::describe(model, part, sample);
     Some(
-        json!({"face": faces.named(ordinal), "holes": holes, "machining_provenance": {"state": if holes.is_empty() { "not_identified" } else { "surface_matches" }, "scope": "finished_hole_operations", "reason": if holes.is_empty() { json!("This face is not matched to a supported drilling operation; it may be an exterior, pocket or boolean surface. No ownership is inferred from its shape; selected_context.card.feature names the described body the picked face comes from, when there is one.") } else { Value::Null }},
+        json!({"face": faces.named(ordinal), "holes": holes, "machining_provenance": {"state": if holes.is_empty() { "not_identified" } else { "surface_matches" }, "scope": "finished_hole_operations", "reason": if holes.is_empty() { json!("This face is not matched to a supported drilling operation; it may be an exterior, pocket or boolean surface. No ownership is inferred from its shape; selected_context.card.feature names the body, hole, pocket or cut the picked face comes from, when there is one.") } else { Value::Null }},
             "on_face": on_face,
             "point_local_mm": round(point),
             "normal_local": round(normal),
@@ -273,9 +273,9 @@ fn the_one<'a>(mut found: impl Iterator<Item = &'a Part>) -> Option<&'a Part> {
         .then_some(first)
 }
 
-/// The described body of `part` the picked face comes from. An edge is of the one described
-/// body beside it, as the mouth of a hole in the part; where two meet, of the one with the
-/// round face, as a hole in the floor of a pocket. `as_built` is false when the solid was
+/// The body of `part` the picked face comes from. An edge is of the one body beside it, as the
+/// mouth of a hole in the part; where two meet, of the one with the round face, as a hole in
+/// the floor of a pocket, else of the one described. `as_built` is false when the solid was
 /// changed since the program made it.
 pub(crate) fn feature<'a>(
     app: &KetchupApp,
@@ -296,13 +296,14 @@ pub(crate) fn feature<'a>(
         .map(|side| samples.get(mesh_index(*side)).cloned())
         .collect::<Option<Vec<_>>>()?;
     let features = part.face_features(&sides, as_built);
-    let described = (sides.iter().zip(features))
+    let found = (sides.iter().zip(features))
         .filter_map(|(side, feature)| Some((side, feature?)))
         .collect::<Vec<_>>();
-    the_one(described.iter().map(|(_, feature)| *feature)).or_else(|| {
-        let round = described.iter().filter(|(side, _)| !is_flat(side));
-        the_one(round.map(|(_, feature)| *feature))
-    })
+    let bodies = || found.iter().map(|(_, feature)| *feature);
+    let round = found.iter().filter(|(side, _)| !is_flat(side));
+    the_one(bodies())
+        .or_else(|| the_one(round.map(|(_, feature)| *feature)))
+        .or_else(|| the_one(bodies().filter(|body| body.is_described())))
 }
 
 /// The program's view of the one picked face or edge, or `None` when no

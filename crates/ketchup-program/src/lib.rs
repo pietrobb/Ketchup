@@ -73,6 +73,7 @@ pub use eval::{
 pub use exact::{ExactPair, ExactShapes, exact_candidates, needs_exact_check, rechecked};
 pub use execution_budget::{MAX_HEAP_BYTES as EVALUATION_HEAP_BYTES, MAX_TIME as EVALUATION_TIME};
 pub use face_at::FaceSample;
+pub use face_feature::FeatureKind;
 
 /// How long evaluating a program and every check of its model may take
 /// together, in the window's worker and in `ketchup-program check` alike

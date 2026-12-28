@@ -1,13 +1,82 @@
 //! Which body a face of a part comes from: one cut out of the part, or one joined to it, as
 //! the part's stored booleans name it. So "what is this for" is answered about the slot or the
-//! lever pointed at, not only about the whole part.
+//! lever pointed at, not only about the whole part. One `describe()` says nothing of is told by
+//! its kind and name.
 use crate::face_at::{FaceSample, lying_on, on_surface};
 use crate::face_label::{finish_faces, split_outside, split_suffix};
 use crate::faces::FaceFrame;
 use crate::model::{
-    CARD_NOTE, CARD_TITLE, Part, ProgramBoolean, ProgramBooleanKind, ProgramOperation,
-    ProgramPartBody, operation_card,
+    CARD_KIND, CARD_NAMESPACE, CARD_NOTE, CARD_TITLE, Part, ProgramBoolean, ProgramBooleanKind,
+    ProgramOperation, ProgramPartBody, operation_card,
 };
+use std::cell::LazyCell;
+
+/// How far a corner may lie outside an outline that is told first: the slack of a long board
+/// reaches the floors of the holes beside.
+const NEAR_MM: f64 = 0.1;
+
+/// What a feature is of the part it belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FeatureKind {
+    Hole,
+    ThroughHole,
+    Pocket,
+    Cut,
+    /// A body subtracted from the part.
+    Removed,
+    /// A body the part was intersected with.
+    Common,
+    /// A body joined to the part.
+    Joined,
+}
+
+impl FeatureKind {
+    const ALL: [Self; 7] = [
+        Self::Hole,
+        Self::ThroughHole,
+        Self::Pocket,
+        Self::Cut,
+        Self::Removed,
+        Self::Common,
+        Self::Joined,
+    ];
+
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Hole => "hole",
+            Self::ThroughHole => "through_hole",
+            Self::Pocket => "pocket",
+            Self::Cut => "cut",
+            Self::Removed => "removed_body",
+            Self::Common => "common_body",
+            Self::Joined => "joined_body",
+        }
+    }
+
+    fn of(operation: &ProgramOperation) -> Option<Self> {
+        Some(match operation {
+            ProgramOperation::Hole(hole) if hole.through => Self::ThroughHole,
+            ProgramOperation::Hole(_) => Self::Hole,
+            ProgramOperation::Pocket(_) => Self::Pocket,
+            ProgramOperation::Cut(_) => Self::Cut,
+            ProgramOperation::Boolean(boolean) => match boolean.kind {
+                ProgramBooleanKind::Subtract => Self::Removed,
+                ProgramBooleanKind::Intersect => Self::Common,
+                ProgramBooleanKind::Union => Self::Joined,
+            },
+            _ => return None,
+        })
+    }
+
+    /// Whether it was made by hole(), pocket() or cut(), not with a body of its own.
+    fn is_machined(self) -> bool {
+        matches!(
+            self,
+            Self::Hole | Self::ThroughHole | Self::Pocket | Self::Cut
+        )
+    }
+}
 
 /// The body all of `found` name; `None` when they differ or one names none.
 fn alike<'a>(mut found: impl Iterator<Item = Option<&'a Part>>) -> Option<&'a Part> {
@@ -17,9 +86,12 @@ fn alike<'a>(mut found: impl Iterator<Item = Option<&'a Part>>) -> Option<&'a Pa
         .then_some(first)
 }
 
-/// The one body `found` name, those that name none left out; `None` when they differ.
+/// The one body `found` name, those that name none left out; where they differ, the one
+/// described body among them.
 fn the_one<'a>(found: impl Iterator<Item = Option<&'a Part>>) -> Option<&'a Part> {
-    alike(found.filter(Option::is_some))
+    let found = found.flatten().collect::<Vec<_>>();
+    let described = found.iter().filter(|body| body.is_described());
+    alike(found.iter().copied().map(Some)).or_else(|| alike(described.copied().map(Some)))
 }
 
 /// The face of the hole or pocket tool `tool` in the kernel's `name` when it was machined
@@ -36,32 +108,56 @@ fn machined_face<'a>(name: &'a str, tool: &str) -> Option<&'a str> {
 }
 
 impl Part {
-    /// For each of `faces`, the described body of the boolean that made it, the innermost one
-    /// where that body was itself made of others. `None` for a face of the part itself or of a
-    /// body `describe()` says nothing of, and where several bodies share the face. With
-    /// `as_built` false the solid was changed since, so a face on no known surface may be new.
-    /// Holes, pockets and cuts are told of [`Part::with_described_machining`] only.
+    /// For each of `faces`, the body of the boolean that made it. Where that body was itself
+    /// made of others, the innermost described one, else the outermost. `None` for a face of
+    /// the part itself and where several bodies share the face. With `as_built` false the
+    /// solid was changed since, so a face on no known surface may be new. Only
+    /// [`Part::with_features_told`] tells holes, pockets and cuts.
     #[must_use]
     pub fn face_features(&self, faces: &[FaceSample<'_>], as_built: bool) -> Vec<Option<&Self>> {
         if !self.is_solid() || self.booleans().next().is_none() {
             return vec![None; faces.len()];
         }
-        let frames = if faces.iter().all(|face| face.label.is_some()) {
+        let spans = if faces.iter().all(|face| face.label.is_some()) {
             Vec::new()
         } else {
-            self.face_frames()
+            self.face_spans()
         };
+        // Trimming the outlines costs a polygon boolean for each hole.
+        let frames = LazyCell::new(|| self.face_frames());
         let slack = self.outline_slack();
         (faces.iter())
             .map(|face| match face.label {
                 Some(label) => self.feature_of_face(label, None),
-                None => self.feature_of_surface(&frames, face, slack, as_built),
+                None => (self.feature_of_spans(&spans, face, NEAR_MM))
+                    .or_else(|| self.feature_of_spans(&spans, face, slack))
+                    .unwrap_or_else(|| self.feature_of_surface(&frames, face, slack, as_built)),
             })
             .collect()
     }
 
-    /// The described body behind a face the kernel gave no name, told by the surfaces of the
-    /// part it lies on.
+    /// What [`Part::feature_of_surface`] gives, when the untrimmed `spans` of the faces tell it:
+    /// all of them that reach `face` are of one body, or of the part itself.
+    fn feature_of_spans(
+        &self,
+        spans: &[FaceFrame],
+        face: &FaceSample<'_>,
+        slack: f64,
+    ) -> Option<Option<&Self>> {
+        lying_on(spans, face, slack).next()?;
+        let mut owners = on_surface(spans, face)
+            .filter(|span| (face.corners.iter()).any(|corner| span.contains(*corner, slack)))
+            .map(|span| self.feature_of_face(&span.name, None));
+        let first = owners.next()?;
+        let same = |other: Option<&Self>| match (first, other) {
+            (Some(first), Some(other)) => std::ptr::eq(first, other),
+            (first, other) => first.is_none() && other.is_none(),
+        };
+        owners.all(same).then_some(first)
+    }
+
+    /// The body behind a face the kernel gave no name, told by the surfaces of the part it
+    /// lies on.
     fn feature_of_surface(
         &self,
         frames: &[FaceFrame],
@@ -70,8 +166,10 @@ impl Part {
         as_built: bool,
     ) -> Option<&Self> {
         let owner = |frame: &FaceFrame| self.feature_of_face(&frame.name, None);
-        if lying_on(frames, face, slack).next().is_some() {
-            return alike(lying_on(frames, face, slack).map(owner));
+        for slack in [NEAR_MM, slack] {
+            if lying_on(frames, face, slack).next().is_some() {
+                return alike(lying_on(frames, face, slack).map(owner));
+            }
         }
         if on_surface(frames, face).next().is_none() {
             if !as_built {
@@ -92,8 +190,8 @@ impl Part {
             .then(|| alike(pieces.iter().map(|frame| owner(frame))))?
     }
 
-    /// The bodies with a surface [`Part::face_frames`] does not tell, each as the described
-    /// body it belongs to; `owner` is that of this one.
+    /// The bodies with a surface [`Part::face_frames`] does not tell, each as the body it is
+    /// told as; `owner` is that of this one.
     fn owners_of_unknown_surfaces<'a>(
         &'a self,
         owner: Option<&'a Self>,
@@ -118,24 +216,39 @@ impl Part {
         }
         for boolean in self.booleans() {
             let tool = &boolean.tool;
-            let owner = if tool.is_described() {
-                Some(tool)
-            } else {
-                owner
-            };
-            tool.owners_of_unknown_surfaces(owner, found);
+            tool.owners_of_unknown_surfaces(tool.told_within(owner), found);
         }
     }
 
-    fn is_described(&self) -> bool {
+    /// Whether `describe()` says anything of it.
+    #[must_use]
+    pub fn is_described(&self) -> bool {
         self.title().is_some() || self.note().is_some()
     }
 
-    /// This part with each hole, pocket and cut `describe()` says something of as a body
-    /// subtracted from it, called and described like the operation; those of a body joined to
-    /// it too.
+    /// What this body is of the part it was told of by [`Part::with_features_told`].
     #[must_use]
-    pub fn with_described_machining(&self) -> Self {
+    pub fn feature_kind(&self) -> Option<FeatureKind> {
+        let name = self.attributes.get(CARD_KIND)?;
+        (FeatureKind::ALL.into_iter()).find(|kind| kind.name() == name)
+    }
+
+    /// The body the faces of this one are told as, where those of the body it is in are told
+    /// as `owner`: an undescribed piece of a slot or a lever is that slot or lever.
+    fn told_within<'a>(&'a self, owner: Option<&'a Self>) -> Option<&'a Self> {
+        let machined = self.feature_kind().is_some_and(FeatureKind::is_machined);
+        if machined || self.is_described() {
+            Some(self)
+        } else {
+            owner.or(Some(self))
+        }
+    }
+
+    /// This part with each hole, pocket and cut as a body subtracted from it, called and
+    /// described like the operation, those of a body joined to it too; every body knows its
+    /// [`FeatureKind`].
+    #[must_use]
+    pub fn with_features_told(&self) -> Self {
         self.with_machining_told(true)
     }
 
@@ -144,16 +257,17 @@ impl Part {
     fn with_machining_told(&self, whole: bool) -> Self {
         let mut part = self.clone();
         for (index, operation) in part.operations.iter_mut().enumerate() {
+            let Some(kind) = FeatureKind::of(operation) else {
+                continue;
+            };
+            let kind_card = (CARD_KIND.to_owned(), kind.name().to_owned());
             if let ProgramOperation::Boolean(boolean) = operation {
                 let joined = boolean.kind == ProgramBooleanKind::Union;
                 boolean.tool = boolean.tool.with_machining_told(joined);
+                boolean.tool.attributes.extend([kind_card]);
                 continue;
             }
             if !whole {
-                continue;
-            }
-            let cards = self.cards_of(operation.name());
-            if cards.iter().all(|(_, text)| text.is_none()) {
                 continue;
             }
             let mut tool = match operation {
@@ -168,7 +282,8 @@ impl Part {
                 _ => std::mem::take(&mut tool.name),
             };
             tool.name = operation.name().to_owned();
-            for (key, text) in cards {
+            tool.attributes.extend([kind_card]);
+            for (key, text) in self.cards_of(operation.name()) {
                 if let Some(text) = text {
                     tool.attributes.insert(key.to_owned(), text.clone());
                 }
@@ -195,40 +310,59 @@ impl Part {
                 .all(|(own, others)| self.cards_of(own.name()) == other.cards_of(others.name()))
     }
 
+    /// This part with no more than its features are told by, to be kept beside a model.
+    #[must_use]
+    pub fn for_features(&self) -> Self {
+        let mut part = self.clone();
+        part.keep_for_features();
+        part
+    }
+
+    fn keep_for_features(&mut self) {
+        self.features.clear();
+        self.tags.clear();
+        self.material = None;
+        self.color = None;
+        (self.attributes).retain(|name, _| name.starts_with(CARD_NAMESPACE));
+        for boolean in self.booleans_mut() {
+            boolean.tool.keep_for_features();
+        }
+    }
+
     /// Whether [`Part::face_features`] has any body, hole, pocket or cut to tell.
     #[must_use]
-    pub fn has_described_features(&self) -> bool {
-        self.tells_features(true)
+    pub fn has_features(&self) -> bool {
+        (self.operations.iter()).any(|operation| FeatureKind::of(operation).is_some())
     }
 
-    /// `whole` as in [`Part::with_machining_told`].
-    fn tells_features(&self, whole: bool) -> bool {
-        self.booleans().any(|boolean| {
-            let joined = boolean.kind == ProgramBooleanKind::Union;
-            boolean.tool.is_described() || boolean.tool.tells_features(joined)
-        }) || whole
-            && (self.operations.iter())
-                .flat_map(|operation| self.cards_of(operation.name()))
-                .any(|(_, text)| text.is_some())
-    }
-
-    /// The described body the face called `name` comes from; `name` is the program's or the
-    /// exact kernel's, which joins the names of faces that became one with `+`. A rounded or
-    /// bevelled edge is of the one described body beside it, as the sharp one was; `own` is the
-    /// described body the faces of this one belong to, `None` in the part clicked.
+    /// The body the face called `name` comes from; `name` is the program's or the exact
+    /// kernel's, which joins the names of faces that became one with `+`. A rounded or
+    /// bevelled edge is of the one body beside it, as the sharp one was; `own` is the body the
+    /// faces of this one are told as, `None` in the part clicked.
     fn feature_of_face<'a>(&'a self, name: &str, own: Option<&'a Self>) -> Option<&'a Self> {
         // The `+` of the program's own `x+` ends a name and joins nothing.
         let joined = (self.joined_faces(name).into_iter()).filter(|face| !face.is_empty());
+        let mut before = None::<&ProgramOperation>;
         alike(joined.map(|face| {
             let face = split_suffix(face).map_or(face, |(face, _)| face);
-            match finish_faces(face) {
-                Some((_, sides)) => the_one(
+            if let Some((_, sides)) = finish_faces(face) {
+                return the_one(
                     split_outside(sides, ',')
                         .into_iter()
                         .map(|side| self.feature_of_face(side.trim(), own).or(own)),
-                ),
-                None => self.feature_of_operation(face, own),
+                );
             }
+            let made = self.operation_behind(face);
+            // Faces that became one before their body was used: the body's name is only before
+            // the first of them, as in `slot.x+union end.x+`.
+            if let (None, Some(ProgramOperation::Boolean(boolean))) = (made, before)
+                && boolean.tool.operation_behind(face).is_some()
+            {
+                let told = boolean.tool.told_within(own);
+                return boolean.tool.feature_of_face(face, told).or(told);
+            }
+            before = made.map(|(operation, _)| operation);
+            self.feature_of_operation(made?, own)
         }))
     }
 
@@ -269,24 +403,32 @@ impl Part {
         }
     }
 
-    /// The body behind `<operation>.<face>`. A name two operations could have begun is not
-    /// guessed at.
-    fn feature_of_operation<'a>(&'a self, name: &str, own: Option<&'a Self>) -> Option<&'a Self> {
+    /// The operation and the face of `<operation>.<face>`. A name two operations could have
+    /// begun is not guessed at.
+    fn operation_behind<'a, 'n>(
+        &'a self,
+        name: &'n str,
+    ) -> Option<(&'a ProgramOperation, &'n str)> {
         let mut made = self.operations.iter().filter_map(|operation| {
             let face = (name.strip_prefix(operation.name()))
                 .and_then(|face| face.strip_prefix('.'))
                 .or_else(|| machined_face(name, operation.name()))?;
             Some((operation, face))
         });
-        let (operation, face) = made.next()?;
-        if made.next().is_some() {
-            return None;
-        }
+        let first = made.next()?;
+        made.next().is_none().then_some(first)
+    }
+
+    fn feature_of_operation<'a>(
+        &'a self,
+        (operation, face): (&'a ProgramOperation, &str),
+        own: Option<&'a Self>,
+    ) -> Option<&'a Self> {
         match operation {
             ProgramOperation::Boolean(boolean) => {
                 let tool = &boolean.tool;
-                let described = tool.is_described().then_some(tool);
-                (tool.feature_of_face(face, described.or(own))).or(described)
+                let told = tool.told_within(own);
+                tool.feature_of_face(face, told).or(told)
             }
             ProgramOperation::Shell(_) => self.feature_of_face(face, own),
             _ => None,

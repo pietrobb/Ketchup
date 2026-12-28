@@ -90,9 +90,9 @@ fn a_hole_a_pocket_and_a_cut_are_described_by_what_they_return() {
     let model = eval(&described);
     for name in ["a", "b"] {
         let part = model.part(name).unwrap();
-        assert!(part.has_described_features(), "{name}");
+        assert!(part.has_features(), "{name}");
         assert_eq!((part.title(), part.note()), (None, None), "{name}");
-        let told = (part.with_described_machining().booleans())
+        let told = (part.with_features_told().booleans())
             .map(|boolean| {
                 let tool = &boolean.tool;
                 let text = |text: Option<&str>| text.map(str::to_owned);
@@ -115,7 +115,9 @@ fn a_hole_a_pocket_and_a_cut_are_described_by_what_they_return() {
         );
     }
     let plain = eval(&format!("{base}copy(a, \"b\")\n"));
-    assert!(!plain.part("a").unwrap().has_described_features());
+    let bare = plain.part("a").unwrap().with_features_told();
+    assert_eq!(bare.booleans().count(), 3);
+    assert!(bare.booleans().all(|boolean| !boolean.tool.is_described()));
     let (own, bare) = (model.part("a").unwrap(), plain.part("a").unwrap());
     assert!(own.solid_shapes_like(bare));
     let table = |model: &ProgramModel| {
@@ -143,7 +145,7 @@ fn a_feature_made_by_a_library_helper_is_described_and_the_part_is_not() {
     ));
     let part = model.part("a").unwrap();
     assert_eq!((part.title(), part.note()), (None, None));
-    let mut told = (part.with_described_machining().booleans())
+    let mut told = (part.with_features_told().booleans())
         .filter_map(|boolean| {
             let text = [boolean.tool.title(), boolean.tool.note()];
             text.iter()

@@ -60,8 +60,8 @@ fn follow_edit(
     std::mem::replace(replaced_at, now) != now
 }
 
-/// The parts with described cuts or joined bodies, as the program made them: which of those a
-/// face comes from is only told once it is clicked.
+/// The parts with holes, cuts or joined bodies, as the program made them: which of those a face
+/// comes from is only told once it is clicked.
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct KeptFeatures {
     shapes: Vec<KeptShape>,
@@ -96,7 +96,7 @@ impl KeptFeatures {
     fn read(snapshot: &Snapshot, evaluated: &ketchup_program::Evaluated) -> Self {
         let parts = evaluated.model.parts_by_name();
         let mut kept = Self::default();
-        if !parts.values().any(|part| part.has_described_features()) {
+        if !parts.values().any(|part| part.has_features()) {
             return kept;
         }
         let mut shapes = BTreeMap::<DefinitionId, usize>::new();
@@ -104,19 +104,20 @@ impl KeptFeatures {
             let path = item.instance_path;
             let Some(part) = ketchup_application::rule_program_part_name(snapshot, &path)
                 .and_then(|name| parts.get(name.as_str()))
-                .filter(|part| part.has_described_features())
+                .filter(|part| part.has_features())
             else {
                 continue;
             };
+            let part = part.for_features();
             // Copies share a solid, and mostly what is said of its features.
             let shared = (shapes.get(&item.definition_id).copied()).filter(|shape| {
                 let kept = &kept.shapes[*shape].part;
-                kept.booleans().eq(part.booleans()) && kept.machining_described_like(part)
+                kept.booleans().eq(part.booleans()) && kept.machining_described_like(&part)
             });
             let shape = shared.unwrap_or_else(|| {
                 kept.shapes.push(KeptShape {
                     built: built_of(snapshot, item.definition_id),
-                    part: (*part).clone(),
+                    part,
                 });
                 kept.shapes.len() - 1
             });
@@ -238,7 +239,7 @@ impl KetchupApp {
             .collect())
     }
 
-    /// The parts of the detached program with described features.
+    /// The parts of the detached program with features.
     pub(super) fn detached_features(&self) -> Result<KeptFeatures, CardsUnread> {
         if let Some(owned) = self.part_cards_to_read()
             && let Some(program) = owned.rule_program()

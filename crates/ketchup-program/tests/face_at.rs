@@ -1,5 +1,5 @@
 //! A face picked on a part is named the way the program names it.
-use ketchup_program::{FaceSample, frame, model::Part, run};
+use ketchup_program::{FaceSample, FeatureKind, frame, model::Part, run};
 
 /// The name of the face of `part` with these `corners`.
 fn name(
@@ -206,4 +206,43 @@ fn a_revolved_face_is_found_from_its_radius() {
         name(&seat, &[[40.0, 20.0, -30.0]], [0.0, 1.0, 0.0], None).as_deref(),
         Some("top")
     );
+}
+
+/// The floors of holes closer to each other than the slack of a long board are told apart, and
+/// a click does not wait for the outline of the board with every hole cut out of it.
+#[test]
+fn a_hole_among_a_thousand_of_a_long_board_is_told() {
+    let source = r#"
+b = box("b", (2000, 1000, 20))
+for i in range(1000):
+    hole(b, "z+", at=(10 + (i % 100) * 19, 10 + (i // 100) * 45), diameter=5, depth=10, id="h%d" % i)
+"#;
+    let (evaluated, _) = run("b.star", source, &Default::default()).expect("runs");
+    let part = evaluated.model.part("b").unwrap();
+    let sample = |corners: [[f64; 3]; 3], point, normal| FaceSample {
+        corners: corners.to_vec(),
+        point,
+        normal,
+        label: None,
+    };
+    let side = [[0.0, 0.0, 0.0], [0.0, 1000.0, 0.0], [0.0, 1000.0, 20.0]];
+    let top = [[0.0, 0.0, 20.0], [2000.0, 0.0, 20.0], [2000.0, 1000.0, 20.0]];
+    let floor = [[31.5, 10.0, 10.0], [29.0, 12.5, 10.0], [26.5, 10.0, 10.0]];
+    let faces = [
+        sample(side, [0.0, 500.0, 10.0], [-1.0, 0.0, 0.0]),
+        sample(top, [500.0, 300.0, 20.0], [0.0, 0.0, 1.0]),
+        sample(floor, [29.0, 10.0, 10.0], [0.0, 0.0, 1.0]),
+    ];
+    let started = std::time::Instant::now();
+    let told = part.with_features_told();
+    let features = told.face_features(&faces, true).into_iter();
+    let features = features.map(|feature| {
+        let feature = feature?;
+        Some((feature.name.as_str(), feature.feature_kind()?))
+    });
+    assert_eq!(
+        features.collect::<Vec<_>>(),
+        [None, None, Some(("h1", FeatureKind::Hole))]
+    );
+    assert!(started.elapsed().as_secs() < 10, "{:?}", started.elapsed());
 }

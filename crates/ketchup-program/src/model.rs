@@ -21,6 +21,9 @@ pub const CARD_TITLE: &str = "card:title";
 /// The part attribute holding what it is for.
 pub const CARD_NOTE: &str = "card:note";
 
+/// The attribute of a body [`Part::with_features_told`] gives: its [`crate::FeatureKind`].
+pub(crate) const CARD_KIND: &str = "card:kind";
+
 /// The attribute of a part with the [`CARD_TITLE`] or [`CARD_NOTE`] of its operation `id`.
 pub(crate) fn operation_card(key: &str, id: &str) -> String {
     format!("{key}@{id}")

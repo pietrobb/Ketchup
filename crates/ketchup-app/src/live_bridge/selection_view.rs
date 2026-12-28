@@ -201,7 +201,7 @@ fn card_json(app: &KetchupApp) -> Value {
     let card = app.part_card(path);
     let feature = app
         .clicked_feature()
-        .map(|feature| json!({"body":feature.body,"title":feature.title,"note":feature.note}));
+        .map(|feature| json!({"body":feature.body,"kind":feature.kind.name(),"title":feature.title,"note":feature.note}));
     json!({"state":app.part_card_state(),"title":card.title,"notes":card.notes,"feature":feature})
 }
 
