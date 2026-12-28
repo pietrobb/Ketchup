@@ -3,7 +3,7 @@
 What changed for users in each Ketchup release. The full notes, downloads, and checksums are on the
 [GitHub releases page](https://github.com/pietrobb/Ketchup/releases).
 
-## Unreleased
+## 0.7.1 — 2026-12-29
 
 - A motion stated by `expect_motion()`, or checked with the `motion` of a validation, no longer passes when a part fastened to the moving one is left standing, such as a knob screwed to a drawer but not in its group. It is reported as not verified, with the part and the joint.
 - A click on a lever, button or other body that ends flush with its part tells what it is and
@@ -19,8 +19,10 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   whose STEP file was not read also has to go there, or the motion stays not verified.
 - A click on a hole or slot made by hand, with the tools or by a connected AI, tells what it is
   and, for a drilled hole, its size as later edits left it, and says that nothing describes its
-  purpose. Until now the
-  card showed only the part.
+  purpose. Until now the card showed only the part. A slot or cut is still told after one of
+  its walls was pushed.
+- When an edit of a program changes how loosely a part sits in its pocket, recess or cut, the
+  answer to the edit lists that pair, also when the play itself was not measured.
 
 ## 0.7.0 — 2026-12-28
 
