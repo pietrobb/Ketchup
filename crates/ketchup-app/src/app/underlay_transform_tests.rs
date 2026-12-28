@@ -38,10 +38,9 @@ pub(super) fn shell_of(app: KetchupApp) -> Harness<'static, KetchupApp> {
 }
 
 pub(super) fn point(harness: &mut Harness<'_, KetchupApp>, world: Vec3) -> Pos2 {
-    // A drawing's snaps are indexed in the background after each edit, and so are those of
-    // the parts; a click snaps once they are in.
+    // A drawing's snaps are indexed in the background after each edit; a click snaps once
+    // they are in.
     harness.state().wait_for_underlay_snaps();
-    harness.state().wait_for_scene_snaps();
     let screen = harness.state().viewport_position(world).unwrap() + Vec2::new(2.0, 1.0);
     let rect = harness.state().camera.viewport_rect.unwrap();
     assert!(
@@ -52,8 +51,15 @@ pub(super) fn point(harness: &mut Harness<'_, KetchupApp>, world: Vec3) -> Pos2 
         .input_mut()
         .events
         .push(egui::Event::PointerMoved(screen));
-    harness.step();
-    screen
+    // So are those of the parts, anew when a frame takes in their exact solids.
+    loop {
+        harness.state().wait_for_scene_snaps();
+        let solids = harness.state().exact.results.contents_stamp();
+        harness.step();
+        if harness.state().exact.results.contents_stamp() == solids {
+            return screen;
+        }
+    }
 }
 
 pub(super) fn click(harness: &mut Harness<'_, KetchupApp>, world: Vec3) {
