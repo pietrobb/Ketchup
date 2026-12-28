@@ -232,6 +232,65 @@ impl FlatSide {
         }
         low < self.length - tolerance_mm && high > tolerance_mm
     }
+
+    /// Whether the flat wall through `points` is a step left at an end of the side. A Push/Pull
+    /// moves the side straight, so beside a neighbour that is not square to it the side leaves a
+    /// wall from where it was to where it went. `outside` is a point the wall looks to.
+    fn may_leave(
+        &self,
+        points: &[[f64; 2]],
+        outside: [f64; 2],
+        sides: &[Self],
+        places: &[f64],
+        reach: f64,
+        tolerance_mm: f64,
+    ) -> bool {
+        let Some(first) = points.first() else {
+            return false;
+        };
+        let [_, at] = self.place(*first);
+        let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
+        for point in points {
+            let [off, along] = self.place(*point);
+            if (along - at).abs() > tolerance_mm {
+                return false;
+            }
+            (low, high) = (low.min(off), high.max(off));
+        }
+        // Another moved wall can hide where the step starts, but not where it goes to.
+        let (gone_to, outward) = if high <= tolerance_mm {
+            (low, true)
+        } else if low >= -tolerance_mm {
+            (high, false)
+        } else {
+            return false;
+        };
+        if gone_to.abs() <= tolerance_mm || !is_one_of(places, gone_to, tolerance_mm) {
+            return false;
+        }
+        let on_side = |along: f64| {
+            [
+                self.start[0] + self.direction[0] * along,
+                self.start[1] + self.direction[1] * along,
+            ]
+        };
+        let looks_on = self.place(outside)[1] > at;
+        [(0.0, true), (self.length, false)]
+            .into_iter()
+            .any(|(end, is_start)| {
+                // The recess behind the side looks to its middle, the ledge before it away.
+                looks_on == (is_start == outward)
+                    && ((at - end).abs() <= tolerance_mm
+                        // The neighbour was moved first, so the side ended where that went.
+                        || sides.iter().any(|other| {
+                            let [x, y] = other.direction;
+                            let turn = x * self.direction[1] - y * self.direction[0];
+                            turn.abs() > 1.0e-6
+                                && other.may_hold(on_side(end), &[0.0], tolerance_mm, tolerance_mm)
+                                && other.may_hold(on_side(at), places, reach, tolerance_mm)
+                        }))
+            })
+    }
 }
 
 /// The placement a node of the graph holds; its validation lets no other matrix in.
@@ -424,7 +483,8 @@ impl ExactBRepGraph {
 
     /// Whether the face lies on the wall `profile` sweeps along `interval` or, when it is
     /// `blind`, on an end of it, and looks into the outline when it is `hollow` or out of it when
-    /// not. A Push/Pull lengthens or shortens the wall, moves the end, and moves a flat wall aside.
+    /// not. A Push/Pull lengthens or shortens the wall, moves the end, and moves a flat wall aside,
+    /// which can leave a step at each end of it.
     fn swept(
         &self,
         profile: ExactBRepProfileId,
@@ -478,6 +538,9 @@ impl ExactBRepGraph {
             carrying.any(|side| side.place(outside)[0] > side.place(*first)[0])
         } else {
             on_outline
+                || (sides.iter()).any(|side| {
+                    side.may_leave(&points, outside, &sides, places, reach, tolerance_mm)
+                })
         };
         // Beyond the cut the side of the body itself can go on in the plane of a flat wall.
         let meets = matches!(profile.geometry, ExactBRepPlanarGeometry::Circle { .. })
