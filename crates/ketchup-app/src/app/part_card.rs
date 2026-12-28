@@ -116,8 +116,17 @@ impl KetchupApp {
         Some(self.catalog.text(key))
     }
 
+    /// Whether the object at `path` is made of parts of its own, which `describe()` cannot name.
+    fn holds_parts(&self, path: &InstancePath) -> bool {
+        let snapshot = self.document.current();
+        (snapshot.resolve_instance_path(path).ok())
+            .and_then(|resolved| snapshot.definition(resolved.definition_id))
+            .is_some_and(|definition| !definition.local_occurrence_ids().is_empty())
+    }
+
     /// The title and notes under the name on the selection card, whole and wrapped. Without
-    /// a note it says that nothing tells what the part is for.
+    /// a note it says that nothing tells what the part is for; of a component it does not,
+    /// for the question is about the part of it that was clicked.
     pub(super) fn show_part_card(&self, ui: &mut egui::Ui, path: &InstancePath) {
         let card = self.part_card(path);
         if let Some(title) = &card.title {
@@ -126,7 +135,7 @@ impl KetchupApp {
         for note in &card.notes {
             ui.add(egui::Label::new(note).wrap());
         }
-        if card.notes.is_empty() && self.part_card_state() == "ready" {
+        if card.notes.is_empty() && self.part_card_state() == "ready" && !self.holds_parts(path) {
             ui.add(egui::Label::new(self.catalog.text("part-not-described")).wrap());
         }
     }
@@ -335,9 +344,23 @@ mod tests {
         );
         assert!(harness.query_by_label(TITLE).is_some());
         assert!(harness.query_by_label(NOTE).is_some());
+        let undescribed = harness.state().catalog.text("part-not-described");
+        let told =
+            |harness: &Harness<&mut KetchupApp>| harness.query_all_by_label(&undescribed).count();
+        assert_eq!(told(&harness), 0, "the clicked part is described");
         drop(harness);
-        let harness = click(&mut app, "druhy/plain");
+        let mut harness = click(&mut app, "druhy/plain");
         assert!(harness.query_by_label(TITLE).is_none());
+        assert_eq!(told(&harness), 1, "said of the clicked part only");
+        // Selected from the list, no one part of the component was pointed at.
+        let component = root(harness.state(), "druhy");
+        (harness.state_mut().selection).select_occurrence(component.root_occurrence(), false);
+        harness.run_steps(3);
+        assert!(harness.query_by_label(&clicked("druhy/plain")).is_none());
+        assert_eq!(told(&harness), 0, "a component is no part");
+        assert!((harness.state_mut()).set_viewer_occurrence_note(&component, "Celá zostava"));
+        harness.run_steps(3);
+        assert!(harness.query_by_label("Celá zostava").is_some());
     }
 
     #[test]
