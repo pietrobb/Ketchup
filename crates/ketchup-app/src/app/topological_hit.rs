@@ -58,9 +58,15 @@ impl KetchupApp {
             })?;
         match selection.element {
             ElementId::Face { .. } | ElementId::TopologicalFace(_) => {
-                let placed = snapshot.resolve_instance_path(&hit.instance_path).ok()?;
-                let point = inverse_transform_point(placed.world_transform, hit.position_mm);
-                Some((hit.topological_target?, point.map(Vec3::to_array)))
+                let face = hit.topological_target?;
+                let point = match snapshot.resolve_instance_path(&hit.instance_path) {
+                    Ok(placed) => inverse_transform_point(placed.world_transform, hit.position_mm),
+                    Err(error) => {
+                        ketchup_rejection::log!("A clicked face has no place in its part: {error}");
+                        None
+                    }
+                };
+                Some((face, point.map(Vec3::to_array)))
             }
             ElementId::Edge(ordinal) | ElementId::EdgeMidpoint(ordinal) => {
                 let producer_feature_id = topology_results
