@@ -1647,6 +1647,8 @@ box("plain", (20, 30, 40), at=(200, 0, 0))
         const TOP: [f64; 3] = [50.0, 30.0, 40.0];
         const FLOOR: [f64; 3] = [40.0, 30.0, 28.0];
         const BOTTOM: [f64; 3] = [50.0, 30.0, 0.0];
+        const SLOT_FRONT: [f64; 3] = [75.0, 20.0, 36.5];
+        const SLOT_END: [f64; 3] = [60.0, 23.0, 36.5];
         let lower_top = [50.0, 30.0, 35.0];
         let hole = |depth: &'static str| ("hole", "feature-kind-hole", ["4,5", depth]);
         let through = |diameter| ("through_hole", "feature-kind-through-hole", [diameter, ""]);
@@ -1659,6 +1661,14 @@ box("plain", (20, 30, 40), at=(200, 0, 0))
             (vec![(FLOOR, "3")], hole("9"), true),
             // The bottom of the block comes above the floor of the hole.
             (vec![(BOTTOM, "-30")], through("4,5"), false),
+            // Review run 1901: a slot made wider or narrower was no longer told.
+            (vec![(SLOT_FRONT, "-2")], hole("12"), true),
+            (vec![(SLOT_FRONT, "2")], hole("12"), true),
+            (
+                vec![(SLOT_FRONT, "-2"), (SLOT_END, "-3"), (TOP, "-5")],
+                hole("7"),
+                true,
+            ),
         ] {
             let (mut app, block) = block_cut_by_hand();
             for (at, by) in &pushes {
