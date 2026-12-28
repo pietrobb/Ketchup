@@ -1,6 +1,7 @@
 //! Model structure: occurrences, definitions, groups, components, renaming, replacing and visibility.
 
 use crate::app::dialog_keys::dialog_text_field;
+use crate::app::outliner::OutlinerDefinition;
 use crate::*;
 use ketchup_application::unused_definitions::unused_definitions;
 
@@ -213,18 +214,8 @@ impl KetchupApp {
                             ))
                         },
                     );
-                let occurrences = by_definition
-                    .get(&definition.id())
-                    .into_iter()
-                    .flatten()
-                    .map(|item| OutlinerOccurrence::of(item))
-                    .collect();
-                OutlinerDefinition {
-                    id: definition.id(),
-                    name: definition.name().to_owned(),
-                    specification,
-                    occurrences,
-                }
+                let parts = by_definition.get(&definition.id()).into_iter().flatten();
+                OutlinerDefinition::of(definition, specification, parts.copied())
             })
             .collect()
     }

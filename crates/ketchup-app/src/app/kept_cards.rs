@@ -158,7 +158,7 @@ pub(super) enum CardsUnread {
 }
 
 /// What `describe()` says about the parts of `snapshot`, which the program owned.
-fn described(
+pub(super) fn described(
     snapshot: &Snapshot,
     evaluated: &ketchup_program::Evaluated,
 ) -> BTreeMap<InstancePath, ProgramCard> {

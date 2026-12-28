@@ -1086,14 +1086,6 @@ struct OutlinerGroup {
 }
 
 #[derive(Clone)]
-struct OutlinerDefinition {
-    id: DefinitionId,
-    name: String,
-    specification: String,
-    occurrences: Vec<OutlinerOccurrence>,
-}
-
-#[derive(Clone)]
 struct ClassificationCategoryRow {
     id: ClassificationCategoryId,
     name: String,

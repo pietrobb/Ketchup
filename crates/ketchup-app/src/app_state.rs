@@ -331,6 +331,8 @@ pub(crate) struct Panes {
 /// The right dock's pages.
 #[derive(Default)]
 pub(crate) struct Dock {
+    /// What is typed in the search over the list of parts.
+    pub(crate) part_search: String,
     /// The program page brings the selected part's lines into view again.
     pub(crate) reveal_program_lines: bool,
     /// The Properties card of objects picked in a drawing scrolls into view.
