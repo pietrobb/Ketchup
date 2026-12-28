@@ -1727,6 +1727,70 @@ box("plain", (20, 30, 40), at=(200, 0, 0))
         }
     }
 
+    /// Review run 1903: the outside of a box was told as its pocket once the rim was raised by as
+    /// much as the walls are thick, or by as much as the far side lies from a wall.
+    #[test]
+    fn the_outside_of_a_hollowed_block_is_not_told_as_its_pocket_after_a_push() {
+        const RIM: [f64; 3] = [50.0, 30.0, 40.0];
+        const FRONT: [f64; 3] = [50.0, 0.0, 20.0];
+        const POCKET_FRONT: [f64; 3] = [50.0, 5.0, 22.5];
+        for pushes in [
+            vec![(RIM, "5")],
+            vec![(RIM, "55")],
+            vec![(FRONT, "5")],
+            vec![(POCKET_FRONT, "-3")],
+            vec![(POCKET_FRONT, "5")],
+            // The wall of the pocket comes to where the front of the block was.
+            vec![(FRONT, "10"), (POCKET_FRONT, "-5")],
+        ] {
+            let mut app = KetchupApp::new();
+            app.window.decimal = crate::length_input::DecimalSeparator::Comma;
+            let block = crate::drawn_shape::tests::blocks(&mut app, &[Transform::identity()])[0];
+            evaluate_exact(&mut app);
+            sink(&mut app, [5.0, 5.0], [95.0, 55.0], "-35");
+            for (at, by) in &pushes {
+                let (_, face) = (faces(&app, block).into_iter())
+                    .find(|(centre, _)| (0..3).all(|axis| (centre[axis] - at[axis]).abs() < 0.1))
+                    .expect("the face to push");
+                assert!(app.select_topological_locator(face));
+                push(&mut app, by);
+                let snapshot = app.document.current();
+                let last = snapshot.features().last().expect("push").kind();
+                assert!(matches!(last, FeatureKind::FaceOffset { .. }), "{last:?}");
+            }
+
+            let all = faces(&app, block);
+            let ends: [[f64; 2]; 3] = std::array::from_fn(|axis| {
+                let places = || all.iter().map(|(centre, _)| centre[axis]);
+                [
+                    places().fold(f64::INFINITY, f64::min),
+                    places().fold(f64::NEG_INFINITY, f64::max),
+                ]
+            });
+            let mut told = [Vec::new(), Vec::new()];
+            for (centre, face) in all {
+                let outside = (0..3).any(|axis| {
+                    ends[axis]
+                        .iter()
+                        .any(|end| (centre[axis] - end).abs() < 0.1)
+                });
+                assert!(app.select_topological_locator(face));
+                let read = LiveBridge::selected_context(&app)["card"]["feature"].clone();
+                told[usize::from(outside)].push((centre, read["kind"].clone()));
+            }
+            let [pocket, outside] = told;
+            assert_eq!([pocket.len(), outside.len()], [5, 6], "{pushes:?}");
+            assert!(
+                pocket.iter().all(|(_, kind)| kind == "cut"),
+                "{pushes:?}: {pocket:?}"
+            );
+            assert!(
+                outside.iter().all(|(_, kind)| kind.is_null()),
+                "{pushes:?}: {outside:?}"
+            );
+        }
+    }
+
     /// A pocket milled round the mouth of a hole leaves it shallower, a chamfer of its rim does
     /// not.
     #[test]
