@@ -220,6 +220,60 @@ fn what_is_not_known_is_not_evaluated_and_never_passes() {
     );
 }
 
+/// The example the library gives an AI holds, and the short summary of the
+/// command line says why a tongue ends it with 1 or 3.
+#[test]
+fn the_library_example_holds_and_the_summary_names_the_tongues_that_do_not() {
+    let topic = ketchup_program::PRELUDE
+        .split("#@topic ")
+        .find(|topic| topic.starts_with("snap_fit:"))
+        .unwrap();
+    let (_, example) = topic.split_once("#   Example:\n").unwrap();
+    let example: String = example
+        .lines()
+        .map_while(|line| line.strip_prefix("#     "))
+        .flat_map(|line| [line, "\n"])
+        .collect();
+    let example = example.replace("material =", "grounded = True, material =");
+
+    let directory = std::env::temp_dir().join(format!("ketchup-snap-fit-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let file = directory.join("clip.star");
+    for (source, code, verdict, fail, open) in [
+        (example.clone(), 0, "pass", vec![], vec![]),
+        (
+            short(", layers = (0, 1, 0)"),
+            1,
+            "fail",
+            vec!["lid"],
+            vec![],
+        ),
+        (short(""), 3, "not_evaluated", vec![], vec!["lid"]),
+    ] {
+        std::fs::write(&file, &source).unwrap();
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_ketchup-program"))
+            .arg("check")
+            .arg(&file)
+            .arg("--summary")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(code), "{source}{output:?}");
+        let summary: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(
+            summary["snap_fit"],
+            serde_json::json!({
+                "verdict": verdict,
+                "estimate": true,
+                "checked": 1,
+                "fail": fail,
+                "not_evaluated": open,
+            }),
+            "{summary:#}"
+        );
+    }
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
 #[test]
 fn a_tongue_that_cannot_be_meant_is_refused() {
     let marked = |from: &str, to: &str| error(&short("").replace(from, to));

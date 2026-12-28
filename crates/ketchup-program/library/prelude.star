@@ -3914,6 +3914,37 @@ def sheet_stock(material, sheets, kerf = 4, trim = 10, grain = False):
 #     accept_limit("panel", "window", kind = "wall_too_thin", side = "under", face = "z-",
 #                  value = 2, reason = "light shines through")
 
+#@topic snap_fit: Printed snap-fit tongues
+#
+#   snap_fit(name, part, root=, tip=, bend=, deflection=, opening_deflection=None,
+#            opening_at=None, repeated=True, layers=None)  (builtin)
+#     marks a tongue of a 3D-printed part, to check that it can be snapped in and opened
+#     without breaking. Points and directions are as the part stands when it is called.
+#     root: a point on the surface of the tongue where it leaves the body, in the middle of its width.
+#     tip: the tip of its tooth. bend: the direction the tip gives way in.
+#     deflection: how far the tip gives way when it is snapped in, mm (the overlap of the
+#       tooth); it is not derived from the assembly.
+#     opening_deflection: how far the tip gives way when it is opened (else as far).
+#     opening_at: where the opening force acts (else the tip). Prying nearer the root
+#       strains the tongue more for the same movement of the tip.
+#     repeated: opened again and again; False for a tongue snapped in once.
+#     layers: the direction the layers are stacked in, i.e. up from the printer's bed. A
+#       tongue printed standing up is pulled apart between its layers and takes far less.
+#   Thickness, width and taper are measured on the real part. material= of the part names the
+#     plastic: "PC-FR", "PC", "PETG HF" or "ASA"; a note in brackets is ignored: "PC-FR (white)".
+#   validation.snap_fit says passed, failed or incomplete. program report section snap_fit has
+#     one row per tongue: strain when snapped in and when opened, and for all four plastics
+#     joining and opening with status, margin (allowed / strain), allowed_percent and force_n.
+#     status: pass; fail (strained more than allowed); breaks (past the elongation at break).
+#     snap_fit_failed is an error; an unknown plastic, no layers=, layers aslant to the tongue
+#     or a section that cannot be read is not_evaluated with what is missing, never a pass.
+#   It is an estimate until a printed piece confirms it: say so to the user.
+#   Example:
+#     clip = extrude("clip", profile = [(-20, -10), (20, -10), (20, 0), (1, 0), (1, 14), (0, 14),
+#                                       (0, 0), (-20, 0)], distance = 8, material = "PETG HF")
+#     snap_fit("lid", clip, root = (0, 0, 4), tip = (0, 13, 4), bend = (1, 0, 0),
+#              deflection = 0.7, layers = (0, 0, 1))
+
 #@topic quote: Prices and the quote
 #
 #   price(item, value, per, currency=None, source=None)  (builtin)

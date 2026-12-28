@@ -64,6 +64,10 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 - A view placed on a drawing sheet returns by Ctrl+Z or **place automatically**, and Esc stops its drag.
 - The web Ketchup Viewer ZIP contains the static site, a sample kitchen, and instructions for hosting, sharing links and embedding a model.
 
+**Checks**
+
+- `snap_fit()` in a program marks a snap-fit tongue of a 3D-printed part. Ketchup measures it on the part and says for PC-FR, PC, PETG HF and ASA whether it can be snapped in and opened without breaking, with the margin and the force, along the printed layers or across them. A connected AI finds it in `list_validators` and reads the table in report section `snap_fit`. It is an estimate until a printed piece confirms it; an unknown plastic or print direction is never a pass.
+
 ## 0.6.7 — 2026-12-20
 
 - **File > Export > SKP (SketchUp 2017)** writes, without SketchUp installed, a native SketchUp model that SketchUp 2017 and newer open (checked in SketchUp 2018 and 2023) through the vendored OpenSKP 1.11.0 writer. Equal parts share one component and each placement keeps its own position, rotation (mirrors too), hidden state and colour, with Ketchup's origin at SketchUp's origin. Coplanar triangles become one face without diagonals; a face whose outline has corners on one straight line stays part of a closed solid. Each placement keeps its Ketchup name, so a part moved in SketchUp and imported back carries no stale size or position; desktop SketchUp's Component Attributes lists each component's LenX/LenY/LenZ and Length/Width/Thickness in millimetres. A triangle of zero area is left out instead of refusing the whole export. The file opens in millimetres. The MCP export takes `skp`. Thanks to laci141 (#505).

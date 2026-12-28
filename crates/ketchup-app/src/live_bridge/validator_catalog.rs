@@ -29,6 +29,14 @@ pub(super) fn catalog() -> Value {
             "limitations":["Not a selectable validators ID: this baseline runs on every program validate call.", "Read geometry, collisions, declared_intent and exact_collisions separately. Accepted source or checked machining rules do not prove exact manufacturing correctness or strength."]
         }),
         json!({
+            "id":"snap_fit", "kind":"program_default",
+            "checks":"Whether each printed snap-fit tongue marked by snap_fit() can be snapped in and opened without breaking: plane bending of the section of the real part, judged for every plastic with known values (PC-FR, PC, PETG HF, ASA) along the layers or across them.",
+            "required_inputs":["snap_fit(name, part, root=, tip=, bend=, deflection=, layers=) in the program: the marks of the tongue, how far its tip gives way in mm, and the direction the layers are stacked in.", "material= of the part, one of the known plastics."],
+            "run":{"tool":"program", "arguments":{"action":"validate"}},
+            "result_path":"result.validation.snap_fit", "requires_program":true,
+            "limitations":["Not a selectable validators ID: marked tongues are checked on every program validate call. The whole table is program report section snap_fit.", "An estimate until a printed piece confirms it: small movements, a linear plastic, data-sheet values of annealed and dried samples. The deflection is the program's, not derived from the assembly path.", "An unknown plastic, a missing or slanted layer direction or a section that cannot be read is not_evaluated, never passed."]
+        }),
+        json!({
             "id":"motion", "kind":"program_motion",
             "checks":"Continuous native clearance over a named joint's translation or rotation interval, to every other part of the program, shown or hidden, except its alternatives().",
             "required_inputs":["A named motion joint in the program.", "motion.name, motion.from and motion.to within declared limits: mm for slide, degrees for rotation."],

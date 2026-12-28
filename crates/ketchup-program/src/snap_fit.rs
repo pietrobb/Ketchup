@@ -29,6 +29,9 @@ pub const BASIS: [&str; 4] = [
 // not a tolerance: the sine of 5°.
 const DIRECTION_SINE: f64 = 0.087;
 
+/// The most tongues bent at once; each takes tens of megabytes.
+const AT_ONCE: usize = 8;
+
 /// The `snap_fit` section of the library's validation rules.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -223,6 +226,20 @@ impl SnapCheck {
     fn own<'s>(&'s self, rules: &SnapFitRules) -> Option<&'s SnapPlastic> {
         let own = plastic_of(rules, self.material.as_deref()?)?;
         self.plastics.iter().find(|row| row.plastic == own)
+    }
+
+    /// The plastics the tongue can be both snapped in and opened in.
+    #[must_use]
+    pub fn passes_in(&self) -> Vec<&str> {
+        self.plastics
+            .iter()
+            .filter(|row| {
+                [&row.joining, &row.opening]
+                    .iter()
+                    .all(|bend| bend.status == SnapStatus::Pass)
+            })
+            .map(|row| row.plastic.as_str())
+            .collect()
     }
 
     fn issue(&self) -> Option<Issue> {
@@ -425,6 +442,28 @@ fn check(tongue: &SnapTongue, part: Option<&Part>, rules: &SnapFitRules) -> Snap
     check
 }
 
+/// The tongues, several at a time: bending one takes most of a second.
+fn checks(model: &ProgramModel, rules: &SnapFitRules) -> Vec<SnapCheck> {
+    let at_once = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(AT_ONCE);
+    let mut checks = Vec::with_capacity(model.snap_fits.len());
+    for tongues in model.snap_fits.chunks(at_once) {
+        std::thread::scope(|scope| {
+            let running = tongues
+                .iter()
+                .map(|tongue| scope.spawn(|| check(tongue, model.part(&tongue.part), rules)))
+                .collect::<Vec<_>>();
+            checks.extend(running.into_iter().map(|check| {
+                check
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            }));
+        });
+    }
+    checks
+}
+
 /// The check of every tongue the program marks.
 #[must_use]
 pub fn snap_fit_checks(model: &ProgramModel) -> SnapFitReport {
@@ -432,11 +471,7 @@ pub fn snap_fit_checks(model: &ProgramModel) -> SnapFitReport {
         return SnapFitReport::default();
     }
     let tongues = match SnapFitRules::library() {
-        Ok(rules) => model
-            .snap_fits
-            .iter()
-            .map(|tongue| check(tongue, model.part(&tongue.part), &rules))
-            .collect(),
+        Ok(rules) => checks(model, &rules),
         Err(error) => model
             .snap_fits
             .iter()

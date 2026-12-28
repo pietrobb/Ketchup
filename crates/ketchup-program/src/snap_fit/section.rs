@@ -233,17 +233,29 @@ pub(super) fn bend_tongue(
             })
             .ok_or_else(|| "the tongue does not reach from the root to the tip".to_owned())
     };
-    let joining = strained(&bend(tip, tongue.deflection_mm)?)?;
-    let opening_at = frame.of(tongue.opening_at_mm);
+    let pressed_at = |force_at_mm: [f64; 2], movement_mm: f64| {
+        bend(force_at_mm, movement_mm).and_then(|bent| strained(&bent))
+    };
     // Everything grows with the movement, so the same place needs no new solve.
-    let opening = if tongue.opening_at_mm == tongue.tip_mm {
+    let (joining, opening) = if tongue.opening_at_mm == tongue.tip_mm {
+        let joining = pressed_at(tip, tongue.deflection_mm)?;
         let share = tongue.opening_deflection_mm / tongue.deflection_mm;
-        Bent {
+        let opening = Bent {
             strain_percent: share * joining.strain_percent,
             force_per_width_and_modulus: share * joining.force_per_width_and_modulus,
-        }
+        };
+        (joining, opening)
     } else {
-        strained(&bend(opening_at, tongue.opening_deflection_mm)?)?
+        let opening_at = frame.of(tongue.opening_at_mm);
+        let (joining, opening) = std::thread::scope(|scope| {
+            let opening = scope.spawn(|| pressed_at(opening_at, tongue.opening_deflection_mm));
+            let joining = pressed_at(tip, tongue.deflection_mm);
+            let opening = opening
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+            (joining, opening)
+        });
+        (joining?, opening?)
     };
     Ok(BentTongue {
         size,
