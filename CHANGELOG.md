@@ -5,6 +5,8 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 
 ## Unreleased
 
+## 0.7.0 — 2026-12-28
+
 **Groups and components**
 
 - A click, Shift+click and the selection window take a whole group or component; a double-click opens one level, Esc leaves it. Groups can lie in groups. An Outliner row still picks one part of a closed group.
@@ -69,6 +71,7 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 
 - `snap_fit()` in a program marks a snap-fit tongue of a 3D-printed part. Ketchup says for PC-FR, PC, PETG HF and ASA whether it can be snapped in and opened without breaking, with the margin and the force, along the printed layers or across them. It is an estimate until a printed piece confirms it; an unknown plastic or print direction is never a pass.
 - A program check warns when a loop overwrites a variable used after it.
+- A check names parts that almost touch, less than 1 mm apart, with the gap and its place. For an AI client it does not pass until each gap is closed or stated as meant with `expect_gap()`.
 - `ketchup-program check` no longer exits 0 when machining misses the limits of `workshop()` or was not checked against them, or when the gap of a `joint()` could not be measured.
 - Switching a layer or showing a saved view no longer ends a running exact collision check.
 - AI clients export only the parts they name with `parts` or `tags`; the window stays as it is. An edit answers with what it changed, and a check names what it could not check.
