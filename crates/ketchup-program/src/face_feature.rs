@@ -17,6 +17,11 @@ fn alike<'a>(mut found: impl Iterator<Item = Option<&'a Part>>) -> Option<&'a Pa
         .then_some(first)
 }
 
+/// The one body `found` name, those that name none left out; `None` when they differ.
+fn the_one<'a>(found: impl Iterator<Item = Option<&'a Part>>) -> Option<&'a Part> {
+    alike(found.filter(Option::is_some))
+}
+
 /// The face of the hole or pocket tool `tool` in the kernel's `name` when it was machined
 /// together with the body: the planner calls it `<part> hole <id> pocket` or
 /// `<part> pocket <id> cut` there, after the part the solid was first made for.
@@ -49,7 +54,7 @@ impl Part {
         let slack = self.outline_slack();
         (faces.iter())
             .map(|face| match face.label {
-                Some(label) => self.feature_of_face(label),
+                Some(label) => self.feature_of_face(label, None),
                 None => self.feature_of_surface(&frames, face, slack, as_built),
             })
             .collect()
@@ -64,7 +69,7 @@ impl Part {
         slack: f64,
         as_built: bool,
     ) -> Option<&Self> {
-        let owner = |frame: &FaceFrame| self.feature_of_face(&frame.name);
+        let owner = |frame: &FaceFrame| self.feature_of_face(&frame.name, None);
         if lying_on(frames, face, slack).next().is_some() {
             return alike(lying_on(frames, face, slack).map(owner));
         }
@@ -208,19 +213,21 @@ impl Part {
     }
 
     /// The described body the face called `name` comes from; `name` is the program's or the
-    /// exact kernel's, which joins the names of faces that became one with `+`.
-    fn feature_of_face(&self, name: &str) -> Option<&Self> {
+    /// exact kernel's, which joins the names of faces that became one with `+`. A rounded or
+    /// bevelled edge is of the one described body beside it, as the sharp one was; `own` is the
+    /// described body the faces of this one belong to, `None` in the part clicked.
+    fn feature_of_face<'a>(&'a self, name: &str, own: Option<&'a Self>) -> Option<&'a Self> {
         // The `+` of the program's own `x+` ends a name and joins nothing.
         let joined = (self.joined_faces(name).into_iter()).filter(|face| !face.is_empty());
         alike(joined.map(|face| {
             let face = split_suffix(face).map_or(face, |(face, _)| face);
             match finish_faces(face) {
-                Some((_, sides)) => alike(
+                Some((_, sides)) => the_one(
                     split_outside(sides, ',')
                         .into_iter()
-                        .map(|side| self.feature_of_face(side.trim())),
+                        .map(|side| self.feature_of_face(side.trim(), own).or(own)),
                 ),
-                None => self.feature_of_operation(face),
+                None => self.feature_of_operation(face, own),
             }
         }))
     }
@@ -264,7 +271,7 @@ impl Part {
 
     /// The body behind `<operation>.<face>`. A name two operations could have begun is not
     /// guessed at.
-    fn feature_of_operation(&self, name: &str) -> Option<&Self> {
+    fn feature_of_operation<'a>(&'a self, name: &str, own: Option<&'a Self>) -> Option<&'a Self> {
         let mut made = self.operations.iter().filter_map(|operation| {
             let face = (name.strip_prefix(operation.name()))
                 .and_then(|face| face.strip_prefix('.'))
@@ -278,9 +285,10 @@ impl Part {
         match operation {
             ProgramOperation::Boolean(boolean) => {
                 let tool = &boolean.tool;
-                (tool.feature_of_face(face)).or_else(|| tool.is_described().then_some(tool))
+                let described = tool.is_described().then_some(tool);
+                (tool.feature_of_face(face, described.or(own))).or(described)
             }
-            ProgramOperation::Shell(_) => self.feature_of_face(face),
+            ProgramOperation::Shell(_) => self.feature_of_face(face, own),
             _ => None,
         }
     }
