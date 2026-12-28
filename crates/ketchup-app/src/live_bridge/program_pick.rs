@@ -297,30 +297,28 @@ pub(crate) fn feature<'a>(
     let sides = (sides.iter())
         .map(|side| samples.get(mesh_index(*side)).cloned())
         .collect::<Option<Vec<_>>>()?;
+    let there = || {
+        let [face] = sides.as_slice() else {
+            return None;
+        };
+        part.feature_at(point.filter(|_| is_flat(face))?, face.normal)
+    };
+    // A label names every body the face was joined of, its corners only those at its outline.
+    if sides.iter().all(|side| side.label.is_none())
+        && let Some(told) = there()
+    {
+        return told;
+    }
     let features = part.face_features(&sides, as_built);
     let found = (sides.iter().zip(features))
         .filter_map(|(side, feature)| Some((side, feature?)))
         .collect::<Vec<_>>();
     let bodies = || found.iter().map(|(_, feature)| *feature);
     let round = found.iter().filter(|(side, _)| !is_flat(side));
-    let there = || {
-        let [face] = sides.as_slice() else {
-            return None;
-        };
-        let point = point.filter(|_| is_flat(face))?;
-        let there = FaceSample {
-            corners: vec![point],
-            point,
-            normal: face.normal,
-            label: None,
-        };
-        // Only a body whose outline holds the point: nothing is concluded from a miss.
-        part.face_features(&[there], false).pop()?
-    };
     the_one(bodies())
         .or_else(|| the_one(round.map(|(_, feature)| *feature)))
         .or_else(|| the_one(bodies().filter(|body| body.is_described())))
-        .or_else(there)
+        .or_else(|| there().flatten())
 }
 
 /// The program's view of the one picked face or edge, or `None` when no

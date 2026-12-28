@@ -572,6 +572,72 @@ union(lid, bare)
         }
     }
 
+    /// All corners of the shared face are those of the body around the other one.
+    #[test]
+    fn a_click_on_a_flush_body_inside_another_names_the_one_under_it() {
+        let describe = |part: &str, [title, note]: [&str; 2]| {
+            format!("describe({part}, title=\"{title}\", note=\"{note}\")\n")
+        };
+        let window = "subtract(lever, box(\"okno\", (20, 16, 20), at=(40, 22, 8), tool=True))\n";
+        let button = |window: &str| {
+            [
+                "lid = box(\"kryt\", (100, 60, 10))\n",
+                "lever = box(\"packa\", (60, 40, 15), at=(20, 10, 10))\n",
+                &describe("lever", LEVER),
+                window,
+                "union(lid, lever, name=\"packa\")\n",
+                "button = box(\"zubok\", (20, 16, 15), at=(40, 22, 10))\n",
+                &describe("button", HOOK),
+                "union(lid, button, name=\"zubok\")\n",
+            ]
+            .concat()
+        };
+        let around_the_lid = [
+            "lid = box(\"kryt\", (20, 16, 10), at=(40, 22, 0))\n",
+            "lever = box(\"packa\", (60, 40, 10), at=(20, 10, 0))\n",
+            &describe("lever", LEVER),
+            "subtract(lever, box(\"okno\", (20, 16, 20), at=(40, 22, -5), tool=True))\n",
+            "union(lid, lever, name=\"packa\")\n",
+        ]
+        .concat();
+        let mut told = Vec::new();
+        let mut expected = Vec::new();
+        for (case, source, top, inside) in [
+            ("in a window", button(window), 25.0, vec![HOOK[0]]),
+            ("the part itself", around_the_lid, 10.0, vec![]),
+            // Both bodies are there.
+            ("overlapping", button(""), 25.0, vec![]),
+        ] {
+            for finish in [
+                "",
+                "fillet(lid, edges=[(\"packa.x-\", \"packa.y+\")], radius=3)\n",
+            ] {
+                let mut app = app(&format!(
+                    "{source}{finish}box(\"plain\", (20, 30, 5), at=(200, 0, 0))\n"
+                ));
+                for detached in [false, true] {
+                    if detached {
+                        scale(&mut app, "plain");
+                        assert!(app.document.current_rule_program().is_none());
+                        evaluate_exact(&mut app);
+                    }
+                    let faces = [[50.0, 30.0, top], [28.0, 16.0, top]].map(|point| {
+                        app.selection.clear();
+                        click_in_window(&mut app, point);
+                        let (clicked, _) = app.selection.pointed.clone().expect("a face clicked");
+                        told.push((case, !finish.is_empty(), detached, shown(&mut app)));
+                        clicked.target().reference.clone()
+                    });
+                    assert_eq!(faces[0], faces[1], "{case}: one face");
+                    for body in [inside.clone(), vec![LEVER[0]]] {
+                        expected.push((case, !finish.is_empty(), detached, body));
+                    }
+                }
+            }
+        }
+        assert_eq!(told, expected);
+    }
+
     /// Round, sloping and swept walls are told apart like flat ones.
     #[test]
     fn a_wall_that_is_not_flat_belongs_to_its_cut() {
