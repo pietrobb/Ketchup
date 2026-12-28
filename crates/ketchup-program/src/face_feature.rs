@@ -9,11 +9,8 @@ use crate::model::{
     CARD_KIND, CARD_NAMESPACE, CARD_NOTE, CARD_TITLE, Part, ProgramBoolean, ProgramBooleanKind,
     ProgramOperation, ProgramPartBody, operation_card,
 };
+use ketchup_tolerance::PICK_NEAR_OUTLINE_MM;
 use std::cell::LazyCell;
-
-/// How far a corner may lie outside an outline that is told first: the slack of a long board
-/// reaches the floors of the holes beside.
-const NEAR_MM: f64 = 0.1;
 
 /// What a feature is of the part it belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,7 +126,7 @@ impl Part {
         (faces.iter())
             .map(|face| match face.label {
                 Some(label) => self.feature_of_face(label, None),
-                None => (self.feature_of_spans(&spans, face, NEAR_MM))
+                None => (self.feature_of_spans(&spans, face, PICK_NEAR_OUTLINE_MM))
                     .or_else(|| self.feature_of_spans(&spans, face, slack))
                     .unwrap_or_else(|| self.feature_of_surface(&frames, face, slack, as_built)),
             })
@@ -166,7 +163,7 @@ impl Part {
         as_built: bool,
     ) -> Option<&Self> {
         let owner = |frame: &FaceFrame| self.feature_of_face(&frame.name, None);
-        for slack in [NEAR_MM, slack] {
+        for slack in [PICK_NEAR_OUTLINE_MM, slack] {
             if lying_on(frames, face, slack).next().is_some() {
                 return alike(lying_on(frames, face, slack).map(owner));
             }
