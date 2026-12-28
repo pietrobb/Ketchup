@@ -2224,3 +2224,83 @@ fn a_thin_wall_behind_a_hole_the_other_report_left_open_is_not_blamed_on_the_edi
         assert_eq!(told(&changes, "hole_unverified"), []);
     }
 }
+
+/// Review run 1859: a tongue that failed and lost its layers read as repaired,
+/// and one that was too weak all along as spoiled by the edit that gave them.
+#[test]
+fn a_tongue_only_one_report_could_evaluate_is_neither_repaired_nor_spoiled() {
+    const LAYERS: &str = ", layers=(0, 1, 0)";
+    let clip = |part: &str, material: &str| {
+        format!(
+            "clip = {part}, profile=[(-20, -10), (20, -10), (20, 0), (1, 0), (1, 10.6), (0, 10.6), (0, 0), (-20, 0)], distance=8, material=\"{material}\", grounded=True)\n"
+        )
+    };
+    let tongue = |name: &str, deflection: f64, layers: &str| {
+        format!(
+            "snap_fit(\"{name}\", clip, root=(0, 0, 4), tip=(0, 9.6, 4), bend=(1, 0, 0), deflection={deflection}{layers})\n"
+        )
+    };
+    let whole = clip("extrude(\"clip\"", "PC-FR");
+    let weak = format!("{whole}{}", tongue("lid", 0.7, LAYERS));
+    let sound = format!("{whole}{}", tongue("lid", 0.2, LAYERS));
+    let unlayered = format!("{whole}{}", tongue("lid", 0.7, ""));
+    let unknown = weak.replace("PC-FR", "PLA");
+    let (failed, open) = ("snap_fit_failed", "snap_fit_not_evaluated");
+
+    for unread in [&unlayered, &unknown] {
+        for (before, after) in [(&weak, unread), (unread, &weak)] {
+            let changes = between(before, after);
+            let rows = told(&changes, failed);
+            assert_eq!(rows.len(), 1, "{changes:#?}");
+            assert_eq!(rows[0].0, ChangeKind::NotComparable, "{rows:#?}");
+            let sides = [&rows[0].1, &rows[0].2];
+            for (side, source) in sides.into_iter().zip([before, after]) {
+                let says = if source == unread {
+                    "not evaluated"
+                } else {
+                    "strains it too far"
+                };
+                assert!(side.contains(says), "{rows:#?}");
+            }
+            assert_eq!(told(&changes, open), []);
+        }
+        // That it holds is not known to have come or gone with the edit either.
+        for (before, after) in [(&sound, unread), (unread, &sound)] {
+            let changes = between(before, after);
+            assert_eq!(told(&changes, failed), []);
+            let rows = told(&changes, open);
+            assert_eq!(rows.len(), 1, "{changes:#?}");
+            assert_eq!(rows[0].0, ChangeKind::NotComparable, "{rows:#?}");
+        }
+    }
+
+    // Evaluated both times, it is the edit that repaired or spoiled it.
+    for (before, after, change) in [
+        (&weak, &sound, ChangeKind::Removed),
+        (&sound, &weak, ChangeKind::Added),
+    ] {
+        let rows = told(&between(before, after), failed);
+        assert_eq!(rows.len(), 1, "{rows:#?}");
+        assert_eq!(rows[0].0, change, "{rows:#?}");
+    }
+
+    // Two tongues of a part the edit also renamed stay two.
+    let before = format!("{weak}{}", tongue("hook", 0.2, LAYERS));
+    let after = format!(
+        "{}{}{}",
+        clip("continue_part(extrude(\"cover\"", "PC-FR")
+            .replace("grounded=True)", "grounded=True), was=\"clip\")"),
+        tongue("lid", 0.7, ""),
+        tongue("hook", 0.7, LAYERS)
+    );
+    let (evaluated, after) = run("changes.star", &after, &BTreeMap::new()).unwrap();
+    let renames = renamed_by(Renames::new(), &evaluated.model);
+    let changes = ReportChanges::between(&report(&before), &renames, &after);
+    let mut rows = told(&changes, failed);
+    rows.sort_by_key(|(_, before, _)| before.is_empty());
+    assert_eq!(rows.len(), 2, "{changes:#?}");
+    assert_eq!(rows[0].0, ChangeKind::NotComparable, "{rows:#?}");
+    assert!(rows[0].1.contains("lid") && rows[0].2.contains("lid"));
+    assert_eq!(rows[1].0, ChangeKind::Added, "{rows:#?}");
+    assert!(rows[1].2.contains("hook"), "{rows:#?}");
+}

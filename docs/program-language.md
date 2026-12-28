@@ -64,8 +64,8 @@ not their boxes (a trim, a profile), and such a gap is the least one. `not_compa
 a pair only one of the two reports measured on the exact solids, or neither did while the
 edit changed one of its parts: how it sits now is unverified, even where both sides read the
 same. So it does an issue whose check one of the reports left open (`motion_unverified`,
-`collision_unverified` and the like, as after opening or undo, when the state before is known by
-its boxes only, or a motion blocked by one part and not settled for another): the row of
+`collision_unverified`, `snap_fit_not_evaluated` and the like, as after opening or undo, when the
+state before is known by its boxes only, or a motion blocked by one part and not settled for another): the row of
 `motion_blocked` or `collision` has that open check on the other side,
 or the open one stands alone where the other report found nothing. It may have been there before
 the edit; `added` and `removed` are given where both reports settled the check, or a part of it

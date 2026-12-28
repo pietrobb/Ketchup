@@ -11,6 +11,7 @@ use crate::motion::{MOTION_BLOCKED, MOTION_UNVERIFIED};
 use crate::near_gap::{NEAR_GAP, NEAR_GAP_UNVERIFIED};
 use crate::opposing_holes::WALL_TOO_THIN as OPPOSING_WALL_TOO_THIN;
 use crate::relations::{Relation, RelationKind};
+use crate::snap_fit::{SNAP_FIT_FAILED, SNAP_FIT_NOT_EVALUATED};
 use crate::validate::{
     COLLISION_UNVERIFIED, HOLE_UNVERIFIED, HOLE_WALL_TOO_THIN, Issue, JOINT_UNVERIFIED,
     PURCHASED_ASSEMBLY_CONTACT, Severity,
@@ -37,6 +38,7 @@ fn open_kinds(kind: &str) -> &'static [&'static str] {
         MOTION_BLOCKED => &[MOTION_UNVERIFIED],
         FREE_SPACE_OCCUPIED => &[FREE_SPACE_UNVERIFIED],
         DISCONNECTED_GROUP => &[GROUP_CONTACT_UNVERIFIED],
+        SNAP_FIT_FAILED => &[SNAP_FIT_NOT_EVALUATED],
         _ if OF_ONE_HOLE.contains(&kind) => &[HOLE_UNVERIFIED],
         _ => &[],
     }
@@ -54,6 +56,7 @@ fn is_open(issue: &Issue) -> bool {
         FREE_SPACE_UNVERIFIED,
         GROUP_CONTACT_UNVERIFIED,
         HOLE_UNVERIFIED,
+        SNAP_FIT_NOT_EVALUATED,
     ]
     .contains(&issue.kind)
         || (issue.kind == MEMBER_NOT_CARRIED && issue.severity == Severity::Warning)
@@ -81,6 +84,8 @@ fn told_apart(kind: &str, renamed: bool) -> bool {
         MOTION_UNVERIFIED,
         WALL_TOO_THIN,
         OPPOSING_WALL_TOO_THIN,
+        SNAP_FIT_FAILED,
+        SNAP_FIT_NOT_EVALUATED,
     ];
     !JOINED.contains(&kind) && (!renamed || own.contains(&kind) || OF_ONE_HOLE.contains(&kind))
 }
