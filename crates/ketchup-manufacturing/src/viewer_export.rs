@@ -1,7 +1,7 @@
 //! Export of an evaluated model to a `.ketchup-view` package: display geometry,
 //! component metadata, author notes and saved scenes, without CAD history or programs.
 
-use crate::blender_export::{MeshGlbInstance, model_glb_export_including_hidden};
+use crate::blender_export::{MeshGlbInstance, scene_glb_export};
 use ketchup_model::annotation::follow::FollowedAnnotations;
 use ketchup_model::annotation::{AnnotationMark, DimensionLayout};
 use ketchup_model::document::{
@@ -71,7 +71,7 @@ pub fn model_viewer_export(
     instances: &[MeshGlbInstance<'_>],
     data: &ViewerExportData,
 ) -> Result<ViewerExport, Rejection> {
-    let export = model_glb_export_including_hidden(snapshot, instances).map_err(|error| {
+    let export = scene_glb_export(snapshot, instances).map_err(|error| {
         invalid(
             "geometry",
             "The current model geometry could not be exported.",

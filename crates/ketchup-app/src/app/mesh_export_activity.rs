@@ -4,7 +4,10 @@
 //! cancelled export writes nothing (review 2026-10-24 UI-28).
 
 use crate::*;
-use ketchup_manufacturing::blender_export::model_dae_export;
+use ketchup_manufacturing::blender_export::{
+    model_dae_export_including_hidden, model_glb_export_including_hidden,
+};
+use ketchup_manufacturing::three_mf_export::model_three_mf_export_including_hidden;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -126,7 +129,7 @@ impl MeshFormat {
         }
     }
 
-    /// The file of `scene`, the visible meshes of `snapshot`.
+    /// The file of `scene`, the meshes of `snapshot` that are visible or that a client chose.
     fn make(
         self,
         snapshot: &Snapshot,
@@ -177,8 +180,8 @@ impl MeshFormat {
                         occurrence: &body.occurrence,
                     })
                     .collect::<Vec<_>>();
-                let bundle =
-                    model_three_mf_export(snapshot, &instances).map_err(ExportError::failed)?;
+                let bundle = model_three_mf_export_including_hidden(snapshot, &instances)
+                    .map_err(ExportError::failed)?;
                 Ok(MadeMesh {
                     bytes: bundle.three_mf,
                     loss_report: bundle.loss_report,
@@ -193,15 +196,15 @@ impl MeshFormat {
                     })
                     .collect::<Vec<_>>();
                 if self == Self::Glb {
-                    let bundle =
-                        model_glb_export(snapshot, &instances).map_err(ExportError::failed)?;
+                    let bundle = model_glb_export_including_hidden(snapshot, &instances)
+                        .map_err(ExportError::failed)?;
                     Ok(MadeMesh {
                         bytes: bundle.glb,
                         loss_report: bundle.loss_report,
                     })
                 } else {
-                    let bundle =
-                        model_dae_export(snapshot, &instances).map_err(ExportError::failed)?;
+                    let bundle = model_dae_export_including_hidden(snapshot, &instances)
+                        .map_err(ExportError::failed)?;
                     Ok(MadeMesh {
                         bytes: bundle.dae.into_bytes(),
                         loss_report: bundle.loss_report,
@@ -309,7 +312,11 @@ impl KetchupApp {
     ) -> Result<Written, ExportError> {
         let report_path = path.with_extension(format!("{}.loss.txt", format.key()));
         let precondition = self.export_precondition(path, &report_path)?;
-        let report = crate::export_bundle::loss_report_naming(&made.loss_report, &made.bytes);
+        let mut report = made.loss_report.clone();
+        if let Some(chosen) = &self.live.client_parts {
+            report.push_str(&chosen.loss_line());
+        }
+        let report = crate::export_bundle::loss_report_naming(&report, &made.bytes);
         let evidence = super::export::export_bundle_evidence(
             format.evidence_domain(),
             path,

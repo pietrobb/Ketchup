@@ -44,6 +44,8 @@ use std::{
 };
 #[path = "cancel_ratchet_tests.rs"]
 mod cancel_ratchet;
+#[path = "chosen_parts_tests.rs"]
+mod chosen_parts;
 #[path = "contents_tests.rs"]
 mod contents;
 #[path = "draft_analysis_tests.rs"]
@@ -490,6 +492,8 @@ fn disconnect_during_a_release_confirmation_writes_no_file() {
             image: None,
             cam_dialect: None,
             cam_operations: None,
+            parts: None,
+            tags: None,
             overwrite: false,
         }),
     })

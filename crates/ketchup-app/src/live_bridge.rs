@@ -77,7 +77,7 @@ mod image_request;
 pub use image_request::{
     CaptureMode, ImageDetailTarget, ImageFraming, ImageRequest, ImageStyle, ImageView, View,
 };
-mod interchange;
+pub(crate) mod interchange;
 use interchange::ReadAlready;
 mod program_access;
 mod program_changes;

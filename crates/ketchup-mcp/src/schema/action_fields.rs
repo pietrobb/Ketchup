@@ -119,6 +119,8 @@ fn fields(tool: &str, action: &str) -> Option<&'static [&'static str]> {
             "image",
             "cam_dialect",
             "cam_operations",
+            "parts",
+            "tags",
             "overwrite",
         ],
         ("file", "export_drawings") => &[
