@@ -8,6 +8,7 @@ use super::{
 };
 use crate::document::{FeatureId, Transform};
 use ketchup_geometry::linalg::{add, cross, dot, normalize, sub};
+use ketchup_tolerance::ROUNDING;
 
 /// A cut that made a face.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -285,7 +286,7 @@ impl FlatSide {
                         || sides.iter().any(|other| {
                             let [x, y] = other.direction;
                             let turn = x * self.direction[1] - y * self.direction[0];
-                            turn.abs() > 1.0e-6
+                            turn.abs() > ROUNDING
                                 && other.may_hold(on_side(end), &[0.0], tolerance_mm, tolerance_mm)
                                 && other.may_hold(on_side(at), places, reach, tolerance_mm)
                         }))
