@@ -49,7 +49,7 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 - Orbit stops at the views from above and below, so the model no longer turns upside down.
 - A scene, the view a file opens in and the Viewer show the whole frame that was saved, also in a window of another size. A file with such a scene needs this version of Kečup.
 - The Outliner of a model with many parts no longer slows the window down.
-- A click on a part says under its name what it is and what it is for. A click on a hole, slot, lever or another described feature says the same about that. Programs write both with `describe(part, title=, note=)`, and a connected AI reads them.
+- A click on a part says under its name what it is and what it is for. A click on a hole, slot, lever or another described feature says the same about that. Where nothing is written, the click says so. Programs write both with `describe(part, title=, note=)`, and a connected AI reads them.
 - The list of parts has a search by name, title and note; case and diacritics do not matter.
 - Curved walls are drawn smooth.
 

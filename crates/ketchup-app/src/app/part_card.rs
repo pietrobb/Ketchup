@@ -116,7 +116,8 @@ impl KetchupApp {
         Some(self.catalog.text(key))
     }
 
-    /// The title and notes under the name on the selection card, whole and wrapped.
+    /// The title and notes under the name on the selection card, whole and wrapped. Without
+    /// a note it says that nothing tells what the part is for.
     pub(super) fn show_part_card(&self, ui: &mut egui::Ui, path: &InstancePath) {
         let card = self.part_card(path);
         if let Some(title) = &card.title {
@@ -124,6 +125,9 @@ impl KetchupApp {
         }
         for note in &card.notes {
             ui.add(egui::Label::new(note).wrap());
+        }
+        if card.notes.is_empty() && self.part_card_state() == "ready" {
+            ui.add(egui::Label::new(self.catalog.text("part-not-described")).wrap());
         }
     }
 
@@ -206,6 +210,59 @@ mod tests {
         assert!(harness.query_by_label(NOTE).is_none());
     }
 
+    /// Whether the card of the one part named `name`, selected, says that nothing tells what
+    /// the part is for.
+    fn told_undescribed(app: &mut KetchupApp, name: &str) -> bool {
+        let part = root(app, name);
+        app.selection
+            .select_occurrence(part.root_occurrence(), false);
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(1600.0, 1000.0))
+            .build_state(|context, app: &mut &mut KetchupApp| app.ui(context), app);
+        harness.run_steps(3);
+        let line = harness.state().catalog.text("part-not-described");
+        harness.query_by_label(&line).is_some()
+    }
+
+    #[test]
+    fn a_part_nothing_is_said_of_is_told_to_be_so() {
+        let mut app = described(
+            "box(\"plain\", (20, 30, 40), at=(100, 0, 0))\n\
+             describe(box(\"titled\", (20, 30, 40), at=(200, 0, 0)), title=\"Noha\")\n",
+        );
+        assert!(!told_undescribed(&mut app, "zapadka_1"));
+        assert!(told_undescribed(&mut app, "plain"));
+        assert!(told_undescribed(&mut app, "titled"), "a title alone");
+        // A typed note says it.
+        let plain = root(&app, "plain");
+        assert!(app.set_viewer_occurrence_note(&plain, "Podpera"));
+        assert!(!told_undescribed(&mut app, "plain"));
+        assert!(app.set_viewer_occurrence_note(&plain, ""));
+        assert!(told_undescribed(&mut app, "plain"));
+
+        // While a detached program is being read, it is not known yet.
+        let program = (app.document.current_rule_program().expect("program")).clone();
+        let evaluation = crate::program_evaluation::ProgramEvaluations::evaluate_for_test(&program);
+        let held = app.program_evaluations.hold(&program);
+        scale(&mut app, "titled");
+        assert!(!told_undescribed(&mut app, "plain"));
+        held.send(evaluation).expect("evaluation");
+        assert!(told_undescribed(&mut app, "plain"));
+        assert!(!told_undescribed(&mut app, "zapadka_1"));
+    }
+
+    #[test]
+    fn every_part_of_the_cabinet_example_says_what_it_is_for() {
+        let mut app = app(include_str!("../../../../examples/programs/cabinet.star"));
+        let snapshot = app.document.current();
+        let names = (snapshot.occurrences().map(|part| part.name().to_owned())).collect::<Vec<_>>();
+        assert_eq!(names.len(), 7, "{names:?}");
+        for name in names {
+            assert!(app.part_card(&root(&app, &name)).title.is_some(), "{name}");
+            assert!(!told_undescribed(&mut app, &name), "{name}");
+        }
+    }
+
     fn clicked(name: &str) -> String {
         KetchupApp::new().catalog.format(
             "selection-clicked-part",
@@ -256,6 +313,8 @@ mod tests {
         assert!(harness.query_by_label(&clicked("plain")).is_some());
         assert!(harness.query_by_label(TITLE).is_none());
         assert!(harness.query_by_label(NOTE).is_none());
+        let undescribed = harness.state().catalog.text("part-not-described");
+        assert!(harness.query_by_label(&undescribed).is_some());
         // Selected from the list, no one part of the group was pointed at.
         harness.state_mut().select_group(group);
         harness.run_steps(3);

@@ -114,8 +114,8 @@ impl KetchupApp {
         }
     }
 
-    /// What the clicked face is of, under the card of its part. Without a description it says
-    /// what the feature is and that nothing tells what it is for.
+    /// What the clicked face is of, under the card of its part. Without a title it says what
+    /// the feature is, without a note that nothing tells what it is for.
     pub(super) fn show_clicked_feature_card(&self, ui: &mut egui::Ui) {
         let Some(card) = self.clicked_feature() else {
             return;
@@ -129,10 +129,8 @@ impl KetchupApp {
         if card.title.is_none() {
             ui.add(egui::Label::new(self.feature_kind_line(&card)).wrap());
         }
-        let undescribed = || self.catalog.text("feature-not-described");
-        if let Some(note) = (card.note).or_else(|| card.title.is_none().then(undescribed)) {
-            ui.add(egui::Label::new(note).wrap());
-        }
+        let note = (card.note).unwrap_or_else(|| self.catalog.text("feature-not-described"));
+        ui.add(egui::Label::new(note).wrap());
     }
 }
 
@@ -451,6 +449,36 @@ intersect(lid, box("obalka", (104, 70, 60), at=(-5, -5, -5), tool=True))
                         assert!(harness.query_by_label(&line).is_some(), "{body}: {line}");
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn a_feature_with_a_title_alone_is_told_to_have_no_purpose_given() {
+        let mut app = app(&format!(
+            "lid = box(\"kryt\", (100, 60, 10))\n\
+             describe(hole(lid, \"z+\", at=(20, 20), diameter=4, depth=6, id=\"diera\"), title=\"{}\")\n",
+            CABLE[0]
+        ));
+        let faces = faces_within(&app, [17.0, 17.0, 3.9], [23.0, 23.0, 9.5]);
+        assert_eq!(faces.len(), 2, "the wall and the floor");
+        for face in faces {
+            assert!(app.select_topological_locator(face));
+            let mut harness = Harness::builder()
+                .with_size(Vec2::new(1600.0, 1000.0))
+                .build_state(
+                    |context, app: &mut &mut KetchupApp| app.ui(context),
+                    &mut app,
+                );
+            harness.run_steps(3);
+            let catalog = &harness.state().catalog;
+            let named = BTreeMap::from([("name", CABLE[0].to_owned())]);
+            for line in [
+                catalog.format("selection-clicked-feature", &named),
+                catalog.text("feature-not-described"),
+                catalog.text("part-not-described"),
+            ] {
+                assert!(harness.query_by_label(&line).is_some(), "{line}");
             }
         }
     }
