@@ -140,6 +140,33 @@ def test_a_run_that_cannot_fail_a_pull_request_or_runs_some_tests_only_does_not_
     assert checker.linted_crates([PULL_REQUEST_ONLY_FAILS]) == {"kappa"}
 
 
+NIGHTLY_MAC = """name: CI
+jobs:
+  mac:
+    runs-on: macos-latest
+    if: github.event_name == 'schedule'
+    steps:
+      - run: cargo clippy -p alpha
+      - if: github.event_name == 'schedule'
+        run: cargo clippy -p beta
+  mac-off:
+    runs-on: macos-latest
+    if: false
+    steps:
+      - run: cargo clippy -p gamma
+  mac-tolerant:
+    runs-on: macos-latest
+    if: github.event_name == 'schedule'
+    continue-on-error: true
+    steps:
+      - run: cargo clippy -p delta
+"""
+
+
+def test_a_nightly_job_on_macos_counts_since_the_owners_mac_runs_it_before_a_merge():
+    assert checker.linted_crates([NIGHTLY_MAC], "macOS") == {"alpha"}
+
+
 SYSTEMS = """name: CI
 jobs:
   matrix:
