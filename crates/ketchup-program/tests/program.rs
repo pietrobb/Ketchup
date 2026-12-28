@@ -77,6 +77,96 @@ fn a_part_is_described_beside_its_name_and_the_cut_list_does_not_change() {
 }
 
 #[test]
+fn a_hole_a_pocket_and_a_cut_are_described_by_what_they_return() {
+    let base = "a = box(\"a\", (100,60,10), material=\"oak\")\n\
+                h = hole(a, \"z+\", at=(20,20), diameter=4, depth=6, id=\"screw\")\n\
+                p = pocket(a, \"z+\", rect=(50,20,80,26), depth=4, id=\"groove\")\n\
+                c = cut(a, profile=[[\"s\",(10,40),(30,40)],[\"e\",(30,40),(30,50)],[\"n\",(30,50),(10,50)],[\"w\",(10,50),(10,40)]], name=\"window\", through=True)\n";
+    let described = format!(
+        "{base}describe(h, title=\"Screw hole\", note=\"Holds the lid.\")\n\
+         describe(p, title=\"Groove\")\ndescribe(c, note=\"Lets the light in.\")\n\
+         copy(a, \"b\")\n"
+    );
+    let model = eval(&described);
+    for name in ["a", "b"] {
+        let part = model.part(name).unwrap();
+        assert!(part.has_described_features(), "{name}");
+        assert_eq!((part.title(), part.note()), (None, None), "{name}");
+        let told = (part.with_described_machining().booleans())
+            .map(|boolean| {
+                let tool = &boolean.tool;
+                let text = |text: Option<&str>| text.map(str::to_owned);
+                (tool.name.clone(), text(tool.title()), text(tool.note()))
+            })
+            .collect::<Vec<_>>();
+        let some = |text: &str| Some(text.to_owned());
+        assert_eq!(
+            told,
+            [
+                (
+                    "screw".to_owned(),
+                    some("Screw hole"),
+                    some("Holds the lid.")
+                ),
+                ("groove".to_owned(), some("Groove"), None),
+                ("window".to_owned(), None, some("Lets the light in.")),
+            ],
+            "{name}"
+        );
+    }
+    let plain = eval(&format!("{base}copy(a, \"b\")\n"));
+    assert!(!plain.part("a").unwrap().has_described_features());
+    let (own, bare) = (model.part("a").unwrap(), plain.part("a").unwrap());
+    assert!(own.solid_shapes_like(bare));
+    let table = |model: &ProgramModel| {
+        ketchup_program::cut_list::cut_list_table(model, |_| true)
+            .csv(ketchup_program::table::DecimalSeparator::Point)
+    };
+    assert_eq!(table(&model), table(&plain));
+}
+
+/// The helpers built on hole(), pocket(), subtract() and union() pass on what is said of
+/// their feature, never of the whole part.
+#[test]
+fn a_feature_made_by_a_library_helper_is_described_and_the_part_is_not() {
+    let square = "[(40,20),(50,20),(50,30),(40,30)]";
+    let model = eval(&format!(
+        "a = box(\"a\", (100,60,20), material=\"oak\")\n\
+         describe(groove(a, \"z+\", along=\"x\", width=4, depth=5, offset=50), title=\"groove\")\n\
+         describe(rabbet(a, \"z+\", \"v-\", width=4, depth=5), title=\"rabbet\")\n\
+         for h in hole_row(a, \"z+\", start=(10,10), step=10, count=2, diameter=3, depth=5):\n    \
+             describe(h, title=\"pin\")\n\
+         pocket_shape(a, \"z+\", {square}, 5, title=\"slot\", note=\"Lets the heat out.\")\n\
+         boss(a, \"x+\", [(5,5),(15,5),(15,15),(5,15)], 8, title=\"lever\")\n\
+         countersunk_hole(a, \"z+\", (80,30), 4, 10, 8, note=\"Holds the lid.\")\n\
+         pocket_shape(a, \"y-\", {square}, 1, name=\"plain\")\n"
+    ));
+    let part = model.part("a").unwrap();
+    assert_eq!((part.title(), part.note()), (None, None));
+    let mut told = (part.with_described_machining().booleans())
+        .filter_map(|boolean| {
+            let text = [boolean.tool.title(), boolean.tool.note()];
+            text.iter()
+                .any(Option::is_some)
+                .then(|| text.map(|text| text.unwrap_or("-").to_owned()))
+        })
+        .collect::<Vec<_>>();
+    told.sort();
+    assert_eq!(
+        told,
+        [
+            ["-", "Holds the lid."],
+            ["groove", "-"],
+            ["lever", "-"],
+            ["pin", "-"],
+            ["pin", "-"],
+            ["rabbet", "-"],
+            ["slot", "Lets the heat out."],
+        ]
+    );
+}
+
+#[test]
 fn a_member_joins_a_group_declared_before_it() {
     let base = "a = box(\"a\", (10,20,30))\ng = group(\"g\", [a])\n\
                 b = box(\"b\", (10,20,30), at=(10,0,0))\n";

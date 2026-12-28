@@ -308,6 +308,7 @@ impl KetchupApp {
                 refused: BTreeSet::new(),
                 topology_by_definition: std::cell::RefCell::new(None),
                 followed: std::cell::RefCell::new(None),
+                clicked_feature: std::cell::RefCell::new(None),
                 clicked_box_face: None,
                 published_epochs: None,
             },

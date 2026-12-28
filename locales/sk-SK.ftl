@@ -732,6 +732,7 @@ selection-card-empty = Nič nie je vybrané. Kliknite na diel v pohľade alebo v
 selection-measures-title = Výber
 selection-measures-parts = Vybraté dielce: { $count }
 selection-clicked-part = Kliknutý dielec: { $name }
+selection-clicked-feature = Kliknutý prvok: { $name }
 part-card-pending = Popisy dielov z programu sa ešte načítavajú.
 part-card-failed = Program, ktorý diely popisoval, sa už nedá spustiť, preto sa jeho popisy nedajú zobraziť.
 selection-measures-size = Rozmery X × Y × Z: { $size } mm

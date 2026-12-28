@@ -72,6 +72,22 @@ impl KetchupApp {
         }
     }
 
+    /// Whether the descriptions can be told: `ready`, `pending` or `failed`.
+    pub(crate) fn part_card_state(&self) -> &'static str {
+        match self.document.current_rule_program() {
+            Some(program) => match self.program_evaluations.try_get(program) {
+                Lookup::Ready(Ok(_)) => "ready",
+                Lookup::Ready(Err(_)) => "failed",
+                Lookup::Pending => "pending",
+            },
+            None => match self.detached_cards() {
+                Ok(_) => "ready",
+                Err(CardsUnread::Pending) => "pending",
+                Err(CardsUnread::Failed) => "failed",
+            },
+        }
+    }
+
     /// Says that the descriptions of a program an edit detached are not read yet or
     /// cannot be, so that a part does not look as if it had none.
     fn unread_program_card(&self) -> Option<String> {

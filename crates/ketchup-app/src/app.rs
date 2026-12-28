@@ -72,6 +72,7 @@ pub(crate) mod exchange_export;
 mod export;
 mod fabrication_projection;
 mod fea_review;
+pub(crate) mod feature_card;
 pub(crate) mod file_activity;
 mod file_menu;
 mod finish_commit;

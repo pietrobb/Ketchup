@@ -729,6 +729,7 @@ selection-card-empty = Nincs kijelölve semmi. Kattints egy alkatrészre a néze
 selection-measures-title = Kijelölés
 selection-measures-parts = Kijelölt alkatrészek: { $count }
 selection-clicked-part = Kattintott alkatrész: { $name }
+selection-clicked-feature = Kattintott elem: { $name }
 part-card-pending = A program alkatrészleírásainak beolvasása még tart.
 part-card-failed = Az alkatrészeket leíró program már nem futtatható, ezért a leírásai nem jeleníthetők meg.
 selection-measures-size = Méret X × Y × Z: { $size } mm

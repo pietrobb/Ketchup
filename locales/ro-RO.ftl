@@ -732,6 +732,7 @@ selection-card-empty = Nu este selectat nimic. Faceți clic pe o piesă în vede
 selection-measures-title = Selecție
 selection-measures-parts = Piese selectate: { $count }
 selection-clicked-part = Piesa pe care s-a făcut clic: { $name }
+selection-clicked-feature = Elementul pe care s-a făcut clic: { $name }
 part-card-pending = Descrierile pieselor din program sunt încă în curs de citire.
 part-card-failed = Programul care descria piesele nu mai rulează, de aceea descrierile lui nu pot fi afișate.
 selection-measures-size = Dimensiune X × Y × Z: { $size } mm

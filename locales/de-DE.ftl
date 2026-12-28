@@ -729,6 +729,7 @@ selection-card-empty = Nichts ausgewählt. Klicken Sie in der Ansicht oder in de
 selection-measures-title = Auswahl
 selection-measures-parts = Ausgewählte Teile: { $count }
 selection-clicked-part = Angeklicktes Teil: { $name }
+selection-clicked-feature = Angeklicktes Merkmal: { $name }
 part-card-pending = Die Beschreibungen der Teile aus dem Programm werden noch gelesen.
 part-card-failed = Das Programm, das die Teile beschrieben hat, läuft nicht mehr; seine Beschreibungen können nicht angezeigt werden.
 selection-measures-size = Größe X × Y × Z: { $size } mm

@@ -20,6 +20,11 @@ pub const CARD_NAMESPACE: &str = "card:";
 pub const CARD_TITLE: &str = "card:title";
 /// The part attribute holding what it is for.
 pub const CARD_NOTE: &str = "card:note";
+
+/// The attribute of a part with the [`CARD_TITLE`] or [`CARD_NOTE`] of its operation `id`.
+pub(crate) fn operation_card(key: &str, id: &str) -> String {
+    format!("{key}@{id}")
+}
 /// The part attribute naming the local axis ("x", "y" or "z") a bar's length
 /// runs along (library `member()`).
 pub const LENGTH_AXIS: &str = "length_axis";
@@ -553,6 +558,27 @@ pub struct ProgramBoolean {
     pub tool: Part,
 }
 
+impl ProgramBoolean {
+    /// Whether `other` shapes a part alike: what `describe()` says of the tool, or of the
+    /// tools it was made with, shapes nothing.
+    #[must_use]
+    pub fn shapes_like(&self, other: &Self) -> bool {
+        fn bare(boolean: &ProgramBoolean) -> ProgramBoolean {
+            let mut boolean = boolean.clone();
+            forget_cards(&mut boolean.tool);
+            boolean
+        }
+        fn forget_cards(part: &mut Part) {
+            part.attributes
+                .retain(|name, _| !name.starts_with(CARD_NAMESPACE));
+            for boolean in part.booleans_mut() {
+                forget_cards(&mut boolean.tool);
+            }
+        }
+        self == other || bare(self) == bare(other)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct ProgramFaceOffset {
     pub name: String,
@@ -905,6 +931,30 @@ impl Part {
     #[must_use]
     pub fn designation(&self) -> Option<&str> {
         self.attributes.get("designation").map(String::as_str)
+    }
+
+    /// Whether the booleans of both parts are the same ones, whatever `describe()` says of
+    /// their tools.
+    #[must_use]
+    pub fn booleans_shape_like(&self, other: &Self) -> bool {
+        self.booleans().count() == other.booleans().count()
+            && (self.booleans().zip(other.booleans())).all(|(own, other)| own.shapes_like(other))
+    }
+
+    /// Whether both parts are built as the same solid by the same features.
+    #[must_use]
+    pub fn solid_shapes_like(&self, other: &Self) -> bool {
+        let alike = |(own, other): (&ProgramOperation, &ProgramOperation)| match (own, other) {
+            (ProgramOperation::Boolean(own), ProgramOperation::Boolean(other)) => {
+                own.shapes_like(other)
+            }
+            _ => own == other,
+        };
+        self.body == other.body
+            && self.size_mm == other.size_mm
+            && self.features == other.features
+            && self.operations.len() == other.operations.len()
+            && self.operations.iter().zip(&other.operations).all(alike)
     }
 
     /// The readable name `describe()` gave the part, beside its identity.

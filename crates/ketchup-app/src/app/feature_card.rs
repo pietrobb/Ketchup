@@ -1,0 +1,1035 @@
+//! What the clicked face or edge belongs to: the described body that was cut out of the part or
+//! joined to it, or the described hole, pocket or cut. A face of the part itself, or of several
+//! bodies at once, has none. They stay when an edit detaches the program.
+use super::kept_cards::CardsUnread;
+use crate::app_state::ExactCacheKey;
+use crate::live_bridge::program_pick;
+use crate::program_evaluation::Lookup;
+use crate::*;
+use ketchup_model::topology::TopologicalElementRef;
+
+/// The body or operation a face comes from: its name in the program and what `describe()` says about it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FeatureCard {
+    pub(crate) body: String,
+    pub(crate) title: Option<String>,
+    pub(crate) note: Option<String>,
+}
+
+/// The answer for one face of one state of the document and its exact solids.
+pub(crate) struct FeatureCache {
+    key: (ExactCacheKey, InstancePath, TopologicalElementRef),
+    card: Option<FeatureCard>,
+}
+
+impl KetchupApp {
+    /// The described body the one clicked face comes from; nothing while the program or the
+    /// solid is still being evaluated.
+    pub(crate) fn clicked_feature(&self) -> Option<FeatureCard> {
+        let face = match (
+            &self.selection.clicked,
+            self.selection.topological.as_slice(),
+        ) {
+            (Some((_, face)), _) => face.as_ref()?,
+            (None, [(_, face)]) => face,
+            (None, _) => return None,
+        };
+        let snapshot = self.document.current();
+        let evaluated = match self.document.current_rule_program() {
+            Some(program) => match self.program_evaluations.try_get(program) {
+                Lookup::Ready(Ok(evaluated)) => Some(evaluated),
+                Lookup::Ready(Err(_)) | Lookup::Pending => return None,
+            },
+            None => None,
+        };
+        let target = face.target();
+        let exact = (
+            snapshot.document_id(),
+            snapshot.revision_id(),
+            self.exact.topology_results.contents_stamp(),
+        );
+        let mut cache = self.exact.clicked_feature.borrow_mut();
+        if let Some(held) = cache.as_ref()
+            && held.key.0 == exact
+            && held.key.1 == target.instance_path
+            && held.key.2 == target.reference
+        {
+            return held.card.clone();
+        }
+        let path = &target.instance_path;
+        let read = |part: &ketchup_program::model::Part, as_built| {
+            let part = part.with_described_machining();
+            program_pick::feature(self, &snapshot, path, &target.reference, &part, as_built).map(
+                |body| FeatureCard {
+                    body: body.name.clone(),
+                    title: body.title().map(str::to_owned),
+                    note: body.note().map(str::to_owned),
+                },
+            )
+        };
+        let card = match &evaluated {
+            Some(evaluated) => program_pick::part_name(&snapshot, path)
+                .and_then(|name| read(evaluated.model.part(&name)?, true)),
+            // The part card says why when they cannot be told.
+            None => {
+                let kept = match self.detached_features() {
+                    Ok(kept) => kept,
+                    Err(CardsUnread::Pending | CardsUnread::Failed) => return None,
+                };
+                (kept.of(&snapshot, path, target.reference.definition_id))
+                    .and_then(|(part, as_built)| read(part, as_built))
+            }
+        };
+        *cache = Some(FeatureCache {
+            key: (
+                exact,
+                target.instance_path.clone(),
+                target.reference.clone(),
+            ),
+            card: card.clone(),
+        });
+        card
+    }
+
+    /// What the clicked face is of, under the card of its part.
+    pub(super) fn show_clicked_feature_card(&self, ui: &mut egui::Ui) {
+        let Some(card) = self.clicked_feature() else {
+            return;
+        };
+        let line = self.catalog.format(
+            "selection-clicked-feature",
+            &BTreeMap::from([("name", card.title.unwrap_or(card.body))]),
+        );
+        ui.add(egui::Label::new(egui::RichText::new(line).strong()).wrap());
+        if let Some(note) = card.note {
+            ui.add(egui::Label::new(note).wrap());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::drawn_shape::tests::evaluate_exact;
+    use crate::live_bridge::LiveBridge;
+    use crate::*;
+    use egui_kittest::{Harness, kittest::Queryable as _};
+    use ketchup_model::document::RuleProgramSource;
+
+    const LID: &str = "Kryt svorkovnice";
+    const SLOT: [&str; 2] = ["Vetracia štrbina", "Odvádza teplo od zdroja."];
+    const CABLE: [&str; 2] = ["Otvor na kábel", "Prechádza ním napájací kábel."];
+    const LEVER: [&str; 2] = ["Páčka západky", "Zatlačením sa kryt uvoľní."];
+    const HOOK: [&str; 2] = ["Zúbok západky", "Zapadne pod hranu krabice."];
+
+    /// A lid with two cuts and a lever joined to it, which has a tooth of its own.
+    const PROGRAM: &str = r#"
+lid = box("kryt", (100, 60, 10))
+describe(lid, title="Kryt svorkovnice")
+slot = box("strbina", (30, 6, 20), at=(10, 20, -5), tool=True)
+describe(slot, title="Vetracia štrbina", note="Odvádza teplo od zdroja.")
+subtract(lid, slot)
+cable = box("otvor", (8, 8, 20), at=(50, 40, -5), tool=True)
+describe(cable, title="Otvor na kábel", note="Prechádza ním napájací kábel.")
+subtract(lid, cable)
+lever = box("packa", (20, 10, 15), at=(70, 10, 10))
+describe(lever, title="Páčka západky", note="Zatlačením sa kryt uvoľní.")
+hook = box("zubok", (4, 10, 5), at=(90, 10, 18))
+describe(hook, title="Zúbok západky", note="Zapadne pod hranu krabice.")
+union(lever, hook)
+union(lid, lever)
+"#;
+
+    fn app(source: &str) -> KetchupApp {
+        let mut app = KetchupApp::new();
+        app.apply_program_source(
+            RuleProgramSource {
+                variants: Default::default(),
+                file_name: "card.star".into(),
+                source: source.into(),
+                overrides: BTreeMap::new(),
+            },
+            true,
+        )
+        .expect("program");
+        evaluate_exact(&mut app);
+        app
+    }
+
+    /// The one face centred at `point` (NaN: anywhere) looking along `normal`, both in the
+    /// frame of the part.
+    fn face(app: &KetchupApp, point: [f64; 3], normal: [f64; 3]) -> TopologicalPickLocator {
+        let scene = app.document.current().scene_query();
+        face_of(app, scene.first().expect("part"), point, normal)
+    }
+
+    fn face_of(
+        app: &KetchupApp,
+        part: &SceneOccurrence,
+        point: [f64; 3],
+        normal: [f64; 3],
+    ) -> TopologicalPickLocator {
+        let snapshot = app.document.current();
+        let package = (app.exact.topology_results)
+            .get_render(&snapshot, part.definition_id)
+            .expect("exact solid");
+        let mut faces = package.face_evidence().iter().filter(|face| {
+            (0..3).all(|axis| {
+                (point[axis].is_nan() || (face.centroid_mm[axis] - point[axis]).abs() < 0.01)
+                    && (face.unit_normal[axis] - normal[axis]).abs() < 0.01
+            })
+        });
+        let found = faces.next().unwrap_or_else(|| {
+            let all = package.face_evidence().iter();
+            let all = all.map(|face| (face.centroid_mm, face.unit_normal));
+            panic!("no face at {point:?}: {:?}", all.collect::<Vec<_>>())
+        });
+        assert!(faces.next().is_none(), "one face at {point:?}");
+        TopologicalPickLocator {
+            instance_path: part.instance_path.clone(),
+            producer_feature_id: package.producer_feature_id(),
+            kind: ketchup_model::topology::TopologicalElementKind::Face,
+            ordinal: found.face_ordinal,
+        }
+    }
+
+    /// Which of the described bodies the window names, title and note together. A connected
+    /// AI reads the same one.
+    fn shown(app: &mut KetchupApp) -> Vec<&'static str> {
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(1600.0, 1000.0))
+            .build_state(|context, app: &mut &mut KetchupApp| app.ui(context), app);
+        harness.run_steps(3);
+        let read = LiveBridge::selected_context(harness.state())["card"]["feature"].clone();
+        let shown = [SLOT, CABLE, LEVER, HOOK]
+            .into_iter()
+            .filter_map(|[title, note]| {
+                let line = harness.state().catalog.format(
+                    "selection-clicked-feature",
+                    &BTreeMap::from([("name", title.to_owned())]),
+                );
+                let titled = harness.query_by_label(&line).is_some();
+                assert_eq!(titled, harness.query_by_label(note).is_some(), "{title}");
+                titled.then_some([title, note])
+            })
+            .collect::<Vec<_>>();
+        let read = (!read.is_null()).then(|| [&read["title"], &read["note"]]);
+        assert_eq!(
+            read.into_iter().collect::<Vec<_>>(),
+            shown,
+            "read by the AI"
+        );
+        shown.into_iter().map(|[title, _]| title).collect()
+    }
+
+    #[test]
+    fn a_connected_ai_reads_the_card_of_the_part_and_the_body_the_window_names() {
+        let mut app = app(PROGRAM);
+        let card = |app: &KetchupApp| LiveBridge::selected_context(app)["card"].clone();
+        assert!(card(&app).is_null(), "nothing is selected");
+        let slot = face(&app, [25.0, 20.0, 5.0], [0.0, 1.0, 0.0]);
+        assert!(app.select_topological_locator(slot));
+        let told = |feature: serde_json::Value| serde_json::json!({"state": "ready", "title": LID, "notes": [], "feature": feature});
+        assert_eq!(
+            card(&app),
+            told(serde_json::json!({"body": "strbina", "title": SLOT[0], "note": SLOT[1]}))
+        );
+        let side = face(&app, [50.0, 60.0, 5.0], [0.0, 1.0, 0.0]);
+        assert!(app.select_topological_locator(side));
+        assert_eq!(card(&app), told(serde_json::Value::Null));
+    }
+
+    #[test]
+    fn a_click_on_a_face_names_the_cut_or_the_joined_body_that_made_it() {
+        let mut app = app(PROGRAM);
+        for (point, normal, expected) in [
+            // The walls of both cuts look into them.
+            ([25.0, 20.0, 5.0], [0.0, 1.0, 0.0], vec![SLOT[0]]),
+            ([10.0, 23.0, 5.0], [1.0, 0.0, 0.0], vec![SLOT[0]]),
+            ([50.0, 44.0, 5.0], [1.0, 0.0, 0.0], vec![CABLE[0]]),
+            ([54.0, 48.0, 5.0], [0.0, -1.0, 0.0], vec![CABLE[0]]),
+            ([70.0, 15.0, 17.5], [-1.0, 0.0, 0.0], vec![LEVER[0]]),
+            ([80.0, 15.0, 25.0], [0.0, 0.0, 1.0], vec![LEVER[0]]),
+            // The tooth joined to the lever before the lever was joined to the lid.
+            ([94.0, 15.0, 20.5], [1.0, 0.0, 0.0], vec![HOOK[0]]),
+            ([92.0, 15.0, 23.0], [0.0, 0.0, 1.0], vec![HOOK[0]]),
+            // The lid itself.
+            ([0.0, 30.0, 5.0], [-1.0, 0.0, 0.0], vec![]),
+            ([50.0, 60.0, 5.0], [0.0, 1.0, 0.0], vec![]),
+        ] {
+            let locator = face(&app, point, normal);
+            assert!(app.select_topological_locator(locator), "{point:?}");
+            assert_eq!(shown(&mut app), expected, "{point:?}");
+            let path = app.selected_instance_paths().first().expect("part").clone();
+            assert_eq!(app.part_card(&path).title.as_deref(), Some(LID));
+        }
+    }
+
+    /// With a finished edge the exact kernel names the faces, not their surfaces.
+    #[test]
+    fn a_face_the_kernel_names_belongs_to_the_same_body() {
+        let mut app = app(&format!(
+            "{PROGRAM}fillet(lid, edges=[(\"x-\", \"y-\")], radius=3)\n"
+        ));
+        for (point, normal, expected) in [
+            ([25.0, 20.0, 5.0], [0.0, 1.0, 0.0], vec![SLOT[0]]),
+            ([50.0, 44.0, 5.0], [1.0, 0.0, 0.0], vec![CABLE[0]]),
+            ([80.0, 15.0, 25.0], [0.0, 0.0, 1.0], vec![LEVER[0]]),
+            ([94.0, 15.0, 20.5], [1.0, 0.0, 0.0], vec![HOOK[0]]),
+            ([50.0, 60.0, 5.0], [0.0, 1.0, 0.0], vec![]),
+        ] {
+            let locator = face(&app, point, normal);
+            assert!(app.select_topological_locator(locator), "{point:?}");
+            assert_eq!(shown(&mut app), expected, "{point:?}");
+        }
+    }
+
+    #[test]
+    fn a_face_shared_by_two_bodies_names_neither() {
+        // The lever ends flush with the lid, so their tops are one face.
+        let source = r#"
+lid = box("kryt", (100, 60, 10))
+lever = box("packa", (20, 40, 10), at=(100, 0, 0))
+describe(lever, title="Páčka západky", note="Zatlačením sa kryt uvoľní.")
+union(lid, lever)
+"#;
+        let anywhere = [f64::NAN; 3];
+        for finish in ["", "fillet(lid, edges=[(\"x-\", \"y+\")], radius=3)\n"] {
+            let mut app = app(&format!("{source}{finish}"));
+            let end = face(&app, [120.0, 20.0, 5.0], [1.0, 0.0, 0.0]);
+            assert!(app.select_topological_locator(end));
+            assert_eq!(shown(&mut app), [LEVER[0]]);
+            let top = face(&app, anywhere, [0.0, 0.0, 1.0]);
+            assert!(app.select_topological_locator(top));
+            assert_eq!(shown(&mut app), Vec::<&str>::new());
+        }
+    }
+
+    /// Round, sloping and swept walls are told apart like flat ones.
+    #[test]
+    fn a_wall_that_is_not_flat_belongs_to_its_cut() {
+        for tool in [
+            r#"extrude("t", profile=[["a", (-4, 0), (4, 0), {"center": (0, 0)}], ["b", (4, 0), (-4, 0), {"center": (0, 0)}]], distance=20, at=(50, 30, -5), tool=True)"#,
+            r#"loft("t", sections=[([(0, 0), (10, 0), (10, 10), (0, 10)], 0), ([(-5, -5), (15, -5), (15, 15), (-5, 15)], 20)], tool=True, at=(45, 25, -5))"#,
+        ] {
+            let mut app = app(&format!(
+                "lid = box(\"kryt\", (100, 60, 10))\nt = {tool}\ndescribe(t, title=\"{}\", note=\"{}\")\nsubtract(lid, t)\n",
+                CABLE[0], CABLE[1]
+            ));
+            let scene = app.document.current().scene_query();
+            let part = scene.first().expect("part");
+            let snapshot = app.document.current();
+            let package = (app.exact.topology_results)
+                .get_render(&snapshot, part.definition_id)
+                .expect("exact solid");
+            let producer_feature_id = package.producer_feature_id();
+            let inner = (package.face_evidence().iter())
+                .filter(|face| {
+                    (20.0..80.0).contains(&face.centroid_mm[0])
+                        && (15.0..45.0).contains(&face.centroid_mm[1])
+                        && (1.0..9.0).contains(&face.centroid_mm[2])
+                })
+                .map(|face| face.face_ordinal)
+                .collect::<Vec<_>>();
+            assert!(!inner.is_empty(), "{tool}");
+            for ordinal in inner {
+                assert!(app.select_topological_locator(TopologicalPickLocator {
+                    instance_path: part.instance_path.clone(),
+                    producer_feature_id,
+                    kind: ketchup_model::topology::TopologicalElementKind::Face,
+                    ordinal,
+                }));
+                assert_eq!(shown(&mut app), [CABLE[0]], "{tool}");
+            }
+        }
+    }
+
+    /// The faces of the lid whose centre lies in the box from `min` to `max`.
+    fn faces_within(app: &KetchupApp, min: [f64; 3], max: [f64; 3]) -> Vec<TopologicalPickLocator> {
+        let snapshot = app.document.current();
+        let part = (snapshot.scene_query().into_iter())
+            .find(|part| {
+                (snapshot.occurrence(part.instance_path.root_occurrence()))
+                    .is_some_and(|root| root.name() == "kryt")
+            })
+            .expect("lid");
+        let package = (app.exact.topology_results)
+            .get_render(&snapshot, part.definition_id)
+            .expect("exact solid");
+        (package.face_evidence().iter())
+            .filter(|face| {
+                (0..3).all(|axis| (min[axis]..=max[axis]).contains(&face.centroid_mm[axis]))
+            })
+            .map(|face| TopologicalPickLocator {
+                instance_path: part.instance_path.clone(),
+                producer_feature_id: package.producer_feature_id(),
+                kind: ketchup_model::topology::TopologicalElementKind::Face,
+                ordinal: face.face_ordinal,
+            })
+            .collect()
+    }
+
+    /// A lid with a blind hole, a groove and a window made by hole(), pocket() and cut(), and
+    /// a hole nothing is said of.
+    fn machined(rest: &str) -> String {
+        format!(
+            r#"
+lid = box("kryt", (100, 60, 10))
+describe(lid, title="{LID}")
+screw = hole(lid, "z+", at=(20, 20), diameter=4, depth=6, id="skrutka")
+describe(screw, title="{}", note="{}")
+groove = pocket(lid, "z+", rect=(50, 20, 80, 26), depth=4, id="drazka")
+describe(groove, title="{}", note="{}")
+window = cut(lid, profile=[["s", (10, 40), (30, 40)], ["e", (30, 40), (30, 50)], ["n", (30, 50), (10, 50)], ["w", (10, 50), (10, 40)]], name="okno", through=True)
+describe(window, title="{}", note="{}")
+hole(lid, "z+", at=(90, 50), diameter=4, depth=10, through=True, id="bez_popisu")
+{rest}"#,
+            CABLE[0], CABLE[1], SLOT[0], SLOT[1], HOOK[0], HOOK[1]
+        )
+    }
+
+    /// Clicks every wall and floor of the machining of [`machined`].
+    fn assert_machining_told(app: &mut KetchupApp, mirrored: bool, when: &str) {
+        for (min, max, count, expected) in [
+            ([18.0, 18.0, 3.0], [22.0, 22.0, 9.5], 2, vec![CABLE[0]]),
+            ([49.9, 19.9, 5.0], [80.1, 26.1, 9.5], 5, vec![SLOT[0]]),
+            ([9.9, 39.9, 1.0], [30.1, 50.1, 9.5], 4, vec![HOOK[0]]),
+            ([88.0, 48.0, 1.0], [92.0, 52.0, 9.5], 1, vec![]),
+            // A side of the lid itself.
+            ([1.0, 60.0, 1.0], [99.0, 60.0, 9.0], 1, vec![]),
+        ] {
+            let (mut low, mut high) = (min, max);
+            if mirrored {
+                (low[0], high[0]) = (100.0 - max[0], 100.0 - min[0]);
+            }
+            let faces = faces_within(app, low, high);
+            assert!(faces.len() >= count, "{when}: {min:?}: {}", faces.len());
+            for face in faces {
+                assert!(app.select_topological_locator(face), "{when}: {min:?}");
+                assert_eq!(shown(app), expected, "{when}: {min:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_click_in_a_hole_a_pocket_or_a_cut_names_it() {
+        let finish = "fillet(lid, edges=[(\"x-\", \"y-\")], radius=3)\n";
+        // After another operation the holes are no longer drilled with the body, and a copy is
+        // a solid the kernel made under the name of the first part.
+        let later = machined(finish).replace(
+            "screw = hole",
+            "subtract(lid, box(\"roh\", (5, 5, 20), at=(95, 0, -5), tool=True))\nscrew = hole",
+        );
+        let copied = format!("{}move(lid, by=(0, 0, 500))\n", machined(finish))
+            .replace("lid = box(\"kryt\"", "lid = box(\"iny\"")
+            + "copy(lid, \"kryt\")\n";
+        for (source, mirrored) in [
+            (machined(""), false),
+            (machined("mirror(lid, axis=\"x\")\n"), true),
+            // With a finished edge the exact kernel names the faces.
+            (machined(finish), false),
+            (later, false),
+            (copied, false),
+        ] {
+            let mut app = app(&source);
+            assert_machining_told(&mut app, mirrored, &source);
+        }
+    }
+
+    /// Clicks with the Select tool in the window where `point` is drawn; the kind of element it
+    /// selected.
+    fn click_in_window(
+        app: &mut KetchupApp,
+        point: [f64; 3],
+    ) -> Option<ketchup_model::topology::TopologicalElementKind> {
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(1600.0, 1000.0))
+            .build_state(|context, app: &mut &mut KetchupApp| app.ui(context), app);
+        harness.run_steps(3);
+        harness.state().hover.snap_parts.settled();
+        let [x, y, z] = point;
+        let pos = (harness.state().viewport_position(Vec3::new(x, y, z))).expect("on screen");
+        for event in [
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerMoved(pos),
+        ] {
+            harness.input_mut().events.push(event);
+            harness.step();
+            harness.state().hover.snap_parts.settled();
+        }
+        for pressed in [true, false] {
+            harness.input_mut().events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            harness.step();
+        }
+        let selected = harness.state().selection.topological.first();
+        selected.map(|(_, element)| element.target().reference.kind)
+    }
+
+    /// In the middle of a small hole and near a rim Select takes the edge, not the wall.
+    #[test]
+    fn a_click_on_the_mouth_of_a_hole_a_pocket_or_a_cut_names_it() {
+        use ketchup_model::topology::TopologicalElementKind::Edge;
+        let inner = format!(
+            "pin = hole(lid, \"z+\", at=(65, 23), diameter=3, depth=8, id=\"cap\")\ndescribe(pin, title=\"{}\", note=\"{}\")\n",
+            LEVER[0], LEVER[1]
+        );
+        let after = machined(&inner);
+        let before = machined("").replace("groove = pocket", &format!("{inner}groove = pocket"));
+        assert_ne!(before, machined(""));
+        let clicks = [
+            // The middle and the rim of the round hole.
+            ([20.0, 20.0, 10.0], vec![CABLE[0]]),
+            ([20.0, 22.0, 10.0], vec![CABLE[0]]),
+            // Top edges of the groove and of the window.
+            ([56.0, 20.0, 10.0], vec![SLOT[0]]),
+            ([56.0, 26.0, 10.0], vec![SLOT[0]]),
+            ([16.0, 50.0, 10.0], vec![HOOK[0]]),
+            // The hole in the floor of the groove: two described features meet at its rim.
+            ([65.0, 23.0, 6.0], vec![LEVER[0]]),
+            // The hole nothing is said of and an edge of the lid itself.
+            ([90.0, 50.0, 10.0], vec![]),
+            ([40.0, 0.0, 10.0], vec![]),
+        ];
+        for source in [after, before] {
+            let mut app = app(&source);
+            let told = clicks.clone().map(|(point, _)| {
+                app.selection.clear();
+                let kind = click_in_window(&mut app, point);
+                (point, kind, shown(&mut app))
+            });
+            let expected = (clicks.clone()).map(|(point, expected)| (point, Some(Edge), expected));
+            assert_eq!(told, expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn an_edge_between_two_flat_bodies_names_neither() {
+        let mut app = app(PROGRAM);
+        let lever = face(&app, [90.0, 15.0, 24.0], [1.0, 0.0, 0.0]);
+        let hook = face(&app, [92.0, 15.0, 23.0], [0.0, 0.0, 1.0]);
+        let end = face(&app, [94.0, 15.0, 20.5], [1.0, 0.0, 0.0]);
+        for (sides, expected) in [([&lever, &hook], vec![]), ([&hook, &end], vec![HOOK[0]])] {
+            let sides = sides.map(|side| side.ordinal);
+            let snapshot = app.document.current();
+            let part = snapshot.scene_query().into_iter().next().expect("part");
+            let package = (app.exact.topology_results)
+                .get_render(&snapshot, part.definition_id)
+                .expect("exact solid");
+            let edge = (package.edge_evidence().iter())
+                .find(|edge| {
+                    let beside = &edge.adjacent_face_ordinals;
+                    sides.iter().all(|side| beside.contains(side))
+                })
+                .expect("edge")
+                .edge_ordinal;
+            assert!(app.select_topological_locator(TopologicalPickLocator {
+                kind: ketchup_model::topology::TopologicalElementKind::Edge,
+                ordinal: edge,
+                ..hook.clone()
+            }));
+            assert_eq!(shown(&mut app), expected);
+        }
+    }
+
+    /// A rounded or bevelled mouth is told like the sharp one it replaced.
+    #[test]
+    fn a_click_on_a_finished_mouth_names_what_the_sharp_one_did() {
+        let source = format!(
+            r#"
+lid = box("kryt", (100, 60, 10))
+describe(lid, title="{LID}")
+recess = box("vyrez", (50, 20, 10), at=(5, 15, 6), tool=True)
+describe(recess, title="{}", note="{}")
+subtract(lid, recess, name="vyrez")
+slot = box("strbina", (30, 6, 20), at=(10, 20, -5), tool=True)
+describe(slot, title="{}", note="{}")
+subtract(lid, slot, name="strbina")
+bare = box("bez_popisu", (6, 6, 20), at=(60, 45, -5), tool=True)
+subtract(lid, bare, name="bez_popisu")
+lever = box("packa", (20, 10, 15), at=(70, 10, 10))
+describe(lever, title="{}", note="{}")
+hook = box("zubok", (4, 10, 5), at=(90, 10, 18))
+describe(hook, title="{}", note="{}")
+union(lever, hook, name="zubok")
+INNER
+union(lid, lever, name="packa")
+"#,
+            CABLE[0], CABLE[1], SLOT[0], SLOT[1], LEVER[0], LEVER[1], HOOK[0], HOOK[1]
+        );
+        for finish in ["fillet", "chamfer"] {
+            let size = if finish == "fillet" {
+                "radius=1"
+            } else {
+                "distance=1"
+            };
+            let inner = format!("{finish}(lever, edges=[[\"x+#2\", \"zubok.z+\"]], {size})");
+            let edges = [
+                // The mouth of the recess, that of the slot in the bottom and in the floor of
+                // the recess, that of the cut nothing is said of and the root of the lever.
+                (
+                    r#"["z+", "vyrez.y-"]"#,
+                    [6.0, 13.9, 8.9],
+                    [54.0, 15.1, 10.0],
+                    vec![CABLE[0]],
+                ),
+                (
+                    r#"["z-", "strbina.y-"]"#,
+                    [11.0, 18.9, 0.0],
+                    [39.0, 20.1, 1.1],
+                    vec![SLOT[0]],
+                ),
+                (
+                    r#"["vyrez.z-", "strbina.y+"]"#,
+                    [11.0, 25.9, 4.9],
+                    [39.0, 27.1, 6.0],
+                    vec![],
+                ),
+                (
+                    r#"["z+", "bez_popisu.y-"]"#,
+                    [60.0, 43.9, 8.9],
+                    [66.0, 45.1, 10.0],
+                    vec![],
+                ),
+                (
+                    r#"["z+", "packa.x-"]"#,
+                    [68.9, 11.0, 9.9],
+                    [70.1, 19.0, 11.1],
+                    vec![LEVER[0]],
+                ),
+                // Made on the lever before it was joined: inside it two described bodies meet.
+                (
+                    inner.as_str(),
+                    [88.9, 11.0, 21.9],
+                    [91.1, 19.0, 24.1],
+                    vec![LEVER[0]],
+                ),
+            ];
+            let told = edges.clone().map(|(edge, min, max, _)| {
+                let source = if edge == inner {
+                    source.replace("INNER", &inner)
+                } else {
+                    source.replace("INNER", "")
+                        + &format!("{finish}(lid, edges=[{edge}], {size})\n")
+                };
+                let mut app = app(&source);
+                let snapshot = app.document.current();
+                let part = snapshot.scene_query().into_iter().next().expect("lid");
+                let package = (app.exact.topology_results)
+                    .get_render(&snapshot, part.definition_id)
+                    .expect("exact solid");
+                let slanted = (package.face_evidence().iter())
+                    .filter(|face| face.unit_normal.iter().all(|along| along.abs() < 0.99))
+                    .map(|face| face.face_ordinal)
+                    .collect::<Vec<_>>();
+                let mut faces = faces_within(&app, min, max);
+                faces.retain(|face| slanted.contains(&face.ordinal));
+                assert_eq!(faces.len(), 1, "{finish} {edge}");
+                assert!(app.select_topological_locator(faces.remove(0)), "{edge}");
+                (edge, shown(&mut app))
+            });
+            let expected = edges.map(|(edge, _, _, expected)| (edge, expected));
+            assert_eq!(told, expected, "{finish}");
+        }
+    }
+
+    #[test]
+    fn a_click_on_the_finished_mouth_of_a_cut_names_it() {
+        for finish in ["fillet", "chamfer"] {
+            let size = if finish == "fillet" {
+                "radius=1"
+            } else {
+                "distance=1"
+            };
+            let mut app = app(&machined(&format!(
+                "{finish}(lid, edges=[[\"z+\", \"okno.s\"]], {size})\n"
+            )));
+            let mut faces = faces_within(&app, [11.0, 38.9, 8.9], [29.0, 39.99, 9.99]);
+            assert_eq!(faces.len(), 1, "{finish}");
+            assert!(app.select_topological_locator(faces.remove(0)), "{finish}");
+            assert_eq!(shown(&mut app), [HOOK[0]], "{finish}");
+        }
+    }
+
+    /// What the library mills and joins is told like the rest, also under a name with a `+`,
+    /// which the kernel puts between the names of faces that became one.
+    #[test]
+    fn a_click_in_a_feature_made_by_a_library_helper_names_it() {
+        for finish in ["", "fillet(lid, edges=[(\"x-\", \"y-\")], radius=3)\n"] {
+            let mut app = app(&format!(
+                r#"
+lid = box("kryt", (100, 60, 10))
+describe(lid, title="{LID}")
+pocket_shape(lid, "z+", [(40, 20), (50, 20), (50, 30), (40, 30)], 4, title="{}", note="{}")
+countersunk_hole(lid, "z+", (80, 30), 4, 6, 8, title="{}", note="{}")
+boss(lid, "x+", [(20, 2), (30, 2), (30, 8), (20, 8)], 8, name="A+B", title="{}", note="{}")
+describe(groove(lid, "z+", along="y", width=4, depth=3, offset=10, margin=5), title="{}", note="{}")
+{finish}"#,
+                SLOT[0], SLOT[1], CABLE[0], CABLE[1], LEVER[0], LEVER[1], HOOK[0], HOOK[1]
+            ));
+            for (min, max, count, expected) in [
+                ([39.9, 19.9, 5.0], [50.1, 30.1, 9.5], 5, SLOT[0]),
+                ([75.9, 25.9, 3.0], [84.1, 34.1, 9.9], 3, CABLE[0]),
+                ([100.1, 19.9, 1.9], [108.1, 30.1, 8.1], 5, LEVER[0]),
+                ([9.9, 4.9, 6.0], [14.1, 55.1, 9.5], 5, HOOK[0]),
+            ] {
+                let faces = faces_within(&app, min, max);
+                assert!(faces.len() >= count, "{expected}: {}", faces.len());
+                for face in faces {
+                    assert!(app.select_topological_locator(face), "{expected}");
+                    assert_eq!(shown(&mut app), [expected], "{finish}");
+                }
+            }
+        }
+    }
+
+    /// The holes a joint drills into both of its parts; the part clicked is the one called "kryt".
+    #[test]
+    fn a_click_in_a_hole_of_a_dowel_or_a_hinge_names_it() {
+        for (side, other) in [("kryt", "b"), ("a", "kryt")] {
+            let dowelled = format!(
+                r#"
+a = board("{side}", (18, 300, 600))
+b = board("{other}", (400, 300, 18), at=(18, 0, 0))
+dowels(a, b, dowel="8x30", margin=50, title="{}", note="{}")
+"#,
+                SLOT[0], SLOT[1]
+            );
+            let hinged = format!(
+                r#"
+s = board("{side}", (18, 350, 600))
+d = board("{other}", (560, 18, 560), at=(20, 0, 20))
+hinge(d, s, count=2, margin=100, title="{}", note="{}", plate_title="{}", plate_note="{}")
+"#,
+                CABLE[0], CABLE[1], LEVER[0], LEVER[1]
+            );
+            // Two dowels, two cups or two plates of two holes, each with a wall and a floor.
+            let (dowelled_size, hinge_size, hinge_hole, hinge_faces) = if side == "kryt" {
+                ([18.0, 300.0, 600.0], [18.0, 350.0, 600.0], LEVER[0], 8)
+            } else {
+                ([400.0, 300.0, 18.0], [560.0, 18.0, 560.0], CABLE[0], 4)
+            };
+            for (source, size, expected, count) in [
+                (dowelled, dowelled_size, SLOT[0], 4),
+                (hinged, hinge_size, hinge_hole, hinge_faces),
+            ] {
+                let mut app = app(&source);
+                // A face whose centre lies inside the board is one of a hole.
+                let faces = faces_within(&app, [0.1; 3], size.map(|side| side - 0.1));
+                assert!(faces.len() >= count, "{expected}: {}", faces.len());
+                for face in faces {
+                    assert!(app.select_topological_locator(face), "{expected}");
+                    assert_eq!(shown(&mut app), [expected], "{source}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn described_machining_stays_told_when_an_edit_detaches_the_program() {
+        let mut app = app(&machined("box(\"plain\", (20, 30, 40), at=(200, 0, 0))\n"));
+        scale(&mut app, "plain");
+        assert!(app.document.current_rule_program().is_none());
+        evaluate_exact(&mut app);
+        assert_machining_told(&mut app, false, "after the edit");
+        let folder = tempfile::tempdir().expect("folder");
+        let path = folder.path().join("card.ketchup");
+        assert!(app.save_document_to(&path), "{}", app.digest);
+        drop(app);
+        let mut opened = KetchupApp::new();
+        assert!(opened.open_document_from(&path), "{}", opened.digest);
+        evaluate_exact(&mut opened);
+        assert_machining_told(&mut opened, false, "after opening the file");
+    }
+
+    /// The window of a lever joined to the lid is told, not the lever. The hole of a body cut out
+    /// of the lid is not in the lid, so the floor it would have opened in is that body's.
+    #[test]
+    fn a_cut_in_a_joined_body_is_told_too() {
+        let describe = |part: &str, [title, note]: [&str; 2]| {
+            format!("describe({part}, title=\"{title}\", note=\"{note}\")\n")
+        };
+        for (bodies, finish) in [(true, false), (false, false), (true, true), (false, true)] {
+            let told = |part, card| {
+                if bodies {
+                    describe(part, card)
+                } else {
+                    String::new()
+                }
+            };
+            let source = [
+                "lid = box(\"kryt\", (100, 60, 10))\n",
+                "lever = box(\"packa\", (20, 20, 15), at=(70, 10, 10))\n",
+                &told("lever", LEVER),
+                "window = cut(lever, profile=[[\"s\", (5, 5), (15, 5)], [\"e\", (15, 5), (15, 15)], [\"n\", (15, 15), (5, 15)], [\"w\", (5, 15), (5, 5)]], name=\"okno\", through=True)\n",
+                &describe("window", HOOK),
+                "union(lid, lever)\n",
+                "recess = box(\"vyrez\", (30, 30, 10), at=(10, 20, 4), tool=True)\n",
+                &told("recess", SLOT),
+                "pin = hole(recess, \"z-\", at=(15, 15), diameter=6, depth=3, id=\"cap\")\n",
+                &describe("pin", CABLE),
+                "subtract(lid, recess)\n",
+                if finish {
+                    "fillet(lid, edges=[(\"x-\", \"y-\")], radius=3)\n"
+                } else {
+                    ""
+                },
+                "box(\"plain\", (20, 30, 40), at=(200, 0, 0))\n",
+            ]
+            .concat();
+            let mut app = app(&source);
+            for when in ["owned by the program", "detached"] {
+                if when == "detached" {
+                    scale(&mut app, "plain");
+                    assert!(app.document.current_rule_program().is_none());
+                    evaluate_exact(&mut app);
+                }
+                let body = |title| if bodies { vec![title] } else { vec![] };
+                for (min, max, count, expected) in [
+                    ([74.9, 14.9, 11.0], [85.1, 25.1, 24.0], 4, vec![HOOK[0]]),
+                    ([69.9, 15.0, 11.0], [70.1, 25.0, 24.0], 1, body(LEVER[0])),
+                    // The floor and a wall of the recess.
+                    ([20.0, 30.0, 3.9], [30.0, 40.0, 7.1], 1, body(SLOT[0])),
+                    ([9.9, 30.0, 5.0], [10.1, 40.0, 9.0], 1, body(SLOT[0])),
+                    ([1.0, 60.0, 1.0], [99.0, 60.0, 9.0], 1, vec![]),
+                ] {
+                    let faces = faces_within(&app, min, max);
+                    assert!(faces.len() >= count, "{when}: {min:?}: {}", faces.len());
+                    for face in faces {
+                        assert!(app.select_topological_locator(face), "{when}: {min:?}");
+                        assert_eq!(shown(&mut app), expected, "{when}: {min:?}\n{source}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_click_in_a_group_names_the_feature_too() {
+        let mut app = app(&format!(
+            "{PROGRAM}base = box(\"krabica\", (100, 60, 30), at=(0, 0, -30))\ngroup(\"celok\", [lid, base])\n"
+        ));
+        let snapshot = app.document.current();
+        let lid = (snapshot.scene_query().into_iter())
+            .find(|part| {
+                ketchup_application::rule_program_part_name(&snapshot, &part.instance_path)
+                    .as_deref()
+                    == Some("kryt")
+            })
+            .expect("lid");
+        let locator = face_of(&app, &lid, [50.0, 44.0, 5.0], [1.0, 0.0, 0.0]);
+        let picked = app.bind_topological_selection(&locator).expect("face");
+        let target = SelectionId {
+            definition_id: lid.definition_id,
+            instance_path: lid.instance_path.clone(),
+            element: ElementId::TopologicalFace(locator.ordinal),
+        };
+        app.select_clicked(Some(target), Some(picked), false);
+        assert!(app.selection.single_group().is_some());
+        assert_eq!(shown(&mut app), [CABLE[0]]);
+    }
+
+    #[test]
+    fn describing_a_cut_later_keeps_the_ids_of_the_part_and_its_features() {
+        // A hole through the part has no depth to edit, so any other change rebuilds it.
+        let described =
+            format!("{PROGRAM}hole(lid, \"z+\", at=(5, 5), diameter=3, depth=10, through=True)\n");
+        let bare = described
+            .lines()
+            .filter(|line| !line.starts_with("describe("))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut app = app(&bare);
+        let ids = |app: &KetchupApp| {
+            let snapshot = app.document.current();
+            let part = snapshot.occurrences().next().expect("part");
+            let definition = snapshot
+                .definition(part.definition_id())
+                .expect("definition");
+            (
+                part.id(),
+                definition.id(),
+                definition.feature_ids().to_vec(),
+            )
+        };
+        let before = ids(&app);
+        let mut source = (app.document.current_rule_program().expect("program")).clone();
+        source.source = described;
+        app.apply_program_source(source, true).expect("described");
+        assert_eq!(ids(&app), before);
+        evaluate_exact(&mut app);
+        let locator = face(&app, [25.0, 20.0, 5.0], [0.0, 1.0, 0.0]);
+        assert!(app.select_topological_locator(locator));
+        assert_eq!(shown(&mut app), [SLOT[0]]);
+    }
+
+    /// Scales the part named `name` by hand, which no program can write.
+    fn scale(app: &mut KetchupApp, name: &str) {
+        let snapshot = app.document.current();
+        let part = (snapshot.occurrences()).find(|part| part.name() == name);
+        let part = part.expect("part to scale");
+        let (id, transform) = (part.id(), part.transform());
+        let twice = Transform::from_matrix([
+            2.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ])
+        .expect("scale");
+        app.apply_batch_with_work_recovery(&CommandBatch::new(vec![
+            CanonicalCommand::SetOccurrenceTransform {
+                id,
+                transform: transform.compose(twice),
+            },
+        ]))
+        .expect("scaled");
+    }
+
+    /// Clicks a wall of the slot, the top of the lever, its tooth and the lid itself.
+    fn assert_told(app: &mut KetchupApp, when: &str) {
+        let snapshot = app.document.current();
+        let lid = (snapshot.scene_query().into_iter())
+            .find(|part| {
+                (snapshot.occurrence(part.instance_path.root_occurrence()))
+                    .is_some_and(|root| root.name() == "kryt")
+            })
+            .expect("lid");
+        for (point, normal, expected) in [
+            ([25.0, 20.0, 5.0], [0.0, 1.0, 0.0], vec![SLOT[0]]),
+            ([80.0, 15.0, 25.0], [0.0, 0.0, 1.0], vec![LEVER[0]]),
+            ([94.0, 15.0, 20.5], [1.0, 0.0, 0.0], vec![HOOK[0]]),
+            ([50.0, 60.0, 5.0], [0.0, 1.0, 0.0], vec![]),
+        ] {
+            let locator = face_of(app, &lid, point, normal);
+            assert!(app.select_topological_locator(locator), "{when}: {point:?}");
+            assert_eq!(shown(app), expected, "{when}: {point:?}");
+        }
+    }
+
+    #[test]
+    fn the_features_stay_told_when_an_edit_of_another_part_detaches_the_program() {
+        let mut app = app(&format!(
+            "{PROGRAM}box(\"plain\", (20, 30, 40), at=(200, 0, 0))\n"
+        ));
+        assert_told(&mut app, "owned by the program");
+        scale(&mut app, "plain");
+        assert!(app.document.current_rule_program().is_none());
+        evaluate_exact(&mut app);
+        assert_told(&mut app, "after the edit");
+        // More edits than Undo steps back over: the program is out of the history.
+        for _ in 0..=ketchup_model::tolerance::limits::UNDO_REVISIONS {
+            scale(&mut app, "plain");
+        }
+        assert!(app.document.detached_rule_program().is_none());
+        evaluate_exact(&mut app);
+        assert_told(&mut app, "after many edits");
+
+        let folder = tempfile::tempdir().expect("folder");
+        let path = folder.path().join("card.ketchup");
+        assert!(app.save_document_to(&path), "{}", app.digest);
+        drop(app);
+        let mut opened = KetchupApp::new();
+        assert!(opened.open_document_from(&path), "{}", opened.digest);
+        evaluate_exact(&mut opened);
+        assert_told(&mut opened, "after opening the file");
+    }
+
+    /// The slot stays told in a lid drilled by hand; the hole is nobody's, though the sloping
+    /// cut has walls of its own on no surface the program names.
+    #[test]
+    fn a_hole_drilled_by_hand_takes_over_no_feature_and_takes_none_away() {
+        let mut app = app(&format!(
+            r#"
+lid = box("kryt", (100, 60, 10))
+slot = box("strbina", (30, 6, 20), at=(10, 20, -5), tool=True)
+describe(slot, title="{}", note="{}")
+subtract(lid, slot)
+funnel = loft("lievik", sections=[([(0, 0), (10, 0), (10, 10), (0, 10)], 0), ([(-5, -5), (15, -5), (15, 15), (-5, 15)], 20)], tool=True, at=(70, 25, -5))
+describe(funnel, title="{}", note="{}")
+subtract(lid, funnel)
+box("plain", (20, 30, 40), at=(200, 0, 0))
+"#,
+            SLOT[0], SLOT[1], CABLE[0], CABLE[1]
+        ));
+        scale(&mut app, "plain");
+        evaluate_exact(&mut app);
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 800.0));
+        let click = app.project(Vec3::new(30.0, 50.0, 10.0), rect);
+        app.dispatch_command(AppCommand::Hole);
+        app.value_box.input = "6".to_owned();
+        assert!(app.drill_hole_at_screen(click, rect), "{}", app.digest);
+        app.finish_window_edit();
+        assert_eq!(app.digest, app.catalog.text("digest-hole-created"));
+        app.cancel_or_deselect(false);
+        evaluate_exact(&mut app);
+
+        let slot = face(&app, [25.0, 20.0, 5.0], [0.0, 1.0, 0.0]);
+        assert!(app.select_topological_locator(slot));
+        assert_eq!(shown(&mut app), [SLOT[0]]);
+
+        let snapshot = app.document.current();
+        let lid = snapshot.scene_query().into_iter().next().expect("lid");
+        let package = (app.exact.topology_results)
+            .get_render(&snapshot, lid.definition_id)
+            .expect("exact solid");
+        let producer_feature_id = package.producer_feature_id();
+        let walls = (package.face_evidence().iter())
+            .filter(|face| {
+                let [x, y, z] = face.centroid_mm;
+                (x - 30.0).abs() < 4.0 && (y - 50.0).abs() < 4.0 && (1.0..9.0).contains(&z)
+            })
+            .map(|face| face.face_ordinal)
+            .collect::<Vec<_>>();
+        assert!(!walls.is_empty(), "the wall of the drilled hole");
+        for ordinal in walls {
+            assert!(app.select_topological_locator(TopologicalPickLocator {
+                instance_path: lid.instance_path.clone(),
+                producer_feature_id,
+                kind: ketchup_model::topology::TopologicalElementKind::Face,
+                ordinal,
+            }));
+            assert_eq!(shown(&mut app), Vec::<&str>::new());
+        }
+    }
+
+    #[test]
+    fn a_part_drawn_under_the_id_of_a_deleted_one_has_none_of_its_features() {
+        let mut app = app(&format!(
+            "{PROGRAM}box(\"plain\", (20, 30, 40), at=(200, 0, 0))\n"
+        ));
+        let snapshot = app.document.current();
+        let named = |name: &str| {
+            let mut parts = snapshot.occurrences();
+            let part = parts.find(|part| part.name() == name).expect("part");
+            (part.id(), part.definition_id(), part.transform())
+        };
+        let (id, ..) = named("kryt");
+        let (_, definition_id, transform) = named("plain");
+        let path = InstancePath::root(id);
+        let told = |app: &KetchupApp| {
+            let kept = app.detached_features().expect("read");
+            kept.of(&app.document.current(), &path, definition_id)
+                .is_some()
+        };
+        scale(&mut app, "plain");
+        assert!(told(&app));
+        for command in [
+            CanonicalCommand::DeleteOccurrence { id },
+            CanonicalCommand::CreateOccurrence {
+                id,
+                definition_id,
+                name: "druhy".to_owned(),
+                transform,
+                parent: None,
+                tags: BTreeSet::new(),
+                visible: true,
+            },
+        ] {
+            app.apply_batch_with_work_recovery(&CommandBatch::new(vec![command]))
+                .expect("edit");
+        }
+        assert!(!told(&app));
+        assert!(app.undo() && app.undo());
+        assert!(told(&app));
+    }
+}

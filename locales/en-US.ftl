@@ -729,6 +729,7 @@ selection-card-empty = Nothing is selected. Click a part in the view or in the l
 selection-measures-title = Selection
 selection-measures-parts = Selected parts: { $count }
 selection-clicked-part = Clicked part: { $name }
+selection-clicked-feature = Clicked feature: { $name }
 part-card-pending = The program's descriptions of the parts are still being read.
 part-card-failed = The program that described the parts no longer runs, so what it said about them cannot be shown.
 selection-measures-size = Size X × Y × Z: { $size } mm

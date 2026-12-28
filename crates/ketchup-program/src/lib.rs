@@ -30,6 +30,7 @@ mod execution_budget;
 pub mod expect;
 mod extent;
 mod face_at;
+mod face_feature;
 mod face_label;
 pub mod faces;
 pub mod frame;
