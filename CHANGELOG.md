@@ -19,7 +19,8 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   a plate with a thin wall, the answer to the edit no longer says that the wall was put right. It
   says that the two states cannot be compared and why the check was not made. So it does for the
   inner corners of an outline too long for the cutters, of a pocket no cutter gets into any more,
-  and for a corner with a fillet that could not be worked out.
+  and for a corner with a fillet that could not be worked out. How deep a tool has to reach is
+  told the same way for a pocket or hole that no tool fits any more.
 
 ## 0.7.1 — 2026-12-29
 
