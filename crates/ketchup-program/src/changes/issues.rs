@@ -28,6 +28,7 @@ const COLLISION: &str = "collision";
 const FLOATING_PART: &str = "floating_part";
 const MEMBER_NOT_CARRIED: &str = "member_not_carried";
 const NO_CUTTER: &str = "no cutter gets in or reaches the floor, which is told first";
+const NO_TOOL: &str = "no tool of the workshop fits, which is told first";
 
 /// The kinds that say a check which can find an issue of `kind` is open.
 fn open_kinds(kind: &str) -> &'static [&'static str] {
@@ -281,7 +282,7 @@ pub(super) fn issue_changes(
                     let [here, there] = [side, 1 - side].map(|side| unchecked[side].get(part));
                     (here?.why(told.kind, told.subject.as_deref(), there?)).or_else(|| {
                         let names = if side == 0 { renames } else { &kept };
-                        behind_a_tool([before, after][side], names, part, told).then_some(NO_CUTTER)
+                        behind_a_tool([before, after][side], names, part, told)
                     })
                 });
             if let Some(why) = why {
@@ -327,19 +328,30 @@ pub(super) fn issue_changes(
     changes
 }
 
-/// Whether `report` tells of no cutter for one of the operations whose inner
-/// corners `told` is about: their corners are told once that is accepted.
-fn behind_a_tool(report: &Report, renames: &Renames, part: &str, told: &Issue) -> bool {
+/// Why `report` did not judge what `told` is about, where it tells of no tool
+/// for one of the same operations: inner corners and how deep a tool has to
+/// reach are judged only once one fits (review runs 1914, 1918).
+fn behind_a_tool(
+    report: &Report,
+    renames: &Renames,
+    part: &str,
+    told: &Issue,
+) -> Option<&'static str> {
+    let (first, why) = match told.kind {
+        INNER_CORNER_TOO_TIGHT => ([CUTTER_TOO_WIDE, TOOL_TOO_SHORT], NO_CUTTER),
+        TOOL_TOO_SHORT => ([CUTTER_TOO_WIDE, DRILL_MISSING], NO_TOOL),
+        _ => return None,
+    };
     let names = |issue: &Issue| -> BTreeSet<String> {
         (issue.subject.iter())
             .flat_map(|names| names.split(", ").map(ToOwned::to_owned))
             .collect()
     };
-    told.kind == INNER_CORNER_TOO_TIGHT
-        && (report.issues.iter())
-            .filter(|issue| [CUTTER_TOO_WIDE, TOOL_TOO_SHORT].contains(&issue.kind))
-            .filter(|issue| issue.parts.iter().any(|name| now(renames, name) == part))
-            .any(|issue| !names(issue).is_disjoint(&names(told)))
+    (report.issues.iter())
+        .filter(|issue| first.contains(&issue.kind))
+        .filter(|issue| issue.parts.iter().any(|name| now(renames, name) == part))
+        .any(|issue| !names(issue).is_disjoint(&names(told)))
+        .then_some(why)
 }
 
 /// The checks of `workshop()` not made, by the names the parts have now.

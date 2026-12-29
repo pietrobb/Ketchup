@@ -2494,6 +2494,55 @@ fn an_inner_corner_only_one_report_judged_is_neither_repaired_nor_spoiled() {
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
+/// Review run 1918: how deep a tool reaches is not judged where none fits.
+#[test]
+fn a_reach_only_one_report_judged_is_neither_repaired_nor_spoiled() {
+    use ChangeKind::{Added, NotComparable, Removed};
+    let plate = |machining: &str| {
+        format!(
+            "workshop(drills=[(8, 12)], cutters=[(20, 12)], corner_radius=10)\np = box('plate', (200, 100, 18), grounded=True)\n{machining}\n"
+        )
+    };
+    let pocket = |rect: &str, depth: u32| {
+        plate(&format!(
+            "pocket(p, 'z+', rect=({rect}), depth={depth}, id='win')"
+        ))
+    };
+    let hole = |diameter: u32, depth: u32| {
+        plate(&format!(
+            "hole(p, 'z+', at=(50, 50), diameter={diameter}, depth={depth}, id='h')"
+        ))
+    };
+    let (wide, narrow) = ("20, 30, 110, 70", "20, 30, 110, 40");
+    let mut failed = Vec::new();
+    for (what, before, after, change) in [
+        (
+            "narrowed",
+            pocket(wide, 15),
+            pocket(narrow, 15),
+            NotComparable,
+        ),
+        ("shallower", pocket(wide, 15), pocket(wide, 10), Removed),
+        ("no drill", hole(8, 15), hole(7, 15), NotComparable),
+        ("drilled shallower", hole(8, 15), hole(8, 10), Removed),
+    ] {
+        let back = if change == Removed { Added } else { change };
+        for (way, from, to, change) in [
+            ("on", &before, &after, change),
+            ("back", &after, &before, back),
+        ] {
+            let rows = told(&between(from, to), "tool_too_short");
+            let right = matches!(rows.as_slice(), [(told, was, is)]
+                if *told == change && (change != NotComparable
+                    || was.starts_with("not checked: ") != is.starts_with("not checked: ")));
+            if !right {
+                failed.push((what, way, rows));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
 /// Review run 1859: a tongue that failed and lost its layers read as repaired,
 /// and one that was too weak all along as spoiled by the edit that gave them.
 #[test]
