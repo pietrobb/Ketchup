@@ -230,6 +230,7 @@ mod thread_display;
 #[cfg(test)]
 #[path = "app/thread_display_tests.rs"]
 mod thread_display_tests;
+mod through_opening;
 pub(crate) mod tool_gesture;
 mod tool_rail;
 mod tool_snaps;

@@ -730,6 +730,7 @@ selection-measures-title = Kijelölés
 selection-measures-parts = Kijelölt alkatrészek: { $count }
 selection-clicked-part = Kattintott alkatrész: { $name }
 selection-clicked-feature = Kattintott elem: { $name }
+selection-clicked-through = Átkattintva ezen: { $name } ({ $part })
 feature-kind-hole = Furat, átmérő { $diameter } mm, mélység { $depth } mm
 feature-kind-through-hole = Átmenő furat, átmérő { $diameter } mm
 feature-kind-pocket = Zseb, mélység { $depth } mm

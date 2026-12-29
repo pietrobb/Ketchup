@@ -16,6 +16,10 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   `describe(struct(part="leg", id="taper"), whole=True)`.
 - With the side panel folded, a click on a part, hole or lever tells what it is and what it is
   for in a card over the model. Until now only the open panel told it.
+- A click in the middle of a slot, window or large hole one sees through tells what the opening
+  is and what it is for. With nothing behind, it selects the part the opening is in; with a part
+  behind, it selects that one and names the opening under it. Until now it told nothing of the
+  opening.
 - The answer to an edit of a program tells when only a joint changed: one taken away or added
   beside another of the same two parts, or one of another kind, fastener or `max_gap`, such as a
   screw turned into `kind="none"`. Until now it said that nothing changed. In a report,
