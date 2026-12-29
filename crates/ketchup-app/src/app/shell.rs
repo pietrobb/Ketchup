@@ -1767,7 +1767,12 @@ impl KetchupApp {
         );
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(palette.viewport_outer))
-            .show(context, |ui| self.viewport(ui));
+            .show(context, |ui| {
+                self.viewport(ui);
+                if let Some(viewport) = self.viewport_rect() {
+                    self.show_folded_card(ui, viewport);
+                }
+            });
         self.show_occurrence_rename_window(context);
         self.show_definition_rename_window(context);
         self.show_component_replacement_window(context);
