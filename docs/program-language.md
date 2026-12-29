@@ -61,12 +61,15 @@ program evaluation, not a native geometry check. Unverified is neither wrong nor
 the first part rests on the second; the checks of `joint` and `member`). Each row says
 `added`, `removed` or `changed` and holds what differs in `before` and `after`; `null` means
 no such entry (parts over 20 mm apart have no relation). `gap_mm` and `depth_mm` are given
-and compared to 0.001 mm, `area_mm2` of a contact to 1 mm². A gap is that of the exact solids
+and compared to 0.001 mm, `area_mm2` of a contact, or of a part in its pocket, to 1 mm². A gap is that of the exact solids
 once their check ended; `approx: true` marks a number read off the boxes of parts that are
 not their boxes (a trim, a profile), and such a gap is the least one. `not_comparable` marks
 a pair only one of the two reports measured on the exact solids, or neither did while the
 edit changed one of its parts: how it sits now is unverified, even where both sides read the
-same. So it does an issue whose check one of the reports left open (`motion_unverified`,
+same. So it does a part in a recess (`pocket`, `removed`, `joint`, or a `contact` or `gap` where one
+part reaches into the box of the other, as in the groove of a profile or a `cut()`) with the same
+numbers though the edit changed one of the two: its play in the recess is not measured, a gap is
+only the least one. So it does an issue whose check one of the reports left open (`motion_unverified`,
 `collision_unverified`, `snap_fit_not_evaluated`, `thermal_not_verified` and the like, as after opening or undo, when the
 state before is known by its boxes only, or a motion blocked by one part and not settled for another): the row of
 `motion_blocked` or `collision` has that open check on the other side,
@@ -133,7 +136,8 @@ Full report fields:
   touching `faces` of each part in its own frame and `area_mm2`), `touch`
   (edge or corner only), `overlap` (`depth_mm` and `status`: `subtracted`
   with `cut_in` naming the part that holds the socket and `depth_mm` how far
-  the other reaches in at its deepest; `removed`, `pocket`, `joint`,
+  the other reaches in at its deepest; `area_mm2` of a part in a recess is what it touches of
+  the walls and the floor together, once the exact solids were measured; `removed`, `pocket`, `joint`,
   `collision`, `unverified`, `boxes_only`, `purchased_assembly`, `unchecked`
   when the collision check stopped listing pairs before this one,
   `alternatives` for two parts of `alternatives()`, of which only one is

@@ -3,6 +3,7 @@
 //! and what carries what, each with its numbers before and after. A caller
 //! sees the effect of moving one part without comparing two whole reports.
 
+use crate::frame::Obb;
 use crate::loads::Loads;
 use crate::near_gap::{NEAR_GAP, NEAR_GAP_UNVERIFIED};
 use crate::relations::{OverlapStatus, RELATIONS_TRUNCATED, Relation, RelationKind};
@@ -10,6 +11,7 @@ use crate::validate::{
     CHECKS_UNVERIFIED, COLLISION_UNVERIFIED, IMPORT_UNREAD, PURCHASED_ASSEMBLY_CONTACT, Severity,
 };
 use crate::{ProgramModel, Report};
+use ketchup_model::tolerance::CONTACT_FIT_MM;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,7 +26,9 @@ pub enum ChangeKind {
     Changed,
     /// A report has the pair only from the boxes of its parts: one of the two,
     /// so that their difference says nothing of the edit, or both alike while
-    /// the edit changed a part, whose solid may sit otherwise now. So too what
+    /// the edit changed a part, whose solid may sit otherwise now. So too a
+    /// part in a recess whose numbers are the same though the edit changed one
+    /// of the two: its play is not measured. So too what
     /// carries what, where a report does not know whether a support carries:
     /// it neither came nor went, and the loads of the others are those
     /// without it. So too an issue whose check one of the reports left open
@@ -186,6 +190,23 @@ fn unmeasured(relation: &Relation) -> bool {
     }
 }
 
+/// Whether an edit of one of the parts may have changed how loosely they fit
+/// without a number of the relation telling: the play in a recess is not
+/// measured, only how deep the part reaches in and over what area it touches
+/// (review run 1904). A socket cut by the part itself has no play of its own.
+/// Solids that only touch or stand apart though their boxes `reach` into each
+/// other sit in a recess as well, one an outline or a cut left: its floor may be
+/// all they touch, and a gap is the least of those around (review run 1906).
+fn play_untold(relation: &Relation, reach: bool) -> bool {
+    match relation.status {
+        None | Some(OverlapStatus::BoxesOnly) => reach,
+        Some(OverlapStatus::Pocket | OverlapStatus::Removed) => true,
+        Some(OverlapStatus::Subtracted) => relation.area_mm2.is_none(),
+        Some(OverlapStatus::Joint) => relation.area_mm2.is_some() || relation.approx,
+        _ => false,
+    }
+}
+
 /// Whether the numbers of the two relations come from the same measurement.
 fn comparable(a: &Relation, b: &Relation) -> bool {
     let gaps = [a, b].map(|relation| (relation.kind == RelationKind::Gap, relation.gap_mm));
@@ -193,7 +214,11 @@ fn comparable(a: &Relation, b: &Relation) -> bool {
     // Boxes that overlap in one, solids that do in the other.
     let [a_open, b_open] =
         [a, b].map(|relation| relation.kind == RelationKind::Overlap && unmeasured(relation));
-    on_boxes(a) == on_boxes(b) && !one_gap_unknown && a_open == b_open
+    // The area alone differs, and one of the two reports does not know it.
+    let one_area_unknown = a.kind == RelationKind::Overlap
+        && a.area_mm2.is_some() != b.area_mm2.is_some()
+        && (a.kind, a.status, a.depth_mm) == (b.kind, b.status, b.depth_mm);
+    on_boxes(a) == on_boxes(b) && !one_gap_unknown && !one_area_unknown && a_open == b_open
 }
 
 /// The relation with its parts in name order, called as they are now.
@@ -231,15 +256,38 @@ fn edited<'a>(
     move |name| prints.get(name.as_str()) != after.part_prints.get(name)
 }
 
+/// Whether the boxes of the two parts, called so now, reach into each other in
+/// one of the reports.
+fn boxes_reach<'a>(
+    before: &'a Report,
+    renames: &'a Renames,
+    after: &'a Report,
+) -> impl Fn(&[String; 2]) -> bool + 'a {
+    let old: BTreeMap<&str, &Obb> = (before.part_boxes.iter())
+        .map(|(name, obb)| (now(renames, name), obb))
+        .collect();
+    let new: BTreeMap<&str, &Obb> = (after.part_boxes.iter())
+        .map(|(name, obb)| (name.as_str(), obb))
+        .collect();
+    move |[a, b]| {
+        [&old, &new].into_iter().any(|boxes| {
+            (boxes.get(a.as_str()).zip(boxes.get(b.as_str())))
+                .is_some_and(|(a, b)| a.separation(b) < -CONTACT_FIT_MM)
+        })
+    }
+}
+
 fn relation_changes(before: &Report, renames: &Renames, after: &Report) -> Vec<Change> {
     let (old, new) = (by_parts(before, renames), by_parts(after, &Renames::new()));
     let edited = edited(before, renames, after);
+    let reach = boxes_reach(before, renames, after);
     let pairs: BTreeSet<_> = old.keys().chain(new.keys()).collect();
     let mut changes = Vec::new();
     for parts in pairs {
         let (was, is) = (old.get(parts), new.get(parts));
         let same = was == is;
-        if same && !(is.is_some_and(unmeasured) && parts.iter().any(&edited)) {
+        let open = |is: &Relation| unmeasured(is) || play_untold(is, reach(parts));
+        if same && !(parts.iter().any(&edited) && is.is_some_and(open)) {
             continue;
         }
         let comparable = !same && was.zip(is).is_none_or(|(was, is)| comparable(was, is));

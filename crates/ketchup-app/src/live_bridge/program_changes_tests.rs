@@ -288,6 +288,126 @@ pin = extrude(\"pin\", profile=[[\"a\", [{high}, 50], [{low}, 50], {{\"through\"
     );
 }
 
+/// Review run 1904: a pocket made wider or deeper under a part that still touches
+/// it read the same before and after, as if nothing had changed between the two.
+/// Review run 1906: so did one in a recess of an outline or a cut, which is a plain
+/// contact or gap of the solids.
+#[test]
+fn a_changed_fit_of_a_part_in_its_pocket_is_told() {
+    const FAR: &str = "box(\"far\", (10, 10, 10), at=(900, 0, 0), grounded=True)\n";
+    let seat = |cut: &str| {
+        format!(
+            "board = box(\"board\", (200, 100, 18), grounded=True)\n{cut}\nbox(\"peg\", (20, 60, 40), at=(50, 20, 6))\n"
+        )
+    };
+    let pocket = |rect: &str, depth: u32| {
+        seat(&format!(
+            "pocket(board, \"z+\", rect=({rect}), depth={depth}, id=\"seat\")"
+        ))
+    };
+    let tool = |wide: u32| {
+        seat(&format!(
+            "subtract(board, box(\"t\", ({wide}, 60, 12), at=(50, 20, 6), tool=True))"
+        ))
+    };
+    let cut = |(x0, y0, x1, y1): (u32, u32, u32, u32)| {
+        seat(&format!(
+            "cut(board, profile=[({x0}, {y0}), ({x1}, {y0}), ({x1}, {y1}), ({x0}, {y1})], depth=12, name=\"seat\")"
+        ))
+    };
+    let channel = |(left, right): (u32, u32), y: i32| {
+        format!(
+            "extrude(\"board\", profile=[(0, 0), (60, 0), (60, 30), ({right}, 30), ({right}, 10), ({left}, 10), ({left}, 30), (0, 30)], distance=100, grounded=True)\nbox(\"peg\", (20, 20, 100), at=(20, {y}, 0), grounded=True)\n"
+        )
+    };
+    let snug = pocket("50, 20, 70, 80", 12);
+    let mut wire = Wire::new();
+    let mut found = Vec::new();
+    for (name, from, to) in [
+        ("wider", snug.clone(), pocket("50, 20, 80, 80", 12)),
+        ("deeper", snug.clone(), pocket("50, 20, 70, 80", 15)),
+        (
+            "looser all round",
+            pocket("48, 18, 72, 82", 12),
+            pocket("45, 15, 75, 85", 12),
+        ),
+        ("wider tool", tool(20), tool(30)),
+        ("edited elsewhere", snug.clone(), format!("{snug}{FAR}")),
+        ("looser cut", cut((48, 18, 72, 82)), cut((45, 15, 75, 85))),
+        (
+            "looser channel",
+            channel((15, 45), 10),
+            channel((12, 48), 10),
+        ),
+        (
+            "channel wider on one side, off its floor",
+            channel((15, 45), 12),
+            channel((15, 48), 12),
+        ),
+        (
+            "channel, edited elsewhere",
+            channel((15, 45), 10),
+            format!("{}{FAR}", channel((15, 45), 10)),
+        ),
+        (
+            "under the channel",
+            channel((15, 45), -20),
+            channel((12, 48), -20),
+        ),
+    ] {
+        for (source, new) in [(from, true), (to, false)] {
+            let applied = wire
+                .call_within(apply(&source, new), Duration::from_secs(60))
+                .result
+                .unwrap();
+            settled(&mut wire, applied);
+        }
+        let paged = wire
+            .answer_within(
+                page(wire.app.live_bridge_stamp(), 0),
+                Duration::from_secs(60),
+            )
+            .result
+            .unwrap();
+        assert_eq!(paged["state"], "compared", "{name}: {paged:#}");
+        let row = (paged["rows"].as_array().unwrap().iter())
+            .find(|row| row["about"] == "relation" && row["parts"] == json!(["board", "peg"]))
+            .map(|row| {
+                let area = |side: &str| row[side]["area_mm2"].as_f64();
+                (
+                    row["change"].as_str().unwrap().to_owned(),
+                    area("before"),
+                    area("after"),
+                )
+            });
+        found.push((name, row));
+    }
+    let row = |change: &str, before: f64, after: f64| {
+        Some((change.to_owned(), Some(before), Some(after)))
+    };
+    assert_eq!(
+        found,
+        [
+            ("wider", row("changed", 3120.0, 2400.0)),
+            ("deeper", row("changed", 3120.0, 1920.0)),
+            // It rests on the floor as before: the play is not measured.
+            ("looser all round", row("not_comparable", 1200.0, 1200.0)),
+            ("wider tool", row("changed", 3120.0, 2400.0)),
+            ("edited elsewhere", None),
+            ("looser cut", row("not_comparable", 1200.0, 1200.0)),
+            ("looser channel", row("not_comparable", 2000.0, 2000.0)),
+            // The gap is the least one: 2 mm to the floor in both.
+            (
+                "channel wider on one side, off its floor",
+                Some(("not_comparable".to_owned(), None, None))
+            ),
+            ("channel, edited elsewhere", None),
+            // Their boxes only meet: there is no recess to be loose in.
+            ("under the channel", None),
+        ]
+    );
+}
+
 /// Review run 1759: a trim leaves the box of its part, so the gap of the boxes
 /// hid that an edit changed the gap of the solids, or was given in its place.
 #[test]

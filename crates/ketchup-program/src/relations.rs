@@ -86,6 +86,8 @@ pub struct Relation {
     /// Contact: the touching face of each part, in that part's own frame.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub faces: Option<[String; 2]>,
+    /// The area they touch over; of an intended overlap once the solids were
+    /// measured, the walls and the floor of its recess together.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub area_mm2: Option<f64>,
     /// Overlap: the shortest move along `direction` that separates them; for
@@ -330,6 +332,10 @@ fn relate<'a>(
         {
             Some(exact_relation(a, b, relation, pair))
         }
+        Some(pair) if intended_overlap(&relation) => {
+            relation.area_mm2 = contact_area(pair);
+            Some(relation)
+        }
         _ => Some(relation),
     }
 }
@@ -348,20 +354,24 @@ fn intended_overlap(relation: &Relation) -> bool {
     )
 }
 
+/// The area the solids touch over, unless it is none or not known.
+fn contact_area(pair: ExactPair) -> Option<f64> {
+    (pair.contact_area_mm2 > CONTACT_FIT_MM * CONTACT_FIT_MM).then(|| pair.contact_area_mm2.round())
+}
+
 /// The relation of two solids that do not overlap, from the exact answer. One
 /// that only says they are apart leaves the gap of their boxes standing.
 fn exact_relation(a: &Part, b: &Part, mut relation: Relation, pair: ExactPair) -> Relation {
     let on_boxes = (relation.gap_mm, relation.approx);
     relation.approx = false;
     relation.faces = None;
-    relation.area_mm2 = None;
+    relation.area_mm2 = contact_area(pair);
     relation.depth_mm = None;
     relation.status = None;
     relation.cut_in = None;
     relation.gap_mm = None;
-    if pair.contact_area_mm2 > CONTACT_FIT_MM * CONTACT_FIT_MM {
+    if relation.area_mm2.is_some() {
         relation.kind = RelationKind::Contact;
-        relation.area_mm2 = Some(pair.contact_area_mm2.round());
         if let Some(patch) = contact(a, b) {
             relation.faces = Some([patch.face_a.clone(), patch.face_b.clone()]);
             relation.direction = round_direction(patch.normal);

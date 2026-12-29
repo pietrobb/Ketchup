@@ -1492,14 +1492,25 @@ box("plain", (20, 30, 40), at=(200, 0, 0))
     /// Draws a rectangle on the top of the block and pushes it in.
     fn sink(app: &mut KetchupApp, [left, front]: [f64; 2], [right, back]: [f64; 2], by: &str) {
         let corners = [[left, front], [right, front], [right, back], [left, back]];
-        let segments = (0..4).map(|index| ProfileSegment::Line {
-            start_mm: corners[index],
-            end_mm: corners[(index + 1) % 4],
-        });
+        sink_outline(app, sides(&corners), by);
+    }
+
+    /// The straight sides between `corners`.
+    fn sides(corners: &[[f64; 2]]) -> Vec<ProfileSegment> {
+        let next = corners.iter().cycle().skip(1);
+        (corners.iter().zip(next))
+            .map(|(start, end)| ProfileSegment::Line {
+                start_mm: *start,
+                end_mm: *end,
+            })
+            .collect()
+    }
+
+    fn sink_outline(app: &mut KetchupApp, outline: Vec<ProfileSegment>, by: &str) {
         let top = Transform::from_translation(0.0, 0.0, 40.0).expect("top");
         assert!(app.create_segment_profile_at(
             top,
-            segments.collect(),
+            outline,
             true,
             "model-default-box",
             "model-default-profile"
@@ -1647,6 +1658,8 @@ box("plain", (20, 30, 40), at=(200, 0, 0))
         const TOP: [f64; 3] = [50.0, 30.0, 40.0];
         const FLOOR: [f64; 3] = [40.0, 30.0, 28.0];
         const BOTTOM: [f64; 3] = [50.0, 30.0, 0.0];
+        const SLOT_FRONT: [f64; 3] = [75.0, 20.0, 36.5];
+        const SLOT_END: [f64; 3] = [60.0, 23.0, 36.5];
         let lower_top = [50.0, 30.0, 35.0];
         let hole = |depth: &'static str| ("hole", "feature-kind-hole", ["4,5", depth]);
         let through = |diameter| ("through_hole", "feature-kind-through-hole", [diameter, ""]);
@@ -1659,6 +1672,14 @@ box("plain", (20, 30, 40), at=(200, 0, 0))
             (vec![(FLOOR, "3")], hole("9"), true),
             // The bottom of the block comes above the floor of the hole.
             (vec![(BOTTOM, "-30")], through("4,5"), false),
+            // Review run 1901: a slot made wider or narrower was no longer told.
+            (vec![(SLOT_FRONT, "-2")], hole("12"), true),
+            (vec![(SLOT_FRONT, "2")], hole("12"), true),
+            (
+                vec![(SLOT_FRONT, "-2"), (SLOT_END, "-3"), (TOP, "-5")],
+                hole("7"),
+                true,
+            ),
         ] {
             let (mut app, block) = block_cut_by_hand();
             for (at, by) in &pushes {
@@ -1715,6 +1736,169 @@ box("plain", (20, 30, 40), at=(200, 0, 0))
                 "{pushes:?}: {told:?}"
             );
         }
+    }
+
+    /// Review run 1903: the outside of a box was told as its pocket once the rim was raised by as
+    /// much as the walls are thick, or by as much as the far side lies from a wall.
+    #[test]
+    fn the_outside_of_a_hollowed_block_is_not_told_as_its_pocket_after_a_push() {
+        const RIM: [f64; 3] = [50.0, 30.0, 40.0];
+        const FRONT: [f64; 3] = [50.0, 0.0, 20.0];
+        const POCKET_FRONT: [f64; 3] = [50.0, 5.0, 22.5];
+        for pushes in [
+            vec![(RIM, "5")],
+            vec![(RIM, "55")],
+            vec![(FRONT, "5")],
+            vec![(POCKET_FRONT, "-3")],
+            vec![(POCKET_FRONT, "5")],
+            // The wall of the pocket comes to where the front of the block was.
+            vec![(FRONT, "10"), (POCKET_FRONT, "-5")],
+        ] {
+            let mut app = KetchupApp::new();
+            app.window.decimal = crate::length_input::DecimalSeparator::Comma;
+            let block = crate::drawn_shape::tests::blocks(&mut app, &[Transform::identity()])[0];
+            evaluate_exact(&mut app);
+            sink(&mut app, [5.0, 5.0], [95.0, 55.0], "-35");
+            for (at, by) in &pushes {
+                let (_, face) = (faces(&app, block).into_iter())
+                    .find(|(centre, _)| (0..3).all(|axis| (centre[axis] - at[axis]).abs() < 0.1))
+                    .expect("the face to push");
+                assert!(app.select_topological_locator(face));
+                push(&mut app, by);
+                let snapshot = app.document.current();
+                let last = snapshot.features().last().expect("push").kind();
+                assert!(matches!(last, FeatureKind::FaceOffset { .. }), "{last:?}");
+            }
+
+            let all = faces(&app, block);
+            let ends: [[f64; 2]; 3] = std::array::from_fn(|axis| {
+                let places = || all.iter().map(|(centre, _)| centre[axis]);
+                [
+                    places().fold(f64::INFINITY, f64::min),
+                    places().fold(f64::NEG_INFINITY, f64::max),
+                ]
+            });
+            let mut told = [Vec::new(), Vec::new()];
+            for (centre, face) in all {
+                let outside = (0..3).any(|axis| {
+                    ends[axis]
+                        .iter()
+                        .any(|end| (centre[axis] - end).abs() < 0.1)
+                });
+                assert!(app.select_topological_locator(face));
+                let read = LiveBridge::selected_context(&app)["card"]["feature"].clone();
+                told[usize::from(outside)].push((centre, read["kind"].clone()));
+            }
+            let [pocket, outside] = told;
+            assert_eq!([pocket.len(), outside.len()], [5, 6], "{pushes:?}");
+            assert!(
+                pocket.iter().all(|(_, kind)| kind == "cut"),
+                "{pushes:?}: {pocket:?}"
+            );
+            assert!(
+                outside.iter().all(|(_, kind)| kind.is_null()),
+                "{pushes:?}: {outside:?}"
+            );
+        }
+    }
+
+    /// Review run 1905: a Push/Pull moves a wall straight, so where its neighbours are not square
+    /// to it, it leaves a narrow wall at each end, and those were not told.
+    #[test]
+    fn the_steps_a_pushed_wall_leaves_in_a_cut_are_told_as_the_cut() {
+        let hexagon = sides(&[
+            [60.0, 30.0],
+            [55.0, 38.66],
+            [45.0, 38.66],
+            [40.0, 30.0],
+            [45.0, 21.34],
+            [55.0, 21.34],
+        ]);
+        let triangle = sides(&[[40.0, 20.0], [60.0, 20.0], [50.0, 37.32]]);
+        let [front, back] = [([40.0, 26.0], [60.0, 26.0]), ([60.0, 34.0], [40.0, 34.0])];
+        let line = |(start_mm, end_mm)| ProfileSegment::Line { start_mm, end_mm };
+        let round = |start_mm, end_mm, center_mm| ProfileSegment::CircularArc {
+            start_mm,
+            end_mm,
+            center_mm,
+            clockwise: false,
+        };
+        let slot = vec![
+            line(front),
+            round(front.1, back.0, [60.0, 30.0]),
+            line(back),
+            round(back.1, front.0, [40.0, 30.0]),
+        ];
+        const HEXAGON_FRONT: [f64; 3] = [50.0, 21.34, 36.5];
+        const HEXAGON_RIGHT: [f64; 3] = [57.5, 25.67, 36.5];
+        const TRIANGLE_FRONT: [f64; 3] = [50.0, 20.0, 36.5];
+        const TRIANGLE_RIGHT: [f64; 3] = [55.0, 28.66, 36.5];
+        const SLOT_FRONT: [f64; 3] = [50.0, 26.0, 36.5];
+        let mut wrong = Vec::new();
+        for (outline, pushes, in_cut) in [
+            (&hexagon, vec![(HEXAGON_FRONT, "-2")], 9),
+            (&hexagon, vec![(HEXAGON_FRONT, "2")], 9),
+            (
+                &hexagon,
+                vec![(HEXAGON_FRONT, "-5"), ([50.0, 16.34, 36.5], "2")],
+                9,
+            ),
+            (
+                &hexagon,
+                vec![(HEXAGON_FRONT, "-2"), (HEXAGON_RIGHT, "-2")],
+                11,
+            ),
+            // The second wall buries the step of the first and most of its own.
+            (
+                &hexagon,
+                vec![(HEXAGON_FRONT, "2"), (HEXAGON_RIGHT, "5")],
+                10,
+            ),
+            (&slot, vec![(SLOT_FRONT, "-2")], 7),
+            (&slot, vec![(SLOT_FRONT, "2")], 7),
+            (&triangle, vec![(TRIANGLE_FRONT, "-2")], 6),
+            (&triangle, vec![(TRIANGLE_FRONT, "2")], 4),
+            // The front was made shorter before it was moved.
+            (
+                &triangle,
+                vec![(TRIANGLE_RIGHT, "2"), ([48.845, 20.0, 36.5], "-2")],
+                6,
+            ),
+        ] {
+            let mut app = KetchupApp::new();
+            app.window.decimal = crate::length_input::DecimalSeparator::Comma;
+            let block = crate::drawn_shape::tests::blocks(&mut app, &[Transform::identity()])[0];
+            evaluate_exact(&mut app);
+            sink_outline(&mut app, outline.clone(), "-7");
+            for (at, by) in &pushes {
+                let (_, face) = (faces(&app, block).into_iter())
+                    .find(|(centre, _)| (0..3).all(|axis| (centre[axis] - at[axis]).abs() < 0.1))
+                    .expect("the wall to push");
+                assert!(app.select_topological_locator(face));
+                push(&mut app, by);
+                let snapshot = app.document.current();
+                let last = snapshot.features().last().expect("push").kind();
+                assert!(matches!(last, FeatureKind::FaceOffset { .. }), "{last:?}");
+            }
+
+            let mut told = [0; 2];
+            for (centre, face) in faces(&app, block) {
+                let outside = [100.0, 60.0, 40.0]
+                    .iter()
+                    .zip(centre)
+                    .any(|(end, at)| at.abs() < 0.1 || (at - end).abs() < 0.1);
+                told[usize::from(outside)] += 1;
+                assert!(app.select_topological_locator(face));
+                let read = LiveBridge::selected_context(&app)["card"]["feature"].clone();
+                if outside != read["kind"].is_null() || !(outside || read["kind"] == "cut") {
+                    wrong.push(format!("{pushes:?}: {centre:?} is told as {read}"));
+                }
+            }
+            if told != [in_cut, 6] {
+                wrong.push(format!("{pushes:?}: {told:?} faces, not {in_cut} and 6"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     /// A pocket milled round the mouth of a hole leaves it shallower, a chamfer of its rim does
