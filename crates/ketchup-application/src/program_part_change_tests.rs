@@ -637,6 +637,24 @@ fn a_doweled_board_is_renamed_with_the_holes_and_joints_named_after_it() {
         rename_mismatch(&before, &after, "a", "abc", &[], ""),
         Some("parts[\"b\"].size_mm[0] is 15 instead of 5".to_owned())
     );
+
+    // Of the attributes the ids of described operations alone may name the part.
+    let told = |id: &str, note: &str, owner: &str| {
+        let mut attributes = serde_json::Map::new();
+        attributes.insert(format!("card:note@dowel:{id}:1"), note.into());
+        attributes.insert("owner".to_owned(), owner.into());
+        serde_json::json!({ "attributes": attributes })
+    };
+    let before = told("a", "Joins a.", "a");
+    for (after, same) in [
+        (told("abc", "Joins a.", "a"), true),
+        (told("abc", "Joins b.", "a"), false),
+        (told("abc", "Joins a.", "abc"), false),
+        (told("c", "Joins a.", "a"), false),
+    ] {
+        let mismatch = rename_mismatch(&before, &after, "a", "abc", &[], "");
+        assert_eq!(mismatch.is_none(), same, "{mismatch:?}");
+    }
 }
 
 #[test]

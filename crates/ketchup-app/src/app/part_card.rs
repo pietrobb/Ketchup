@@ -5,17 +5,30 @@ use super::kept_cards::CardsUnread;
 use crate::program_evaluation::Lookup;
 use crate::*;
 
-/// What `describe()` says about one part.
+/// What the program says about one part, mostly with `describe()`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ProgramCard {
     pub(crate) title: Option<String>,
     pub(crate) note: Option<String>,
+    /// What a bought part is ordered as.
+    pub(crate) designation: Option<String>,
+}
+
+impl ProgramCard {
+    pub(super) fn of(part: &ketchup_program::model::Part) -> Self {
+        Self {
+            title: part.title().map(str::to_owned),
+            note: part.note().map(str::to_owned),
+            designation: part.designation().map(str::to_owned),
+        }
+    }
 }
 
 /// The title and the notes shown for one part, the most particular note first.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PartCard {
     pub(crate) title: Option<String>,
+    pub(crate) designation: Option<String>,
     pub(crate) notes: Vec<String>,
 }
 
@@ -37,10 +50,7 @@ impl KetchupApp {
         let snapshot = self.document.current();
         ketchup_application::rule_program_part_name(&snapshot, path)
             .and_then(|name| evaluated.model.part(&name))
-            .map_or_else(ProgramCard::default, |part| ProgramCard {
-                title: part.title().map(str::to_owned),
-                note: part.note().map(str::to_owned),
-            })
+            .map_or_else(ProgramCard::default, ProgramCard::of)
     }
 
     /// What [`Self::program_card`] says about every described part, for a caller that asks
@@ -62,12 +72,17 @@ impl KetchupApp {
     /// program's; the note of its component follows. Typed notes that cannot be read are
     /// said to be so, and so are descriptions of the program that are not read yet or cannot be.
     pub(crate) fn part_card(&self, path: &InstancePath) -> PartCard {
-        let ProgramCard { title, note } = self.program_card(path);
+        let ProgramCard {
+            title,
+            note,
+            designation,
+        } = self.program_card(path);
         let unread = self.unread_program_card(path);
         let Some(settings) = self.stored_viewer_settings().ok() else {
             let unreadable = self.catalog.text("viewer-notes-unreadable");
             return PartCard {
                 title,
+                designation,
                 notes: note.into_iter().chain(unread).chain([unreadable]).collect(),
             };
         };
@@ -83,6 +98,7 @@ impl KetchupApp {
             .filter(|note| !note.is_empty());
         PartCard {
             title,
+            designation,
             notes: (typed.or(note).into_iter())
                 .chain(unread)
                 .chain(shared)
@@ -125,12 +141,13 @@ impl KetchupApp {
             .is_some_and(|definition| !definition.local_occurrence_ids().is_empty())
     }
 
-    /// The title and notes under the name on the selection card, whole and wrapped. Without
-    /// a note it says that nothing tells what the part is for; of a component it does not,
-    /// for the question is about the part of it that was clicked.
+    /// The title and notes under the name on the selection card, whole and wrapped. A bought
+    /// part without a title is told by what it is ordered as. Without a note the card says that
+    /// nothing tells what the part is for; of a component it does not, for the question is about
+    /// the part of it that was clicked.
     pub(super) fn show_part_card(&self, ui: &mut egui::Ui, path: &InstancePath) {
         let card = self.part_card(path);
-        if let Some(title) = &card.title {
+        if let Some(title) = card.title.as_ref().or(card.designation.as_ref()) {
             ui.add(egui::Label::new(egui::RichText::new(title).strong()).wrap());
         }
         for note in &card.notes {
@@ -271,6 +288,54 @@ mod tests {
             assert!(app.part_card(&root(&app, &name)).title.is_some(), "{name}");
             assert!(!told_undescribed(&mut app, &name), "{name}");
         }
+    }
+
+    /// A bought part nothing is said of is told by what it is ordered as, by a title when it has
+    /// one.
+    #[test]
+    fn a_bought_part_without_a_title_is_told_by_its_designation() {
+        const DESIGNATION: &str = "ISO 4017 M8x40";
+        let mut app = app(&format!(
+            "bolt(\"skrutka\", \"M8\", 40)\n\
+             describe(bolt(\"druha\", \"M8\", 40, at=(50, 0, 0)), title=\"{TITLE}\", note=\"{NOTE}\")\n\
+             box(\"plain\", (20, 30, 40), at=(100, 0, 0))\n"
+        ));
+        let check = |app: &mut KetchupApp, when: &str| {
+            for (name, designation, title, undescribed) in
+                [("skrutka", 1, 0, 1), ("druha", 0, 1, 0), ("plain", 0, 0, 1)]
+            {
+                let part = root(app, name);
+                (app.selection).select_occurrence(part.root_occurrence(), false);
+                let card = crate::live_bridge::LiveBridge::selected_context(app)["card"].clone();
+                let bought = (name != "plain").then_some(DESIGNATION);
+                assert_eq!(card["designation"], serde_json::json!(bought), "{when}");
+                let mut harness = Harness::builder()
+                    .with_size(Vec2::new(1600.0, 1000.0))
+                    .build_state(
+                        |context, app: &mut &mut KetchupApp| app.ui(context),
+                        &mut *app,
+                    );
+                harness.run_steps(3);
+                let line = harness.state().catalog.text("part-not-described");
+                assert_eq!(
+                    [DESIGNATION, TITLE, &line]
+                        .map(|line| harness.query_all_by_label(line).count()),
+                    [designation, title, undescribed],
+                    "{name} {when}"
+                );
+            }
+        };
+        check(&mut app, "owned by the program");
+        scale(&mut app, "plain");
+        assert!(app.document.current_rule_program().is_none());
+        check(&mut app, "detached");
+        let folder = tempfile::tempdir().expect("folder");
+        let path = folder.path().join("card.ketchup");
+        assert!(app.save_document_to(&path), "{}", app.digest);
+        drop(app);
+        let mut opened = KetchupApp::new();
+        assert!(opened.open_document_from(&path), "{}", opened.digest);
+        check(&mut opened, "after opening the file");
     }
 
     fn clicked(name: &str) -> String {
@@ -432,6 +497,7 @@ mod tests {
         let part = root(&app, "zapadka_1");
         let card = PartCard {
             title: Some(TITLE.to_owned()),
+            designation: None,
             notes: vec![NOTE.to_owned()],
         };
         assert_eq!(app.part_card(&part), card);

@@ -7,7 +7,8 @@
 //! Regenerate with `KETCHUP_UPDATE_GOLDEN=1 cargo test -p ketchup-program --test
 //! integration -- --include-ignored example_program` (the houses are ignored in a step); set
 //! `KETCHUP_TEST_REPORT_DIR` as well to get the full reports for comparison.
-use ketchup_program::run;
+use ketchup_program::model::Part;
+use ketchup_program::{FeatureKind, run};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -131,6 +132,56 @@ fn assert_expected_reports(programs: Vec<PathBuf>) {
         changed.is_empty(),
         "example reports changed; review and regenerate with KETCHUP_UPDATE_GOLDEN=1: {changed:#?}"
     );
+}
+
+/// The features of `body` a click tells no title or no purpose of; those of the part itself
+/// when `whole`, else those of a described body cut out of it or joined to it.
+fn untold_features(body: &Part, whole: bool, at: &str, untold: &mut Vec<String>) {
+    for boolean in body.booleans() {
+        let feature = &boolean.tool;
+        if feature.is_part_itself() {
+            continue;
+        }
+        // An undescribed piece of a described body is told as that body.
+        let told_as_itself = whole
+            || feature.is_described()
+            || matches!(
+                feature.feature_kind(),
+                Some(
+                    FeatureKind::Hole
+                        | FeatureKind::ThroughHole
+                        | FeatureKind::Pocket
+                        | FeatureKind::Cut
+                )
+            );
+        let at = format!("{at}: {}", feature.name);
+        if told_as_itself && (feature.title().is_none() || feature.note().is_none()) {
+            untold.push(at);
+        } else {
+            untold_features(feature, false, &at, untold);
+        }
+    }
+}
+
+/// Review run 1915: a click in the examples, which people open first and an AI takes as
+/// templates, told nothing of their openings and mostly nothing of their parts. The two houses
+/// are not described yet.
+#[test]
+fn every_part_and_opening_of_the_small_examples_says_what_it_is_for() {
+    let mut untold = Vec::new();
+    for program in examples(false) {
+        let source = std::fs::read_to_string(&program).unwrap();
+        let name = program.file_name().unwrap().to_string_lossy();
+        let (evaluated, _) = run(&name, &source, &BTreeMap::new()).unwrap();
+        for part in &evaluated.model.parts {
+            let at = format!("{name}: {}", part.name);
+            if part.title().is_none() || part.note().is_none() {
+                untold.push(at.clone());
+            }
+            untold_features(&part.with_features_told(), true, &at, &mut untold);
+        }
+    }
+    assert!(untold.is_empty(), "{}: {untold:#?}", untold.len());
 }
 
 /// Review 2026-10-29: no example used `bar_stock`, `sheet_stock`, `price`,

@@ -63,6 +63,10 @@ fn a_part_is_described_beside_its_name_and_the_cut_list_does_not_change() {
         ("describe(a, note=\" \")", "note must be"),
         ("describe(\"b\", note=\"x\")", "unknown part \"b\""),
         (
+            "describe(hole(a, \"z+\", at=(5,5), diameter=2, depth=3), whole=True)",
+            "is said of a part, not of its operation",
+        ),
+        (
             "box(\"b\", (1,1,1), attributes={\"card:note\": \"x\"})",
             "describe(part, title=, note=)",
         ),
@@ -519,8 +523,8 @@ fn a_wider_cabinet_recomputes_every_dependent_part_and_hole() {
 #[test]
 fn changing_the_dowel_margin_moves_the_holes_in_both_boards() {
     let moved = CABINET.replace(
-        "dowels(panel, side, dowel = \"8x30\", margin = 50)",
-        "dowels(panel, side, dowel = \"8x30\", margin = 80)",
+        "dowels(panel, side, dowel = \"8x30\", margin = 50,",
+        "dowels(panel, side, dowel = \"8x30\", margin = 80,",
     );
     assert_ne!(moved, CABINET);
     let before = eval(CABINET);

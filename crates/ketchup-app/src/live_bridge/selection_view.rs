@@ -202,7 +202,8 @@ fn card_json(app: &KetchupApp) -> Value {
     let feature = app
         .clicked_feature()
         .map(|feature| json!({"body":feature.body,"kind":feature.kind.name(),"title":feature.title,"note":feature.note}));
-    json!({"state":app.part_card_state(),"title":card.title,"notes":card.notes,"feature":feature})
+    json!({"state":app.part_card_state(),"title":card.title,"designation":card.designation,
+        "notes":card.notes,"feature":feature})
 }
 
 impl LiveBridge {

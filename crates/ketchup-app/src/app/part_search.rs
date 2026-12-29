@@ -1,5 +1,5 @@
-//! The search over the list of parts: by the name, the readable title and the notes the card
-//! of a part shows, ignoring case and diacritics.
+//! The search over the list of parts: by the name, the readable title, the designation of a
+//! bought part and the notes the card of a part shows, ignoring case and diacritics.
 use super::command_words::fold_for_search;
 use super::outliner::OutlinerDefinition;
 use super::part_card::ProgramCard;
@@ -29,7 +29,8 @@ impl PartSearch {
         self.words.iter().all(|word| text.contains(word))
     }
 
-    /// Whether the part at `path` is found by one of its `names`, its title or its notes.
+    /// Whether the part at `path` is found by one of its `names`, its title, its designation or its
+    /// notes.
     pub(super) fn finds(
         &self,
         definition: DefinitionId,
@@ -40,7 +41,8 @@ impl PartSearch {
         // As on the card, a note typed for the part replaces the program's.
         let note = (self.typed.get(path)).or_else(|| card.and_then(|card| card.note.as_ref()));
         let title = card.and_then(|card| card.title.as_ref());
-        let said = [title, note, self.shared.get(&definition.0)];
+        let designation = card.and_then(|card| card.designation.as_ref());
+        let said = [title, designation, note, self.shared.get(&definition.0)];
         let texts = (names.iter().copied())
             .chain(said.into_iter().flatten().map(String::as_str))
             .collect::<Vec<_>>();

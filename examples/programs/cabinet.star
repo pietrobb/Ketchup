@@ -21,14 +21,19 @@ top = board("carcass/top", (inner_w, D, T), at = (T, 0, H - T))
 
 for side in (left, right):
     for panel in (bottom, top):
-        dowels(panel, side, dowel = "8x30", margin = 50)
+        dowels(panel, side, dowel = "8x30", margin = 50, title = "Dowel hole",
+               note = "Takes an 8 x 30 mm dowel that joins a side to the bottom or the top.")
 
 # Back panel sits in grooves cut into the sides, top and bottom.
+def back_groove(part, face, along):
+    cut = groove(part, face, along = along, width = BACK, depth = GROOVE_DEPTH, offset = groove_y)
+    describe(cut, title = "Back panel groove", note = "Holds the edge of the back panel.")
+
 groove_y = D - GROOVE_FROM_BACK - BACK
 for side, face in ((left, "x+"), (right, "x-")):
-    groove(side, face, along = "z", width = BACK, depth = GROOVE_DEPTH, offset = groove_y)
+    back_groove(side, face, "z")
 for panel, face in ((bottom, "z+"), (top, "z-")):
-    groove(panel, face, along = "x", width = BACK, depth = GROOVE_DEPTH, offset = groove_y)
+    back_groove(panel, face, "x")
 board("carcass/back", (inner_w + 2 * GROOVE_DEPTH, BACK, H - 2 * T + 2 * GROOVE_DEPTH),
       at = (T - GROOVE_DEPTH, groove_y, T - GROOVE_DEPTH), material = "HDF 4")
 
@@ -40,13 +45,15 @@ for i in range(SHELVES):
     board("shelves/%d" % (i + 1), (inner_w - 2, shelf_depth, T), at = (T + 1, 0, z))
 for side, face in ((left, "x+"), (right, "x-")):
     for y in (37, shelf_depth - 37):
-        hole_row(side, face, start = (y, T + 96), step = 32, count = int((inner_h - 192) / 32) + 1,
-                 diameter = 5, depth = 10, direction = "v")
+        pins = hole_row(side, face, start = (y, T + 96), step = 32, count = int((inner_h - 192) / 32) + 1,
+                        diameter = 5, depth = 10, direction = "v")
+        for pin in pins:
+            describe(pin, title = "Shelf pin hole", note = "Takes a pin a shelf rests on; use another height to move the shelf.")
 for i in range(SHELVES):
     for side in (left, right):
         joint("shelves/%d" % (i + 1), side, kind = "shelf_pins", max_gap = 2)
 
-# A click on a part shows what it is and what it is for.
+# A click on a part shows what it is and what it is for, as one in a hole or a groove does.
 for side, name in ((left, "Left side"), (right, "Right side")):
     describe(side, title = name, note = "Carries the bottom, the top and the pins the shelves rest on.")
 describe(bottom, title = "Bottom", note = "Joins the sides and carries what stands on it.")

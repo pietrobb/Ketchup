@@ -157,8 +157,8 @@ fn changing_joinery_marks_both_machined_parts_and_undo_restores_holes() {
     let before = document.evaluated().clone();
     let mut moved = original;
     moved.source = moved.source.replace(
-        "dowels(panel, side, dowel = \"8x30\", margin = 50)",
-        "dowels(panel, side, dowel = \"8x30\", margin = 80)",
+        "dowels(panel, side, dowel = \"8x30\", margin = 50,",
+        "dowels(panel, side, dowel = \"8x30\", margin = 80,",
     );
     let changes = document.replace(moved).unwrap();
     for part in [

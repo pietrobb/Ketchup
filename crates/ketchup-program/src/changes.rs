@@ -32,8 +32,8 @@ pub enum ChangeKind {
     /// carries what, where a report does not know whether a support carries:
     /// it neither came nor went, and the loads of the others are those
     /// without it. So too an issue whose check one of the reports left open
-    /// (`motion_unverified`, `collision_unverified`): what the other found may
-    /// have been there all along.
+    /// (`motion_unverified`, `collision_unverified`) or did not make (those of
+    /// `workshop()`): what the other found may have been there all along.
     NotComparable,
 }
 

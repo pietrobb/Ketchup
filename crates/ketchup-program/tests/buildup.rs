@@ -84,6 +84,43 @@ fn a_framed_wall_stacks_its_layers_around_the_openings_without_overlaps() {
     assert!(model.groups.iter().any(|group| group.name == "wall"));
 }
 
+/// Review run 1915: the pieces of a panel could be described only by guessing their names,
+/// whose count follows the length of the panel.
+#[test]
+fn every_piece_of_a_layer_says_what_the_layer_does() {
+    let source = WALL
+        .replace(
+            r#""spacing": 625,"#,
+            r#""spacing": 625, "title": "Framing", "note": "Carries the roof.", "infill_title": "Insulation", "infill_note": "Keeps the heat in.","#,
+        )
+        .replace(r#""material": "OSB","#, r#""material": "OSB", "note": "Braces the wall.","#);
+    let model = eval(&source, &[]);
+    let mut told = BTreeMap::new();
+    for part in &model.parts {
+        let piece = part
+            .name
+            .trim_end_matches(|end: char| end == ' ' || end.is_ascii_digit());
+        told.insert(piece, (part.title(), part.note()));
+    }
+    let framing = (Some("Framing"), Some("Carries the roof."));
+    assert_eq!(
+        told,
+        BTreeMap::from([
+            ("wall/gypsum", (None, None)),
+            ("wall/frame/bottom plate", framing),
+            ("wall/frame/top plate", framing),
+            ("wall/frame/stud", framing),
+            ("wall/frame/header", framing),
+            ("wall/frame/sill", framing),
+            (
+                "wall/frame/infill",
+                (Some("Insulation"), Some("Keeps the heat in."))
+            ),
+            ("wall/osb", (None, Some("Braces the wall."))),
+        ])
+    );
+}
+
 /// Review 2026-10-09 (P3): the two anchors were squeezed onto a short plate
 /// beside a door, a few millimetres from its ends.
 #[test]

@@ -6,8 +6,8 @@ use crate::face_at::{FaceSample, lying_on, on_surface};
 use crate::face_label::{finish_faces, split_outside, split_suffix};
 use crate::faces::{FaceFrame, FaceKind};
 use crate::model::{
-    CARD_KIND, CARD_NAMESPACE, CARD_NOTE, CARD_TITLE, Part, ProgramBoolean, ProgramBooleanKind,
-    ProgramOperation, ProgramPartBody, operation_card,
+    CARD_KIND, CARD_NAMESPACE, CARD_NOTE, CARD_TITLE, CARD_WHOLE, Part, ProgramBoolean,
+    ProgramBooleanKind, ProgramOperation, ProgramPartBody, operation_card,
 };
 use ketchup_tolerance::PICK_NEAR_OUTLINE_MM;
 use std::cell::LazyCell;
@@ -83,10 +83,13 @@ fn alike<'a>(mut found: impl Iterator<Item = Option<&'a Part>>) -> Option<&'a Pa
         .then_some(first)
 }
 
-/// The one body `found` name, those that name none left out; where they differ, the one
-/// described body among them.
+/// The one body `found` name, those that name none left out, and so what is the part itself
+/// beside another; where they differ, the one described body among them.
 fn the_one<'a>(found: impl Iterator<Item = Option<&'a Part>>) -> Option<&'a Part> {
-    let found = found.flatten().collect::<Vec<_>>();
+    let mut found = found.flatten().collect::<Vec<_>>();
+    if !found.iter().all(|body| body.is_part_itself()) {
+        found.retain(|body| !body.is_part_itself());
+    }
     let described = found.iter().filter(|body| body.is_described());
     alike(found.iter().copied().map(Some)).or_else(|| alike(described.copied().map(Some)))
 }
@@ -275,10 +278,19 @@ impl Part {
         (FeatureKind::ALL.into_iter()).find(|kind| kind.name() == name)
     }
 
+    /// Whether this body, told of by [`Part::with_features_told`], is the part itself: the
+    /// program said so with `describe(part, whole=True)`, and nothing else of it.
+    #[must_use]
+    pub fn is_part_itself(&self) -> bool {
+        self.attributes.contains_key(CARD_WHOLE) && !self.is_described()
+    }
+
     /// The body the faces of this one are told as, where those of the body it is in are told
     /// as `owner`: an undescribed piece of a slot or a lever is that slot or lever.
     fn told_within<'a>(&'a self, owner: Option<&'a Self>) -> Option<&'a Self> {
-        let machined = self.feature_kind().is_some_and(FeatureKind::is_machined);
+        let machined = self.feature_kind().is_some_and(FeatureKind::is_machined)
+            && !self.is_part_itself()
+            && !owner.is_some_and(Self::is_part_itself);
         if machined || self.is_described() {
             Some(self)
         } else {
@@ -307,6 +319,9 @@ impl Part {
                 let joined = boolean.kind == ProgramBooleanKind::Union;
                 boolean.tool = boolean.tool.with_machining_told(joined);
                 boolean.tool.attributes.extend([kind_card]);
+                if (self.attributes).contains_key(&operation_card(CARD_WHOLE, &boolean.name)) {
+                    (boolean.tool.attributes).insert(CARD_WHOLE.to_owned(), "true".to_owned());
+                }
                 continue;
             }
             if !whole {
@@ -339,9 +354,10 @@ impl Part {
         part
     }
 
-    /// The title and the note of the operation called `id`.
-    fn cards_of(&self, id: &str) -> [(&'static str, Option<&String>); 2] {
-        [CARD_TITLE, CARD_NOTE].map(|key| (key, self.attributes.get(&operation_card(key, id))))
+    /// The title and the note of the operation called `id`, and whether it is the part itself.
+    fn cards_of(&self, id: &str) -> [(&'static str, Option<&String>); 3] {
+        [CARD_TITLE, CARD_NOTE, CARD_WHOLE]
+            .map(|key| (key, self.attributes.get(&operation_card(key, id))))
     }
 
     /// Whether `describe()` says the same of the holes, pockets and cuts of both parts.

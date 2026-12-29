@@ -5,6 +5,23 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 
 ## Unreleased
 
+- A click on the shank of a library bolt, the bore of a nut or the shaft of a motor tells the
+  bought part. Until now the card added a feature nobody described, such as `screw/shank`. A
+  bought part without a title is told by its designation, such as ISO 4017 M8x40, and the
+  search over the parts finds it by that. Programs say the same of their own parts with
+  `describe(part, whole=True)`.
+- A click on any part, hole or groove of the small example programs, and of `table.ketchup`,
+  tells what it is for. A layer of `buildup()` takes `title` and `note` for its pieces, and
+  `infill_title` and `infill_note` for its infill.
+- A board whose dowel holes are described with `title` or `note` can be renamed in the
+  window. Ketchup refused it, because the descriptions carry the name of the board too.
+- When an edit of a program keeps a `workshop()` check from being made, for example a `subtract()` on
+  a plate with a thin wall, the answer to the edit no longer says that the wall was put right. It
+  says that the two states cannot be compared and why the check was not made. So it does for the
+  inner corners of an outline too long for the cutters, of a pocket no cutter gets into any more,
+  and for a corner with a fillet that could not be worked out. How deep a tool has to reach is
+  told the same way for a pocket or hole that no tool fits any more.
+
 ## 0.7.1 — 2026-12-29
 
 - A motion stated by `expect_motion()`, or checked with the `motion` of a validation, no longer passes when a part fastened to the moving one is left standing, such as a knob screwed to a drawer but not in its group. It is reported as not verified, with the part and the joint.

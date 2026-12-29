@@ -24,7 +24,12 @@ pub const CARD_NOTE: &str = "card:note";
 /// The attribute of a body [`Part::with_features_told`] gives: its [`crate::FeatureKind`].
 pub(crate) const CARD_KIND: &str = "card:kind";
 
-/// The attribute of a part with the [`CARD_TITLE`] or [`CARD_NOTE`] of its operation `id`.
+/// Says of an operation that it shapes the part itself and is no feature of it:
+/// `describe(part, whole=True)`.
+pub(crate) const CARD_WHOLE: &str = "card:whole";
+
+/// The attribute of a part with the [`CARD_TITLE`], [`CARD_NOTE`] or [`CARD_WHOLE`] of its
+/// operation `id`.
 pub(crate) fn operation_card(key: &str, id: &str) -> String {
     format!("{key}@{id}")
 }

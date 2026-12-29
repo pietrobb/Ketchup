@@ -171,6 +171,9 @@ pub struct Report {
     /// The box of every part, to tell which parts reach into each other's.
     #[serde(skip)]
     part_boxes: BTreeMap<String, frame::Obb>,
+    /// The checks of `workshop()` not made of every part, whose issues are not gone.
+    #[serde(skip)]
+    unchecked: BTreeMap<String, workshop::Unchecked>,
     /// What the loads do not look at, so that it does not read as gone.
     #[serde(skip)]
     unread_supports: unread_supports::UnreadSupports,
@@ -343,6 +346,7 @@ impl Report {
         self.part_sources.clone_from(&evaluated.part_sources);
         self.part_prints = part_prints(&evaluated.model);
         self.part_boxes = part_boxes(&evaluated.model);
+        self.unchecked = workshop::unchecked(&evaluated.model);
         self.unread_supports = unread_supports::UnreadSupports::of(&evaluated.model);
         self
     }
@@ -372,6 +376,7 @@ impl Report {
             part_sources: evaluated.part_sources.clone(),
             part_prints: part_prints(&evaluated.model),
             part_boxes: part_boxes(&evaluated.model),
+            unchecked: workshop::unchecked(&evaluated.model),
             unread_supports: unread_supports::UnreadSupports::of(&evaluated.model),
             checks_pending: false,
         };
@@ -637,6 +642,7 @@ pub fn report(evaluated: &Evaluated) -> Report {
         part_sources: evaluated.part_sources.clone(),
         part_prints: part_prints(&evaluated.model),
         part_boxes: part_boxes(&evaluated.model),
+        unchecked: workshop::unchecked(&evaluated.model),
         unread_supports: unread_supports::UnreadSupports::of(&evaluated.model),
         checks_pending: false,
     }
@@ -669,6 +675,7 @@ pub fn report_before_exact(evaluated: &Evaluated) -> Report {
         part_sources: evaluated.part_sources.clone(),
         part_prints: part_prints(&evaluated.model),
         part_boxes: part_boxes(&evaluated.model),
+        unchecked: workshop::unchecked(&evaluated.model),
         unread_supports: unread_supports::UnreadSupports::of(&evaluated.model),
         checks_pending: true,
     };

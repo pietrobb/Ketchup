@@ -31,6 +31,8 @@ struct KeptCard {
     path: InstancePath,
     title: Option<String>,
     note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    designation: Option<String>,
     /// The revision that drew another part under the ID of this deleted one. Undo to
     /// before it shows the card again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -158,23 +160,19 @@ pub(super) enum CardsUnread {
     Failed,
 }
 
-/// What `describe()` says about the parts of `snapshot`, which the program owned.
+/// What the program says about the parts of `snapshot`, which it owned.
 pub(super) fn described(
     snapshot: &Snapshot,
     evaluated: &ketchup_program::Evaluated,
 ) -> BTreeMap<InstancePath, ProgramCard> {
     let parts = evaluated.model.parts_by_name();
-    if (parts.values()).all(|part| part.title().is_none() && part.note().is_none()) {
+    if (parts.values()).all(|part| ProgramCard::of(part) == ProgramCard::default()) {
         return BTreeMap::new();
     }
     (snapshot.scene_query().into_iter())
         .filter_map(|item| {
             let name = ketchup_application::rule_program_part_name(snapshot, &item.instance_path)?;
-            let part = parts.get(name.as_str())?;
-            let card = ProgramCard {
-                title: part.title().map(str::to_owned),
-                note: part.note().map(str::to_owned),
-            };
+            let card = ProgramCard::of(parts.get(name.as_str())?);
             (card != ProgramCard::default()).then_some((item.instance_path, card))
         })
         .collect()
@@ -233,8 +231,19 @@ impl KetchupApp {
             .filter(|card| shown_at(card.replaced_at, revision))
             .map(
                 |KeptCard {
-                     path, title, note, ..
-                 }| (path, ProgramCard { title, note }),
+                     path,
+                     title,
+                     note,
+                     designation,
+                     ..
+                 }| {
+                    let card = ProgramCard {
+                        title,
+                        note,
+                        designation,
+                    };
+                    (path, card)
+                },
             )
             .collect())
     }
@@ -277,10 +286,11 @@ impl KetchupApp {
         let cards = KeptCards {
             revision: owned.id(),
             cards: (cards.into_iter())
-                .map(|(path, ProgramCard { title, note })| KeptCard {
+                .map(|(path, card)| KeptCard {
                     path,
-                    title,
-                    note,
+                    title: card.title,
+                    note: card.note,
+                    designation: card.designation,
                     replaced_at: None,
                 })
                 .collect(),

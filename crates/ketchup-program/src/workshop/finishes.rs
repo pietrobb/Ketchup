@@ -445,6 +445,10 @@ impl Drawn<'_> {
             .collect()
     }
 
+    pub fn all_open(&self) -> impl Iterator<Item = (&str, Point)> {
+        self.open.iter().copied()
+    }
+
     pub fn all_known(&self) -> bool {
         self.open.is_empty()
     }
