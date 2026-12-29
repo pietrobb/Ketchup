@@ -382,6 +382,8 @@ pub(crate) struct Clipboard {
     pub(crate) pending: Option<crate::app::clipboard::Placement>,
     /// The parts, components and groups copied or cut, as they were then.
     pub(crate) local: Option<ketchup_application::copies::CopySource>,
+    /// What the program said of them, when it owned them: a cut takes them out of it.
+    pub(crate) told: Option<crate::app::ToldParts>,
     /// The objects of a drawing copied, as they were then.
     pub(crate) drawing: Option<ketchup_model::underlay::paste::CopiedObjects>,
     /// A copy or cut not yet written to the system clipboard.

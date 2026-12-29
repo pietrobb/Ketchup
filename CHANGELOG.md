@@ -30,6 +30,9 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   for that body. Until now the note was lost.
 - A part drawn after another was undone, deleted or used up no longer shows the note typed for
   that one. Undo and Redo tell each its own note.
+- A copy of a described part made with **Duplicate**, **Paste**, **Mirror**, a pattern or a
+  copying **Move** or **Rotate** tells what the part and its openings are for, as the original
+  does. Until now it said that nothing describes it.
 - The answer to an edit of a program tells when only a joint changed: one taken away or added
   beside another of the same two parts, or one of another kind, fastener or `max_gap`, such as a
   screw turned into `kind="none"`. Until now it said that nothing changed. In a report,

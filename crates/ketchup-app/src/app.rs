@@ -26,6 +26,7 @@ mod component_authoring;
 #[path = "app/component_authoring_tests.rs"]
 pub(crate) mod component_authoring_tests;
 pub(crate) mod connect_ai;
+mod copied_cards;
 pub(crate) mod copy_selection;
 pub(crate) mod dialog_keys;
 pub(crate) mod dimension_style;
@@ -393,6 +394,7 @@ pub(crate) mod written_drawings;
 
 pub(crate) use cam_export::{CamExportDialog, CamProgramRun, Machining};
 pub(crate) use commands::*;
+pub(crate) use copied_cards::ToldParts;
 pub(crate) use document::SaveFailure;
 pub(crate) use drawing::*;
 pub(crate) use fea_review::FeaReviewDialog;

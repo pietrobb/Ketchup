@@ -682,6 +682,9 @@ impl KetchupApp {
                 if by_hand && made {
                     self.part_cards_follow_edit(&edited);
                 }
+                if made {
+                    self.copied_parts_follow_edit(&edited);
+                }
                 self.typed_notes_follow_step(&edited, made);
                 if noticed.is_some() {
                     self.keep_notice_of_corrected_edit(noticed);

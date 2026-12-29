@@ -281,6 +281,7 @@ impl KetchupApp {
         let Some((text, source)) = self.refused(copied) else {
             return false;
         };
+        self.clipboard.told = self.told_parts(&source);
         self.digest = self.catalog.format(
             "digest-copied-to-clipboard",
             &BTreeMap::from([("count", source.part_count().to_string())]),
@@ -332,12 +333,14 @@ impl KetchupApp {
             .cut_source()
             .and_then(|source| Ok((self.parts_transfer(&source)?, source)))
             .and_then(|(text, source)| {
+                let told = self.told_parts(&source);
                 self.delete_cut(&source)?;
-                Ok((text, source))
+                Ok((text, source, told))
             });
-        let Some((text, source)) = self.refused(cut) else {
+        let Some((text, source, told)) = self.refused(cut) else {
             return false;
         };
+        self.clipboard.told = told;
         self.selection.clear();
         self.tool_preview.close::<EphemeralBoxPreview>();
         self.status_key = "status-object-deleted";
@@ -418,6 +421,9 @@ impl KetchupApp {
             return Err(self.catalog.refusal("command-unavailable-open-component"));
         }
         let copy = self.commit_copy(source, map)?;
+        if let Some(told) = self.clipboard.told.clone() {
+            self.keep_told_parts(told);
+        }
         self.select_copy(source, &copy, None);
         self.say_copied("digest-pasted-parts", "digest-pasted-copies", source);
         Ok(())
