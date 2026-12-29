@@ -75,7 +75,10 @@ state before is known by its boxes only, or a motion blocked by one part and not
 `motion_blocked` or `collision` has that open check on the other side,
 or the open one stands alone where the other report found nothing. It may have been there before
 the edit; `added` and `removed` are given where both reports settled the check, or a part of it
-came or went. So it does for `carries` when a report has `status: not_verified` there: whether that
+came or went. So it does an issue of the `workshop()` checks (a thin wall, a tight corner, a missing or
+short tool) that one of the reports could not make for the part, as after a `subtract()` on it or
+without `min_wall`, or for the inner corners alone when no cutter gets in or reaches, or a finish of
+one is not known: the other side says `not checked` and why. So it does for `carries` when a report has `status: not_verified` there: whether that
 support carries is not known (`missing` says why), so it is neither lost nor counted, and the
 loads of the other supports are those without it. So too where what hangs from or leans on the
 part that rests may not: its loads are those without it. And so where a load is not known (an

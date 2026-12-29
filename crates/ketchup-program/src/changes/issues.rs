@@ -17,7 +17,8 @@ use crate::validate::{
     PURCHASED_ASSEMBLY_CONTACT, Severity,
 };
 use crate::workshop::{
-    CUTTER_TOO_WIDE, DRILL_MISSING, INNER_CORNER_TOO_TIGHT, TOOL_TOO_SHORT, WALL_TOO_THIN,
+    CUTTER_TOO_WIDE, DRILL_MISSING, INNER_CORNER_TOO_TIGHT, TOOL_TOO_SHORT, Unchecked,
+    WALL_TOO_THIN,
 };
 use crate::{LOOP_OVERWRITES_VARIABLE, Report};
 use serde_json::json;
@@ -26,6 +27,7 @@ use std::collections::{BTreeMap, BTreeSet};
 const COLLISION: &str = "collision";
 const FLOATING_PART: &str = "floating_part";
 const MEMBER_NOT_CARRIED: &str = "member_not_carried";
+const NO_CUTTER: &str = "no cutter gets in or reaches the floor, which is told first";
 
 /// The kinds that say a check which can find an issue of `kind` is open.
 fn open_kinds(kind: &str) -> &'static [&'static str] {
@@ -205,6 +207,8 @@ pub(super) fn issue_changes(
         relations: [by_parts(before, renames), by_parts(after, &Renames::new())],
     };
     let edited = edited(before, renames, after);
+    let kept = Renames::new();
+    let unchecked = [unchecked(before, renames), unchecked(after, &kept)];
     let present: [BTreeSet<&str>; 2] = [
         (before.part_prints.keys())
             .map(|name| now(renames, name))
@@ -267,12 +271,33 @@ pub(super) fn issue_changes(
                 _ => false,
             }
         };
-        let change = if not_comparable {
+        let mut said = sides.map(|side| side.map(|issue| issue.message.clone()));
+        // The workshop's checks leave no issue when they are not made, or one of
+        // the operations checked alone.
+        let mut unmade = false;
+        for side in [0, 1] {
+            let why =
+                (row.sides[1 - side].zip(row.about.parts.first())).and_then(|(told, part)| {
+                    let [here, there] = [side, 1 - side].map(|side| unchecked[side].get(part));
+                    (here?.why(told.kind, told.subject.as_deref(), there?)).or_else(|| {
+                        let names = if side == 0 { renames } else { &kept };
+                        behind_a_tool([before, after][side], names, part, told).then_some(NO_CUTTER)
+                    })
+                });
+            if let Some(why) = why {
+                unmade = true;
+                let told = said[side]
+                    .take()
+                    .map_or_else(String::new, |told| told + "; ");
+                said[side] = Some(format!("{told}not checked: {why}"));
+            }
+        }
+        let change = if not_comparable || unmade {
             ChangeKind::NotComparable
         } else {
             kind_of(row.sides[0].is_some(), row.sides[1].is_some())
         };
-        changes.push(told_as(change, issue, &row.about, sides));
+        changes.push(told_as(change, issue, &row.about, said));
     }
     for (index, row) in open.iter().enumerate() {
         let Some(issue) = row.sides[1].or(row.sides[0]) else {
@@ -287,7 +312,8 @@ pub(super) fn issue_changes(
         } else {
             ChangeKind::NotComparable
         };
-        changes.push(told_as(change, issue, &row.about, row.sides));
+        let said = (row.sides).map(|side| side.map(|issue| issue.message.clone()));
+        changes.push(told_as(change, issue, &row.about, said));
     }
     // What is wrong now before what was put right, errors first; what the edit
     // may have nothing to do with last.
@@ -301,11 +327,33 @@ pub(super) fn issue_changes(
     changes
 }
 
+/// Whether `report` tells of no cutter for one of the operations whose inner
+/// corners `told` is about: their corners are told once that is accepted.
+fn behind_a_tool(report: &Report, renames: &Renames, part: &str, told: &Issue) -> bool {
+    let names = |issue: &Issue| -> BTreeSet<String> {
+        (issue.subject.iter())
+            .flat_map(|names| names.split(", ").map(ToOwned::to_owned))
+            .collect()
+    };
+    told.kind == INNER_CORNER_TOO_TIGHT
+        && (report.issues.iter())
+            .filter(|issue| [CUTTER_TOO_WIDE, TOOL_TOO_SHORT].contains(&issue.kind))
+            .filter(|issue| issue.parts.iter().any(|name| now(renames, name) == part))
+            .any(|issue| !names(issue).is_disjoint(&names(told)))
+}
+
+/// The checks of `workshop()` not made, by the names the parts have now.
+fn unchecked<'a>(report: &'a Report, renames: &'a Renames) -> BTreeMap<&'a str, &'a Unchecked> {
+    (report.unchecked.iter())
+        .map(|(name, unchecked)| (now(renames, name), unchecked))
+        .collect()
+}
+
 fn told_as(
     change: ChangeKind,
     issue: &Issue,
     about: &About<'_>,
-    [was, is]: [Option<&Issue>; 2],
+    [was, is]: [Option<String>; 2],
 ) -> Change {
     Change {
         change,
@@ -313,8 +361,8 @@ fn told_as(
         severity: Some(issue.severity),
         joint: None,
         parts: about.parts.iter().map(|&part| part.to_owned()).collect(),
-        before: was.map(|issue| json!(issue.message)),
-        after: is.map(|issue| json!(issue.message)),
+        before: was.map(|message| json!(message)),
+        after: is.map(|message| json!(message)),
     }
 }
 

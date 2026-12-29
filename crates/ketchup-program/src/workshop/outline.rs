@@ -16,7 +16,7 @@ use ketchup_model::tolerance::{CONTACT_FIT_MM, ROUNDING};
 use std::collections::BTreeSet;
 
 /// What findings, and `accept_limit()`, call the outline.
-const NAME: &str = "own outline";
+pub(super) const NAME: &str = "own outline";
 /// Places a free curve's radius is read at.
 // not a tolerance: a sampling count.
 const PLACES: u32 = 256;
@@ -81,9 +81,17 @@ pub(super) fn tightest(segment: &ProgramProfileSegment, sense: f64) -> Option<(f
         .min_by(|a, b| a.1.total_cmp(&b.1))
 }
 
+/// Whether the outline turns inwards and no cutter narrow enough for it reaches
+/// along the whole of it.
+pub(super) fn out_of_reach(drawn: &Drawn<'_>, shop: &Workshop) -> bool {
+    let part = &*drawn.part;
+    (recess(drawn).zip(part.material_test(true)))
+        .is_some_and(|(outline, material)| too_long(part, shop, &outline, &material))
+}
+
 /// Whether the cutters narrow enough for `outline` all end before the
 /// extrusion does.
-pub(super) fn too_long(
+fn too_long(
     part: &Part,
     shop: &Workshop,
     outline: &Recess<'_>,
