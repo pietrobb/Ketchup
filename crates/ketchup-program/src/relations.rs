@@ -13,6 +13,7 @@ use ketchup_geometry::linalg::dot;
 use ketchup_model::tolerance::CONTACT_FIT_MM;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use std::num::NonZeroUsize;
 use std::ops::ControlFlow;
 
 /// Parts closer than this are listed with their clearance.
@@ -86,9 +87,9 @@ pub struct RelationJoint {
     pub kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fastener: Option<String>,
-    /// How many places of fasteners it names.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub fasteners: usize,
+    /// How many places of fasteners it names; absent when it names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fasteners: Option<NonZeroUsize>,
     /// The largest gap it joins across; absent when the parts have to touch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_gap_mm: Option<f64>,
@@ -99,21 +100,13 @@ pub struct RelationJoint {
     pub axis: Option<[f64; 3]>,
 }
 
-#[expect(
-    clippy::trivially_copy_pass_by_ref,
-    reason = "serde passes a reference"
-)]
-fn is_zero(count: &usize) -> bool {
-    *count == 0
-}
-
 impl RelationJoint {
     fn of(joint: &Joint) -> Self {
         Self {
             name: joint.name.clone(),
             kind: joint.kind.clone(),
             fastener: joint.fastener.clone(),
-            fasteners: joint.fasteners_mm.len(),
+            fasteners: NonZeroUsize::new(joint.fasteners_mm.len()),
             max_gap_mm: (joint.max_gap_mm > 0.0).then_some(joint.max_gap_mm),
             bearing: joint.bearing,
             axis: joint.slide_axis,
