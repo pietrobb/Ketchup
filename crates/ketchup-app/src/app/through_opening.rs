@@ -61,11 +61,11 @@ fn distance_to_rim(ray: Ray, corners: &[Vec3]) -> Option<f64> {
     let normal = (corners.windows(2)).fold(Vec3::new(0.0, 0.0, 0.0), |sum, side| {
         sum + cross(side[0] - first, side[1] - first)
     });
-    let count = u32::try_from(corners.len()).ok()?;
+    let count = corners.iter().map(|_| 1.0).sum::<f64>();
     let middle = (corners.iter()).fold(Vec3::new(0.0, 0.0, 0.0), |sum, corner| {
         sum + (*corner - first)
     });
-    let middle = first + middle * (1.0 / f64::from(count));
+    let middle = first + middle * (1.0 / count);
     let across = dot(ray.direction, normal);
     (across.abs() > ROUNDING * length(normal))
         .then(|| dot(middle - ray.origin, normal) / across)
