@@ -735,7 +735,7 @@ fn a_joint_across_a_gap_is_judged_on_the_finished_solids() {
                 let allowed = format!("allowed gap {max_gap} mm");
                 assert!(joint[0].message.contains(&allowed), "{at}");
                 let relation = (report.relations.iter())
-                    .find(|relation| relation.joint.is_some())
+                    .find(|relation| !relation.joints.is_empty())
                     .unwrap_or_else(|| panic!("{at}"));
                 assert!(!relation.approx, "{at}");
                 let gap = relation.gap_mm.unwrap_or_else(|| panic!("{at}"));

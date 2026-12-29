@@ -65,7 +65,7 @@ fn assert_house_unchanged(model: &ProgramModel) {
         assert!(
             relations
                 .iter()
-                .filter(|relation| relation.joint.is_none())
+                .filter(|relation| relation.joints.is_empty())
                 .all(|relation| relation.gap_mm.is_none_or(|gap| gap <= GAP_LIMIT_MM)),
             "only a jointed pair is listed beyond the gap limit"
         );

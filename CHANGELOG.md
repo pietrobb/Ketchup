@@ -14,6 +14,11 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   the card added a removed body nobody described, such as `leg/trim (0, 0, 0) (0, 0, -1)`.
   Programs say the same of one cut of their own with
   `describe(struct(part="leg", id="taper"), whole=True)`.
+- The answer to an edit of a program tells when only a joint changed: one taken away or added
+  beside another of the same two parts, or one of another kind, fastener or `max_gap`, such as a
+  screw turned into `kind="none"`. Until now it said that nothing changed. In a report,
+  `joints` of a relation lists every joint of the pair with its kind; it takes the place of
+  `joint`, which named only the first.
 - A click on any part, hole or groove of the small example programs, and of `table.ketchup`,
   tells what it is for. A layer of `buildup()` takes `title` and `note` for its pieces, and
   `infill_title` and `infill_note` for its infill.

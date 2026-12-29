@@ -108,6 +108,31 @@ fn moving_one_part_answers_with_the_changed_relations_and_both_numbers() {
     assert_eq!(again["changes"]["since"], json!(undone));
 }
 
+/// Review run 1924: a screw turned into kind="none" was answered as no change.
+#[test]
+fn an_edit_of_a_joint_alone_is_answered_with_what_it_was() {
+    let (mut app, mut bridge) = setup();
+    let screwed = format!("{SHELF}joint(shelf, left, kind=\"screw\", name=\"fix\")\n");
+    bridge
+        .execute(&mut app, apply(&screwed, true), false)
+        .unwrap();
+    let edit = Request::PatchProgram {
+        expected: app.live_bridge_stamp(),
+        edits: vec![SourceEdit {
+            old: "kind=\"screw\"".into(),
+            new: "kind=\"none\"".into(),
+        }],
+    };
+    let loosened = bridge.execute(&mut app, edit, false).unwrap();
+    let changes = &loosened["changes"];
+    assert_eq!(changes["state"], "compared", "{changes:#}");
+    assert_eq!(changes["counts"]["relations"]["changed"], 1, "{changes:#}");
+    let row = &changes["relations"][0];
+    assert_eq!(row["parts"], json!(["left", "shelf"]));
+    let kinds = ["before", "after"].map(|side| row[side]["joints"][0]["kind"].clone());
+    assert_eq!(kinds, [json!("screw"), json!("none")]);
+}
+
 #[test]
 fn an_edit_of_many_parts_admits_what_its_answer_leaves_out_and_pages_it() {
     let (mut app, mut bridge) = setup();

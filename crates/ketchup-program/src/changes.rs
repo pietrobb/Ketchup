@@ -4,9 +4,11 @@
 //! sees the effect of moving one part without comparing two whole reports.
 
 use crate::frame::Obb;
+use crate::joint_kind::fastening;
 use crate::loads::Loads;
+use crate::model::JointFastening;
 use crate::near_gap::{NEAR_GAP, NEAR_GAP_UNVERIFIED};
-use crate::relations::{OverlapStatus, RELATIONS_TRUNCATED, Relation, RelationKind};
+use crate::relations::{OverlapStatus, RELATIONS_TRUNCATED, Relation, RelationJoint, RelationKind};
 use crate::validate::{
     CHECKS_UNVERIFIED, COLLISION_UNVERIFIED, IMPORT_UNREAD, PURCHASED_ASSEMBLY_CONTACT, Severity,
 };
@@ -286,13 +288,20 @@ fn relation_changes(before: &Report, renames: &Renames, after: &Report) -> Vec<C
     for parts in pairs {
         let (was, is) = (old.get(parts), new.get(parts));
         let same = was == is;
+        // The joints are declared, so they say nothing of how the parts sit.
+        let sits = |relation: &Relation| Relation {
+            joints: Vec::new(),
+            ..relation.clone()
+        };
+        let sits_same = was.map(sits) == is.map(sits);
         let open = |is: &Relation| unmeasured(is) || play_untold(is, reach(parts));
-        if same && !(parts.iter().any(&edited) && is.is_some_and(open)) {
+        let untold = sits_same && parts.iter().any(&edited) && is.is_some_and(open);
+        if same && !untold {
             continue;
         }
-        let comparable = !same && was.zip(is).is_none_or(|(was, is)| comparable(was, is));
+        let comparable = !untold && was.zip(is).is_none_or(|(was, is)| comparable(was, is));
         let (before, after) = (was.map(relation_state), is.map(relation_state));
-        let (before, after) = if same {
+        let (before, after) = if untold {
             (before.map(Value::Object), after.map(Value::Object))
         } else {
             differing(before, after)
@@ -322,8 +331,20 @@ fn in_order(mut changes: Vec<(u8, Change)>) -> Vec<Change> {
     changes.into_iter().map(|(_, change)| change).collect()
 }
 
+/// Whether the edit took a joint of the pair away, or made one fasten nothing.
+fn lost_joint(was: &Relation, is: Option<&Relation>) -> bool {
+    let is = is.map_or(&[][..], |is| &is.joints);
+    let holding = |joints: &[RelationJoint]| {
+        (joints.iter())
+            .filter(|joint| fastening(&joint.kind) != JointFastening::Unfastened)
+            .count()
+    };
+    is.len() < was.joints.len() || holding(is) < holding(&was.joints)
+}
+
 /// Parts that run into each other first, then what lost its hold, then other
-/// kinds of meeting, new neighbours and mere numbers.
+/// kinds of meeting, new neighbours and mere numbers. A joint is declared, so
+/// that it went is known also where the numbers are not comparable.
 fn relation_rank(was: Option<&Relation>, is: Option<&Relation>, comparable: bool) -> u8 {
     let kind = |relation: Option<&Relation>| relation.map(|relation| relation.kind);
     let clashes = is.is_some_and(|relation| {
@@ -333,10 +354,11 @@ fn relation_rank(was: Option<&Relation>, is: Option<&Relation>, comparable: bool
         )
     });
     let lost_hold = was.is_some_and(|was| {
-        (was.kind == RelationKind::Contact && kind(is) != Some(RelationKind::Contact))
-            || (was.joint.is_some() && is.is_none_or(|is| is.joint.is_none()))
+        was.kind == RelationKind::Contact && kind(is) != Some(RelationKind::Contact)
     });
-    if !comparable {
+    if was.is_some_and(|was| lost_joint(was, is)) {
+        u8::from(!(comparable && clashes))
+    } else if !comparable {
         5
     } else if clashes {
         0
@@ -533,7 +555,7 @@ fn mark_unread(
             let mut pair = [relation.parts[0].as_str(), relation.parts[1].as_str()];
             pair.sort_unstable();
             let apart = relation.kind == RelationKind::Gap
-                && relation.joint.is_none()
+                && relation.joints.is_empty()
                 && !unmeasured(relation);
             (pair, apart)
         })

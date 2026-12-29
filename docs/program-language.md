@@ -57,7 +57,7 @@ reuses the last apply report; `program_evaluation` after opening/undo is a fresh
 program evaluation, not a native geometry check. Unverified is neither wrong nor passed.
 
 `changes` compares the edited program with the last complete report before it (`since`):
-`issues`, `relations` (contact, gap, overlap or joint of a pair) and `statics` (`carries`:
+`issues`, `relations` (contact, gap, overlap or joints of a pair) and `statics` (`carries`:
 the first part rests on the second; the checks of `joint` and `member`). Each row says
 `added`, `removed` or `changed` and holds what differs in `before` and `after`; `null` means
 no such entry (parts over 20 mm apart have no relation). `gap_mm` and `depth_mm` are given
@@ -94,7 +94,10 @@ them is `not_comparable`, with why in `missing`. `removed` is a support known to
 share: supports side by side under one end of a member, or what stands under them. That the
 support carries is known, how much it takes is not verified. Such a row with equal numbers is
 `not_comparable`: the edit changed one of its parts, and the share may have moved.
-The answer shows the first 8 rows of each list, clashes and lost contacts first; `counts` has the totals, `truncated` says rows
+A relation whose `joints` differ has the whole list on both sides: a joint that came or went, or
+one of another kind, fastener, number of fasteners, `max_gap`, `bearing` or `axis`. Where the
+fasteners sit and what a `rating` or `hardware` says are not compared there.
+The answer shows the first 8 rows of each list, clashes, lost joints and lost contacts first; `counts` has the totals, `truncated` says rows
 are left out, and `section=changes` pages them all. `state` is `compared`, `pending` while
 the checks run, or `unknown` with the reason (a new document, a report cut short): unknown
 never means unchanged. An answer without a comparison previews the first relations instead.
@@ -146,8 +149,9 @@ Full report fields:
   `alternatives` for two parts of `alternatives()`, of which only one is
   built) or `gap`
   (`gap_mm`); `direction`
-  is the world unit vector from the first part towards the second; `joint`
-  names a declared joint; `approx` marks a pair measured on the box of a
+  is the world unit vector from the first part towards the second; `joints`
+  lists every joint declared between the two by `name`, with its `kind` and, where given,
+  `fastener`, `fasteners` (how many places), `max_gap_mm`, `bearing` and `axis`; `approx` marks a pair measured on the box of a
   profile body or a cut part, whose `gap_mm` is then the least one. Report pages retrieve every relation.
 - `params`: every parameter with its value, default and range;
 - `bom.cut_list`: identical parts grouped by material and sorted dimensions;

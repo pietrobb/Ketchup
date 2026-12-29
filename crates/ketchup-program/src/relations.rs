@@ -6,13 +6,13 @@
 use crate::contact::{ContactFaces, contact};
 use crate::exact::{ExactPair, ExactShapes};
 use crate::frame::{self, Obb};
-use crate::model::{Part, ProgramBooleanKind, ProgramModel};
+use crate::model::{Joint, Part, ProgramBooleanKind, ProgramModel};
 use crate::near_pairs::near_pairs;
 use crate::validate::{self, COLLISION_UNVERIFIED, Issue, PURCHASED_ASSEMBLY_CONTACT};
 use ketchup_geometry::linalg::dot;
 use ketchup_model::tolerance::CONTACT_FIT_MM;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::ControlFlow;
 
 /// Parts closer than this are listed with their clearance.
@@ -79,6 +79,66 @@ pub enum OverlapStatus {
     Alternatives,
 }
 
+/// A joint declared between the two parts, as far as it says how they hold.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct RelationJoint {
+    pub name: String,
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fastener: Option<String>,
+    /// How many places of fasteners it names.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub fasteners: usize,
+    /// The largest gap it joins across; absent when the parts have to touch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_gap_mm: Option<f64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bearing: bool,
+    /// The direction sliding hardware travels along.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub axis: Option<[f64; 3]>,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference"
+)]
+fn is_zero(count: &usize) -> bool {
+    *count == 0
+}
+
+impl RelationJoint {
+    fn of(joint: &Joint) -> Self {
+        Self {
+            name: joint.name.clone(),
+            kind: joint.kind.clone(),
+            fastener: joint.fastener.clone(),
+            fasteners: joint.fasteners_mm.len(),
+            max_gap_mm: (joint.max_gap_mm > 0.0).then_some(joint.max_gap_mm),
+            bearing: joint.bearing,
+            axis: joint.slide_axis,
+        }
+    }
+}
+
+/// The joints of every jointed pair by its part names in name order, each list
+/// by name and kind: the order the program declares them in tells nothing.
+fn joints_by_pair(model: &ProgramModel) -> HashMap<[&str; 2], Vec<RelationJoint>> {
+    let mut pairs: HashMap<[&str; 2], Vec<RelationJoint>> = HashMap::new();
+    for joint in &model.joints {
+        let mut pair = [joint.parts[0].as_str(), joint.parts[1].as_str()];
+        pair.sort_unstable();
+        pairs
+            .entry(pair)
+            .or_default()
+            .push(RelationJoint::of(joint));
+    }
+    for joints in pairs.values_mut() {
+        joints.sort_by(|a, b| (&a.name, &a.kind).cmp(&(&b.name, &b.kind)));
+    }
+    pairs
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct Relation {
     pub parts: [String; 2],
@@ -106,8 +166,9 @@ pub struct Relation {
     pub gap_mm: Option<f64>,
     /// World unit vector from the first part towards the second.
     pub direction: [f64; 3],
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub joint: Option<String>,
+    /// Every joint the program declares between the two, by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub joints: Vec<RelationJoint>,
     /// Measured on boxes although a part is not exactly its box (profile
     /// body, trim or intersect); the exact solid may differ. A gap is then the
     /// least one.
@@ -259,7 +320,7 @@ fn relate<'a>(
     exact: &ExactShapes,
     a: &'a Part,
     b: &'a Part,
-    joint: Option<&str>,
+    joints: &[RelationJoint],
     bounds: Option<[&Bounds; 2]>,
     faces: &mut ContactFaces<'a>,
 ) -> Option<Relation> {
@@ -269,7 +330,7 @@ fn relate<'a>(
     // below before anything reads the pair's exact answer; bounds that far
     // apart settle that without measuring the boxes.
     if separation > CONTACT_FIT_MM
-        && joint.is_none()
+        && joints.is_empty()
         && bounds.is_some_and(|[ba, bb]| bounds_beyond_gap_limit(ba, bb))
     {
         return None;
@@ -284,12 +345,12 @@ fn relate<'a>(
         cut_in: None,
         gap_mm: None,
         direction: round_direction(direction),
-        joint: joint.map(str::to_owned),
+        joints: joints.to_vec(),
         approx: approximate(a) || approximate(b),
     };
     if separation > CONTACT_FIT_MM {
         let gap = oa.distance(&ob);
-        if gap > GAP_LIMIT_MM && joint.is_none() {
+        if gap > GAP_LIMIT_MM && joints.is_empty() {
             return None;
         }
         relation.gap_mm = Some(round3(gap));
@@ -506,12 +567,11 @@ fn relations_by_bounds<'a>(
 ) -> (Vec<Relation>, bool) {
     let parts = &model.parts;
     let bounds: Vec<_> = parts.iter().map(Part::world_bounds).collect();
-    let joint_of = |a: &Part, b: &Part| {
-        model
-            .joints
-            .iter()
-            .find(|joint| joint.parts.contains(&a.name) && joint.parts.contains(&b.name))
-            .map(|joint| joint.name.as_str())
+    let joints = joints_by_pair(model);
+    let joints_of = |a: &'a Part, b: &'a Part| {
+        let mut pair = [a.name.as_str(), b.name.as_str()];
+        pair.sort_unstable();
+        joints.get(&pair).map_or(&[][..], Vec::as_slice)
     };
     let mut pairs = Vec::new();
     let (mut overlapping, mut truncated) = (0_usize, false);
@@ -546,7 +606,7 @@ fn relations_by_bounds<'a>(
         .filter_map(|(a, b)| {
             let pair_bounds = skip_by_bounds.then(|| [&bounds[a], &bounds[b]]);
             let (a, b) = (&parts[a], &parts[b]);
-            relate(model, exact, a, b, joint_of(a, b), pair_bounds, faces)
+            relate(model, exact, a, b, joints_of(a, b), pair_bounds, faces)
         })
         .collect();
     sync_with_issues(&mut relations, issues);

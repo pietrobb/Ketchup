@@ -23,6 +23,6 @@ fn cabinet_contacts_exclude_bores_and_the_full_groove_strip() {
             (relation.area_mm2.expect("contact area") - material_area).abs() < 1.0,
             "{relation:?}"
         );
-        assert!(relation.joint.as_deref().unwrap().starts_with("dowel:"));
+        assert!(relation.joints[0].name.starts_with("dowel:"));
     }
 }

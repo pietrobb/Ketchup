@@ -280,13 +280,13 @@ fn assert_module_moved(before: &RuleProgramApplyResult, after: &RuleProgramApply
             .report
             .relations
             .iter()
-            .find(|r| r.joint.as_deref() == Some(old.name.as_str()))
+            .find(|r| r.joints.iter().any(|joint| joint.name == old.name))
             .expect("reported internal joint");
         let new_relation = after
             .report
             .relations
             .iter()
-            .find(|r| r.joint.as_deref() == Some(old.name.as_str()))
+            .find(|r| r.joints.iter().any(|joint| joint.name == old.name))
             .expect("joint relation survives movement");
         assert_eq!(new_relation.parts, old_relation.parts);
         assert_eq!(new_relation.kind, old_relation.kind);

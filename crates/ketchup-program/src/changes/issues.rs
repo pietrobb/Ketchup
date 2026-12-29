@@ -407,7 +407,9 @@ impl Measured {
         let mut reached: BTreeSet<&str> = parts.iter().copied().collect();
         let mut held = Vec::new();
         let mut left: Vec<_> = (self.relations[side].iter())
-            .filter(|(_, relation)| relation.kind != RelationKind::Gap || relation.joint.is_some())
+            .filter(|(_, relation)| {
+                relation.kind != RelationKind::Gap || !relation.joints.is_empty()
+            })
             .collect();
         loop {
             let (near, far): (Vec<_>, Vec<_>) = (left.into_iter())

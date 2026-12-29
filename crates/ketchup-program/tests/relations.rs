@@ -43,10 +43,7 @@ fn table_map_shows_each_leg_standing_under_the_top_on_its_dowel_joint() {
         );
         // The leg lies below the top.
         assert_eq!(relation.direction, [0.0, 0.0, -1.0]);
-        assert_eq!(
-            relation.joint.as_deref(),
-            Some(format!("dowel:table/top+{leg}").as_str())
-        );
+        assert_eq!(relation.joints[0].name, format!("dowel:table/top+{leg}"));
         assert!(!relation.approx);
     }
     assert!(json_len(&report) < 2048, "{}", json_len(&report));
