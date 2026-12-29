@@ -47,6 +47,10 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   `expect` functions, free spaces, `snap_fit()` and `thermal_check()`, for a `joint()` between parts
   too far apart that is deleted or gets a larger `max_gap`, for `load_path()`, and for a condition
   that covers less of the travel, leaves the part out or asks for a smaller clearance.
+- A report gives how much room a part has in its pocket, groove or cut, on each side in mm, and
+  the answer to an edit gives it before and after, such as 0.1 mm and 1.1 mm. Until now the
+  answer said only that the fit may have changed. Where the walls cannot be followed, or lie
+  more than 20 mm away, it says that the room was not measured.
 
 ## 0.7.1 — 2026-12-29
 

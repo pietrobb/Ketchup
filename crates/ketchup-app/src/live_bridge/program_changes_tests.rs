@@ -306,17 +306,32 @@ pin = extrude(\"pin\", profile=[[\"a\", [{high}, 50], [{low}, 50], {{\"through\"
         .result
         .unwrap();
     assert_eq!(paged["state"], "compared", "{paged:#}");
+    let mut rows = paged["rows"].clone();
+    // The round outlines are followed by chords, so the play is a hair off.
+    for (side, gap) in [("before", 0.2), ("after", 0.16)] {
+        let state = rows[0][side].as_object_mut().unwrap();
+        let play = state.remove("play").unwrap();
+        let sides: Vec<_> = (play.as_array().unwrap().iter())
+            .flat_map(|play| play["sides_mm"].as_array().unwrap())
+            .map(|mm| mm.as_f64().unwrap())
+            .collect();
+        assert_eq!(sides.len(), 4, "{play}");
+        let near = |mm: &f64| (mm - gap).abs() < 0.002;
+        assert!(sides.iter().all(near), "{side}: {play}");
+    }
     assert_eq!(
-        paged["rows"],
+        rows,
         json!([{"change": "changed", "about": "relation", "parts": ["board", "pin"],
-            "before": {"kind": "gap", "gap_mm": 0.2}, "after": {"kind": "gap", "gap_mm": 0.16}}])
+            "before": {"kind": "gap", "gap_mm": 0.2},
+            "after": {"kind": "gap", "gap_mm": 0.16}}])
     );
 }
 
 /// Review run 1904: a pocket made wider or deeper under a part that still touches
 /// it read the same before and after, as if nothing had changed between the two.
 /// Review run 1906: so did one in a recess of an outline or a cut, which is a plain
-/// contact or gap of the solids.
+/// contact or gap of the solids. Review run 1942: and by how much it changed. Review
+/// run 1946: also where only a part of a wall did, and review run 1948: only its corners.
 #[test]
 fn a_changed_fit_of_a_part_in_its_pocket_is_told() {
     const FAR: &str = "box(\"far\", (10, 10, 10), at=(900, 0, 0), grounded=True)\n";
@@ -356,9 +371,29 @@ fn a_changed_fit_of_a_part_in_its_pocket_is_told() {
             pocket("48, 18, 72, 82", 12),
             pocket("45, 15, 75, 85", 12),
         ),
+        (
+            "a tenth to over a millimetre",
+            seat("pocket(board, \"z+\", rect=(49.9, 19.9, 70.1, 80.1), depth=12, id=\"seat\")"),
+            seat("pocket(board, \"z+\", rect=(48.9, 18.9, 71.1, 81.1), depth=12, id=\"seat\")"),
+        ),
         ("wider tool", tool(20), tool(30)),
         ("edited elsewhere", snug.clone(), format!("{snug}{FAR}")),
         ("looser cut", cut((48, 18, 72, 82)), cut((45, 15, 75, 85))),
+        (
+            "a rib on a part of its wall",
+            cut((48, 18, 72, 82)),
+            seat(
+                "cut(board, profile=[(48, 18), (72, 18), (72, 82), (48, 82), (48, 37), (49.5, 37), (49.5, 33), (48, 33)], depth=12, name=\"seat\")",
+            ),
+        ),
+        (
+            "its corners rounded to the cutter",
+            cut((48, 18, 72, 82)),
+            format!(
+                "{}fillet(board, edges=[[\"seat.segment1\", \"seat.segment2\"], [\"seat.segment2\", \"seat.segment3\"], [\"seat.segment3\", \"seat.segment4\"], [\"seat.segment4\", \"seat.segment1\"]], radius=6)\n",
+                cut((48, 18, 72, 82))
+            ),
+        ),
         (
             "looser channel",
             channel((15, 45), 10),
@@ -399,32 +434,120 @@ fn a_changed_fit_of_a_part_in_its_pocket_is_told() {
             .find(|row| row["about"] == "relation" && row["parts"] == json!(["board", "peg"]))
             .map(|row| {
                 let area = |side: &str| row[side]["area_mm2"].as_f64();
+                let play = |side: &str| -> Vec<_> {
+                    (row[side]["play"].as_array().into_iter().flatten())
+                        .map(|play| play["sides_mm"].clone())
+                        .collect()
+                };
                 (
                     row["change"].as_str().unwrap().to_owned(),
-                    area("before"),
-                    area("after"),
+                    [area("before"), area("after")],
+                    json!([play("before"), play("after")]),
                 )
             });
         found.push((name, row));
     }
-    let row = |change: &str, before: f64, after: f64| {
-        Some((change.to_owned(), Some(before), Some(after)))
-    };
+    let row = |areas: [Option<f64>; 2], play: Value| Some(("changed".to_owned(), areas, play));
+    // It rests on the floor as before: the play alone tells the edit.
+    let same = [None, None];
     assert_eq!(
         found,
         [
-            ("wider", row("changed", 3120.0, 2400.0)),
-            ("deeper", row("changed", 3120.0, 1920.0)),
-            // It rests on the floor as before: the play is not measured.
-            ("looser all round", row("not_comparable", 1200.0, 1200.0)),
-            ("wider tool", row("changed", 3120.0, 2400.0)),
+            (
+                "wider",
+                row(
+                    [Some(3120.0), Some(2400.0)],
+                    json!([
+                        [[0.0, 0.0], [0.0, 0.0], [0.0, null]],
+                        [[0.0, 10.0], [0.0, 0.0], [0.0, null]]
+                    ])
+                )
+            ),
+            (
+                "deeper",
+                row(
+                    [Some(3120.0), Some(1920.0)],
+                    json!([
+                        [[0.0, 0.0], [0.0, 0.0], [0.0, null]],
+                        [[0.0, 0.0], [0.0, 0.0], [3.0, null]]
+                    ])
+                )
+            ),
+            (
+                "looser all round",
+                row(
+                    same,
+                    json!([
+                        [[2.0, 2.0], [2.0, 2.0], [0.0, null]],
+                        [[5.0, 5.0], [5.0, 5.0], [0.0, null]]
+                    ])
+                )
+            ),
+            (
+                "a tenth to over a millimetre",
+                row(
+                    same,
+                    json!([
+                        [[0.1, 0.1], [0.1, 0.1], [0.0, null]],
+                        [[1.1, 1.1], [1.1, 1.1], [0.0, null]]
+                    ])
+                )
+            ),
+            (
+                "wider tool",
+                row(
+                    [Some(3120.0), Some(2400.0)],
+                    json!([
+                        [[0.0, 0.0], [0.0, 0.0], [0.0, null]],
+                        [[0.0, 10.0], [0.0, 0.0], [0.0, null]]
+                    ])
+                )
+            ),
             ("edited elsewhere", None),
-            ("looser cut", row("not_comparable", 1200.0, 1200.0)),
-            ("looser channel", row("not_comparable", 2000.0, 2000.0)),
+            (
+                "looser cut",
+                row(
+                    same,
+                    json!([
+                        [[2.0, 2.0], [2.0, 2.0], [0.0, null]],
+                        [[5.0, 5.0], [5.0, 5.0], [0.0, null]]
+                    ])
+                )
+            ),
+            (
+                "a rib on a part of its wall",
+                row(
+                    same,
+                    json!([
+                        [[2.0, 2.0], [2.0, 2.0], [0.0, null]],
+                        [[0.5, 2.0], [2.0, 2.0], [0.0, null]]
+                    ])
+                )
+            ),
+            (
+                "its corners rounded to the cutter",
+                row(
+                    same,
+                    json!([
+                        [[2.0, 2.0], [2.0, 2.0], [0.0, null]],
+                        [[0.489, 0.489], [0.489, 0.489], [0.0, null]]
+                    ])
+                )
+            ),
+            (
+                "looser channel",
+                row(
+                    same,
+                    json!([[[5.0, 5.0], [0.0, null]], [[8.0, 8.0], [0.0, null]]])
+                )
+            ),
             // The gap is the least one: 2 mm to the floor in both.
             (
                 "channel wider on one side, off its floor",
-                Some(("not_comparable".to_owned(), None, None))
+                row(
+                    same,
+                    json!([[[5.0, 5.0], [2.0, null]], [[5.0, 8.0], [2.0, null]]])
+                )
             ),
             ("channel, edited elsewhere", None),
             // Their boxes only meet: there is no recess to be loose in.

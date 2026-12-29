@@ -353,6 +353,30 @@
         "carcass/left",
         "carcass/back"
       ],
+      "play": [
+        {
+          "axis": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "sides_mm": [
+            0.0,
+            null
+          ]
+        },
+        {
+          "axis": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "sides_mm": [
+            0.0,
+            0.0
+          ]
+        }
+      ],
       "status": "pocket"
     },
     {
@@ -457,6 +481,30 @@
         "carcass/right",
         "carcass/back"
       ],
+      "play": [
+        {
+          "axis": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "sides_mm": [
+            null,
+            0.0
+          ]
+        },
+        {
+          "axis": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "sides_mm": [
+            0.0,
+            0.0
+          ]
+        }
+      ],
       "status": "pocket"
     },
     {
@@ -511,6 +559,30 @@
         "carcass/bottom",
         "carcass/back"
       ],
+      "play": [
+        {
+          "axis": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "sides_mm": [
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "axis": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "sides_mm": [
+            0.0,
+            null
+          ]
+        }
+      ],
       "status": "pocket"
     },
     {
@@ -524,6 +596,30 @@
       "parts": [
         "carcass/top",
         "carcass/back"
+      ],
+      "play": [
+        {
+          "axis": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "sides_mm": [
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "axis": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "sides_mm": [
+            null,
+            0.0
+          ]
+        }
       ],
       "status": "pocket"
     },

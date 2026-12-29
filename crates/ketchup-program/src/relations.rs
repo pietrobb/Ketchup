@@ -8,6 +8,7 @@ use crate::exact::{ExactPair, ExactShapes};
 use crate::frame::{self, Obb};
 use crate::model::{Joint, Part, ProgramBooleanKind, ProgramModel};
 use crate::near_pairs::near_pairs;
+use crate::play::{self, Play, Solids};
 use crate::validate::{self, COLLISION_UNVERIFIED, Issue, PURCHASED_ASSEMBLY_CONTACT};
 use ketchup_geometry::linalg::dot;
 use ketchup_model::tolerance::CONTACT_FIT_MM;
@@ -157,6 +158,14 @@ pub struct Relation {
     /// unmeasured amount although their boxes touch.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gap_mm: Option<f64>,
+    /// A part in a recess of the other: the room it has there along each of its
+    /// axes with a wall on at least one side.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub play: Vec<Play>,
+    /// Not all of that room is in `play`: a solid is not followed there, or a
+    /// wall may lie further off than [`GAP_LIMIT_MM`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub play_unmeasured: bool,
     /// World unit vector from the first part towards the second.
     pub direction: [f64; 3],
     /// Every joint the program declares between the two, by name.
@@ -337,6 +346,8 @@ fn relate<'a>(
         status: None,
         cut_in: None,
         gap_mm: None,
+        play: Vec::new(),
+        play_unmeasured: false,
         direction: round_direction(direction),
         joints: joints.to_vec(),
         approx: approximate(a) || approximate(b),
@@ -406,6 +417,26 @@ fn intended_overlap(relation: &Relation) -> bool {
                 | OverlapStatus::Joint
         )
     )
+}
+
+/// Whether one of the parts lies in a recess of the other, where it may have
+/// play. A socket cut by the part itself has none of its own. Solids that only
+/// touch or stand apart though their boxes reach into each other sit in one an
+/// outline or a cut left (review run 1906).
+fn in_recess(relation: &Relation, a: &Part, b: &Part) -> bool {
+    match relation.status {
+        None => {
+            !(crate::exact::box_is_solid(a) && crate::exact::box_is_solid(b))
+                && a.obb().separation(&b.obb()) < -CONTACT_FIT_MM
+        }
+        Some(status) => matches!(
+            status,
+            OverlapStatus::Pocket
+                | OverlapStatus::Removed
+                | OverlapStatus::Joint
+                | OverlapStatus::BoxesOnly
+        ),
+    }
 }
 
 /// The area the solids touch over, unless it is none or not known.
@@ -593,13 +624,21 @@ fn relations_by_bounds<'a>(
     // A part read from a file not read yet is a point: how it relates to
     // another is not known ([`crate::validate::IMPORT_UNREAD`] says so).
     let unread = |index: usize| parts[index].unread_import().is_some();
+    let finished = play::finished(parts);
+    let solids = Solids::new(&finished);
     let mut relations: Vec<Relation> = pairs
         .into_iter()
         .filter(|(a, b)| a != b && !unread(*a) && !unread(*b))
         .filter_map(|(a, b)| {
             let pair_bounds = skip_by_bounds.then(|| [&bounds[a], &bounds[b]]);
-            let (a, b) = (&parts[a], &parts[b]);
-            relate(model, exact, a, b, joints_of(a, b), pair_bounds, faces)
+            let (first, second) = (&parts[a], &parts[b]);
+            let joints = joints_of(first, second);
+            let mut relation = relate(model, exact, first, second, joints, pair_bounds, faces)?;
+            if in_recess(&relation, first, second) {
+                let room = solids.room(a, b);
+                (relation.play, relation.play_unmeasured) = (room.play, room.unmeasured);
+            }
+            Some(relation)
         })
         .collect();
     sync_with_issues(&mut relations, issues);

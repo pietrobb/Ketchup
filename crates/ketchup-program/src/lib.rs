@@ -49,6 +49,7 @@ mod near_pairs;
 mod nesting;
 mod opposing_holes;
 pub mod path;
+pub mod play;
 pub mod quote;
 pub mod relations;
 pub mod sheet;

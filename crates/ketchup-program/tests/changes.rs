@@ -127,9 +127,9 @@ fn an_edit_of_a_joint_alone_is_told_with_what_it_was() {
 }
 
 /// The joint of a part in a pocket and the pocket itself edited at once: the row
-/// tells the joint and still says that the play in the pocket is not measured.
+/// tells the joint and how much looser the part sits.
 #[test]
-fn an_edited_joint_does_not_hide_that_the_play_is_untold() {
+fn an_edited_joint_does_not_hide_that_the_play_changed() {
     let source = |rect: &str, kind: &str| {
         format!(
             "p = box(\"plate\", (200, 100, 18), grounded=True)
@@ -142,16 +142,41 @@ joint(b, p, kind=\"{kind}\", name=\"hold\")
     let was = source("30, 30, 70, 70", "screw");
     let changes = between(&was, &source("20, 20, 80, 80", "none"));
     let pair = of(&changes.relations, &["block", "plate"]);
-    assert_eq!(pair.change, ChangeKind::NotComparable, "{pair:#?}");
+    assert_eq!(pair.change, ChangeKind::Changed, "{pair:#?}");
     let [before, after] = [&pair.before, &pair.after].map(|side| side.as_ref().unwrap());
+    let sides = |state: &serde_json::Value| state["play"][0]["sides_mm"].clone();
+    assert_eq!(
+        (sides(before), sides(after)),
+        (json!([2.0, 2.0]), json!([12.0, 12.0]))
+    );
     assert_eq!(
         (&before["joints"][0]["kind"], &after["joints"][0]["kind"]),
         (&json!("screw"), &json!("none"))
     );
-    assert_eq!(after["status"], "pocket");
     // The joint alone leaves the play as it was.
     let joint = between(&was, &source("30, 30, 70, 70", "none"));
     assert_eq!(joint.relations[0].change, ChangeKind::Changed);
+    assert!(joint.relations[0].after.as_ref().unwrap()["play"].is_null());
+}
+
+/// A pocket made wider beyond what is looked for reads the same before and after:
+/// the row says that the play was not all measured. One edited elsewhere than in
+/// its measured pocket did not change the fit.
+#[test]
+fn only_a_play_not_all_measured_leaves_a_fit_open() {
+    let source = |right: u32, more: &str| {
+        format!(
+            "p = box('plate', (300, 100, 18), grounded=True)
+pocket(p, 'z+', rect=(30, 30, {right}, 70), depth=10, id='seat')
+box('block', (36, 36, 30), at=(32, 32, 8))\n{more}"
+        )
+    };
+    let changes = between(&source(100, ""), &source(120, ""));
+    let pair = of(&changes.relations, &["block", "plate"]);
+    assert_eq!(pair.change, ChangeKind::NotComparable, "{pair:#?}");
+    assert_eq!(pair.after.as_ref().unwrap()["play_unmeasured"], true);
+    let hole = "hole(p, 'z+', at=(250, 50), diameter=8, depth=10)\n";
+    assert_eq!(between(&source(70, ""), &source(70, hole)).relations, []);
 }
 
 /// A pair that lost a joint, or whose joint fastens nothing now, comes before
