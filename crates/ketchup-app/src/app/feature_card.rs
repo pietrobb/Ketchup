@@ -1167,6 +1167,59 @@ describe(groove(lid, "z+", along="y", width=4, depth=3, offset=10, margin=5), ti
         }
     }
 
+    /// Review run 1923: the end a described part was cut off at was told as a removed body
+    /// nothing is said of. A hole drilled before stays told, and so does a trim that is described.
+    #[test]
+    fn a_click_on_a_trimmed_or_split_end_tells_the_part_alone() {
+        let made = |name: &str, more: &str| {
+            format!(
+                "p = box(\"{name}\", (100, 60, 40))\n\
+                 describe(p, title=\"{LID}\", note=\"Drží kryt.\")\n\
+                 hole(p, \"z+\", at=(50, 30), diameter=8, depth=25, id=\"vyrez\")\n{more}"
+            )
+        };
+        let described = format!(
+            "trim(p, (0, 0, 30), (0, 0, 1), name=\"skos\")\n\
+             describe(struct(part=\"kryt\", id=\"skos\"), title=\"{}\", note=\"{}\")\n",
+            SLOT[0], SLOT[1]
+        );
+        let top = ([-0.1, -0.1, 29.9], [100.1, 60.1, 30.1]);
+        let middle = ([49.9, -0.1, -0.1], [50.1, 60.1, 40.1]);
+        let split = "split(p, (50, 0, 0), (1, 0, 0), name=";
+        for (source, (min, max), expected) in [
+            (
+                made("kryt", "trim(p, (0, 0, 30), (0, 0, 1))\n"),
+                top,
+                vec![],
+            ),
+            (made("kryt", &described), top, vec![SLOT[0]]),
+            (
+                made("kryt", &format!("{split}\"druha\")\n")),
+                middle,
+                vec![],
+            ),
+            (made("prva", &format!("{split}\"kryt\")\n")), middle, vec![]),
+        ] {
+            let mut app = app(&source);
+            let ends = faces_within(&app, min, max);
+            assert_eq!(ends.len(), 1, "{source}");
+            for end in ends {
+                assert!(app.select_topological_locator(end), "{source}");
+                let card = LiveBridge::selected_context(&app)["card"].clone();
+                assert_eq!(card["feature"].is_null(), expected.is_empty(), "{card}");
+                assert_eq!(shown(&mut app), expected, "{source}");
+                assert_eq!(card["title"], LID, "{source}");
+            }
+            // The floor of the hole, or of what the split left of it.
+            let floor = faces_within(&app, [45.0, 25.0, 14.9], [55.0, 35.0, 15.1]);
+            assert_eq!(floor.len(), 1, "{source}");
+            for face in floor {
+                assert!(app.select_topological_locator(face), "{source}");
+                assert_eq!(shown(&mut app), ["vyrez"], "{source}");
+            }
+        }
+    }
+
     #[test]
     fn what_a_program_cuts_into_a_bought_part_is_told() {
         let mut app = app(&format!(

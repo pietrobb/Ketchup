@@ -238,7 +238,14 @@
         "x-",
         "x+"
       ],
-      "joint": "dowel:partition+left shelf",
+      "joints": [
+        {
+          "fastener": "dowel 8x35",
+          "fasteners": 2,
+          "kind": "dowel",
+          "name": "dowel:partition+left shelf"
+        }
+      ],
       "kind": "contact",
       "parts": [
         "partition",
@@ -256,7 +263,14 @@
         "x+",
         "x-"
       ],
-      "joint": "dowel:partition+right shelf",
+      "joints": [
+        {
+          "fastener": "dowel 8x35",
+          "fasteners": 2,
+          "kind": "dowel",
+          "name": "dowel:partition+right shelf"
+        }
+      ],
       "kind": "contact",
       "parts": [
         "partition",

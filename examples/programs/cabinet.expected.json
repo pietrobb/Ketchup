@@ -302,7 +302,14 @@
         "x+",
         "x-"
       ],
-      "joint": "dowel:carcass/bottom+carcass/left",
+      "joints": [
+        {
+          "fastener": "dowel 8x30",
+          "fasteners": 2,
+          "kind": "dowel",
+          "name": "dowel:carcass/bottom+carcass/left"
+        }
+      ],
       "kind": "contact",
       "parts": [
         "carcass/left",
@@ -320,7 +327,14 @@
         "x+",
         "x-"
       ],
-      "joint": "dowel:carcass/top+carcass/left",
+      "joints": [
+        {
+          "fastener": "dowel 8x30",
+          "fasteners": 2,
+          "kind": "dowel",
+          "name": "dowel:carcass/top+carcass/left"
+        }
+      ],
       "kind": "contact",
       "parts": [
         "carcass/left",
@@ -348,7 +362,13 @@
         0.0
       ],
       "gap_mm": 1.0,
-      "joint": "shelf_pins:shelves/1+carcass/left",
+      "joints": [
+        {
+          "kind": "shelf_pins",
+          "max_gap_mm": 2.0,
+          "name": "shelf_pins:shelves/1+carcass/left"
+        }
+      ],
       "kind": "gap",
       "parts": [
         "carcass/left",
@@ -362,7 +382,13 @@
         0.0
       ],
       "gap_mm": 1.0,
-      "joint": "shelf_pins:shelves/2+carcass/left",
+      "joints": [
+        {
+          "kind": "shelf_pins",
+          "max_gap_mm": 2.0,
+          "name": "shelf_pins:shelves/2+carcass/left"
+        }
+      ],
       "kind": "gap",
       "parts": [
         "carcass/left",
@@ -380,7 +406,14 @@
         "x-",
         "x+"
       ],
-      "joint": "dowel:carcass/bottom+carcass/right",
+      "joints": [
+        {
+          "fastener": "dowel 8x30",
+          "fasteners": 2,
+          "kind": "dowel",
+          "name": "dowel:carcass/bottom+carcass/right"
+        }
+      ],
       "kind": "contact",
       "parts": [
         "carcass/right",
@@ -398,7 +431,14 @@
         "x-",
         "x+"
       ],
-      "joint": "dowel:carcass/top+carcass/right",
+      "joints": [
+        {
+          "fastener": "dowel 8x30",
+          "fasteners": 2,
+          "kind": "dowel",
+          "name": "dowel:carcass/top+carcass/right"
+        }
+      ],
       "kind": "contact",
       "parts": [
         "carcass/right",
@@ -426,7 +466,13 @@
         0.0
       ],
       "gap_mm": 1.0,
-      "joint": "shelf_pins:shelves/1+carcass/right",
+      "joints": [
+        {
+          "kind": "shelf_pins",
+          "max_gap_mm": 2.0,
+          "name": "shelf_pins:shelves/1+carcass/right"
+        }
+      ],
       "kind": "gap",
       "parts": [
         "carcass/right",
@@ -440,7 +486,13 @@
         0.0
       ],
       "gap_mm": 1.0,
-      "joint": "shelf_pins:shelves/2+carcass/right",
+      "joints": [
+        {
+          "kind": "shelf_pins",
+          "max_gap_mm": 2.0,
+          "name": "shelf_pins:shelves/2+carcass/right"
+        }
+      ],
       "kind": "gap",
       "parts": [
         "carcass/right",

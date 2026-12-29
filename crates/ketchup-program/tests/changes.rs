@@ -60,6 +60,118 @@ fn moving_one_part_names_the_pairs_it_changed_with_both_numbers() {
     );
 }
 
+/// Review run 1924: a relation held only the name of the first joint of its pair,
+/// so an edit of what a joint is, or of a second one, changed nothing.
+#[test]
+fn an_edit_of_a_joint_alone_is_told_with_what_it_was() {
+    let joint = |rest: &str| format!("joint(shelf, left, {rest})\n");
+    let front = joint("kind=\"screw\", name=\"front\"");
+    let back = joint("kind=\"screw\", name=\"back\"");
+    let screw = |name: &str| json!({"name": name, "kind": "screw"});
+    let one = json!([screw("front")]);
+    let both = json!([screw("back"), screw("front")]);
+    let none = serde_json::Value::Null;
+    for (what, before, after, was, is) in [
+        (
+            "the only joint gone",
+            front.clone(),
+            String::new(),
+            one.clone(),
+            none,
+        ),
+        (
+            "fastens nothing now",
+            front.clone(),
+            joint("kind=\"none\", name=\"front\""),
+            one.clone(),
+            json!([{"name": "front", "kind": "none"}]),
+        ),
+        (
+            "the second joint gone",
+            format!("{front}{back}"),
+            front.clone(),
+            both.clone(),
+            one.clone(),
+        ),
+        (
+            "a second joint",
+            front.clone(),
+            format!("{front}{back}"),
+            one.clone(),
+            both,
+        ),
+        (
+            "a wider gap",
+            front.clone(),
+            joint("kind=\"screw\", name=\"front\", max_gap=2"),
+            one,
+            json!([{"name": "front", "kind": "screw", "max_gap_mm": 2.0}]),
+        ),
+    ] {
+        let changes = between(&format!("{SHELF}{before}"), &format!("{SHELF}{after}"));
+        let pair = of(&changes.relations, &["left", "shelf"]);
+        assert_eq!(pair.change, ChangeKind::Changed, "{what}");
+        assert_eq!(changes.relations.len(), 1, "{what}");
+        let told = |side: &Option<serde_json::Value>| side.as_ref().unwrap()["joints"].clone();
+        assert_eq!((told(&pair.before), told(&pair.after)), (was, is), "{what}");
+    }
+
+    // The order two joints are declared in is no edit of them.
+    assert_eq!(
+        between(
+            &format!("{SHELF}{front}{back}"),
+            &format!("{SHELF}{back}{front}")
+        ),
+        ReportChanges::default()
+    );
+}
+
+/// The joint of a part in a pocket and the pocket itself edited at once: the row
+/// tells the joint and still says that the play in the pocket is not measured.
+#[test]
+fn an_edited_joint_does_not_hide_that_the_play_is_untold() {
+    let source = |rect: &str, kind: &str| {
+        format!(
+            "p = box(\"plate\", (200, 100, 18), grounded=True)
+pocket(p, \"z+\", rect=({rect}), depth=10, id=\"seat\")
+b = box(\"block\", (36, 36, 30), at=(32, 32, 8))
+joint(b, p, kind=\"{kind}\", name=\"hold\")
+"
+        )
+    };
+    let was = source("30, 30, 70, 70", "screw");
+    let changes = between(&was, &source("20, 20, 80, 80", "none"));
+    let pair = of(&changes.relations, &["block", "plate"]);
+    assert_eq!(pair.change, ChangeKind::NotComparable, "{pair:#?}");
+    let [before, after] = [&pair.before, &pair.after].map(|side| side.as_ref().unwrap());
+    assert_eq!(
+        (&before["joints"][0]["kind"], &after["joints"][0]["kind"]),
+        (&json!("screw"), &json!("none"))
+    );
+    assert_eq!(after["status"], "pocket");
+    // The joint alone leaves the play as it was.
+    let joint = between(&was, &source("30, 30, 70, 70", "none"));
+    assert_eq!(joint.relations[0].change, ChangeKind::Changed);
+}
+
+/// A pair that lost a joint, or whose joint fastens nothing now, comes before
+/// those that only moved, so that a short answer does not leave it out.
+#[test]
+fn a_lost_joint_leads_the_pairs_that_only_moved() {
+    let two = "joint(shelf, right, kind=\"screw\", name=\"a\")
+joint(shelf, right, kind=\"screw\", name=\"b\")
+";
+    let moved = SHELF.replace("(2015, 0, 0)", "(2012, 0, 0)");
+    for after in [
+        two.replace("kind=\"screw\", name=\"b\"", "kind=\"none\", name=\"b\""),
+        two.lines().next().unwrap().to_owned(),
+    ] {
+        let changes = between(&format!("{SHELF}{two}"), &format!("{moved}{after}"));
+        let pairs: Vec<_> = changes.relations.iter().map(|row| &row.parts).collect();
+        assert_eq!(pairs, [&["right", "shelf"], &["far", "near"]], "{after}");
+    }
+}
+
 /// Review run 1826: numbers rounded to 0.1 mm hid that an edit changed a fit.
 #[test]
 fn a_change_of_hundredths_is_told() {

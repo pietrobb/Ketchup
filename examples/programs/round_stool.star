@@ -24,8 +24,7 @@ for i, angle in enumerate([90, 210, 330]):
     leg = member("leg%d" % (i + 1), vec_sub(foot, vec_scale(d, 0.1)), vec_add(top, vec_scale(d, 0.1)), (LEG, LEG))
     trim(leg, (0, 0, 0), (0, 0, -1))
     trim(leg, (0, 0, H), (0, 0, 1))
-    # whole = True: a trimmed end is the leg itself, not a cut to be explained.
-    describe(leg, title = "Leg", note = "Let into the seat, which it carries; trimmed flat on the floor.", whole = True)
+    describe(leg, title = "Leg", note = "Let into the seat, which it carries; trimmed flat on the floor.")
     ends.append((foot, top))
     legs.append(leg)
 

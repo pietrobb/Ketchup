@@ -348,7 +348,14 @@
         "z-",
         "z+"
       ],
-      "joint": "dowel:table/top+table/leg-front-left",
+      "joints": [
+        {
+          "fastener": "dowel 8x40",
+          "fasteners": 2,
+          "kind": "dowel",
+          "name": "dowel:table/top+table/leg-front-left"
+        }
+      ],
       "kind": "contact",
       "parts": [
         "table/top",
@@ -366,7 +373,14 @@
         "z-",
         "z+"
       ],
-      "joint": "dowel:table/top+table/leg-front-right",
+      "joints": [
+        {
+          "fastener": "dowel 8x40",
+          "fasteners": 2,
+          "kind": "dowel",
+          "name": "dowel:table/top+table/leg-front-right"
+        }
+      ],
       "kind": "contact",
       "parts": [
         "table/top",
@@ -384,7 +398,14 @@
         "z-",
         "z+"
       ],
-      "joint": "dowel:table/top+table/leg-back-left",
+      "joints": [
+        {
+          "fastener": "dowel 8x40",
+          "fasteners": 2,
+          "kind": "dowel",
+          "name": "dowel:table/top+table/leg-back-left"
+        }
+      ],
       "kind": "contact",
       "parts": [
         "table/top",
@@ -402,7 +423,14 @@
         "z-",
         "z+"
       ],
-      "joint": "dowel:table/top+table/leg-back-right",
+      "joints": [
+        {
+          "fastener": "dowel 8x40",
+          "fasteners": 2,
+          "kind": "dowel",
+          "name": "dowel:table/top+table/leg-back-right"
+        }
+      ],
       "kind": "contact",
       "parts": [
         "table/top",

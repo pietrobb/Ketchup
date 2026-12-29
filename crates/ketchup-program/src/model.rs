@@ -25,7 +25,7 @@ pub const CARD_NOTE: &str = "card:note";
 pub(crate) const CARD_KIND: &str = "card:kind";
 
 /// Says of an operation that it shapes the part itself and is no feature of it:
-/// `describe(part, whole=True)`.
+/// `describe(..., whole=True)`.
 pub(crate) const CARD_WHOLE: &str = "card:whole";
 
 /// The attribute of a part with the [`CARD_TITLE`], [`CARD_NOTE`] or [`CARD_WHOLE`] of its
