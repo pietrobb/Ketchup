@@ -3378,6 +3378,13 @@ joist = box('joist', (3000, 120, 200), at=(120, 500, 40))
     let own = with(gap);
     let high = "check(reach(b, (0, 0, 1)) <= 100, 'b is too high', parts=[b, a], hint='lower b')\n";
     let hung = format!("{HUNG}connector(joist, header, 'SAE380')\n");
+    let b_at = |x: &str| PARTS.replace("(102,", &format!("({x},"));
+    let clearance = |x: &str| {
+        format!(
+            "{}c = -reach(b, (-1, 0, 0)) - 100\ncheck(c >= 1, 'clearance %s mm is too small' % c, parts=[a, b], hint='move b')\n",
+            b_at(x)
+        )
+    };
     let wall = |header: &str| {
         format!(
             "buildup('wall', (0, 0, 0), (1, 0, 0), (0, 0, 1), 3800, [{{'name': 'frame', 'thickness': 140, 'material': 'C24', 'spacing': 625{header}}}], height=2600, openings=[(1000, 900, 1500, 1250)])\n"
@@ -3448,6 +3455,25 @@ joist = box('joist', (3000, 120, 200), at=(120, 500, 40))
             with(&format!("{gap}{high}")),
             near(&own),
             vec![(Removed, "")],
+        ),
+        // The number in the message loses its sign once the check holds (review run 1965).
+        (
+            "clearance made larger",
+            clearance("100.5"),
+            clearance("103"),
+            vec![(Removed, "")],
+        ),
+        (
+            "overlap made a clearance",
+            clearance("98"),
+            clearance("103"),
+            vec![(Removed, "")],
+        ),
+        (
+            "overlap put right, its check deleted",
+            clearance("98"),
+            b_at("103"),
+            vec![(NotComparable, "this check() is not made for these parts")],
         ),
         ("check added", with(""), own.clone(), vec![(Added, "")]),
         (

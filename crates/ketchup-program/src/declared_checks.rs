@@ -43,13 +43,19 @@ impl DeclaredChecks {
     }
 }
 
-/// The message with every number as `#`: the measured one changes with the parts.
+/// The message with every number as `#`, its sign with it: the measured one
+/// changes with the parts. The hyphen of a name such as `M8-40` is no sign.
 fn without_numbers(message: &str) -> String {
     let mut text = String::with_capacity(message.len());
     let mut chars = message.chars().peekable();
     while let Some(char) = chars.next() {
         if !char.is_ascii_digit() {
-            text.push(char);
+            let signs = char == '-'
+                && !text.ends_with(|before: char| before.is_alphanumeric() || before == '#')
+                && chars.peek().is_some_and(char::is_ascii_digit);
+            if !signs {
+                text.push(char);
+            }
             continue;
         }
         text.push('#');
