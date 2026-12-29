@@ -21,9 +21,10 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   behind, it selects that one and names the opening under it. Until now it told nothing of the
   opening.
 - A click on a part joined to another with **Union**, or on a hole, slot or lever of it, tells what
-  that is and what it is for, as before it was joined, also after the file is opened again. Where
-  nothing was said of it, the click says that a body was joined there. Until now the card told
-  only the part it was joined to.
+  that is and what it is for, as before it was joined, also after the file is opened again and
+  where it ends flush with the other part. Where nothing was said of it, the click says that a
+  body was joined there. Until now the card told only the part it was joined to, and it still
+  does for a joined loft, sweep, sheet metal part or imported body.
 - The answer to an edit of a program tells when only a joint changed: one taken away or added
   beside another of the same two parts, or one of another kind, fastener or `max_gap`, such as a
   screw turned into `kind="none"`. Until now it said that nothing changed. In a report,

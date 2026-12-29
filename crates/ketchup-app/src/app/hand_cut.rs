@@ -106,7 +106,8 @@ impl KetchupApp {
     /// The cut or the joined body the picked face comes from. An edge is of the one beside it;
     /// where two meet, of the round cut, as a hole in the floor of a pocket. A joined body is told
     /// as the part it was, with the features the program gave that. Of a part the program gave
-    /// features, a joined body nothing is kept of may be one of those.
+    /// features, a joined body nothing is kept of may be one of those. A face that bodies ending
+    /// flush share is of the one at `point`, where it was clicked.
     pub(super) fn made_by_hand(
         &self,
         snapshot: &Snapshot,
@@ -119,9 +120,18 @@ impl KetchupApp {
         let ExactBodyPackage::Graph(package) = solid else {
             return None;
         };
+        let clicked = point.filter(|_| faces.len() == 1);
         let made = (faces.iter())
             .filter_map(|face| {
-                let origin = package.graph.origin_of_face(&face.corners, PICK_MATCH_MM)?;
+                let whole = package.graph.origin_of_face(&face.corners, PICK_MATCH_MM);
+                let origin = match clicked {
+                    Some(point) if whole.as_ref().is_none_or(|whole| whole.cut.is_none()) => {
+                        (package.graph)
+                            .origin_at(&face.corners, point, PICK_MATCH_MM)
+                            .or(whole)
+                    }
+                    _ => whole,
+                }?;
                 let feature_id = match (&origin.cut, origin.joined.last()) {
                     (Some(cut), _) => cut.feature_id,
                     (None, Some(with)) => with.feature_id,
