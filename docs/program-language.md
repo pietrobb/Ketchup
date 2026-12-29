@@ -81,7 +81,12 @@ without `min_wall`, or for the inner corners alone when no cutter gets in or rea
 one is not known: the other side says `not checked` and why. So it does an issue of a condition the
 program states in only one of the two (`expect_motion()`, `expect_gap()` and the other `expect` functions, a
 free space, `snap_fit()`, a deleted `thermal_check()`), or that after the edit covers less of the travel, leaves
-the part out or asks for less: deleting or easing a failing condition puts nothing right. So it does for `carries` when a report has `status: not_verified` there: whether that
+the part out or asks for less: deleting or easing a failing condition puts nothing right. So it does an
+issue whose limit the edit eased (a lower `min_wall`, a larger `corner_radius`, a `snap_fit()` no longer
+`repeated`), even where the edit moved the machining too: whether the old limit is kept now is not
+measured, and `after` gives both limits. So it does one the edit accepted with `accept_limit()`: `after`
+gives the accepted value, the limit and the reason. A limit an edit raises brings what then fails as
+`added`, and a drill or cutter that fits puts right what lacked it. So it does for `carries` when a report has `status: not_verified` there: whether that
 support carries is not known (`missing` says why), so it is neither lost nor counted, and the
 loads of the other supports are those without it. So too where what hangs from or leans on the
 part that rests may not: its loads are those without it. And so where a load is not known (an

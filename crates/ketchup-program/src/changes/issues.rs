@@ -295,6 +295,23 @@ pub(super) fn issue_changes(
                 not_checked(&mut said[side], why);
             }
         }
+        // One now accepted, or under an eased limit, is not put right either.
+        if row.missing() == Some(1)
+            && !unmade
+            && !came_or_went(&row)
+            && let Some(&part) = row.about.parts.first()
+        {
+            let accepted =
+                (after.bom.limits_accepted.iter()).find(|accepted| accepted.is_of(issue, part));
+            let [was, is] = [0, 1].map(|side| unchecked[side].get(part));
+            if let Some(accepted) = accepted {
+                unmade = true;
+                said[1] = Some(accepted.told());
+            } else if let Some(why) = is.zip(was).and_then(|(is, was)| is.eased(issue.kind, was)) {
+                unmade = true;
+                not_checked(&mut said[1], why);
+            }
+        }
         // Nor does a condition the program no longer states, or no more so.
         if let Some(side) = row.missing().filter(|_| !came_or_went(&row)) {
             let reports = [before, after];

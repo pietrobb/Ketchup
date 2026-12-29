@@ -92,6 +92,7 @@ pub(crate) enum Why {
         space: String,
         tags: BTreeSet<String>,
     },
+    OneUse,
 }
 
 impl fmt::Display for Why {
@@ -134,6 +135,7 @@ impl fmt::Display for Why {
                     tags.join(", ")
                 )
             }
+            Self::OneUse => write!(f, "snap_fit() asks for one use, not for repeated=True"),
         }
     }
 }
@@ -342,37 +344,38 @@ pub(crate) fn looked(
     stated: &[Stated; 2],
 ) -> Looked {
     let (here, there, later) = (&stated[side], &stated[1 - side], side == 1);
-    let named = |mut names: Box<dyn Iterator<Item = &String> + '_>, what: &'static str| {
-        let Some(name) = &told.subject else {
-            return Looked::Yes;
-        };
-        if names.any(|stated| stated == name) {
-            Looked::Yes
-        } else {
+    let not_stated = |what: &'static str| {
+        (told.subject.as_ref()).map_or(Looked::Yes, |name| {
             Looked::No(Why::NotStated {
                 what,
                 name: name.clone(),
             })
-        }
+        })
     };
     match told.kind {
         MOTION_BLOCKED => here.motion(there, told, parts, later),
         "expectation_failed" => here.expectation(there, told, later),
         FREE_SPACE_OCCUPIED => here.space(told, parts),
         SNAP_FIT_FAILED => {
-            let tongues = &reports[side].snap_fit.tongues;
-            named(
-                Box::new(tongues.iter().map(|check| &check.name)),
-                "the check snap_fit()",
-            )
+            let repeated = |side: usize| {
+                let mut tongues = reports[side].snap_fit.tongues.iter();
+                let tongue = tongues.find(|check| Some(&check.name) == told.subject.as_ref());
+                tongue.map(|check| check.repeated)
+            };
+            match (repeated(side), repeated(1 - side)) {
+                (None, _) => not_stated("the check snap_fit()"),
+                (Some(false), Some(true)) if later => Looked::No(Why::OneUse),
+                _ => Looked::Yes,
+            }
         }
         // A build-up names no part, so one that is new came with the edit.
         THERMAL_FAILED if later => {
-            let buildups = &reports[side].thermal.buildups;
-            named(
-                Box::new(buildups.iter().map(|check| &check.name)),
-                "the check thermal_check()",
-            )
+            let mut buildups = reports[side].thermal.buildups.iter();
+            if buildups.any(|check| Some(&check.name) == told.subject.as_ref()) {
+                Looked::Yes
+            } else {
+                not_stated("the check thermal_check()")
+            }
         }
         _ => Looked::Yes,
     }

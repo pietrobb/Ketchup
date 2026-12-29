@@ -86,6 +86,35 @@ pub struct LimitAccepted {
     pub assumes: Option<String>,
 }
 
+impl LimitAccepted {
+    /// Whether it is what `told`, an issue of `part`, tells of.
+    pub(crate) fn is_of(&self, told: &Issue, part: &str) -> bool {
+        let one = &self.accepted;
+        let operations: Vec<&str> = one.operations.iter().map(String::as_str).collect();
+        let place = place(&operations, one.side);
+        let face = one.face.as_deref().or(self.wall_to.as_deref());
+        one.kind == told.kind
+            && (one.part == part || self.also_in.contains(part))
+            && (told.subject.as_ref()).is_some_and(|subject| {
+                *subject == place.clone() + &to_face(face)
+                    // Like findings of several operations are one issue.
+                    || subject.split(", ").any(|name| name == place)
+            })
+    }
+
+    /// What was accepted, in place of the issue it leaves out.
+    pub(crate) fn told(&self) -> String {
+        let limit = (self.limit_mm).map_or_else(String::new, |limit| {
+            format!(" against the limit of {} mm", text(limit))
+        });
+        format!(
+            "accepted, not put right: accept_limit() takes {} mm{limit} as meant ({})",
+            text(self.measured_mm),
+            self.accepted.reason
+        )
+    }
+}
+
 /// A limit missed at an operation, or between two.
 #[derive(Clone)]
 pub(crate) struct Miss {
@@ -103,6 +132,12 @@ fn to_face(face: Option<&str>) -> String {
     face.map_or_else(String::new, |face| format!(" to {face}"))
 }
 
+/// The `operations`, which are in order, and the side of them.
+fn place(operations: &[&str], side: Option<WallSide>) -> String {
+    let side = side.map_or_else(String::new, |side| format!(" {}", side.name()));
+    operations.join(" and ") + &side
+}
+
 impl Miss {
     /// The operations, the side and the face it is at, whatever was measured
     /// there.
@@ -112,10 +147,9 @@ impl Miss {
 
     /// The operations and the side it is at.
     pub fn place(&self) -> String {
-        let mut operations = self.operations.clone();
+        let mut operations: Vec<&str> = self.operations.iter().map(String::as_str).collect();
         operations.sort_unstable();
-        let side = (self.side).map_or_else(String::new, |side| format!(" {}", side.name()));
-        operations.join(" and ") + &side
+        place(&operations, self.side)
     }
 
     /// The declaration that accepts this one, for its hint.
