@@ -447,13 +447,14 @@ mod tests {
                 harness.step();
             }
             assert_eq!(told(harness.state(), &part), [FIRST], "{case}");
-            std::thread::sleep(std::time::Duration::from_millis(1100));
-            harness.step();
             crate::tests::shell::step_until(
                 &mut harness,
                 std::time::Duration::from_secs(60),
                 "the copy was not written",
-                |app| app.file.activity.checkpointing.is_none(),
+                |app| {
+                    app.viewer_prep.recovery_behind.is_none()
+                        && app.file.activity.checkpointing.is_none()
+                },
             );
             drop(harness);
             let mut opened = KetchupApp::new();
