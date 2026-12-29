@@ -209,13 +209,15 @@ impl KeptFeatures {
         }
         let copied = (copies.iter())
             .flat_map(|copy| {
-                let of = places.get(&copy.original()).into_iter().flatten();
+                let of = places.get(&copy.original_root()).into_iter().flatten();
                 of.filter(|place| shown_at(place.replaced_at, copy.original_at))
-                    .map(|place| KeptPlace {
-                        path: copy.path_of(&place.path),
-                        shape: place.shape,
-                        copied_at: copy.made_at,
-                        replaced_at: copy.replaced_at,
+                    .filter_map(|place| {
+                        Some(KeptPlace {
+                            path: copy.path_of(&place.path)?,
+                            shape: place.shape,
+                            copied_at: copy.made_at,
+                            replaced_at: copy.replaced_at,
+                        })
                     })
             })
             .collect::<Vec<_>>();

@@ -127,6 +127,7 @@ mod model_dimension_tool;
 #[cfg(test)]
 #[path = "app/model_dimension_tool_tests.rs"]
 mod model_dimension_tool_tests;
+mod moved_parts;
 pub(crate) mod new_outline;
 pub(crate) mod object_pick;
 #[cfg(test)]

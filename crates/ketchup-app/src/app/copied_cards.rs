@@ -1,7 +1,9 @@
-//! A copy of a part is for the same thing as the part. The program described only the parts it
-//! made, so once an edit by hand detached it, a part made later as a copy is told by the one it
-//! is a copy of. Which one that is, is kept beside the model for as long as Undo reaches it.
+//! A copy of a part is for the same thing as the part, and so is the part itself once it is put
+//! into a component or out of one. The program described only the parts it made, so once an edit
+//! by hand detached it, a part made or moved later is told by the one it is a copy of or was.
+//! Which one that is, is kept beside the model for as long as Undo reaches it.
 use super::kept_cards::{CardsUnread, KeptCards, KeptFeatures, follow_edit, shown_at};
+use super::moved_parts::rebased;
 use super::part_card::ProgramCard;
 use crate::*;
 use ketchup_application::copies::CopySource;
@@ -26,11 +28,11 @@ impl ToldParts {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct CopiedPart {
-    part: u64,
+    part: InstancePath,
     /// The revision that made it.
     pub(super) made_at: u64,
-    /// The part of the program it is a copy of, as it was at `original_at`.
-    original: u64,
+    /// The part of the program it is a copy of or was, at `original_at`.
+    original: InstancePath,
     pub(super) original_at: u64,
     /// The revision that made another part under its ID; see `kept_cards`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -38,26 +40,26 @@ pub(super) struct CopiedPart {
 }
 
 impl CopiedPart {
-    pub(super) const fn original(&self) -> OccurrenceId {
-        OccurrenceId(self.original)
+    /// The part of the document the original is or lies in.
+    pub(super) const fn original_root(&self) -> OccurrenceId {
+        self.original.root_occurrence()
     }
 
-    /// The path in the copy of what is at `path` in the original.
-    pub(super) fn path_of(&self, path: &InstancePath) -> InstancePath {
-        let copy = InstancePath::root(OccurrenceId(self.part));
-        (path.steps().iter()).fold(copy, |path, step| path.with_step(*step))
+    /// The path in the copy of what is at `path` in the original; none for what is not in it.
+    pub(super) fn path_of(&self, path: &InstancePath) -> Option<InstancePath> {
+        rebased(path, &self.original, &self.part)
     }
 }
 
 /// The copies there were at `revision`; of two made under one ID the later one.
-fn copies_at(copies: &[CopiedPart], revision: u64) -> BTreeMap<u64, &CopiedPart> {
-    let mut found = BTreeMap::<u64, &CopiedPart>::new();
+fn copies_at(copies: &[CopiedPart], revision: u64) -> BTreeMap<&InstancePath, &CopiedPart> {
+    let mut found = BTreeMap::<&InstancePath, &CopiedPart>::new();
     for copy in copies {
         if copy.made_at <= revision
             && shown_at(copy.replaced_at, revision)
             && (found.get(&copy.part)).is_none_or(|other| other.made_at <= copy.made_at)
         {
-            found.insert(copy.part, copy);
+            found.insert(&copy.part, copy);
         }
     }
     found
@@ -92,9 +94,16 @@ impl KetchupApp {
             return;
         }
         let earlier = self.kept_told_parts();
-        cards.retain(|path, _| !copies.contains_key(&path.root_occurrence().0));
         let mut told = BTreeMap::<u64, BTreeMap<OccurrenceId, Vec<_>>>::new();
+        // One that holds others comes before them.
         for copy in copies.into_values() {
+            let held = (cards.range(copy.part.clone()..))
+                .map(|(path, _)| path.clone())
+                .take_while(|path| copy.part.is_prefix_of(path))
+                .collect::<Vec<_>>();
+            for path in held {
+                cards.remove(&path);
+            }
             let told = told.entry(copy.original_at).or_insert_with(|| {
                 let lost = earlier
                     .iter()
@@ -107,8 +116,10 @@ impl KetchupApp {
                 }
                 parts
             });
-            let original = told.get(&copy.original()).into_iter().flatten();
-            cards.extend(original.map(|(path, card)| (copy.path_of(path), card.clone())));
+            let original = told.get(&copy.original_root()).into_iter().flatten();
+            cards.extend(
+                original.filter_map(|(path, card)| Some((copy.path_of(path)?, card.clone()))),
+            );
         }
     }
 
@@ -161,10 +172,14 @@ impl KetchupApp {
         self.store_kept(TOLD_PATH, &kept);
     }
 
-    /// After an edit from `before`: a new part of the shape of others is told as they are, when
-    /// the same is said of all of them. Which one was copied, only the copying itself knows; see
-    /// [`Self::keep_originals_of_copies`].
-    pub(super) fn copied_parts_follow_edit(&mut self, before: &Snapshot) {
+    /// After an edit from `before`: a part it `moved` is told as it was. A new part of the shape
+    /// of others is told as they are, when the same is said of all of them. Which one was copied,
+    /// only the copying itself knows; see [`Self::keep_originals_of_copies`].
+    pub(super) fn copied_parts_follow_edit(
+        &mut self,
+        before: &Snapshot,
+        moved: &BTreeMap<InstancePath, InstancePath>,
+    ) {
         if self.document.current_rule_program().is_some() || self.program_owned_until().is_none() {
             return;
         }
@@ -182,12 +197,24 @@ impl KetchupApp {
         });
         let mut changed = copies.len() != count;
         for copy in &mut copies {
-            let path = InstancePath::root(OccurrenceId(copy.part));
-            changed |= follow_edit(&path, &mut copy.replaced_at, before, &after);
+            changed |= follow_edit(&copy.part, &mut copy.replaced_at, before, &after);
         }
+        if !moved.is_empty() {
+            let pairs = (moved.iter())
+                .map(|(from, to)| (to.clone(), from.clone()))
+                .collect();
+            add_copies(
+                &mut copies,
+                &pairs,
+                before.revision_id(),
+                after.revision_id(),
+            );
+            changed = true;
+        }
+        let moved = (moved.values().map(InstancePath::root_occurrence)).collect::<BTreeSet<_>>();
         let mut made = BTreeMap::<DefinitionId, Vec<OccurrenceId>>::new();
         for part in after.occurrences() {
-            if before.occurrence(part.id()).is_none() {
+            if before.occurrence(part.id()).is_none() && !moved.contains(&part.id()) {
                 made.entry(part.definition_id())
                     .or_default()
                     .push(part.id());
@@ -209,7 +236,10 @@ impl KetchupApp {
                 else {
                     continue;
                 };
-                let pairs = parts.into_iter().map(|part| (part, original)).collect();
+                let original = InstancePath::root(original);
+                let pairs = (parts.into_iter())
+                    .map(|part| (InstancePath::root(part), original.clone()))
+                    .collect();
                 add_copies(
                     &mut copies,
                     &pairs,
@@ -266,7 +296,7 @@ impl KetchupApp {
         let made_at = now.revision_id();
         let mut copies = self.kept_or_empty::<Vec<CopiedPart>>(PATH);
         copies.retain(|copy| {
-            copy.made_at != made_at || !originals.contains_key(&OccurrenceId(copy.part))
+            copy.made_at != made_at || !originals.contains_key(&copy.part.root_occurrence())
         });
         // Another program may have made the part since it was picked. After a cut the copy itself
         // can have its ID.
@@ -279,38 +309,53 @@ impl KetchupApp {
         };
         let (still, gone): (BTreeMap<_, _>, BTreeMap<_, _>) =
             (originals.iter()).partition(|(_, original)| is_still(original));
-        add_copies(&mut copies, &still, made_at, made_at);
-        add_copies(&mut copies, &gone, source.revision_id(), made_at);
+        let paths = |parts: BTreeMap<&OccurrenceId, &OccurrenceId>| {
+            (parts.into_iter())
+                .map(|(part, original)| (InstancePath::root(*part), InstancePath::root(*original)))
+                .collect::<BTreeMap<_, _>>()
+        };
+        add_copies(&mut copies, &paths(still), made_at, made_at);
+        add_copies(&mut copies, &paths(gone), source.revision_id(), made_at);
         self.store_kept(PATH, &copies);
     }
 }
 
 /// Adds the copies made at `made_at`, by their originals at `original_at`. A copy of a copy is one
-/// of the part the program made.
+/// of the part the program made, and so is each copy the original holds.
 fn add_copies(
     copies: &mut Vec<CopiedPart>,
-    originals: &BTreeMap<OccurrenceId, OccurrenceId>,
+    originals: &BTreeMap<InstancePath, InstancePath>,
     original_at: u64,
     made_at: u64,
 ) {
-    let made = {
-        let before = copies_at(copies, original_at);
-        (originals.iter())
-            .map(|(part, original)| {
-                let (original, original_at) = (before.get(&original.0))
-                    .map_or((original.0, original_at), |copy| {
-                        (copy.original, copy.original_at)
-                    });
-                CopiedPart {
-                    part: part.0,
-                    made_at,
-                    original,
-                    original_at,
-                    replaced_at: None,
-                }
-            })
-            .collect::<Vec<_>>()
+    let mut made = Vec::new();
+    let before = copies_at(copies, original_at);
+    let mut add = |part: InstancePath, original: InstancePath, original_at: u64| {
+        made.push(CopiedPart {
+            part,
+            made_at,
+            original,
+            original_at,
+            replaced_at: None,
+        });
     };
+    for (part, original) in originals {
+        let copied = (original.prefixes().rev()).find_map(|path| before.get(&path).copied());
+        let of_program = copied.and_then(|copy| {
+            let path = rebased(original, &copy.part, &copy.original)?;
+            Some((path, copy.original_at))
+        });
+        let (of, at) = of_program.unwrap_or_else(|| (original.clone(), original_at));
+        add(part.clone(), of, at);
+        let held = (before.range::<InstancePath, _>(original..))
+            .take_while(|(path, _)| original.is_prefix_of(path))
+            .filter(|(path, _)| **path != original);
+        for (path, copy) in held {
+            if let Some(part) = rebased(path, original, part) {
+                add(part, copy.original.clone(), copy.original_at);
+            }
+        }
+    }
     copies.extend(made);
 }
 
@@ -320,6 +365,7 @@ mod tests {
     use crate::drawn_shape::tests::evaluate_exact;
     use crate::live_bridge::LiveBridge;
     use crate::*;
+    use ketchup_assistant::sidecar::AssistantStructureChange;
     use serde_json::{Value, json};
 
     const LID: [&str; 2] = ["Kryt svorkovnice", "Chráni svorky."];
@@ -617,6 +663,15 @@ plain = box("doska", (20, 30, 40), at=(300, 0, 0))
         ]))
         .expect("made");
         assert_eq!(title(&app, "ktora"), None);
+        // In one component they are still told apart.
+        make_component(&mut app, ["noha", "doraz"]);
+        for (name, expected) in [("noha", FOOT[0]), ("doraz", "Doraz")] {
+            let mut scene = app.document.current().scene_query().into_iter();
+            let part = scene.find(|part| part.occurrence_name == name);
+            let path = part.expect(name).instance_path;
+            assert!(!path.is_root(), "{name}");
+            assert_eq!(app.part_card(&path).title.as_deref(), Some(expected));
+        }
     }
 
     /// The program loses the group cut out of it and still owns the rest.
@@ -683,6 +738,155 @@ plain = box("doska", (20, 30, 40), at=(300, 0, 0))
         duplicate(&mut app, "celok");
         assert_eq!(told(&mut app), lids(2));
         assert_eq!(told(&mut reopened(&mut app)), lids(2));
+    }
+
+    fn make_component(app: &mut KetchupApp, names: [&str; 2]) {
+        select(app, names[0]);
+        app.selection.select_occurrence(id(app, names[1]), true);
+        assert!(app.make_component(), "{}", app.digest);
+    }
+
+    fn explode(app: &mut KetchupApp, name: &str) {
+        select(app, name);
+        assert!(app.ungroup_selected(), "{}", app.digest);
+    }
+
+    /// The change as a connected AI makes it.
+    fn restructure(app: &mut KetchupApp, change: AssistantStructureChange) {
+        app.queue_window_edit(
+            AssistantCadEditOperation::Structure { change },
+            "digest-mirror-created",
+            None,
+        );
+        app.finish_window_edit();
+    }
+
+    /// The lid, wherever in the model it is.
+    fn path_of_lid(app: &KetchupApp) -> InstancePath {
+        let mut scene = app.document.current().scene_query().into_iter();
+        let lid = scene.find(|part| part.occurrence_name == "kryt");
+        lid.expect("lid").instance_path
+    }
+
+    /// Review run 1971: the same part said that nothing describes it once it was put into a
+    /// component or a component was taken apart.
+    #[test]
+    fn a_part_put_into_a_component_or_out_of_it_tells_what_it_did() {
+        const COMPONENT: &str = "spare = box(\"podlozka\", (20, 20, 5), at=(0, 300, 0))\n\
+                                 component(\"celok\", [lid, spare])\n";
+        const GROUP: &str = "spare = box(\"podlozka\", (20, 20, 5), at=(0, 300, 0))\n\
+                             group(\"celok\", [lid, spare])\n";
+        type Change = fn(&mut KetchupApp);
+        let ways: [(&str, &str, usize, Change); 7] = [
+            ("Make component", "", 1, |app| {
+                make_component(app, ["kryt", "doska"]);
+            }),
+            ("Make component of a component", COMPONENT, 1, |app| {
+                make_component(app, ["celok", "doska"]);
+            }),
+            ("Explode", COMPONENT, 1, |app| explode(app, "celok")),
+            ("Make component and Explode", "", 1, |app| {
+                make_component(app, ["kryt", "doska"]);
+                assert!(app.ungroup_selected(), "{}", app.digest);
+            }),
+            ("Duplicate of a component made", "", 2, |app| {
+                make_component(app, ["kryt", "doska"]);
+                assert!(app.duplicate_selection(), "{}", app.digest);
+            }),
+            ("make_component of an AI", GROUP, 1, |app| {
+                let group = app.document.current().groups().next().expect("group").id();
+                restructure(
+                    app,
+                    AssistantStructureChange::MakeComponent {
+                        group_id: group.0,
+                        name: "zostava".to_owned(),
+                    },
+                );
+            }),
+            ("explode_component of an AI", COMPONENT, 1, |app| {
+                let occurrence_id = id(app, "celok").0;
+                restructure(
+                    app,
+                    AssistantStructureChange::ExplodeComponent {
+                        occurrence_id,
+                        group_id: 900,
+                    },
+                );
+            }),
+        ];
+        let mut found = Vec::new();
+        let mut expected = Vec::new();
+        for (way, more, count, change) in ways {
+            for detached in [false, true] {
+                // An AI changes the program instead while it owns the parts.
+                if way.ends_with("AI") && !detached {
+                    continue;
+                }
+                let mut app = app(&source(more));
+                if detached {
+                    detach(&mut app);
+                }
+                evaluate_exact(&mut app);
+                let steps = app.undo_step_count();
+                let before = path_of_lid(&app);
+                change(&mut app);
+                assert_ne!(path_of_lid(&app), before, "{way}: {}", app.digest);
+                assert!(app.document.current_rule_program().is_none(), "{way}");
+                let made = app.undo_step_count() - steps;
+                found.push((way, detached, "made", told(&mut app)));
+                for _ in 0..made {
+                    assert!(app.undo(), "{}", app.digest);
+                }
+                found.push((way, detached, "undone", told(&mut app)));
+                for _ in 0..made {
+                    assert!(app.redo(), "{}", app.digest);
+                }
+                found.push((way, detached, "done again", told(&mut app)));
+                found.push((way, detached, "opened", told(&mut reopened(&mut app))));
+                for (when, count) in [
+                    ("made", count),
+                    ("undone", 1),
+                    ("done again", count),
+                    ("opened", count),
+                ] {
+                    expected.push((way, detached, when, lids(count)));
+                }
+            }
+        }
+        let wrong = (found.iter().zip(&expected))
+            .filter(|(found, expected)| found != expected)
+            .map(|(found, _)| found)
+            .collect::<Vec<_>>();
+        assert!(
+            wrong.is_empty(),
+            "{} of {}: {wrong:#?}",
+            wrong.len(),
+            found.len()
+        );
+        assert_eq!(found.len(), expected.len());
+    }
+
+    #[test]
+    fn a_note_typed_for_one_part_goes_into_a_component_and_out_of_it_with_the_part() {
+        let mut app = app(&source(""));
+        let lid = path_of_lid(&app);
+        assert!(app.set_viewer_occurrence_note(&lid, "Len tento"));
+        let notes = |app: &KetchupApp| app.part_card(&path_of_lid(app)).notes;
+        let mut found = vec![("typed", notes(&app))];
+        make_component(&mut app, ["kryt", "doska"]);
+        found.push(("in a component", notes(&app)));
+        assert!(app.ungroup_selected(), "{}", app.digest);
+        found.push(("out of it", notes(&app)));
+        assert!(app.undo() && app.undo(), "{}", app.digest);
+        found.push(("undone", notes(&app)));
+        assert!(app.redo(), "{}", app.digest);
+        found.push(("in it again", notes(&app)));
+        assert!(app.redo(), "{}", app.digest);
+        found.push(("out of it again", notes(&app)));
+        found.push(("opened", notes(&reopened(&mut app))));
+        for (when, notes) in found {
+            assert_eq!(notes, ["Len tento"], "{when}");
+        }
     }
 
     #[test]

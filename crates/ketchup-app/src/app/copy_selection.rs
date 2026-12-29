@@ -654,7 +654,7 @@ fn step_beside(step: f64) -> Result<Transform, Rejection> {
 }
 
 /// Whether parts of one shape placed by `a` and `b` lie in each other.
-fn same_place(a: Transform, b: Transform) -> bool {
+pub(super) fn same_place(a: Transform, b: Transform) -> bool {
     let entries = a.matrix().iter().zip(b.matrix());
     entries.fold(0.0_f64, |most, (a, b)| most.max((a - b).abs())) <= DEFAULT_LINEAR_TOLERANCE_MM
 }
