@@ -15,7 +15,7 @@ use crate::stated::{Looked, looked};
 use crate::thermal::{THERMAL_FAILED, THERMAL_NOT_VERIFIED};
 use crate::validate::{
     COLLISION_UNVERIFIED, HOLE_UNVERIFIED, HOLE_WALL_TOO_THIN, Issue, JOINT_UNVERIFIED,
-    PURCHASED_ASSEMBLY_CONTACT, Severity,
+    JOINT_WITHOUT_CONTACT, MEMBER_NOT_CARRIED, PURCHASED_ASSEMBLY_CONTACT, Severity,
 };
 use crate::workshop::{
     CUTTER_TOO_WIDE, DRILL_MISSING, INNER_CORNER_TOO_TIGHT, TOOL_TOO_SHORT, Unchecked,
@@ -27,7 +27,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const COLLISION: &str = "collision";
 const FLOATING_PART: &str = "floating_part";
-const MEMBER_NOT_CARRIED: &str = "member_not_carried";
 const NO_CUTTER: &str = "no cutter gets in or reaches the floor, which is told first";
 const NO_TOOL: &str = "no tool of the workshop fits, which is told first";
 
@@ -38,7 +37,7 @@ fn open_kinds(kind: &str) -> &'static [&'static str] {
         COLLISION | PURCHASED_ASSEMBLY_CONTACT | NEAR_GAP => {
             &[COLLISION_UNVERIFIED, NEAR_GAP_UNVERIFIED]
         }
-        "joint_without_contact" => &[JOINT_UNVERIFIED],
+        JOINT_WITHOUT_CONTACT => &[JOINT_UNVERIFIED],
         "expectation_failed" => &[EXPECTATION_UNVERIFIED],
         MOTION_BLOCKED => &[MOTION_UNVERIFIED],
         FREE_SPACE_OCCUPIED => &[FREE_SPACE_UNVERIFIED],
@@ -68,6 +67,9 @@ fn is_open(issue: &Issue) -> bool {
         || (issue.kind == MEMBER_NOT_CARRIED && issue.severity == Severity::Warning)
 }
 
+/// The kinds that are about two parts under the name of what is stated of them.
+const OF_A_PAIR: [&str; 3] = [MOTION_BLOCKED, JOINT_WITHOUT_CONTACT, JOINT_UNVERIFIED];
+
 /// The kinds that are about one hole, whose open check names all of a part.
 const OF_ONE_HOLE: [&str; 3] = [
     "hole_breaks_through",
@@ -77,9 +79,12 @@ const OF_ONE_HOLE: [&str; 3] = [
 
 /// Whether a subject tells issues of `kind` apart, where a part was `renamed`
 /// too: the name of a condition may hold the part's. Like holes are one issue,
-/// which stays that issue when one of them goes.
+/// which stays that issue when one of them goes, and so are the joints of a pair,
+/// which are all as far apart.
 fn told_apart(kind: &str, renamed: bool) -> bool {
-    const JOINED: [&str; 4] = [
+    const JOINED: [&str; 6] = [
+        JOINT_WITHOUT_CONTACT,
+        JOINT_UNVERIFIED,
         DRILL_MISSING,
         TOOL_TOO_SHORT,
         CUTTER_TOO_WIDE,
@@ -271,7 +276,7 @@ pub(super) fn issue_changes(
             match issue.kind {
                 // The least volume the boxes prove, then that of the solids.
                 COLLISION => !issue.parts.iter().any(&edited),
-                NEAR_GAP | "joint_without_contact" | "expectation_failed" => {
+                NEAR_GAP | JOINT_WITHOUT_CONTACT | "expectation_failed" => {
                     measured.otherwise(&row.about.parts)
                 }
                 _ => false,
@@ -315,7 +320,8 @@ pub(super) fn issue_changes(
         // Nor does a condition the program no longer states, or no more so.
         if let Some(side) = row.missing().filter(|_| !came_or_went(&row)) {
             let reports = [before, after];
-            match looked(side, issue, &row.about.parts, reports, &stated) {
+            let pair = measured.pair(&row.about.parts);
+            match looked(side, issue, &row.about.parts, reports, &stated, pair) {
                 Looked::Yes => {}
                 Looked::No(why) => {
                     unmade = true;
@@ -331,7 +337,7 @@ pub(super) fn issue_changes(
                             .collect();
                         parts.sort_unstable();
                         kind && other.subject.as_ref().is_some_and(|s| names.contains(s))
-                            && (other.kind != MOTION_BLOCKED || parts == row.about.parts)
+                            && (!OF_A_PAIR.contains(&other.kind) || parts == row.about.parts)
                     });
                     if let Some(found) = found {
                         unmade = true;
@@ -443,6 +449,12 @@ impl Measured {
             pair.iter().all(|part| parts.contains(&part.as_str()))
                 && (self.relations[1].get(pair)).is_some_and(|is| !comparable(was, is))
         })
+    }
+
+    /// How the two `parts` sit in each report.
+    fn pair(&self, parts: &[&str]) -> [Option<&Relation>; 2] {
+        let pair = <[&str; 2]>::try_from(parts).map(|pair| pair.map(ToOwned::to_owned));
+        [0, 1].map(|side| self.relations[side].get(pair.as_ref().ok()?))
     }
 
     /// Whether a pair of `parts` was not measured in the report `side`, whose

@@ -80,8 +80,10 @@ short tool) that one of the reports could not make for the part, as after a `sub
 without `min_wall`, or for the inner corners alone when no cutter gets in or reaches, or a finish of
 one is not known: the other side says `not checked` and why. So it does an issue of a condition the
 program states in only one of the two (`expect_motion()`, `expect_gap()` and the other `expect` functions, a
-free space, `snap_fit()`, a deleted `thermal_check()`), or that after the edit covers less of the travel, leaves
-the part out or asks for less: deleting or easing a failing condition puts nothing right. So it does an
+free space, a `joint()` whose parts are too far apart, `load_path()`, `snap_fit()`, a deleted
+`thermal_check()`), or that after the edit covers less of the travel, leaves the part out, asks for less or
+allows a larger `max_gap`: deleting or easing a failing condition puts nothing right. A failed `check()`
+alone is `removed` also when its call was deleted: one that holds leaves no trace. So it does an
 issue whose limit the edit eased (a lower `min_wall`, a larger `corner_radius`, a `snap_fit()` no longer
 `repeated`), even where the edit moved the machining too: whether the old limit is kept now is not
 measured, and `after` gives both limits. So it does one the edit accepted with `accept_limit()`: `after`

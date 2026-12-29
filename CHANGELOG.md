@@ -39,8 +39,9 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 - An edit of a program that deletes or eases a failing condition is no longer told as one that
   put it right. Without `expect_motion()` a door may still hit the post in its way, so the answer
   says that the motion was not checked and why. So it does for `expect_gap()` and the other
-  `expect` functions, free spaces, `snap_fit()` and `thermal_check()`, and for a condition that
-  covers less of the travel, leaves the part out or asks for a smaller clearance.
+  `expect` functions, free spaces, `snap_fit()` and `thermal_check()`, for a `joint()` between parts
+  too far apart that is deleted or gets a larger `max_gap`, for `load_path()`, and for a condition
+  that covers less of the travel, leaves the part out or asks for a smaller clearance.
 
 ## 0.7.1 — 2026-12-29
 

@@ -4,14 +4,17 @@
 //! failing `expect_motion()` read as one that cleared the way).
 
 use crate::Report;
+use crate::changes::unmeasured;
 use crate::clearance::{FREE_SPACE_OCCUPIED, FreeSpace};
 use crate::eval::number_text;
 use crate::expect::{Expectation, Measure};
 use crate::model::ProgramModel;
 use crate::motion::{MOTION_BLOCKED, covers};
+use crate::relations::{OverlapStatus, Relation, RelationJoint, RelationKind};
 use crate::snap_fit::SNAP_FIT_FAILED;
 use crate::thermal::THERMAL_FAILED;
-use crate::validate::Issue;
+use crate::validate::{Issue, JOINT_WITHOUT_CONTACT, MEMBER_NOT_CARRIED};
+use ketchup_model::tolerance::CONTACT_FIT_MM;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -52,6 +55,8 @@ pub(crate) struct Stated {
     spaces: Vec<FreeSpace>,
     /// The tags of every part, when a free space counts only some parts.
     tags: BTreeMap<String, BTreeSet<String>>,
+    /// The parts a `load_path()` holds to be carried.
+    members: BTreeSet<String>,
 }
 
 /// Whether a report without an issue looked for it.
@@ -91,6 +96,12 @@ pub(crate) enum Why {
     NotCounted {
         space: String,
         tags: BTreeSet<String>,
+    },
+    NoMember(String),
+    WiderGap {
+        joint: String,
+        allowed_mm: f64,
+        asked_mm: f64,
     },
     OneUse,
 }
@@ -135,6 +146,17 @@ impl fmt::Display for Why {
                     tags.join(", ")
                 )
             }
+            Self::NoMember(part) => write!(f, "{part} is in no load_path()"),
+            Self::WiderGap {
+                joint,
+                allowed_mm,
+                asked_mm,
+            } => write!(
+                f,
+                "the joint {joint:?} allows a gap of {} mm, not {} mm",
+                number_text(*allowed_mm),
+                number_text(*asked_mm)
+            ),
             Self::OneUse => write!(f, "snap_fit() asks for one use, not for repeated=True"),
         }
     }
@@ -170,6 +192,10 @@ impl Stated {
                 .filter(|_| tagged)
                 .map(|part| (part.name.clone(), part.tags.clone()))
                 .collect(),
+            members: (model.parts.iter())
+                .filter(|part| model.load_paths.iter().any(|path| path.member(part)))
+                .map(|part| part.name.clone())
+                .collect(),
         }
     }
 
@@ -179,6 +205,7 @@ impl Stated {
             *names = names.iter().map(|name| now(name)).collect();
         };
         let mut stated = self.clone();
+        names(&mut stated.members);
         for motion in &mut stated.motions {
             names(&mut motion.moving);
             for held in &mut motion.held {
@@ -333,15 +360,69 @@ impl Stated {
     }
 }
 
+/// Whether the solids of the pair are known to be no further apart than `gap_mm`.
+/// Those that meet at an edge are not joined by a face.
+fn within(relation: &Relation, gap_mm: f64) -> bool {
+    !unmeasured(relation)
+        && match relation.kind {
+            RelationKind::Contact => true,
+            RelationKind::Overlap => relation.status != Some(OverlapStatus::BoxesOnly),
+            RelationKind::Gap => {
+                (relation.gap_mm).is_some_and(|gap| gap <= gap_mm + CONTACT_FIT_MM)
+            }
+            RelationKind::Touch => false,
+        }
+}
+
+/// Whether the pair, whose joint of `there` failed, is held to as small a gap `here`.
+fn joint(here: Option<&Relation>, there: Option<&Relation>, told: &Issue, later: bool) -> Looked {
+    let allowed_mm = |joint: &RelationJoint| joint.max_gap_mm.unwrap_or(0.0);
+    let narrower = |a: &&RelationJoint, b: &&RelationJoint| allowed_mm(a).total_cmp(&allowed_mm(b));
+    // Of joints called alike, the narrowest is the first to fail.
+    let asked = (there.iter())
+        .flat_map(|relation| &relation.joints)
+        .filter(|joint| Some(&joint.name) == told.subject.as_ref())
+        .min_by(narrower);
+    let Some(asked) = asked else {
+        return Looked::Yes;
+    };
+    let stated = here.map_or(&[][..], |relation| &relation.joints);
+    // An edit that asks for more brings what then fails.
+    let enough: Vec<&RelationJoint> = (stated.iter())
+        .filter(|joint| !later || allowed_mm(joint) <= allowed_mm(asked))
+        .collect();
+    if enough.iter().any(|joint| joint.name == asked.name) {
+        Looked::Yes
+    } else if !enough.is_empty() {
+        Looked::Under(enough.iter().map(|joint| joint.name.clone()).collect())
+    } else if let Some(joint) = stated.iter().min_by(narrower) {
+        if here.is_some_and(|relation| within(relation, allowed_mm(asked))) {
+            Looked::Yes
+        } else {
+            Looked::No(Why::WiderGap {
+                joint: joint.name.clone(),
+                allowed_mm: allowed_mm(joint),
+                asked_mm: allowed_mm(asked),
+            })
+        }
+    } else {
+        Looked::No(Why::NotStated {
+            what: "the joint",
+            name: asked.name.clone(),
+        })
+    }
+}
+
 /// Whether the report `side` (0 before, 1 after), which has no issue like `told`
 /// of the other one, looked for it between `parts`, by the names they have now
-/// as those in `stated`.
+/// as those in `stated`. `pair`: how they sit in each report, if they are two.
 pub(crate) fn looked(
     side: usize,
     told: &Issue,
     parts: &[&str],
     reports: [&Report; 2],
     stated: &[Stated; 2],
+    pair: [Option<&Relation>; 2],
 ) -> Looked {
     let (here, there, later) = (&stated[side], &stated[1 - side], side == 1);
     let not_stated = |what: &'static str| {
@@ -356,6 +437,12 @@ pub(crate) fn looked(
         MOTION_BLOCKED => here.motion(there, told, parts, later),
         "expectation_failed" => here.expectation(there, told, later),
         FREE_SPACE_OCCUPIED => here.space(told, parts),
+        MEMBER_NOT_CARRIED => (parts.iter())
+            .find(|&&part| !here.members.contains(part))
+            .map_or(Looked::Yes, |&part| {
+                Looked::No(Why::NoMember(part.to_owned()))
+            }),
+        JOINT_WITHOUT_CONTACT => joint(pair[side], pair[1 - side], told, later),
         SNAP_FIT_FAILED => {
             let repeated = |side: usize| {
                 let mut tongues = reports[side].snap_fit.tongues.iter();

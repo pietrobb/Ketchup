@@ -183,7 +183,7 @@ fn on_boxes(relation: &Relation) -> bool {
 
 /// Whether how the two parts sit was not measured on their solids, which may
 /// sit otherwise than the relation says.
-fn unmeasured(relation: &Relation) -> bool {
+pub(crate) fn unmeasured(relation: &Relation) -> bool {
     match relation.kind {
         RelationKind::Overlap => matches!(
             relation.status,

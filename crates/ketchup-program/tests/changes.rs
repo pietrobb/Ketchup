@@ -3045,7 +3045,7 @@ fn a_build_up_is_told_as_repaired_or_spoiled_only_by_what_both_reports_checked()
 /// less, read as one that put it right.
 #[test]
 fn a_failing_condition_no_longer_stated_is_not_told_as_put_right() {
-    use ChangeKind::{Added, NotComparable, Removed};
+    use ChangeKind::{Added, Changed, NotComparable, Removed};
     const PARTS: &str = "a = box('a', (100, 100, 100), grounded=True)
 b = box('b', (100, 100, 100), at=(102, 0, 0), grounded=True, tags=['shelf'])
 ";
@@ -3057,8 +3057,14 @@ b = box('b', (100, 100, 100), at=(102, 0, 0), grounded=True, tags=['shelf'])
     let tongue = format!(
         "{clip}snap_fit('lid', clip, root=(0, 0, 4), tip=(0, 9.6, 4), bend=(1, 0, 0), deflection=0.7, layers=(0, 1, 0))\n"
     );
+    let joint = |rest: &str| format!("joint(a, b, kind='glue'{rest})\n");
+    let glued = with(&joint(""));
     let failed = "expectation_failed";
     let occupied = "free_space_occupied";
+    let apart = "joint_without_contact";
+    let carried = with("load_path(only='shelf')\n")
+        .replace("at=(102, 0, 0), grounded=True", "at=(102, 0, 50)");
+    let loose = "member_not_carried";
     for (what, kind, before, after, change, says) in [
         (
             "gap deleted",
@@ -3180,6 +3186,122 @@ b = box('b', (100, 100, 100), at=(102, 0, 0), grounded=True, tags=['shelf'])
             NotComparable,
             "is not stated",
         ),
+        (
+            "joint deleted",
+            apart,
+            glued.clone(),
+            with(""),
+            NotComparable,
+            "is not stated",
+        ),
+        (
+            "joint stated",
+            apart,
+            with(""),
+            glued.clone(),
+            NotComparable,
+            "is not stated",
+        ),
+        (
+            "joint of a wider gap",
+            apart,
+            glued.clone(),
+            with(&joint(", max_gap=2")),
+            NotComparable,
+            "allows a gap of 2 mm, not 0 mm",
+        ),
+        (
+            "joint of a narrower gap",
+            apart,
+            with(&joint(", max_gap=2")),
+            glued.clone(),
+            Added,
+            "",
+        ),
+        (
+            "parts put together",
+            apart,
+            glued.clone(),
+            glued.replace("(102,", "(100,"),
+            Removed,
+            "",
+        ),
+        (
+            "parts put together, a wider gap",
+            apart,
+            glued.clone(),
+            with(&joint(", max_gap=2")).replace("(102,", "(100,"),
+            Removed,
+            "",
+        ),
+        (
+            "parts closer, but not as close as was asked",
+            apart,
+            glued.clone(),
+            with(&joint(", max_gap=2")).replace("(102,", "(101,"),
+            NotComparable,
+            "allows a gap of 2 mm, not 0 mm",
+        ),
+        (
+            "joint named otherwise, still failing",
+            apart,
+            glued.clone(),
+            with(&joint(", name='edge'")),
+            Changed,
+            "joint edge connects",
+        ),
+        (
+            "joint named otherwise, parts put together",
+            apart,
+            glued.clone(),
+            with(&joint(", name='edge'")).replace("(102,", "(100,"),
+            Removed,
+            "",
+        ),
+        (
+            "one of two failing joints deleted",
+            apart,
+            with(&format!(
+                "{}{}",
+                joint(", name='edge'"),
+                joint(", name='face'")
+            )),
+            with(&joint(", name='face'")),
+            NotComparable,
+            "joint face connects",
+        ),
+        (
+            "load path deleted",
+            loose,
+            carried.clone(),
+            carried.replace("load_path(only='shelf')\n", ""),
+            NotComparable,
+            "b is in no load_path()",
+        ),
+        (
+            "member ignored",
+            loose,
+            carried.clone(),
+            carried.replace("only='shelf'", "only='shelf', ignore=[b]"),
+            NotComparable,
+            "b is in no load_path()",
+        ),
+        (
+            "member put on the floor",
+            loose,
+            carried.clone(),
+            carried.replace("0, 50)", "0, 0)"),
+            Removed,
+            "",
+        ),
+        (
+            "part and joint gone",
+            apart,
+            glued.clone(),
+            PARTS.lines().next().unwrap().to_owned(),
+            Removed,
+            "",
+        ),
     ] {
         let changes = between(&before, &after);
         let rows = told(&changes, kind);
@@ -3191,5 +3313,23 @@ b = box('b', (100, 100, 100), at=(102, 0, 0), grounded=True, tags=['shelf'])
                 "{what}: {was:?} {is:?}"
             );
         }
+    }
+
+    // The name a joint is given holds those of its parts, which the edit changed.
+    let renames = Renames::from([("b".to_owned(), "c".to_owned())]);
+    let renamed = |source: &str| source.replace("box('b'", "box('c'");
+    let wider = with(&joint(", max_gap=2"));
+    for (after, change) in [
+        (glued.clone(), Changed),
+        (glued.replace("(102,", "(100,"), Removed),
+        (wider.clone(), NotComparable),
+        (wider.replace("(102,", "(100,"), Removed),
+        (with(""), NotComparable),
+    ] {
+        let after = renamed(&after);
+        let changes = ReportChanges::between(&report(&glued), &renames, &report(&after));
+        let rows = told(&changes, apart);
+        assert_eq!(rows.len(), 1, "{after}: {changes:#?}");
+        assert_eq!(rows[0].0, change, "{after}: {rows:#?}");
     }
 }

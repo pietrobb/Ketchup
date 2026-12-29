@@ -123,7 +123,7 @@ pub struct Issue {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub where_mm: Option<([f64; 3], [f64; 3])>,
     pub hint: String,
-    /// The name of the condition, motion or free space the issue is about, the
+    /// The name of the condition, joint, motion or free space the issue is about, the
     /// same whether its check found something or was left open; or the
     /// operations of the part it is about, whatever was measured there.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -928,6 +928,12 @@ pub(crate) const HOLE_WALL_TOO_THIN: &str = "hole_wall_too_thin";
 /// whether it reaches from one to the other.
 pub const JOINT_UNVERIFIED: &str = "joint_unverified";
 
+/// Issue kind of a part of a `load_path()` that does not pass its weight down.
+pub(crate) const MEMBER_NOT_CARRIED: &str = "member_not_carried";
+
+/// Issue kind of a joint whose parts are further apart than it allows.
+pub(crate) const JOINT_WITHOUT_CONTACT: &str = "joint_without_contact";
+
 /// Whether the solids of `a` and `b` are known to be as far apart as their
 /// boxes, or to overlap, without measuring them.
 pub(crate) fn boxes_settle(a: &Part, b: &Part) -> bool {
@@ -1014,7 +1020,7 @@ fn joints<'a>(
         let (severity, kind, message, hint) = match why {
             Some(why) => (
                 Severity::Error,
-                "joint_without_contact",
+                JOINT_WITHOUT_CONTACT,
                 format!(
                     "joint {} connects {} and {}, but {why} (allowed gap {} mm)",
                     joint.name, a.name, b.name, joint.max_gap_mm
@@ -1033,7 +1039,7 @@ fn joints<'a>(
         };
         issues.push(Issue {
             source_lines: Vec::new(),
-            subject: None,
+            subject: Some(joint.name.clone()),
             severity,
             kind,
             parts: joint.parts.to_vec(),
