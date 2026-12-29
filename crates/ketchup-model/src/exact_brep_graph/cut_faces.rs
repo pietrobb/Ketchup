@@ -1,5 +1,6 @@
-//! Which cut of a body made one of its faces, read from the graph the body is built by. The names
-//! of the faces do not tell: after a cut every face of the body is of the last one.
+//! Which cut of a body made one of its faces, or which Union brought it, read from the graph the
+//! body is built by. The names of the faces do not tell: after a cut every face of the body is of
+//! the last one.
 use super::bounds::{planar_geometry_contains, planar_geometry_distance};
 use super::{
     ExactBRepBooleanOperation, ExactBRepGraph, ExactBRepLinearInterval, ExactBRepNodeId,
@@ -41,9 +42,19 @@ pub struct SinceCut {
     pub finish_mm: f64,
 }
 
+/// What a face of a body comes from, when that is not the body itself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FaceOrigin {
+    Cut(CutOfFace),
+    /// Another body, joined by this feature.
+    Joined(FeatureId),
+}
+
 /// What made a face.
 enum Made {
     Cut(CutOfFace),
+    /// A body joined by this feature.
+    Joined(FeatureId),
     /// The body itself, before anything was cut.
     Body,
 }
@@ -300,10 +311,20 @@ fn placement(matrix_bits: &[u64; 16]) -> Option<Transform> {
 }
 
 impl ExactBRepGraph {
-    /// The latest cut with a wall or a floor the whole face with triangles of these `corners` lies
-    /// on, in the coordinates of the definition; `None` for a face of the body itself.
+    /// The cut [`Self::origin_of_face`] finds.
     #[must_use]
     pub fn cut_of_face(&self, corners: &[[f64; 3]], tolerance_mm: f64) -> Option<CutOfFace> {
+        match self.origin_of_face(corners, tolerance_mm)? {
+            FaceOrigin::Cut(cut) => Some(cut),
+            FaceOrigin::Joined(_) => None,
+        }
+    }
+
+    /// The latest cut with a wall or a floor the whole face with triangles of these `corners` lies
+    /// on, in the coordinates of the definition, else the innermost joined body it is of; `None`
+    /// for a face of the body itself and one that several bodies share.
+    #[must_use]
+    pub fn origin_of_face(&self, corners: &[[f64; 3]], tolerance_mm: f64) -> Option<FaceOrigin> {
         let last = self.nodes.last()?.id;
         let face = Face::new(corners)?;
         // A wall can have been moved to where the body has a face, so what the face lies on as it
@@ -313,7 +334,8 @@ impl ExactBRepGraph {
             self.made_within(last, face.clone(), unmoved, aside, tolerance_mm)
         })?;
         match made {
-            Made::Cut(cut) => Some(cut),
+            Made::Cut(cut) => Some(FaceOrigin::Cut(cut)),
+            Made::Joined(feature_id) => Some(FaceOrigin::Joined(feature_id)),
             Made::Body => None,
         }
     }
@@ -329,6 +351,7 @@ impl ExactBRepGraph {
         let mut since = SinceCut::default();
         let mut placements = Vec::new();
         let mut of_body = false;
+        let mut joined = None;
         loop {
             let node = self.nodes.get(at.index())?;
             let sought = Sought {
@@ -373,7 +396,9 @@ impl ExactBRepGraph {
                     blind: None,
                     since,
                 }),
-                ExactBRepOperation::Boolean { tool, .. } => {
+                ExactBRepOperation::Boolean {
+                    operation, tool, ..
+                } => {
                     match self.made_within(*tool, face.clone(), moved.clone(), aside, tolerance_mm)
                     {
                         Some(Made::Cut(found)) => Some(CutOfFace {
@@ -384,8 +409,17 @@ impl ExactBRepGraph {
                             },
                             ..found
                         }),
-                        Some(Made::Body) => {
-                            of_body = true;
+                        Some(within @ (Made::Body | Made::Joined(_))) => {
+                            let by = match within {
+                                Made::Joined(inner) => Some(inner),
+                                _ => matches!(operation, ExactBRepBooleanOperation::Union)
+                                    .then_some(FeatureId(node.source_feature_id)),
+                            };
+                            if by.is_some() && joined.is_none_or(|other| Some(other) == by) {
+                                joined = by;
+                            } else {
+                                of_body = true;
+                            }
                             None
                         }
                         None => None,
@@ -395,6 +429,16 @@ impl ExactBRepGraph {
                     profile, interval, ..
                 } => {
                     of_body |= self.swept(*profile, *interval, true, false, &sought);
+                    None
+                }
+                ExactBRepOperation::Revolve {
+                    profile,
+                    axis_start_bits,
+                    axis_end_bits,
+                    ..
+                } => {
+                    let axis = [axis_start_bits, axis_end_bits].map(|end| end.map(f64::from_bits));
+                    of_body |= self.turned(*profile, axis, &sought);
                     None
                 }
                 _ => None,
@@ -426,7 +470,11 @@ impl ExactBRepGraph {
             }
             // The body it changes comes first.
             let Some(target) = node.operation.dependencies().first().copied() else {
-                return of_body.then_some(Made::Body);
+                return if of_body {
+                    Some(Made::Body)
+                } else {
+                    joined.map(Made::Joined)
+                };
             };
             at = target;
         }
@@ -476,6 +524,41 @@ impl ExactBRepGraph {
                 }),
             _ => false,
         }
+    }
+
+    /// Whether the face lies on the surface `profile` leaves when it is turned about `axis`, not on
+    /// an end of less than a whole turn.
+    fn turned(
+        &self,
+        profile: ExactBRepProfileId,
+        [start, end]: [[f64; 2]; 2],
+        sought: &Sought<'_>,
+    ) -> bool {
+        let Some(profile) = self.profile(profile) else {
+            return false;
+        };
+        let [dx, dy] = [end[0] - start[0], end[1] - start[1]];
+        let length = dx.hypot(dy);
+        let along = [dx / length, dy / length];
+        let [origin, x_axis, y_axis, normal] = profile.frame().to_vectors();
+        (sought.face.corners.iter()).all(|corner| {
+            let relative = sub(*corner, origin);
+            let [x, y] = [
+                dot(relative, x_axis) - start[0],
+                dot(relative, y_axis) - start[1],
+            ];
+            let height = x * along[0] + y * along[1];
+            let radius = (x * along[1] - y * along[0]).hypot(dot(relative, normal));
+            // The outline lies on one side of the axis.
+            [radius, -radius].into_iter().any(|radius| {
+                let turned_back = [
+                    start[0] + height * along[0] + radius * along[1],
+                    start[1] + height * along[1] - radius * along[0],
+                ];
+                planar_geometry_distance(&profile.geometry, turned_back)
+                    .is_some_and(|distance| distance <= sought.tolerance_mm)
+            })
+        })
     }
 
     fn profile(&self, id: ExactBRepProfileId) -> Option<&ExactBRepProfile> {

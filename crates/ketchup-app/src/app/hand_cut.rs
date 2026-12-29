@@ -1,12 +1,14 @@
 //! What a click says of a hole, slot or other cut no program made: one drilled or pushed into the
 //! part in the window, or by a connected AI. The document tells what it is and how big; there is
-//! nothing to tell what it is for.
+//! nothing to tell what it is for. A body joined with Union is told as the part it was, see
+//! `joined_bodies`.
 use super::feature_card::FeatureCard;
+use super::part_card::ProgramCard;
 use crate::live_bridge::program_pick;
 use crate::transform_operation::resolved;
 use crate::*;
 use ketchup_geometry::linalg::dot;
-use ketchup_model::exact_brep_graph::{CutOfFace, ExactBRepGraph};
+use ketchup_model::exact_brep_graph::{CutOfFace, ExactBRepGraph, FaceOrigin};
 use ketchup_model::exact_product::ExactBodyPackage;
 use ketchup_model::tolerance::PICK_MATCH_MM;
 use ketchup_model::topology::TopologicalElementRef;
@@ -90,31 +92,60 @@ fn reach(graph: &ExactBRepGraph, solid: &ExactBodyPackage, cut: &CutOfFace) -> R
 }
 
 impl KetchupApp {
-    /// The cut the picked face comes from. An edge is of the one cut beside it; where two meet,
-    /// of the round one, as a hole in the floor of a pocket.
-    pub(super) fn cut_by_hand(
+    /// The cut or the joined body the picked face comes from. An edge is of the one beside it;
+    /// where two meet, of the round cut, as a hole in the floor of a pocket. Of a part the program
+    /// gave features, a joined body nothing is kept of may be one of those.
+    pub(super) fn made_by_hand(
         &self,
         snapshot: &Snapshot,
         path: &InstancePath,
         reference: &TopologicalElementRef,
+        has_features: bool,
     ) -> Option<FeatureCard> {
         let (solid, faces) = program_pick::picked_faces(self, snapshot, path, reference)?;
         let ExactBodyPackage::Graph(package) = solid else {
             return None;
         };
-        let cuts = (faces.iter())
-            .filter_map(|face| package.graph.cut_of_face(&face.corners, PICK_MATCH_MM))
+        let origins = (faces.iter())
+            .filter_map(|face| package.graph.origin_of_face(&face.corners, PICK_MATCH_MM))
             .collect::<Vec<_>>();
-        let the_one = |found: &[CutOfFace]| {
+        let feature_of = |origin: &FaceOrigin| match origin {
+            FaceOrigin::Cut(cut) => cut.feature_id,
+            FaceOrigin::Joined(feature_id) => *feature_id,
+        };
+        let the_one = |found: &[FaceOrigin]| {
             let first = *found.first()?;
             (found.iter())
-                .all(|other| other.feature_id == first.feature_id)
+                .all(|other| feature_of(other) == feature_of(&first))
                 .then_some(first)
         };
-        let cut = the_one(&cuts).or_else(|| {
-            let round = cuts.iter().filter(|cut| cut.diameter_mm.is_some());
+        let origin = the_one(&origins).or_else(|| {
+            let round = (origins.iter()).filter(
+                |origin| matches!(origin, FaceOrigin::Cut(cut) if cut.diameter_mm.is_some()),
+            );
             the_one(&round.copied().collect::<Vec<_>>())
         })?;
+        let cut = match origin {
+            FaceOrigin::Cut(cut) => cut,
+            FaceOrigin::Joined(feature_id) => {
+                let (body, card) = match self.joined_body(feature_id) {
+                    Some(joined) => joined,
+                    None if has_features => return None,
+                    None => (
+                        snapshot.feature(feature_id)?.name().to_owned(),
+                        ProgramCard::default(),
+                    ),
+                };
+                return Some(FeatureCard {
+                    body,
+                    kind: CardKind::Joined,
+                    size_mm: [0.0; 3],
+                    title: card.title,
+                    note: card.note,
+                    by_hand: true,
+                });
+            }
+        };
         let feature = snapshot.feature(cut.feature_id)?;
         let placed = resolved(snapshot, path)?.world_transform;
         // A tool pushed through a face reaches past it, and a stretched part has other sizes.

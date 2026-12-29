@@ -1,7 +1,7 @@
 //! What the clicked face or edge belongs to: the body that was cut out of the part or joined to
 //! it, or the hole, pocket or cut. A face of the part itself has none; of bodies that end flush
 //! and share a face it is the one clicked. They stay when an edit detaches the program. A cut
-//! made by hand is told by the document, see `hand_cut`.
+//! made or a body joined by hand is told by the document, see `hand_cut`.
 use super::kept_cards::CardsUnread;
 use crate::app_state::ExactCacheKey;
 use crate::live_bridge::program_pick;
@@ -19,7 +19,8 @@ pub(crate) struct FeatureCard {
     pub(crate) size_mm: [f64; 3],
     pub(crate) title: Option<String>,
     pub(crate) note: Option<String>,
-    /// Made by an edit, not by the program: `body` is then the name of the document's feature.
+    /// Made by an edit, not by the program: `body` is then the name of the document's feature,
+    /// or of the part that was joined.
     pub(crate) by_hand: bool,
 }
 
@@ -111,10 +112,13 @@ impl KetchupApp {
                     Err(CardsUnread::Pending | CardsUnread::Failed) => return None,
                 };
                 let made = kept.of(&snapshot, path, target.reference.definition_id);
-                // A solid still as the program made it has nothing cut by hand.
+                // A solid still as the program made it has nothing made by hand.
                 let changed = made.is_none_or(|(_, as_built)| !as_built);
                 (made.and_then(|(part, as_built)| read(part, as_built))).unwrap_or_else(|| {
-                    (changed.then(|| self.cut_by_hand(&snapshot, path, &target.reference)))?
+                    let has_features = made.is_some();
+                    (changed.then(|| {
+                        self.made_by_hand(&snapshot, path, &target.reference, has_features)
+                    }))?
                 })
             }
         };
@@ -181,11 +185,8 @@ impl KetchupApp {
         line: impl FnOnce(String) -> String,
     ) {
         let kind = self.feature_kind_line(&card);
-        let name = if card.by_hand {
-            kind.clone()
-        } else {
-            card.title.as_ref().unwrap_or(&card.body).clone()
-        };
+        let untitled = if card.by_hand { &kind } else { &card.body };
+        let name = card.title.as_ref().unwrap_or(untitled).clone();
         ui.add(egui::Label::new(egui::RichText::new(line(name)).strong()).wrap());
         if card.title.is_none() && !card.by_hand {
             ui.add(egui::Label::new(kind).wrap());
@@ -2569,6 +2570,162 @@ box("plain", (20, 30, 40), at=(200, 0, 0))
                 assert_cut_told(&mut app, "hole", "feature-kind-hole", sizes, &at);
             }
         }
+    }
+
+    /// Joins the part named `tool` to the one named `target` with Model > Union.
+    fn join_by_hand(app: &mut KetchupApp, target: &str, tool: &str) {
+        let snapshot = app.document.current();
+        let named = |name: &str| {
+            let mut parts = snapshot.occurrences();
+            parts.find(|part| part.name() == name).expect(name).id()
+        };
+        let (target, tool) = (named(target), named(tool));
+        app.dispatch_command(AppCommand::SolidUnion);
+        assert!(app.headless_select_solid_tool_operand(target, false));
+        assert!(
+            app.headless_select_solid_tool_operand(tool, false),
+            "{}",
+            app.digest
+        );
+        assert!(
+            app.confirm_occurrence_operation_preview() || app.wait_for_confirmation(),
+            "{}",
+            app.digest
+        );
+        app.finish_window_edit();
+        app.cancel_or_deselect(false);
+        evaluate_exact(app);
+        assert!(app.document.current_rule_program().is_none());
+        assert!(app.document.current().occurrence(tool).is_none());
+    }
+
+    /// Review run 1939: a click on a part joined to another by hand told only of the other one.
+    #[test]
+    fn a_part_joined_by_hand_still_tells_what_it_is() {
+        const SLOT_TOLD: &str = r#"
+slot = box("strbina", (30, 6, 20), at=(10, 20, -5), tool=True)
+describe(slot, title="Vetracia štrbina", note="Odvádza teplo od zdroja.")
+subtract(lid, slot)
+"#;
+        for cut in ["", SLOT_TOLD] {
+            let mut app = app(&format!(
+                r#"
+lid = box("kryt", (100, 60, 10))
+describe(lid, title="Kryt svorkovnice")
+{cut}
+lever = box("packa", (20, 10, 15), at=(70, 10, 10))
+describe(lever, title="Páčka západky", note="Zatlačením sa kryt uvoľní.")
+hook = box("zubok", (4, 10, 5), at=(90, 10, 18))
+describe(hook, title="Zúbok západky", note="Zapadne pod hranu krabice.")
+box("nicnehovori", (10, 10, 5), at=(10, 40, 10))
+"#
+            ));
+            // Each Union copies the features of both bodies.
+            join_by_hand(&mut app, "packa", "zubok");
+            join_by_hand(&mut app, "kryt", "packa");
+            join_by_hand(&mut app, "kryt", "nicnehovori");
+            assert_joined_told(&mut app, !cut.is_empty(), "joined");
+            assert!(app.undo() && app.undo() && app.undo());
+            assert!(app.redo() && app.redo() && app.redo());
+            evaluate_exact(&mut app);
+            assert_joined_told(&mut app, !cut.is_empty(), "after Undo and Redo");
+
+            let folder = tempfile::tempdir().expect("folder");
+            let path = folder.path().join("card.ketchup");
+            assert!(app.save_document_to(&path), "{}", app.digest);
+            drop(app);
+            let mut opened = KetchupApp::new();
+            assert!(opened.open_document_from(&path), "{}", opened.digest);
+            evaluate_exact(&mut opened);
+            assert_joined_told(&mut opened, !cut.is_empty(), "after opening the file");
+        }
+    }
+
+    fn assert_joined_told(app: &mut KetchupApp, has_slot: bool, when: &str) {
+        let mut expected = vec![
+            ([70.0, 15.0, 17.5], [-1.0, 0.0, 0.0], vec![LEVER[0]]),
+            ([80.0, 15.0, 25.0], [0.0, 0.0, 1.0], vec![LEVER[0]]),
+            ([94.0, 15.0, 20.5], [1.0, 0.0, 0.0], vec![HOOK[0]]),
+            ([0.0, 30.0, 5.0], [-1.0, 0.0, 0.0], vec![]),
+            ([f64::NAN, f64::NAN, 10.0], [0.0, 0.0, 1.0], vec![]),
+        ];
+        if has_slot {
+            expected.push(([25.0, 20.0, 5.0], [0.0, 1.0, 0.0], vec![SLOT[0]]));
+        }
+        for (point, normal, expected) in expected {
+            let at = format!("{when}, slot {has_slot}: {point:?}");
+            let locator = face(app, point, normal);
+            assert!(app.select_topological_locator(locator), "{at}");
+            assert_eq!(shown(app), expected, "{at}");
+            let path = app.selected_instance_paths().first().expect("part").clone();
+            assert_eq!(app.part_card(&path).title.as_deref(), Some(LID), "{at}");
+        }
+        // Nothing was said of this one.
+        let locator = face(app, [15.0, 45.0, 15.0], [0.0, 0.0, 1.0]);
+        assert!(app.select_topological_locator(locator));
+        assert_cut_told(app, "joined_body", "feature-kind-joined", ["", ""], when);
+        let read = LiveBridge::selected_context(app)["card"]["feature"].clone();
+        assert_eq!(read["body"], "nicnehovori", "{when}");
+    }
+
+    /// Undo gives the number of the Union again, to one of another part.
+    #[test]
+    fn a_part_joined_by_hand_after_undo_is_not_told_as_the_one_joined_before() {
+        let mut app = app(r#"
+lid = box("kryt", (100, 60, 10))
+describe(lid, title="Kryt svorkovnice")
+lever = box("packa", (20, 10, 15), at=(70, 10, 10))
+describe(lever, title="Páčka západky", note="Zatlačením sa kryt uvoľní.")
+hook = box("zubok", (4, 10, 5), at=(10, 10, 10))
+describe(hook, title="Zúbok západky", note="Zapadne pod hranu krabice.")
+"#);
+        join_by_hand(&mut app, "kryt", "packa");
+        let union = |app: &KetchupApp| {
+            app.document
+                .current()
+                .features()
+                .last()
+                .map(|feature| feature.id())
+        };
+        let first = union(&app);
+        assert!(app.undo());
+        evaluate_exact(&mut app);
+        join_by_hand(&mut app, "kryt", "zubok");
+        assert_eq!(union(&app), first);
+        let locator = face(&app, [12.0, 15.0, 15.0], [0.0, 0.0, 1.0]);
+        assert!(app.select_topological_locator(locator));
+        assert_eq!(shown(&mut app), [HOOK[0]]);
+    }
+
+    /// A note typed in the window stands in place of the program's, also once the part is joined.
+    #[test]
+    fn a_turned_knob_joined_by_hand_is_told_with_the_note_typed_for_it() {
+        let mut app = app(r#"
+lid = box("kryt", (100, 60, 10))
+describe(lid, title="Kryt svorkovnice")
+knob = revolve("gombik", profile=[(0, 0), (8, 0), (5, 12), (0, 12)], axis=[(0, 0), (0, 1)], at=(50, 30, 10))
+describe(knob, title="Gombík", note="Program.")
+"#);
+        let snapshot = app.document.current();
+        let mut parts = snapshot.occurrences();
+        let knob = parts.find(|part| part.name() == "gombik").expect("knob");
+        assert!(app.set_viewer_occurrence_note(&InstancePath::root(knob.id()), "Otáča sa ním."));
+        join_by_hand(&mut app, "kryt", "gombik");
+        let scene = app.document.current().scene_query();
+        let block = scene.first().expect("part").instance_path.root_occurrence();
+        let mut told = 0;
+        for (centre, face) in faces(&app, block) {
+            assert!(app.select_topological_locator(face));
+            let read = LiveBridge::selected_context(&app)["card"]["feature"].clone();
+            if centre[2] > 10.1 {
+                told += 1;
+                assert_eq!(read["title"], "Gombík", "{centre:?}");
+                assert_eq!(read["note"], "Otáča sa ním.", "{centre:?}");
+            } else {
+                assert!(read.is_null(), "{centre:?}: {read}");
+            }
+        }
+        assert!(told >= 2, "the side and the top of the knob: {told}");
     }
 
     #[test]

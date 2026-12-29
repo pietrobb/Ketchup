@@ -449,6 +449,14 @@ impl Snapshot {
         solid_tool_result_feature_count(&self.product, target_feature_id, tool_feature_id)
     }
 
+    /// Each feature of the two bodies of `plan` with its copy in the body `plan` makes of them.
+    pub fn solid_tool_feature_copies(
+        &self,
+        plan: &SolidToolPlan,
+    ) -> Result<Vec<(FeatureId, FeatureId)>, CanonicalError> {
+        solid_tool_feature_copies(self, plan)
+    }
+
     #[must_use]
     pub fn units(&self) -> UnitSystem {
         self.product.units

@@ -103,6 +103,7 @@ pub(crate) mod import_file;
 #[cfg(test)]
 #[path = "app/interactive_house_tests.rs"]
 mod interactive_house_tests;
+mod joined_bodies;
 pub(crate) mod joints_ui;
 #[cfg(test)]
 #[path = "app/joints_ui_tests.rs"]

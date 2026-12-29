@@ -59,6 +59,12 @@ impl KetchupApp {
             .map(|package| body_volume_mm3(package));
         let nothing = (self.catalog).refusal("digest-solid-tool-removes-nothing");
         let result = source.result_definition_id;
+        let joined = (preview.solid_tool_plan.as_ref()).and_then(|plan| match &plan.command {
+            CanonicalCommand::ApplySolidTool(plan) => {
+                Some(self.joined_bodies_after(&snapshot, plan))
+            }
+            _ => None,
+        });
         let committed = self.commit_checked_solid_batch(&preview.batch, result, |candidate| {
             let removes = uncut_mm3.is_none_or(|uncut_mm3| {
                 (candidate.volume_mm3()).is_none_or(|left| uncut_mm3 - left > ROUNDING * uncut_mm3)
@@ -66,6 +72,9 @@ impl KetchupApp {
             if removes { Ok(()) } else { Err(nothing) }
         });
         if committed {
+            if let Some(joined) = joined {
+                self.keep_joined_bodies(&joined);
+            }
             self.clear_ephemeral_edit_state();
             self.reconcile_selection();
             if let Some(selection) = preview.selection_after {
