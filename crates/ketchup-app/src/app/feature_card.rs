@@ -2736,6 +2736,112 @@ box("nicnehovori", (10, 10, 5), at=(10, 40, 10))
         }
     }
 
+    /// Review run 1944: the tops of a lid and of a lever set flush with it become one face, and a
+    /// click on the lever told only the lid.
+    #[test]
+    fn a_click_on_a_face_shared_with_a_part_joined_by_hand_names_the_one_under_it() {
+        const LID_SLOT: &str = r#"
+opening = box("strbina_kryt", (30, 6, 20), at=(10, 20, -5), tool=True)
+describe(opening, title="Vetracia štrbina", note="Odvádza teplo od zdroja.")
+subtract(lid, opening)
+"#;
+        let told = [
+            format!("title=\"{}\", note=\"{}\"", LEVER[0], LEVER[1]),
+            format!("title=\"{}\", note=\"{}\"", HOOK[0], HOOK[1]),
+        ];
+        let beside = format!(
+            r#"
+lever = box("packa", (20, 40, 10), at=(100, 0, 0))
+describe(lever, {})
+hook = box("zubok", (10, 20, 10), at=(120, 10, 0))
+describe(hook, {})
+union(lever, hook)
+"#,
+            told[0], told[1]
+        );
+        // A button that fills its opening, one through the lid and one in a blind recess.
+        let button = |depth: f64| {
+            format!(
+                "seat = box(\"sedlo\", (20, 20, 20), at=(60, 30, {}), tool=True)\nsubtract(lid, seat)\nbutton = box(\"packa\", (20, 20, {depth}), at=(60, 30, {}))\ndescribe(button, {})\n",
+                if depth < 10.0 { 10.0 - depth } else { -5.0 },
+                10.0 - depth,
+                told[0]
+            )
+        };
+        let on_lever = vec![
+            ([110.0, 30.0, 10.0], vec![LEVER[0]]),
+            ([125.0, 20.0, 10.0], vec![HOOK[0]]),
+            ([50.0, 40.0, 10.0], vec![]),
+        ];
+        let on_button = vec![
+            ([70.0, 40.0, 10.0], vec![LEVER[0]]),
+            ([50.0, 40.0, 10.0], vec![]),
+        ];
+        let mut found = Vec::new();
+        let mut expected = Vec::new();
+        for (case, cut, joined, clicks) in [
+            ("beside", "", &beside, &on_lever),
+            ("beside, slot in the lid", LID_SLOT, &beside, &on_lever),
+            ("through the lid", "", &button(10.0), &on_button),
+            ("in a recess", "", &button(6.0), &on_button),
+        ] {
+            let mut app = app(&format!(
+                "lid = box(\"kryt\", (100, 60, 10))\ndescribe(lid, title=\"{LID}\")\n{cut}{joined}"
+            ));
+            join_by_hand(&mut app, "kryt", "packa");
+            let folder = tempfile::tempdir().expect("folder");
+            let path = folder.path().join("card.ketchup");
+            assert!(app.save_document_to(&path), "{}", app.digest);
+            let mut opened = KetchupApp::new();
+            assert!(opened.open_document_from(&path), "{}", opened.digest);
+            evaluate_exact(&mut opened);
+            for (mut app, when) in [(app, "joined"), (opened, "after opening the file")] {
+                // The one face of all of them.
+                let top = face(&app, [f64::NAN, f64::NAN, 10.0], [0.0, 0.0, 1.0]);
+                for (point, body) in clicks {
+                    app.selection.clear();
+                    click_in_window(&mut app, *point);
+                    assert!(app.selection.pointed.is_some(), "{case}, {when}: {point:?}");
+                    found.push((case, when, *point, shown(&mut app)));
+                    expected.push((case, when, *point, body.clone()));
+                }
+                // Not clicked: nothing tells which of them is meant.
+                app.selection.clear();
+                assert!(app.select_topological_locator(top));
+                if case.starts_with("beside") {
+                    assert_eq!(shown(&mut app), Vec::<&str>::new(), "{case}, {when}");
+                }
+            }
+        }
+        assert_eq!(found, expected);
+    }
+
+    #[test]
+    fn a_click_on_a_round_wall_shared_with_a_part_joined_by_hand_names_the_one_under_it() {
+        let circle = r#"[["a", (-10, 0), (10, 0), {"center": (0, 0)}], ["b", (10, 0), (-10, 0), {"center": (0, 0)}]]"#;
+        let half = r#"[["a", (-10, 0), (10, 0), {"center": (0, 0)}], ["right", (10, 0), (10, 12)], ["back", (10, 12), (-10, 12)], ["left", (-10, 12), (-10, 0)]]"#;
+        let mut told = Vec::new();
+        let mut expected = Vec::new();
+        for (case, outline) in [("round", circle), ("half round", half)] {
+            let mut app = app(&format!(
+                "stem = extrude(\"kryt\", profile={outline}, distance=30)\ndescribe(stem, title=\"{LID}\")\nbutton = extrude(\"packa\", profile={outline}, distance=15, at=(0, 0, 30))\ndescribe(button, title=\"{}\", note=\"{}\")\n",
+                LEVER[0], LEVER[1]
+            ));
+            join_by_hand(&mut app, "kryt", "packa");
+            for (z, body) in [(38.0, vec![LEVER[0]]), (15.0, vec![])] {
+                for degrees in [245.0_f64, 290.0] {
+                    let (sin, cos) = degrees.to_radians().sin_cos();
+                    app.selection.clear();
+                    click_in_window(&mut app, [10.0 * cos, 10.0 * sin, z]);
+                    assert!(app.selection.pointed.is_some(), "{case}: {z} {degrees}");
+                    told.push((case, z, shown(&mut app)));
+                    expected.push((case, z, body.clone()));
+                }
+            }
+        }
+        assert_eq!(told, expected);
+    }
+
     /// Undo gives the number of the Union again, to one of another part.
     #[test]
     fn a_part_joined_by_hand_after_undo_is_not_told_as_the_one_joined_before() {
