@@ -10,6 +10,10 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   bought part without a title is told by its designation, such as ISO 4017 M8x40, and the
   search over the parts finds it by that. Programs say the same of their own parts with
   `describe(part, whole=True)`.
+- A click on the end of a part cut with `trim()` or `split()` tells the part itself. Until now
+  the card added a removed body nobody described, such as `leg/trim (0, 0, 0) (0, 0, -1)`.
+  Programs say the same of one cut of their own with
+  `describe(struct(part="leg", id="taper"), whole=True)`.
 - A click on any part, hole or groove of the small example programs, and of `table.ketchup`,
   tells what it is for. A layer of `buildup()` takes `title` and `note` for its pieces, and
   `infill_title` and `infill_note` for its infill.

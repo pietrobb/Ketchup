@@ -71,6 +71,8 @@ def sheet_feature_control_frame(name, sheet, view, line, characteristic, toleran
 #     In a function that makes a part of several bodies, end with describe(part, whole=True):
 #     what was cut out of it and joined to it so far is then the part itself, and a click there
 #     shows the part, not a feature nobody described. The library's bolts, nuts and motors do.
+#     The ends trim() and split() make are the part itself already. Of one operation:
+#     describe(struct(part="leg", id="taper"), whole=True), id being its name=.
 #     See topic machining for groove(), hole_row(), pocket_shape(), boss() and the rest, topic
 #     joinery for the holes of dowels() and hinge().
 #   Every body (box, extrude, revolve, sweep, loft) takes material=, color=
@@ -945,7 +947,8 @@ def mirrored(part, name, point, normal, color = None):
 def trim(part, point, normal, name = None):
     """Cuts `part` off at the plane through world `point`, removing everything
     on the side `normal` points to (normal (0, 0, -1) at z = 0 trims at the
-    floor; the underside of a seat trims legs with normal (0, 0, 1))."""
+    floor; the underside of a seat trims legs with normal (0, 0, 1)). A click
+    on the new end shows the part itself."""
     info = part_info(part)
     n = vec_scale(normal, 1.0 / vec_length(normal))
     centre = vec_scale(vec_add(info.min, info.max), 0.5)
@@ -961,7 +964,9 @@ def trim(part, point, normal, name = None):
     placed = place(tool, origin = foot, z = n, x = across)
     corner = vec_add(foot, vec_add(vec_scale(placed.x, -size / 2.0), vec_scale(placed.y, -size / 2.0)))
     place(tool, origin = corner, z = n, x = across)
-    return subtract(part, tool, name = name)
+    trimmed = subtract(part, tool, name = name)
+    describe(struct(part = info.name, id = name), whole = True)
+    return trimmed
 
 def split(part, point, normal, name = None):
     """Cuts `part` in two at the plane through world `point`: `part` keeps

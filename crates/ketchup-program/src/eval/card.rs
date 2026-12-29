@@ -49,7 +49,8 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
     /// described before `subtract()` or `union()` is shown when a face it left is clicked,
     /// and so is what is said of the value `hole()`, `pocket()` or `cut()` returned.
     /// `whole=True` says that what was cut out of the part and joined to it so far is the part
-    /// itself, as the shank of a bolt: a click there shows the part alone.
+    /// itself, as the shank of a bolt: a click there shows the part alone. Of an operation it
+    /// says so of that one, as `trim()` does of its cut.
     fn describe<'v>(
         #[starlark(require = pos)] part: Value<'v>,
         #[starlark(require = named)] title: Option<Value<'v>>,
@@ -62,11 +63,6 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
         let note = owned_text(note, "describe() note")?.map(|note| note.trim().to_owned());
         if title.is_none() && note.is_none() && !whole {
             anyhow::bail!("describe({name:?}): give title=, note= or both, or whole=True");
-        }
-        if let (true, Some(id)) = (whole, &operation) {
-            anyhow::bail!(
-                "describe(): whole=True is said of a part, not of its operation {id:?}; give the part {name:?}"
-            );
         }
         if let Some(title) = &title {
             check_name("describe() title", title)?;
@@ -95,6 +91,7 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
             }
             if whole {
                 let made = (part.operations.iter())
+                    .filter(|made| operation.as_ref().is_none_or(|id| made.name() == id))
                     .map(|made| (operation_card(CARD_WHOLE, made.name()), "true".to_owned()))
                     .collect::<Vec<_>>();
                 part.attributes.extend(made);

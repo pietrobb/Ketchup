@@ -63,10 +63,6 @@ fn a_part_is_described_beside_its_name_and_the_cut_list_does_not_change() {
         ("describe(a, note=\" \")", "note must be"),
         ("describe(\"b\", note=\"x\")", "unknown part \"b\""),
         (
-            "describe(hole(a, \"z+\", at=(5,5), diameter=2, depth=3), whole=True)",
-            "is said of a part, not of its operation",
-        ),
-        (
             "box(\"b\", (1,1,1), attributes={\"card:note\": \"x\"})",
             "describe(part, title=, note=)",
         ),
@@ -129,6 +125,36 @@ fn a_hole_a_pocket_and_a_cut_are_described_by_what_they_return() {
             .csv(ketchup_program::table::DecimalSeparator::Point)
     };
     assert_eq!(table(&model), table(&plain));
+}
+
+/// Review run 1923: trim() and split() left an end told as a removed body nothing is said of.
+/// One operation alone is said to be the part itself, unless it is described after all.
+#[test]
+fn a_trimmed_or_split_end_is_the_part_itself_and_what_was_cut_before_is_not() {
+    let model = eval(
+        "a = box(\"a\", (100,60,40))\nhole(a, \"z+\", at=(20,20), diameter=4, depth=6, id=\"screw\")\n\
+         subtract(a, box(\"slot\", (4,60,4), tool=True), name=\"slot\")\n\
+         trim(a, (0,0,30), (0,0,1), name=\"top\")\nsplit(a, (50,0,0), (1,0,0), name=\"b\")\n\
+         trim(a, (0,50,0), (0,1,0), name=\"bevel\")\n\
+         describe(struct(part=\"a\", id=\"bevel\"), title=\"Bevel\")\n\
+         bore = hole(\"b\", \"x+\", at=(20,20), diameter=4, depth=6, id=\"bore\")\n\
+         describe(bore, whole=True)\n",
+    );
+    for (name, expected) in [
+        ("a", vec!["screw", "slot", "Bevel"]),
+        ("b", vec!["screw", "slot"]),
+    ] {
+        let part = model.part(name).unwrap().with_features_told();
+        let told = (part.booleans())
+            .filter(|boolean| !boolean.tool.is_part_itself())
+            .map(|boolean| boolean.tool.title().unwrap_or(&boolean.name).to_owned())
+            .collect::<Vec<_>>();
+        // The kernel's name of a hole ends with its id.
+        assert_eq!(told.len(), expected.len(), "{name}: {told:?}");
+        for (told, expected) in told.iter().zip(expected) {
+            assert!(told.contains(expected), "{name}: {told}");
+        }
+    }
 }
 
 /// The helpers built on hole(), pocket(), subtract() and union() pass on what is said of

@@ -279,7 +279,7 @@ impl Part {
     }
 
     /// Whether this body, told of by [`Part::with_features_told`], is the part itself: the
-    /// program said so with `describe(part, whole=True)`, and nothing else of it.
+    /// program said so with `describe(..., whole=True)`, and nothing else of it.
     #[must_use]
     pub fn is_part_itself(&self) -> bool {
         self.attributes.contains_key(CARD_WHOLE) && !self.is_described()
@@ -319,9 +319,7 @@ impl Part {
                 let joined = boolean.kind == ProgramBooleanKind::Union;
                 boolean.tool = boolean.tool.with_machining_told(joined);
                 boolean.tool.attributes.extend([kind_card]);
-                if (self.attributes).contains_key(&operation_card(CARD_WHOLE, &boolean.name)) {
-                    (boolean.tool.attributes).insert(CARD_WHOLE.to_owned(), "true".to_owned());
-                }
+                (boolean.tool.attributes).extend(self.told_of(&boolean.name));
                 continue;
             }
             if !whole {
@@ -340,11 +338,7 @@ impl Part {
             };
             tool.name = operation.name().to_owned();
             tool.attributes.extend([kind_card]);
-            for (key, text) in self.cards_of(operation.name()) {
-                if let Some(text) = text {
-                    tool.attributes.insert(key.to_owned(), text.clone());
-                }
-            }
+            tool.attributes.extend(self.told_of(operation.name()));
             *operation = ProgramOperation::Boolean(Box::new(ProgramBoolean {
                 name,
                 kind: ProgramBooleanKind::Subtract,
@@ -358,6 +352,12 @@ impl Part {
     fn cards_of(&self, id: &str) -> [(&'static str, Option<&String>); 3] {
         [CARD_TITLE, CARD_NOTE, CARD_WHOLE]
             .map(|key| (key, self.attributes.get(&operation_card(key, id))))
+    }
+
+    /// What [`Part::cards_of`] has of the operation called `id`, as attributes of its body.
+    fn told_of(&self, id: &str) -> impl Iterator<Item = (String, String)> {
+        (self.cards_of(id).into_iter())
+            .filter_map(|(key, text)| Some((key.to_owned(), text?.clone())))
     }
 
     /// Whether `describe()` says the same of the holes, pockets and cuts of both parts.
