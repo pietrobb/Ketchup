@@ -3,6 +3,7 @@
 //! that put it right (review run 1964).
 
 use crate::validate::Issue;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -15,11 +16,19 @@ const MAKES_ITS_PARTS: &str = "buildup";
 
 /// What the program checked. Two programs that make the same are equal whatever they check, so an
 /// edit in the window that renames a part, or changes a value a message tells, is not refused.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Checked {
     /// Every `check()` made, also those that held.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<DeclaredChecks>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sheet_layers: Vec<SheetLayer>,
+}
+
+impl Checked {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.checks.is_empty() && self.sheet_layers.is_empty()
+    }
 }
 
 impl PartialEq for Checked {
@@ -29,15 +38,18 @@ impl PartialEq for Checked {
 }
 
 /// The checks of the same parts, made by one library helper or by the program.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct DeclaredChecks {
     /// The library helper the program called, if it did not call `check()` itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub helper: Option<String>,
     pub parts: BTreeSet<String>,
     /// How often each was made: those of a helper by their place in the library,
     /// those of the program by their message without its numbers.
     pub made: BTreeMap<String, usize>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub held: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub failed: BTreeSet<String>,
 }
 
@@ -61,13 +73,14 @@ impl DeclaredChecks {
 /// and their joints it looks for only where the layer is laid from them, and
 /// without them its parts are others: told by the layer, not by its parts
 /// (review run 1968).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct SheetLayer {
     pub name: String,
     pub parts: BTreeSet<String>,
     /// Whether it gives the size of its sheets.
     pub laid: bool,
     /// The messages of what was found.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub found: BTreeSet<String>,
 }
 
