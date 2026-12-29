@@ -12,7 +12,7 @@ use ketchup_model::document::{RuleProgramSource, Transform};
 use ketchup_model::tolerance::{ACCUMULATED_ROUNDING, DEFAULT_LINEAR_TOLERANCE_MM};
 use ketchup_program::frame::{self, Mat3};
 use ketchup_program::model::{
-    Part, ProgramEdgeFinishKind, ProgramFeature, ProgramOperation, ProgramPartBody,
+    CARD_NAMESPACE, Part, ProgramEdgeFinishKind, ProgramFeature, ProgramOperation, ProgramPartBody,
 };
 use ketchup_program::source_edit::{
     self, CreatingCall, number_literal, point_literal, quote, written, written_point,
@@ -720,7 +720,9 @@ fn rename_mismatch(
                     return Some(format!("{field} is gone"));
                 };
                 if NOT_PART_NAMES.contains(&key.as_str()) {
-                    (old != new).then(|| format!("{field} is {new} instead of {old}"))
+                    let same = old == new
+                        || key == "attributes" && attributes_alike(old, new, renamed) == Some(true);
+                    (!same).then(|| format!("{field} is {new} instead of {old}"))
                 } else {
                     rename_mismatch(old, new, from, to, kept, &field)
                 }
@@ -729,6 +731,26 @@ fn rename_mismatch(
         _ if before == after => None,
         _ => differs(),
     }
+}
+
+/// Whether the attributes `new` of a part are the `old` ones but for the name in the ids of
+/// described operations, `card:note@dowel:a:1`, which [`renamed_text`] reads (review run 1915:
+/// a board with described dowel holes could not be renamed).
+fn attributes_alike(
+    old: &serde_json::Value,
+    new: &serde_json::Value,
+    renamed: impl Fn(&str) -> Option<String>,
+) -> Option<bool> {
+    let (old, new) = (old.as_object()?, new.as_object()?);
+    let alike = old.iter().all(|(name, text)| {
+        let read = new.get(name).or_else(|| {
+            let (card, id) = name.split_once('@')?;
+            let id = renamed(id).filter(|_| card.starts_with(CARD_NAMESPACE))?;
+            new.get(&format!("{card}@{id}"))
+        });
+        read == Some(text)
+    });
+    Some(old.len() == new.len() && alike)
 }
 
 pub(crate) struct Edit<'a> {

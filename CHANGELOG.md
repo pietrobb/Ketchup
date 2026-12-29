@@ -26,6 +26,11 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   bought part without a title is told by its designation, such as ISO 4017 M8x40, and the
   search over the parts finds it by that. Programs say the same of their own parts with
   `describe(part, whole=True)`.
+- A click on any part, hole or groove of the small example programs, and of `table.ketchup`,
+  tells what it is for. A layer of `buildup()` takes `title` and `note` for its pieces, and
+  `infill_title` and `infill_note` for its infill.
+- A board whose dowel holes are described with `title` or `note` can be renamed in the
+  window. Ketchup refused it, because the descriptions carry the name of the board too.
 
 ## 0.7.0 — 2026-12-28
 

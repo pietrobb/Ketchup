@@ -64,28 +64,47 @@ fn the_demo_house_exports_every_timber_member_to_btlx() {
 }
 
 /// The sample users open, examples/house-project.ketchup, is the house of the
-/// current program and exports like it. `KETCHUP_UPDATE_GOLDEN=1` applies the
-/// program to the sample (keeping its scenes and tags) and saves it first.
+/// current program and exports like it.
 #[test]
 #[ignore = "release-only: exact geometry of the whole house; run with --ignored"]
 fn the_house_sample_is_the_current_program_and_exports_to_btlx() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples/house-project.ketchup");
+    let session = current_sample("house-project.ketchup", HOUSE);
+    assert_every_member_exports_to_btlx(&session.snapshot());
+}
+
+/// Review run 1915: a click tells what the program in the sample says, not the file beside it.
+#[test]
+fn the_table_sample_is_the_current_program() {
+    let table = include_str!("../../../examples/programs/table.star");
+    current_sample("programs/table.ketchup", table);
+}
+
+/// Opens a copy of a sample in `examples`, which must hold the program `source`.
+/// `KETCHUP_UPDATE_GOLDEN=1` applies the program to the sample (keeping its scenes and
+/// tags) and saves it first.
+fn current_sample(sample: &str, source: &str) -> DocumentSession {
+    let sample = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples")
+        .join(sample);
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("sample.ketchup");
+    std::fs::copy(&sample, &path).unwrap();
     let mut session = DocumentSession::open(&path, SessionSettings::default()).unwrap();
     if ketchup_test_env::update_golden() {
         let mut program = session.rule_program().unwrap().clone();
-        program.source = HOUSE.to_owned();
+        program.source = source.replace("\r\n", "\n");
         session.apply_rule_program(program, false).unwrap();
         session
             .save(&path, ketchup_application::SaveOptions { overwrite: true })
             .unwrap();
+        std::fs::copy(&path, &sample).unwrap();
     }
     assert_eq!(
         session.rule_program().unwrap().source.replace("\r\n", "\n"),
-        HOUSE.replace("\r\n", "\n"),
+        source.replace("\r\n", "\n"),
         "regenerate the sample with KETCHUP_UPDATE_GOLDEN=1"
     );
-    assert_every_member_exports_to_btlx(&session.snapshot());
+    session
 }
 
 fn assert_every_member_exports_to_btlx(snapshot: &ketchup_model::document::Snapshot) {

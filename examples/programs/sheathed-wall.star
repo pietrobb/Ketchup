@@ -14,8 +14,10 @@ SPAN = 3000
 
 buildup("wall", (0, 0, 0), (1, 0, 0), (0, 0, 1), LENGTH, height = HEIGHT,
     layers = [
-        {"name": "frame", "thickness": 140, "material": "KVH C24", "spacing": 625},
-        {"name": "osb", "thickness": 15, "material": "OSB", "sheet": (1250, 2500), "grain": "v"},
+        {"name": "frame", "thickness": 140, "material": "KVH C24", "spacing": 625,
+         "title": "Wall framing", "note": "Studs between two plates; carries the ledger and holds the boards."},
+        {"name": "osb", "thickness": 15, "material": "OSB", "sheet": (1250, 2500), "grain": "v",
+         "title": "Sheathing board", "note": "Closes the wall from outside and keeps the studs from leaning."},
     ])
 
 # The layers stack from the inside face (y = 0) outward, towards -y.
@@ -25,6 +27,8 @@ joist = box("joist", (JOIST[0], SPAN, JOIST[1]),
             at = (LENGTH / 2 - JOIST[0] / 2, LEDGER[0], HEIGHT - 500 + LEDGER[1] - JOIST[1]),
             material = "KVH C24")
 connector(joist, ledger, "SAE380")
+describe(ledger, title = "Ledger", note = "Fixed to the wall; carries the end of the joist.")
+describe(joist, title = "Joist", note = "Carries the floor; its end hangs on the ledger in a joist hanger.")
 
 bar_stock("KVH C24", [3000, 4000, 5000], kerf = 4)
 sheet_stock("OSB", [(2500, 1250)], grain = True)

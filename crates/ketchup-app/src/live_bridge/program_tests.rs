@@ -459,7 +459,7 @@ fn ai_reads_and_edits_the_window_program_in_one_call_each() {
         details["reason"]
             .as_str()
             .unwrap()
-            .contains("table.star:21:"),
+            .contains(&format!("table.star:{}:", with_apron.lines().count() + 1)),
         "{details}"
     );
     assert_eq!(app.live_bridge_stamp(), before_error);

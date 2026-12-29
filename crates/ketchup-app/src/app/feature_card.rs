@@ -1276,6 +1276,108 @@ hinge(d, s, count=2, margin=100, title="{}", note="{}", plate_title="{}", plate_
         }
     }
 
+    /// Review run 1915: the examples people open first said nothing of their openings, and the
+    /// table nothing of its parts. That every part and opening of the small examples is
+    /// described is checked on their models, in ketchup-program.
+    #[test]
+    fn a_click_in_the_cabinet_or_the_table_example_says_what_it_is_for() {
+        let cabinet = include_str!("../../../../examples/programs/cabinet.star");
+        let table = include_str!("../../../../examples/programs/table.star");
+        // A face whose centre lies inside the board is one of a hole or a groove.
+        let near = |at: [f64; 3]| (at.map(|x| x - 0.1), at.map(|x| x + 0.1));
+        let inside = |size: [f64; 3]| ([0.1; 3], size.map(|side| side - 0.1));
+        for (source, clicks) in [
+            (
+                cabinet,
+                vec![
+                    ("carcass/left", near([0.0, 175.0, 360.0]), None),
+                    (
+                        "carcass/left",
+                        near([10.0, 338.0, 360.0]),
+                        Some("Back panel groove"),
+                    ),
+                    (
+                        "carcass/left",
+                        near([8.0, 37.0, 114.0]),
+                        Some("Shelf pin hole"),
+                    ),
+                    (
+                        "carcass/bottom",
+                        ([0.1, 1.0, 1.0], [60.0, 330.0, 17.0]),
+                        Some("Dowel hole"),
+                    ),
+                ],
+            ),
+            (
+                table,
+                vec![
+                    ("table/top", near([600.0, 350.0, 25.0]), None),
+                    (
+                        "table/top",
+                        inside([1200.0, 700.0, 25.0]),
+                        Some("Dowel hole"),
+                    ),
+                    ("table/leg-front-left", near([0.0, 35.0, 360.0]), None),
+                    (
+                        "table/leg-front-left",
+                        inside([70.0, 70.0, 720.0]),
+                        Some("Dowel hole"),
+                    ),
+                ],
+            ),
+        ] {
+            let mut app = app(source);
+            for (part, (min, max), feature) in clicks {
+                let snapshot = app.document.current();
+                let scene = snapshot.scene_query();
+                let clicked = (scene.iter())
+                    .find(|item| {
+                        ketchup_application::rule_program_part_name(&snapshot, &item.instance_path)
+                            .as_deref()
+                            == Some(part)
+                    })
+                    .expect(part);
+                let package = (app.exact.topology_results)
+                    .get_render(&snapshot, clicked.definition_id)
+                    .expect("exact solid");
+                let face = (package.face_evidence().iter())
+                    .find(|face| {
+                        (0..3).all(|axis| (min[axis]..=max[axis]).contains(&face.centroid_mm[axis]))
+                    })
+                    .unwrap_or_else(|| panic!("no such face: {part} {feature:?}"));
+                let locator = TopologicalPickLocator {
+                    instance_path: clicked.instance_path.clone(),
+                    producer_feature_id: package.producer_feature_id(),
+                    kind: ketchup_model::topology::TopologicalElementKind::Face,
+                    ordinal: face.face_ordinal,
+                };
+                assert!(app.select_topological_locator(locator), "{part}");
+                let card = LiveBridge::selected_context(&app)["card"].clone();
+                assert!(card["title"].is_string(), "{part}: {card}");
+                assert_eq!(card["feature"]["title"].as_str(), feature, "{part}: {card}");
+                let mut notes = vec![card["notes"][0].as_str().expect("what the part is for")];
+                if feature.is_some() {
+                    let note = card["feature"]["note"].as_str();
+                    notes.push(note.expect("what the feature is for"));
+                }
+                let mut harness = Harness::builder()
+                    .with_size(Vec2::new(1600.0, 1000.0))
+                    .build_state(
+                        |context, app: &mut &mut KetchupApp| app.ui(context),
+                        &mut app,
+                    );
+                harness.run_steps(3);
+                for note in notes {
+                    assert!(harness.query_by_label(note).is_some(), "{part}: {note}");
+                }
+                for key in ["part-not-described", "feature-not-described"] {
+                    let line = harness.state().catalog.text(key);
+                    assert!(harness.query_by_label(&line).is_none(), "{part}: {card}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn described_machining_stays_told_when_an_edit_detaches_the_program() {
         let mut app = app(&machined("box(\"plain\", (20, 30, 40), at=(200, 0, 0))\n"));

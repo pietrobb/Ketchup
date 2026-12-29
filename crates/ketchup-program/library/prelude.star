@@ -2941,7 +2941,9 @@ def no_window_over(part, tag = "window", margin = 300, height = 1500):
 #     [(0, 2600), (2000, 4280), (4000, 2600)]. `top` may also be a function of a
 #     layer's inner offset (mm from the inside face) returning such points, for a panel
 #     whose end another plane cuts (roof halves meeting in the ridge).
-#     A layer is a dict {"name", "thickness", "material", "color", "tags"}. A sheet layer
+#     A layer is a dict {"name", "thickness", "material", "color", "tags"}; its "title" and
+#     "note" say what its pieces are for, as describe() does, "infill_title" and
+#     "infill_note" what its infill is for. A sheet layer
 #     is cut into pieces around the openings; its "sheet": (u, v) (board size in mm, e.g.
 #     (1250, 2500) for upright OSB) also cuts it into boards: joints along v on the stud
 #     centres of the nearest framed layer, a whole number of spacings apart, and along u
@@ -3239,7 +3241,9 @@ def buildup(name, origin, along, up, length, layers, height = None, top = None, 
                                           list(hole_edges.keys()), list(hole_edges_v.keys()))
                             if "spacing" not in layers[k] else ([], [], False))
     offset = 0.0
+    firsts = []
     for here in range(len(layers)):
+        firsts.append(len(pieces))
         layer = layers[here]
         label = layer["name"]
         thickness = layer["thickness"]
@@ -3579,6 +3583,11 @@ def buildup(name, origin, along, up, length, layers, height = None, top = None, 
             for k in range(len(bays)):
                 piece("%s/infill %d" % (label, k + 1), bays[k], offset, thickness, layer["infill"], layer.get("infill_color"), fill_tags, fill_role)
         offset += thickness
+    for layer, first, end in zip(layers, firsts, firsts[1:] + [len(pieces)]):
+        infill = "%s/%s/infill " % (name, layer["name"])
+        for part in pieces[first:end]:
+            key = "infill_" if part.name.startswith(infill) else ""
+            _described(part, layer.get(key + "title"), layer.get(key + "note"))
     return group(name, pieces)
 
 #@topic openings: Windows and doors: one definition gives the wall opening, its cut and its parts

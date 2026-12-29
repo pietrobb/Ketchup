@@ -112,13 +112,13 @@ fn program_is_always_shown_and_selection_highlights_its_lines() {
                 "program-source-lines",
                 &BTreeMap::from([
                     ("part", "table/leg-back-left".to_owned()),
-                    ("lines", "13, 17".to_owned()),
+                    ("lines", "13, 17–18".to_owned()),
                 ]),
             ))
             .is_some()
     );
     // The leg's own board() call and the dowel loop that drills it.
-    for line in [13, 17] {
+    for line in [13, 17, 18] {
         assert!(harness.query_by_label(&line_label(line, true)).is_some());
     }
     assert!(harness.query_by_label(&line_label(9, false)).is_some());
@@ -131,7 +131,7 @@ fn program_is_always_shown_and_selection_highlights_its_lines() {
                 "program-source-lines",
                 &BTreeMap::from([
                     ("part", "table/top".to_owned()),
-                    ("lines", "9, 17".to_owned()),
+                    ("lines", "9, 17–18".to_owned()),
                 ]),
             ))
             .is_some()

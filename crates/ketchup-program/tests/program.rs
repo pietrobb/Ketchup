@@ -523,8 +523,8 @@ fn a_wider_cabinet_recomputes_every_dependent_part_and_hole() {
 #[test]
 fn changing_the_dowel_margin_moves_the_holes_in_both_boards() {
     let moved = CABINET.replace(
-        "dowels(panel, side, dowel = \"8x30\", margin = 50)",
-        "dowels(panel, side, dowel = \"8x30\", margin = 80)",
+        "dowels(panel, side, dowel = \"8x30\", margin = 50,",
+        "dowels(panel, side, dowel = \"8x30\", margin = 80,",
     );
     assert_ne!(moved, CABINET);
     let before = eval(CABINET);

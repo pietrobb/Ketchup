@@ -114,7 +114,13 @@ legs = (
     board("table/leg-back-right", (LEG, LEG, HEIGHT), at = (WIDTH - INSET - LEG, DEPTH - INSET - LEG, 0)),
 )
 for leg in legs:
-    dowels(top, leg, dowel = "8x40", margin = 15)
+    dowels(top, leg, dowel = "8x40", margin = 15,
+           title = "Dowel hole", note = "Takes an 8 x 40 mm dowel that holds the top on the leg.")
+
+# A click on a part or a hole shows what it is and what it is for.
+describe(top, title = "Table top", note = "The surface to sit at; it holds the four legs in place.")
+for leg in legs:
+    describe(leg, title = "Leg", note = "Carries the top; dowels hold them together.")
 ```
 
 Each `param()` becomes a field in the parameter panel, and the dowel holes follow when you change the width. Parts can be placed by relation (`on`, `flush`, `between`, `distribute`), machined with holes, pockets, grooves, rebates and booleans, and joined with dowels, hardware and standard fasteners (ISO and DIN nuts, bolts, washers, threaded rods, reinforcing bars). Saved variants keep several sizes of one design; **Export all variants** writes the cut list and material takeoff of each.
