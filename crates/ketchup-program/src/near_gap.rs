@@ -13,12 +13,14 @@
 //! boxes overlap while a solid is smaller than its box (one in the corner of an
 //! angle or of a large cut-out) are asked like any others, on the exact solids.
 
+use crate::changes::unmeasured;
 use crate::exact::{ExactShapes, box_is_solid};
 use crate::expect::{Comparison, Expectation, Measure};
 use crate::frame::{self, Obb};
 use crate::imported::same_assembly_placement;
 use crate::model::{Part, ProgramModel};
 use crate::near_pairs::near_pairs;
+use crate::relations::{Relation, RelationKind};
 use crate::validate::{Issue, Severity};
 use ketchup_geometry::linalg::dot;
 use ketchup_model::tolerance::{CONTACT_FIT_MM, NEAR_GAP_MM};
@@ -77,16 +79,97 @@ fn states_gap(expectation: &Expectation) -> Option<(&str, &str)> {
 
 /// The parts instances added, by name: the index of the instance and the name of
 /// the component's member each is a copy of.
-fn instance_members(model: &ProgramModel) -> BTreeMap<String, (usize, &str)> {
+fn instance_members(model: &ProgramModel) -> BTreeMap<String, (usize, String)> {
     let mut members = BTreeMap::new();
     for (index, instance) in model.instances.iter().enumerate() {
         let component = (model.components.iter()).find(|item| item.name == instance.component);
         for part in component.into_iter().flat_map(|item| &item.parts) {
             let name = format!("{}/{}", instance.name, part.name);
-            members.insert(name, (index, part.name.as_str()));
+            members.insert(name, (index, part.name.clone()));
         }
     }
     members
+}
+
+/// The pairs whose near gap the program states as meant.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct StatedGaps {
+    /// What states it, by the two parts in name order.
+    by: BTreeMap<[String; 2], String>,
+    members: BTreeMap<String, (usize, String)>,
+}
+
+impl StatedGaps {
+    pub(crate) fn of(model: &ProgramModel) -> Self {
+        let conditions = (model.expectations.iter()).filter_map(|stated| {
+            let (a, b) = states_gap(stated)?;
+            Some(([a, b], format!("the condition {:?}", stated.name)))
+        });
+        let joints = (model.joints.iter())
+            .filter(|joint| joint.max_gap_mm <= NEAR_GAP_MM)
+            .map(|joint| {
+                let parts = [joint.parts[0].as_str(), joint.parts[1].as_str()];
+                (parts, format!("the joint {:?}", joint.name))
+            });
+        let mut by = BTreeMap::new();
+        for (mut pair, what) in conditions.chain(joints) {
+            pair.sort_unstable();
+            by.entry(pair.map(ToOwned::to_owned)).or_insert(what);
+        }
+        let members = if by.is_empty() {
+            BTreeMap::new()
+        } else {
+            instance_members(model)
+        };
+        Self { by, members }
+    }
+
+    /// The same with the parts called as `now` calls them.
+    pub(crate) fn called(&self, now: impl Fn(&str) -> String) -> Self {
+        let pair = |[a, b]: &[String; 2]| {
+            let mut pair = [now(a), now(b)];
+            pair.sort_unstable();
+            pair
+        };
+        Self {
+            by: (self.by.iter())
+                .map(|(parts, what)| (pair(parts), what.clone()))
+                .collect(),
+            members: (self.members.iter())
+                .map(|(name, (index, member))| (now(name), (*index, now(member))))
+                .collect(),
+        }
+    }
+
+    /// What states the gap of the two parts, of them or of the members of a
+    /// component they are copies of.
+    pub(crate) fn by(&self, a: &str, b: &str) -> Option<&str> {
+        let mut pair = Some([a, b]);
+        // An instance may be of a component that itself holds instances.
+        while let Some([a, b]) = pair {
+            let mut parts = [a, b].map(ToOwned::to_owned);
+            parts.sort_unstable();
+            if let Some(what) = self.by.get(&parts) {
+                return Some(what);
+            }
+            pair = (self.members.get(a).zip(self.members.get(b)))
+                .filter(|((in_a, _), (in_b, _))| in_a == in_b)
+                .map(|((_, a), (_, b))| [a.as_str(), b.as_str()]);
+        }
+        None
+    }
+}
+
+/// How far apart the two parts of `relation` are while that is, or may be, a
+/// near gap: the inner `None` where the solids were not measured.
+pub(crate) fn near_gap_mm(relation: &Relation) -> Option<Option<f64>> {
+    match (relation.kind, relation.gap_mm) {
+        // The gap of boxes is the least one of the solids.
+        (RelationKind::Gap, Some(gap)) if gap >= NEAR_GAP_MM - CONTACT_FIT_MM => None,
+        _ if unmeasured(relation) => Some(None),
+        (RelationKind::Gap, Some(gap)) => (gap > CONTACT_FIT_MM).then_some(Some(gap)),
+        _ => None,
+    }
 }
 
 /// The pairs that may almost touch without the program saying so, in model
@@ -126,29 +209,7 @@ fn unstated(model: &ProgramModel, meeting: bool) -> Vec<Near<'_>> {
         return Vec::new();
     }
     found.sort_unstable_by_key(|(a, b, _)| (*a, *b));
-    let stated: BTreeSet<(&str, &str)> = (model.expectations.iter())
-        .filter_map(states_gap)
-        .chain(
-            (model.joints.iter())
-                .filter(|joint| joint.max_gap_mm <= NEAR_GAP_MM)
-                .map(|joint| (joint.parts[0].as_str(), joint.parts[1].as_str())),
-        )
-        .flat_map(|(a, b)| [(a, b), (b, a)])
-        .collect();
-    let members = instance_members(model);
-    // An instance may be of a component that itself holds instances.
-    let is_stated = |a: &str, b: &str| {
-        let mut pair = Some((a, b));
-        while let Some((a, b)) = pair {
-            if stated.contains(&(a, b)) {
-                return true;
-            }
-            pair = (members.get(a).zip(members.get(b)))
-                .filter(|((in_a, _), (in_b, _))| in_a == in_b)
-                .map(|((_, a), (_, b))| (*a, *b));
-        }
-        false
-    };
+    let stated = StatedGaps::of(model);
     found
         .into_iter()
         .map(|(a, b, boxes_mm)| Near {
@@ -157,7 +218,7 @@ fn unstated(model: &ProgramModel, meeting: bool) -> Vec<Near<'_>> {
             boxes_mm,
         })
         .filter(|Near { a, b, .. }| {
-            !is_stated(&a.name, &b.name)
+            stated.by(&a.name, &b.name).is_none()
                 && !model.are_alternatives(a, b)
                 && !same_assembly_placement(a, b)
         })

@@ -49,6 +49,9 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   `expect` functions, free spaces, `snap_fit()` and `thermal_check()`, for a `joint()` between parts
   too far apart that is deleted or gets a larger `max_gap`, for `load_path()`, and for a condition
   that covers less of the travel, leaves the part out or asks for a smaller clearance.
+- An edit of a program that only states a small gap as meant, with `expect_gap()` or a `joint()`
+  across it, is no longer told as one that closed the gap. The answer gives the gap that is still
+  there, such as 0.3 mm, and the condition or joint that states it.
 - A report gives how much room a part has in its pocket, groove or cut, on each side in mm, and
   the answer to an edit gives it before and after, such as 0.1 mm and 1.1 mm. Until now the
   answer said only that the fit may have changed. Where the walls cannot be followed, or lie

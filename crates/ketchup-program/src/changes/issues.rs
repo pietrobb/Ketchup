@@ -327,6 +327,10 @@ pub(super) fn issue_changes(
                     unmade = true;
                     not_checked(&mut said[side], why);
                 }
+                Looked::Meant(gap) => {
+                    unmade = true;
+                    said[side] = Some(gap.to_string());
+                }
                 Looked::Under(names) => {
                     let names_now = if side == 0 { renames } else { &kept };
                     let found = (reports[side].issues.iter()).find(|other| {

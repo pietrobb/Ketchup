@@ -98,7 +98,10 @@ alone is `removed` also when its call was deleted: one that holds leaves no trac
 issue whose limit the edit eased (a lower `min_wall`, a larger `corner_radius`, a `snap_fit()` no longer
 `repeated`), even where the edit moved the machining too: whether the old limit is kept now is not
 measured, and `after` gives both limits. So it does one the edit accepted with `accept_limit()`: `after`
-gives the accepted value, the limit and the reason. A limit an edit raises brings what then fails as
+gives the accepted value, the limit and the reason. So it does a `near_gap` that one of the two
+programs states as meant (`expect_gap()`, a `joint()` with a `max_gap` of at most 1 mm) while the parts still
+stand that close: that side gives the gap there and what states it; it is `removed` once the gap is
+closed or 1 mm wide. A limit an edit raises brings what then fails as
 `added`, and a drill or cutter that fits puts right what lacked it. So it does for `carries` when a report has `status: not_verified` there: whether that
 support carries is not known (`missing` says why), so it is neither lost nor counted, and the
 loads of the other supports are those without it. So too where what hangs from or leans on the

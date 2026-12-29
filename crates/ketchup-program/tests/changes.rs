@@ -3066,6 +3066,112 @@ fn a_build_up_is_told_as_repaired_or_spoiled_only_by_what_both_reports_checked()
     }
 }
 
+/// Review run 1956: a small gap that an edit only stated as meant read as closed.
+#[test]
+fn a_small_gap_only_stated_as_meant_is_not_told_as_closed() {
+    use ChangeKind::{Added, NotComparable, Removed};
+    let with = |gap: f64, stated: &str| {
+        format!(
+            "a = box('a', (100, 100, 100), grounded=True)
+b = box('b', (100, 100, 100), at=({}, 0, 0), grounded=True)
+{stated}",
+            100.0 + gap
+        )
+    };
+    let meant = "expect_gap(a, b, 0.3, name='play')\n";
+    let pin = "joint(a, b, kind='pin', max_gap=0.5, name='pin')\n";
+    let slip = with(0.3, "");
+    let by_play = "a and b are 0.3 mm apart; the condition \"play\" states the gap";
+    for (what, before, after, change, says) in [
+        ("stated", &slip, with(0.3, meant), NotComparable, by_play),
+        (
+            "joined across it",
+            &slip,
+            with(0.3, pin),
+            NotComparable,
+            "a and b are 0.3 mm apart; the joint \"pin\" states the gap",
+        ),
+        (
+            "moved and stated",
+            &slip,
+            with(0.6, meant),
+            NotComparable,
+            "a and b are 0.6 mm apart; the condition \"play\" states the gap",
+        ),
+        (
+            "no longer stated",
+            &with(0.3, meant),
+            slip.clone(),
+            NotComparable,
+            by_play,
+        ),
+        ("closed", &slip, with(0.0, ""), Removed, ""),
+        ("closed and stated", &slip, with(0.0, meant), Removed, ""),
+        ("widened and stated", &slip, with(5.0, meant), Removed, ""),
+        (
+            "made, no longer stated",
+            &with(5.0, meant),
+            slip.clone(),
+            Added,
+            "",
+        ),
+    ] {
+        let changes = between(before, &after);
+        let rows = told(&changes, "near_gap");
+        assert_eq!(rows.len(), 1, "{what}: {changes:#?}");
+        let (told, was, is) = &rows[0];
+        assert_eq!(*told, change, "{what}: {rows:#?}");
+        let other = if was.contains("almost touch") {
+            is
+        } else {
+            was
+        };
+        assert_eq!(other, says, "{what}: {rows:#?}");
+    }
+
+    // The part is called otherwise after the edit, or before it.
+    let renamed = |source: &str| source.replace("box('b'", "box('c'");
+    for (before, after) in [(&slip, with(0.3, meant)), (&with(0.3, meant), slip.clone())] {
+        let renames = Renames::from([("b".to_owned(), "c".to_owned())]);
+        let changes = ReportChanges::between(&report(before), &renames, &report(&renamed(&after)));
+        let rows = told(&changes, "near_gap");
+        assert_eq!(rows.len(), 1, "{changes:#?}");
+        assert_eq!(rows[0].0, NotComparable, "{rows:#?}");
+    }
+
+    // Stated of the members of a component, it is meant in every instance.
+    let unit = |stated: &str| {
+        with(0.3, stated)
+            + "unit = component('unit', [a, b], grounded=True)\ninstance('two', unit, at=(0, 1000, 0))\n"
+    };
+    let changes = between(&unit(""), &unit(meant));
+    let rows = told(&changes, "near_gap");
+    assert_eq!(rows.len(), 2, "{changes:#?}");
+    assert!(
+        rows.iter().all(|(change, ..)| *change == NotComparable),
+        "{rows:#?}"
+    );
+    assert!(
+        rows.iter()
+            .any(|(.., is)| is.contains("two/a and two/b are 0.3 mm"))
+    );
+
+    // Of solids that are not their boxes, the measured gap counts.
+    let corner =
+        "t = extrude('t', profile=[(0, 0), (100, 0), (0, 100)], distance=20, grounded=True)
+c = box('c', (20, 20, 20), at=(70, 70, 0), grounded=True)
+";
+    let stated = format!("{corner}expect_gap(t, c, 0.3, name='play')\n");
+    let before = measured(corner, &[("t", "c", apart(0.3))]);
+    for (mm, change) in [(0.3, NotComparable), (0.0, Removed), (7.0, Removed)] {
+        let after = measured(&stated, &[("t", "c", apart(mm))]);
+        let changes = ReportChanges::between(&before, &Renames::new(), &after);
+        let rows = told(&changes, "near_gap");
+        assert_eq!(rows.len(), 1, "{mm}: {changes:#?}");
+        assert_eq!(rows[0].0, change, "{mm}: {rows:#?}");
+    }
+}
+
 /// Review run 1928: an edit that only took a failing condition away, or asked for
 /// less, read as one that put it right.
 #[test]

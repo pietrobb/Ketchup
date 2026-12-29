@@ -10,6 +10,7 @@ use crate::eval::number_text;
 use crate::expect::{Expectation, Measure};
 use crate::model::ProgramModel;
 use crate::motion::{MOTION_BLOCKED, covers};
+use crate::near_gap::{NEAR_GAP, StatedGaps, near_gap_mm};
 use crate::relations::{OverlapStatus, Relation, RelationJoint, RelationKind};
 use crate::snap_fit::SNAP_FIT_FAILED;
 use crate::thermal::THERMAL_FAILED;
@@ -57,6 +58,7 @@ pub(crate) struct Stated {
     tags: BTreeMap<String, BTreeSet<String>>,
     /// The parts a `load_path()` holds to be carried.
     members: BTreeSet<String>,
+    gaps: StatedGaps,
 }
 
 /// Whether a report without an issue looked for it.
@@ -66,6 +68,29 @@ pub(crate) enum Looked {
     /// The conditions of these subjects ask for the same.
     Under(Vec<String>),
     No(Why),
+    /// It is there, but the program states it as meant.
+    Meant(MeantGap),
+}
+
+/// A near gap that is there and stated as meant.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct MeantGap {
+    parts: [String; 2],
+    /// `None` where the solids were not measured.
+    gap_mm: Option<f64>,
+    /// What states it.
+    by: String,
+}
+
+impl fmt::Display for MeantGap {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let [a, b] = &self.parts;
+        match self.gap_mm {
+            Some(gap) => write!(f, "{a} and {b} are {} mm apart", number_text(gap))?,
+            None => write!(f, "how far apart {a} and {b} are was not measured")?,
+        }
+        write!(f, "; {} states the gap", self.by)
+    }
 }
 
 /// Why a report did not look for an issue.
@@ -196,6 +221,7 @@ impl Stated {
                 .filter(|part| model.load_paths.iter().any(|path| path.member(part)))
                 .map(|part| part.name.clone())
                 .collect(),
+            gaps: StatedGaps::of(model),
         }
     }
 
@@ -205,6 +231,7 @@ impl Stated {
             *names = names.iter().map(|name| now(name)).collect();
         };
         let mut stated = self.clone();
+        stated.gaps = self.gaps.called(&now);
         names(&mut stated.members);
         for motion in &mut stated.motions {
             names(&mut motion.moving);
@@ -360,6 +387,21 @@ impl Stated {
     }
 }
 
+/// Whether the near gap of `parts` is still there and only stated as meant.
+fn near_gap(here: &Stated, parts: &[&str], pair: Option<&Relation>) -> Looked {
+    let &[a, b] = parts else {
+        return Looked::Yes;
+    };
+    let Some((by, gap_mm)) = here.gaps.by(a, b).zip(pair.and_then(near_gap_mm)) else {
+        return Looked::Yes;
+    };
+    Looked::Meant(MeantGap {
+        parts: [a, b].map(ToOwned::to_owned),
+        gap_mm,
+        by: by.to_owned(),
+    })
+}
+
 /// Whether the solids of the pair are known to be no further apart than `gap_mm`.
 /// Those that meet at an edge are not joined by a face.
 fn within(relation: &Relation, gap_mm: f64) -> bool {
@@ -442,6 +484,7 @@ pub(crate) fn looked(
             .map_or(Looked::Yes, |&part| {
                 Looked::No(Why::NoMember(part.to_owned()))
             }),
+        NEAR_GAP => near_gap(here, parts, pair[side]),
         JOINT_WITHOUT_CONTACT => joint(pair[side], pair[1 - side], told, later),
         SNAP_FIT_FAILED => {
             let repeated = |side: usize| {
