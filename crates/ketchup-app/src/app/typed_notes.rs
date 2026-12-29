@@ -420,6 +420,52 @@ mod tests {
         }
     }
 
+    /// Review run 1961: a note typed letter by letter changes no revision, so the copy kept
+    /// for a crash stayed at its first letter, or without it after an edit.
+    #[test]
+    fn work_recovered_after_a_crash_tells_the_whole_typed_note() {
+        let mut recovered = Vec::new();
+        for (every, edited) in [(false, false), (true, false), (false, true), (true, true)] {
+            let case = format!("every {every}, after an edit {edited}");
+            let mut app = app(PARTS);
+            evaluate_exact(&mut app);
+            let folder = tempfile::tempdir().expect("folder");
+            let file = folder.path().join("notes.ketchup");
+            assert!(app.save_document_to(&file), "{}", app.digest);
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(Vec2::new(1600.0, 1200.0))
+                .build_state(|context, app: &mut KetchupApp| app.ui(context), app);
+            harness.step();
+            let part = if edited {
+                draw(harness.state_mut(), 200.0)
+            } else {
+                root(harness.state(), "kryt")
+            };
+            harness.step();
+            for typed in ["C", "Chráni", FIRST] {
+                note(harness.state_mut(), &part, every, typed);
+                harness.step();
+            }
+            assert_eq!(told(harness.state(), &part), [FIRST], "{case}");
+            std::thread::sleep(std::time::Duration::from_millis(1100));
+            harness.step();
+            crate::tests::shell::step_until(
+                &mut harness,
+                std::time::Duration::from_secs(60),
+                "the copy was not written",
+                |app| app.file.activity.checkpointing.is_none(),
+            );
+            drop(harness);
+            let mut opened = KetchupApp::new();
+            assert!(opened.open_document_from(&file), "{}", opened.digest);
+            assert!(opened.file.recovery_open.is_some(), "{}", opened.digest);
+            // The card also says that the program is still being read, before a shared note.
+            let mut notes = told(&opened, &part).into_iter();
+            recovered.push(notes.find(|note| FIRST.starts_with(note.as_str())));
+        }
+        assert_eq!(recovered, vec![Some(FIRST.to_owned()); 4]);
+    }
+
     /// Sets which of the parts `kryt` and `packa` the program makes.
     fn switch(app: &mut KetchupApp, lid: f64, lever: f64) {
         let mut program = (app.document.current_rule_program().expect("program")).clone();
