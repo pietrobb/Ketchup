@@ -2601,6 +2601,8 @@ box("plain", (20, 30, 40), at=(200, 0, 0))
         );
         app.finish_window_edit();
         app.cancel_or_deselect(false);
+        // Union stays the tool, and would take the clicks that follow.
+        app.dispatch_command(AppCommand::Select);
         evaluate_exact(app);
         assert!(app.document.current_rule_program().is_none());
         assert!(app.document.current().occurrence(tool).is_none());
