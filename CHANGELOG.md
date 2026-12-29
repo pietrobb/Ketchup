@@ -5,6 +5,19 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 
 ## Unreleased
 
+- A click on the shank of a library bolt, the bore of a nut or the shaft of a motor tells the
+  bought part. Until now the card added a feature nobody described, such as `screw/shank`. A
+  bought part without a title is told by its designation, such as ISO 4017 M8x40, and the
+  search over the parts finds it by that. Programs say the same of their own parts with
+  `describe(part, whole=True)`.
+- A click on any part, hole or groove of the small example programs, and of `table.ketchup`,
+  tells what it is for. A layer of `buildup()` takes `title` and `note` for its pieces, and
+  `infill_title` and `infill_note` for its infill.
+- A board whose dowel holes are described with `title` or `note` can be renamed in the
+  window. Ketchup refused it, because the descriptions carry the name of the board too.
+
+## 0.7.1 — 2026-12-29
+
 - A motion stated by `expect_motion()`, or checked with the `motion` of a validation, no longer passes when a part fastened to the moving one is left standing, such as a knob screwed to a drawer but not in its group. It is reported as not verified, with the part and the joint.
 - A click on a lever, button or other body that ends flush with its part tells what it is and
   what it is for. Until now the card showed only the part, because the two share one face.
@@ -19,18 +32,10 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   whose STEP file was not read also has to go there, or the motion stays not verified.
 - A click on a hole or slot made by hand, with the tools or by a connected AI, tells what it is
   and, for a drilled hole, its size as later edits left it, and says that nothing describes its
-  purpose. Until now the
-  card showed only the part.
-- A click on the shank of a library bolt, the bore of a nut or the shaft of a motor tells the
-  bought part. Until now the card added a feature nobody described, such as `screw/shank`. A
-  bought part without a title is told by its designation, such as ISO 4017 M8x40, and the
-  search over the parts finds it by that. Programs say the same of their own parts with
-  `describe(part, whole=True)`.
-- A click on any part, hole or groove of the small example programs, and of `table.ketchup`,
-  tells what it is for. A layer of `buildup()` takes `title` and `note` for its pieces, and
-  `infill_title` and `infill_note` for its infill.
-- A board whose dowel holes are described with `title` or `note` can be renamed in the
-  window. Ketchup refused it, because the descriptions carry the name of the board too.
+  purpose. Until now the card showed only the part. A slot or cut is still told after one of
+  its walls was pushed.
+- When an edit of a program changes how loosely a part sits in its pocket, recess or cut, the
+  answer to the edit lists that pair, also when the play itself was not measured.
 
 ## 0.7.0 — 2026-12-28
 
