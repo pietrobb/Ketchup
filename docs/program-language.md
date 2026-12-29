@@ -95,7 +95,8 @@ free space, a `joint()` whose parts are too far apart, `load_path()`, `snap_fit(
 `thermal_check()`), or that after the edit covers less of the travel, leaves the part out, asks for less or
 allows a larger `max_gap`: deleting or easing a failing condition puts nothing right. So it does a failed `check()` that is not
 made any more, also one made by a library helper: with `dowels()`, `arunda()` or `connector()` deleted,
-`after` says that it is not called for these parts. Write `check(condition, ...)`, not `if bad: check(False, ...)`,
+`after` says that it is not called for these parts. With `anchor=` or a layer's `hanger` deleted from a
+`buildup()`, it says that `buildup()` does not make this check. Write `check(condition, ...)`, not `if bad: check(False, ...)`,
 which reads as not made once the parts are put right. What a `check()` compares is not known: one whose own
 limit was eased is `removed`. So it does an
 issue whose limit the edit eased (a lower `min_wall`, a larger `corner_radius`, a `snap_fit()` no longer

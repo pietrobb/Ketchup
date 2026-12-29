@@ -3390,6 +3390,18 @@ joist = box('joist', (3000, 120, 200), at=(120, 500, 40))
             "buildup('wall', (0, 0, 0), (1, 0, 0), (0, 0, 1), 3800, [{{'name': 'frame', 'thickness': 140, 'material': 'C24', 'spacing': 625{header}}}], height=2600, openings=[(1000, 900, 1500, 1250)])\n"
         )
     };
+    let anchored = |door: &str, anchor: &str| {
+        format!(
+            "box('slab', (5000, 400, 200), at=(-500, -100, -200), grounded=True)\nbuildup('wall', (0, 0, 0), (1, 0, 0), (0, 0, 1), 4000, [{{'name': 'frame', 'thickness': 140, 'material': 'C24', 'spacing': 625, 'header': 200}}], height=2600, openings=[({door}, 0, 900, 2100)]{anchor})\n"
+        )
+    };
+    let anchor = ", anchor={'to': 'slab', 'fastener': 'M12'}";
+    let hanger = ", 'hanger': 'SAE380'";
+    let floor = |stud: &str, hanger: &str| {
+        format!(
+            "buildup('floor', (0, 0, 0), (1, 0, 0), (0, 1, 0), 3000, [{{'name': 'joists', 'thickness': 200, 'material': 'C24', 'spacing': 625, 'stud': {stud}{hanger}}}], height=3000, openings=[(1000, 1000, 900, 900)])\n"
+        )
+    };
     for (what, before, after, expected) in [
         (
             "dowels deleted",
@@ -3493,6 +3505,40 @@ joist = box('joist', (3000, 120, 200), at=(120, 500, 40))
             wall(""),
             wall(", 'header': 200"),
             vec![(Removed, "")],
+        ),
+        // The plate stays, only nothing looks at its anchors (review run 1966).
+        (
+            "anchor of a short plate deleted",
+            anchored("200", anchor),
+            anchored("200", ""),
+            vec![(
+                NotComparable,
+                "buildup() does not make this check for these parts",
+            )],
+        ),
+        (
+            "plate made long enough for its anchors",
+            anchored("200", anchor),
+            anchored("600", anchor),
+            vec![(Removed, "")],
+        ),
+        (
+            "hangers of joists too wide for them deleted",
+            floor("120", hanger),
+            floor("120", ""),
+            vec![
+                (
+                    NotComparable,
+                    "buildup() does not make this check for these parts"
+                );
+                6
+            ],
+        ),
+        (
+            "joists made to fit their hangers",
+            floor("120", hanger),
+            floor("60", hanger),
+            vec![(Removed, ""); 6],
         ),
     ] {
         let changes = between(&before, &after);

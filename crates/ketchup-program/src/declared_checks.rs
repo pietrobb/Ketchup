@@ -7,9 +7,12 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-/// Library helpers that make the parts they check: without the call the parts
-/// are gone too, and some of their checks are made only when they fail.
-const MAKE_THEIR_PARTS: [&str; 1] = ["buildup"];
+/// The library function that says what `buildup()` finds only where it finds it:
+/// not said any more, it was put right.
+pub(crate) const FOUND: &str = "_found";
+/// The library helper that makes the parts it checks: they stay when an
+/// argument that asks for a check is deleted (review run 1966).
+const MAKES_ITS_PARTS: &str = "buildup";
 
 /// The checks of the same parts, made by one library helper or by the program.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -68,7 +71,8 @@ fn without_numbers(message: &str) -> String {
 }
 
 /// Adds a check to `made_checks`, kept in order of helper and parts. `helper`:
-/// its name and where in the library it makes the check.
+/// its name and where in the library it makes the check, `FOUND` for one it
+/// makes only where it fails.
 pub(crate) fn record(
     made_checks: &mut Vec<DeclaredChecks>,
     helper: Option<(&str, String)>,
@@ -77,7 +81,7 @@ pub(crate) fn record(
     held: bool,
 ) {
     let (helper, made) = match helper {
-        Some((name, _)) if MAKE_THEIR_PARTS.contains(&name) => return,
+        Some((_, place)) if place == FOUND => return,
         Some((name, place)) => (Some(name.to_owned()), place),
         None => (None, without_numbers(message)),
     };
@@ -118,6 +122,9 @@ pub(crate) struct NotMade {
 impl fmt::Display for NotMade {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.helper {
+            Some(helper) if helper == MAKES_ITS_PARTS => {
+                return write!(f, "{helper}() does not make this check for these parts");
+            }
             Some(helper) => write!(f, "{helper}() is ")?,
             None => write!(f, "this check() is ")?,
         }

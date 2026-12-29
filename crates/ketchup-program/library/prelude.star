@@ -3180,6 +3180,11 @@ def _sheet_joints(name, layers, layer, length, points, edges_u, edges_v):
     joints_v, narrow_v = _board_joints(max([p[1] for p in points]), size_v, size_v, 0.0, narrowest, edges_v)
     return joints_u, joints_v, narrow_u or narrow_v
 
+def _found(message, parts, hint):
+    """A warning buildup() gives only where it finds the problem: with it gone nothing is
+    said, so an edit after which it is not said put it right."""
+    check(False, message, parts = parts, hint = hint, severity = "warning")
+
 def buildup(name, origin, along, up, length, layers, height = None, top = None, openings = [], tags = [],
             anchor = None, ratings = None):
     """A panel built of layers: sheets, and framed layers with plates, studs and infill.
@@ -3302,27 +3307,27 @@ def buildup(name, origin, along, up, length, layers, height = None, top = None, 
             boards = [piece(label if len(parts) == 1 else "%s %d" % (label, k + 1), parts[k], offset, thickness, material, color, layer_tags, role, extra)
                       for k in range(len(parts))]
             if strips:
-                check(False, ("buildup(%s): layer %s has boards narrower than %s mm beside an opening: no joint " +
-                              "on a stud of the layer it is laid on keeps them at least that wide") %
-                             (name, label, fmt_mm(narrowest)),
-                      parts = [boards[k] for k in strips], severity = "warning",
-                      hint = "Move the opening or change the stud spacing, or give the layer a smaller \"min_width\".")
+                _found(("buildup(%s): layer %s has boards narrower than %s mm beside an opening: no joint " +
+                        "on a stud of the layer it is laid on keeps them at least that wide") %
+                       (name, label, fmt_mm(narrowest)),
+                       parts = [boards[k] for k in strips],
+                       hint = "Move the opening or change the stud spacing, or give the layer a smaller \"min_width\".")
             if narrow:
-                check(False, ("buildup(%s): layer %s ends in a board narrower than %s mm: no joint on a stud " +
-                              "of the layer it is laid on leaves both boards at least that wide") %
-                             (name, label, fmt_mm(float(layer.get("min_width", 200)))),
-                      parts = boards, severity = "warning",
-                      hint = "Change the length or the stud spacing, or give the layer a smaller \"min_width\".")
+                _found(("buildup(%s): layer %s ends in a board narrower than %s mm: no joint on a stud " +
+                        "of the layer it is laid on leaves both boards at least that wide") %
+                       (name, label, fmt_mm(float(layer.get("min_width", 200)))),
+                       parts = boards,
+                       hint = "Change the length or the stud spacing, or give the layer a smaller \"min_width\".")
             if kind != "board" and "role" not in layer:
-                check(False, ("buildup(%s): layer %s has no \"sheet\" board size and %s is laid on site " +
-                              "(SITE_LAID_WORDS): built on site, no CNC drawing") % (name, label, material)
-                             if site_laid else
-                             ("buildup(%s): layer %s has no \"sheet\" board size and %s is neither a board " +
-                              "(BOARD_WORDS) nor laid on site (SITE_LAID_WORDS): drawn for the CNC as cut " +
-                              "from boards") % (name, label, material),
-                      parts = boards, severity = "warning",
-                      hint = "Give the layer \"sheet\" or \"role\": MANUFACTURED_ITEM to cut it in the shop, " +
-                             "or \"role\": SITE_BUILT_ITEM to keep it on site.")
+                _found(("buildup(%s): layer %s has no \"sheet\" board size and %s is laid on site " +
+                        "(SITE_LAID_WORDS): built on site, no CNC drawing") % (name, label, material)
+                       if site_laid else
+                       ("buildup(%s): layer %s has no \"sheet\" board size and %s is neither a board " +
+                        "(BOARD_WORDS) nor laid on site (SITE_LAID_WORDS): drawn for the CNC as cut " +
+                        "from boards") % (name, label, material),
+                       parts = boards,
+                       hint = "Give the layer \"sheet\" or \"role\": MANUFACTURED_ITEM to cut it in the shop, " +
+                              "or \"role\": SITE_BUILT_ITEM to keep it on site.")
             offset += thickness
             continue
         stud = float(layer.get("stud", 60))
@@ -3516,11 +3521,11 @@ def buildup(name, origin, along, up, length, layers, height = None, top = None, 
                 if tall < stud - 0.001:
                     packers.append((members[-1], tall))
         if packers:
-            check(False, ("buildup(%s): layer %s has pieces only %s mm long between a plate and a sill or header, " +
-                          "shorter than the stud is wide: packers, not members") %
-                         (name, label, ", ".join(sorted({fmt_mm(t): 0 for _, t in packers}.keys()))),
-                  parts = [p for p, _ in packers], severity = "warning",
-                  hint = "Move the opening so its sill rests on the plate or leaves room for a stud at least as long as it is wide.")
+            _found(("buildup(%s): layer %s has pieces only %s mm long between a plate and a sill or header, " +
+                    "shorter than the stud is wide: packers, not members") %
+                   (name, label, ", ".join(sorted({fmt_mm(t): 0 for _, t in packers}.keys()))),
+                   parts = [p for p, _ in packers],
+                   hint = "Move the opening so its sill rests on the plate or leaves room for a stud at least as long as it is wide.")
         if [r for r in rows if r]:
             nog_tags = base_tags + _names(layer.get("noggin_tags", layer.get("tags")))
             count = 0
@@ -3536,10 +3541,10 @@ def buildup(name, origin, along, up, length, layers, height = None, top = None, 
                 piece("%s/joint noggin %d" % (label, count), _rect(studs[k] + stud, lo, studs[k + 1], hi),
                       offset, thickness, material, color, layer_tags, role, along_u)
         if backed and not upright:
-            check(False, "buildup(%s): layer %s has nothing under the joints of the sheets laid on it at v = %s" %
-                         (name, label, ", ".join([fmt_mm(v) for v in backed])),
-                  parts = members, severity = "warning",
-                  hint = "Use tongue-and-groove boards, or a sheet as long as the panel is wide.")
+            _found("buildup(%s): layer %s has nothing under the joints of the sheets laid on it at v = %s" %
+                   (name, label, ", ".join([fmt_mm(v) for v in backed])),
+                   parts = members,
+                   hint = "Use tongue-and-groove boards, or a sheet as long as the panel is wide.")
         beams, headers, widest = [], [], 0.0
         for k in range(len(holes)):
             ou, ov, ow, oh = holes[k]
@@ -3554,11 +3559,11 @@ def buildup(name, origin, along, up, length, layers, height = None, top = None, 
         # The default header depth is the stud width, which nothing sized for the
         # opening under it (review 2026-10-24 PG-26).
         if upright and headers and "header" not in layer:
-            check(False, ("buildup(%s): layer %s gives no header depth, so the headers over its openings, " +
-                          "up to %s mm wide, are %s mm deep, its stud width, which nothing sized for them") %
-                         (name, label, fmt_mm(widest), fmt_mm(head)),
-                  parts = headers, severity = "warning",
-                  hint = "Give the layer \"header\": the depth its widest opening needs, and check it with load_path() and timber_design().")
+            _found(("buildup(%s): layer %s gives no header depth, so the headers over its openings, " +
+                    "up to %s mm wide, are %s mm deep, its stud width, which nothing sized for them") %
+                   (name, label, fmt_mm(widest), fmt_mm(head)),
+                   parts = headers,
+                   hint = "Give the layer \"header\": the depth its widest opening needs, and check it with load_path() and timber_design().")
         # In a floor or roof the headers hang on hangers from the joists beside the
         # opening, and the joists cut short by the opening hang on the headers.
         hanger = layer.get("hanger")

@@ -1,5 +1,6 @@
 //! Library conditions report repairable design problems without aborting evaluation.
 use super::*;
+use crate::declared_checks::FOUND;
 
 #[starlark_module]
 pub(super) fn builtins(builder: &mut GlobalsBuilder) {
@@ -352,17 +353,21 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
 }
 
 /// The library function the program called that makes this `check()`, and where
-/// in the library it does; `None` for one the program makes itself.
+/// in the library it does (`FOUND` for one made only where it fails); `None` for
+/// one the program makes itself.
 fn library_helper(eval: &Evaluator, file_name: &str) -> Option<(String, String)> {
     let mut frames = eval.call_stack().frames;
     let called = (frames.iter()).rposition(|frame| {
         (frame.location.as_ref()).is_some_and(|location| location.filename() == file_name)
     })?;
     let check = frames.pop().filter(|_| called < frames.len())?;
-    Some((
-        frames.swap_remove(called).name,
-        check.location.map_or_else(String::new, |at| at.to_string()),
-    ))
+    let found = (frames.last()).is_some_and(|maker| maker.name == FOUND);
+    let place = if found {
+        FOUND.to_owned()
+    } else {
+        check.location.map_or_else(String::new, |at| at.to_string())
+    };
+    Some((frames.swap_remove(called).name, place))
 }
 
 /// Review 2026-11-01 PG-106: a TimberClass names a known product, whose kmod is given in its service class.
