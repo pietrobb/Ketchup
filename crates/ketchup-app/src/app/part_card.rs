@@ -301,11 +301,9 @@ mod tests {
              box(\"plain\", (20, 30, 40), at=(100, 0, 0))\n"
         ));
         let check = |app: &mut KetchupApp, when: &str| {
-            for (name, designation, title, undescribed) in [
-                ("skrutka", 1, 0, 1),
-                ("druha", 0, 1, 0),
-                ("plain", 0, 0, 1),
-            ] {
+            for (name, designation, title, undescribed) in
+                [("skrutka", 1, 0, 1), ("druha", 0, 1, 0), ("plain", 0, 0, 1)]
+            {
                 let part = root(app, name);
                 (app.selection).select_occurrence(part.root_occurrence(), false);
                 let card = crate::live_bridge::LiveBridge::selected_context(app)["card"].clone();
