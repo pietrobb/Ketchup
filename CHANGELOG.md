@@ -20,6 +20,11 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   is and what it is for, also of a slot or notch that runs out at the edge of the part. With nothing behind, it selects the part the opening is in; with a part
   behind, it selects that one and names the opening under it. Until now it told nothing of the
   opening.
+- A click on a part joined to another with **Union**, or on a hole, slot or lever of it, tells what
+  that is and what it is for, as before it was joined, also after the file is opened again and
+  where it ends flush with the other part. Where nothing was said of it, the click says that a
+  body was joined there. Until now the card told only the part it was joined to, and it still
+  does for a joined loft, sweep, sheet metal part or imported body.
 - The answer to an edit of a program tells when only a joint changed: one taken away or added
   beside another of the same two parts, or one of another kind, fastener or `max_gap`, such as a
   screw turned into `kind="none"`. Until now it said that nothing changed. In a report,
@@ -30,6 +35,8 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   `infill_title` and `infill_note` for its infill.
 - A board whose dowel holes are described with `title` or `note` can be renamed in the
   window. Ketchup refused it, because the descriptions carry the name of the board too.
+- Thousands of parts placed on one spot by a slip in a loop are checked in seconds again: 5 000
+  boards took 25 s since 0.7.0 and take 2 s.
 - When an edit of a program keeps a `workshop()` check from being made, for example a `subtract()` on
   a plate with a thin wall, the answer to the edit no longer says that the wall was put right. It
   says that the two states cannot be compared and why the check was not made. So it does for the
@@ -42,6 +49,10 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   `expect` functions, free spaces, `snap_fit()` and `thermal_check()`, for a `joint()` between parts
   too far apart that is deleted or gets a larger `max_gap`, for `load_path()`, and for a condition
   that covers less of the travel, leaves the part out or asks for a smaller clearance.
+- A report gives how much room a part has in its pocket, groove or cut, on each side in mm, and
+  the answer to an edit gives it before and after, such as 0.1 mm and 1.1 mm. Until now the
+  answer said only that the fit may have changed. Where the walls cannot be followed, or lie
+  more than 20 mm away, it says that the room was not measured.
 
 ## 0.7.1 — 2026-12-29
 

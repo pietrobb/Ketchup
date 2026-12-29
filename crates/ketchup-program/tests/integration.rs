@@ -43,6 +43,7 @@ mod near_gap;
 mod openings;
 mod opposing_holes;
 mod overlapping_parts;
+mod play;
 mod profile_arcs;
 mod program;
 mod purchased;

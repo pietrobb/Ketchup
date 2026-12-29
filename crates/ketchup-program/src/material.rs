@@ -504,7 +504,7 @@ fn last(
 /// Where `material` ends between a place in it and one past it, to a millionth
 /// of a mm, so that an 18 mm thick part turned in space is 18 mm, not
 /// 17.99999999999.
-fn bisect(material: &impl Fn(f64) -> bool, mut inside: f64, mut past: f64) -> f64 {
+pub(crate) fn bisect(material: &impl Fn(f64) -> bool, mut inside: f64, mut past: f64) -> f64 {
     for _ in 0..30 {
         let half = (inside + past) / 2.0;
         if material(half) {

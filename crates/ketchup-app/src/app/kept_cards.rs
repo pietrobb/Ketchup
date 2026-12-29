@@ -149,6 +149,17 @@ impl KeptFeatures {
         let as_built = built_of(snapshot, definition) == shape.built;
         Some((&shape.part, as_built))
     }
+
+    /// The part that was at `path` at `revision`, as the program made it.
+    pub(super) fn part_at(
+        &self,
+        path: &InstancePath,
+        revision: u64,
+    ) -> Option<&ketchup_program::model::Part> {
+        let place = self.places.iter().find(|place| place.path == *path)?;
+        let shape = self.shapes.get(place.shape)?;
+        shown_at(place.replaced_at, revision).then_some(&shape.part)
+    }
 }
 
 /// Why the cards of a detached program cannot be told.
@@ -179,7 +190,7 @@ pub(super) fn described(
 }
 
 impl KetchupApp {
-    fn kept_entry<T: serde::de::DeserializeOwned>(&self, path: &str) -> Option<T> {
+    pub(super) fn kept_entry<T: serde::de::DeserializeOwned>(&self, path: &str) -> Option<T> {
         let entry = (self.file.container_data.extensions())
             .find(|entry| entry.namespace() == NAMESPACE && entry.path() == path)?;
         serde_json::from_slice(entry.bytes())
@@ -189,7 +200,7 @@ impl KetchupApp {
             .ok()
     }
 
-    fn store_kept(&mut self, path: &str, kept: &impl Serialize) {
+    pub(super) fn store_kept(&mut self, path: &str, kept: &impl Serialize) {
         let bytes = match serde_json::to_vec(kept) {
             Ok(bytes) => bytes,
             Err(error) => {
@@ -210,23 +221,40 @@ impl KetchupApp {
         (kept.map(|kept| kept.revision) != Some(owned.id())).then(|| Arc::clone(owned))
     }
 
+    /// The last revision the detached program owned, which its cards and features are read from.
+    pub(super) fn program_owned_until(&self) -> Option<u64> {
+        let unread = self.part_cards_to_read().map(|owned| owned.id());
+        unread.or_else(|| Some(self.kept_entry::<KeptFrom>(PATH)?.revision))
+    }
+
     /// The cards of the detached program's parts, by instance path.
     pub(super) fn detached_cards(
         &self,
     ) -> Result<BTreeMap<InstancePath, ProgramCard>, CardsUnread> {
+        self.detached_cards_at(self.document_revision())
+    }
+
+    /// The same for the parts there were at `revision`.
+    pub(super) fn detached_cards_at(
+        &self,
+        revision: u64,
+    ) -> Result<BTreeMap<InstancePath, ProgramCard>, CardsUnread> {
         if let Some(owned) = self.part_cards_to_read()
             && let Some(program) = owned.rule_program()
         {
+            if owned.id() > revision {
+                return Ok(BTreeMap::new());
+            }
             return match self.program_evaluations.try_get(program) {
                 Lookup::Ready(Ok(evaluated)) => Ok(described(owned.snapshot(), &evaluated)),
                 Lookup::Ready(Err(_)) => Err(CardsUnread::Failed),
                 Lookup::Pending => Err(CardsUnread::Pending),
             };
         }
-        let Some(kept) = self.kept_entry::<KeptCards>(PATH) else {
+        let kept = self.kept_entry::<KeptCards>(PATH);
+        let Some(kept) = kept.filter(|kept| kept.revision <= revision) else {
             return Ok(BTreeMap::new());
         };
-        let revision = self.document_revision();
         Ok((kept.cards.into_iter())
             .filter(|card| shown_at(card.replaced_at, revision))
             .map(

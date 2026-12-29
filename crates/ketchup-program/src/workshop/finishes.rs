@@ -18,8 +18,8 @@ use crate::contact::polygon::{Point, Rings, contains, edges};
 use crate::faces::profile_outline;
 use crate::frame::closest_points;
 use crate::model::{
-    Part, ProgramArc, ProgramEdgeFillet, ProgramEdgeFinishKind, ProgramOperation, ProgramPartBody,
-    ProgramProfileSegment,
+    Part, ProgramArc, ProgramBooleanKind, ProgramEdgeFillet, ProgramEdgeFinishKind,
+    ProgramOperation, ProgramPartBody, ProgramProfileSegment,
 };
 use ketchup_geometry::linalg::{
     add, cross2, dot, dot2, length, nearest_point_on_segment2, point_segment_distance2, scale, sub,
@@ -46,7 +46,7 @@ const SLICES: f64 = 8.0;
 const LEANS: [f64; 2] = [0.1, 0.5];
 
 /// A section drawn along `axes[0]` and `axes[1]` and pulled along `axes[2]`.
-pub(super) struct Prism {
+pub(crate) struct Prism {
     pub origin: [f64; 3],
     /// Unit directions square to each other.
     pub axes: [[f64; 3]; 3],
@@ -64,6 +64,12 @@ impl Prism {
     fn local(&self, point: [f64; 3]) -> (Point, f64) {
         let [a, b, height] = self.axes.map(|axis| dot(sub(point, self.origin), axis));
         ([a, b], height)
+    }
+
+    /// Whether a point of the finished part's frame is in it.
+    pub fn covers(&self, point: [f64; 3]) -> bool {
+        let (at, height) = self.local(point);
+        (0.0..=self.height).contains(&height) && contains(&self.section, at)
     }
 
     /// The point of the prism nearest `point`.
@@ -549,6 +555,66 @@ pub(crate) fn drawn(part: &Part) -> Drawn<'_> {
         }
     }
     drawn
+}
+
+/// What finishing an edge does to a part as [`drawn`] leaves it.
+pub(crate) enum Effect<'a> {
+    /// Takes material off, no further than the finish is wide under each of
+    /// `faces`: `prisms` where that is worked out.
+    Takes {
+        faces: Vec<&'a str>,
+        prisms: Option<Vec<Prism>>,
+    },
+    /// Leaves material along the floor of this cut.
+    Floor(&'a str),
+    /// Leaves material in the corner of an outline at this point of it: that of
+    /// a cut, or of the body when empty.
+    Corner(&'a str, Point),
+    Unknown,
+}
+
+/// Each edge `part` has finished, with what that does.
+pub(crate) fn effects(
+    part: &Part,
+) -> impl Iterator<Item = (&ProgramEdgeFillet, &[String; 2], Effect<'_>)> {
+    finishes(part).flat_map(move |finish| {
+        (finish.1.edges.iter()).map(move |names| (finish.1, names, effect(part, finish, names)))
+    })
+}
+
+fn effect<'a>(
+    part: &'a Part,
+    finish: (usize, &ProgramEdgeFillet),
+    names: &'a [String; 2],
+) -> Effect<'a> {
+    let takes = |faces| Effect::Takes {
+        faces,
+        prisms: edge(part, finish, names)
+            .map(|pieces| pieces.into_iter().map(|(prism, _)| prism).collect()),
+    };
+    let [a, b] = names.each_ref().map(String::as_str);
+    // Only what is joined on can stand up from an end of the body.
+    let joined = || (part.booleans()).any(|boolean| boolean.kind == ProgramBooleanKind::Union);
+    match (face(part, a), face(part, b)) {
+        (Some(Face::End { .. }), Some(Face::Side(_))) => takes(vec![a]),
+        (Some(Face::Side(_)), Some(Face::End { .. })) => takes(vec![b]),
+        (Some(Face::End { .. }), None) if !joined() => takes(vec![a]),
+        (None, Some(Face::End { .. })) if !joined() => takes(vec![b]),
+        (Some(Face::Floor(floor)), Some(Face::Side(side)))
+        | (Some(Face::Side(side)), Some(Face::Floor(floor)))
+            if side.cut == floor =>
+        {
+            Effect::Floor(floor)
+        }
+        (Some(Face::Side(one)), Some(Face::Side(other))) => match one.joint(&other) {
+            Some((this, next)) if turn(this.segment(), next.segment())[0] * this.sense > 0.0 => {
+                takes(vec![a, b])
+            }
+            Some((this, _)) => Effect::Corner(one.cut, this.segment().end_mm),
+            None => Effect::Unknown,
+        },
+        _ => Effect::Unknown,
+    }
 }
 
 /// The sides one finish along an end or a floor runs over.

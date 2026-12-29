@@ -1,5 +1,6 @@
-//! Which cut of a body made one of its faces, read from the graph the body is built by. The names
-//! of the faces do not tell: after a cut every face of the body is of the last one.
+//! Which cut of a body made one of its faces, or which Union brought it, read from the graph the
+//! body is built by. The names of the faces do not tell: after a cut every face of the body is of
+//! the last one.
 use super::bounds::{planar_geometry_contains, planar_geometry_distance};
 use super::{
     ExactBRepBooleanOperation, ExactBRepGraph, ExactBRepLinearInterval, ExactBRepNodeId,
@@ -7,7 +8,7 @@ use super::{
     ExactBRepProfile, ExactBRepProfileId,
 };
 use crate::document::{FeatureId, Transform};
-use ketchup_geometry::linalg::{add, cross, dot, normalize, sub};
+use ketchup_geometry::linalg::{add, cross, dot, level_axes, normalize, scale, sub};
 use ketchup_tolerance::ROUNDING;
 
 /// A cut that made a face.
@@ -41,11 +42,21 @@ pub struct SinceCut {
     pub finish_mm: f64,
 }
 
-/// What made a face.
-enum Made {
-    Cut(CutOfFace),
-    /// The body itself, before anything was cut.
-    Body,
+/// What a face comes from; neither for one of the body itself, before anything was cut.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FaceOrigin {
+    pub cut: Option<CutOfFace>,
+    /// The bodies joined to another that the face came with, the innermost last.
+    pub joined: Vec<JoinedWith>,
+}
+
+/// A body that was joined to another.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct JoinedWith {
+    /// The feature that joined it.
+    pub feature_id: FeatureId,
+    /// From the coordinates the face is given in to those the body had before it was placed.
+    pub placed_back: Transform,
 }
 
 /// A picked face.
@@ -55,16 +66,58 @@ struct Face {
     corners: Vec<[f64; 3]>,
     /// A point off the face, on the side the material is not on.
     outside: [f64; 3],
+    /// Where it was clicked, when only what is there is looked for.
+    clicked: Option<[f64; 3]>,
+    /// A point in the material under the clicked one of a flat face.
+    beneath: Option<[f64; 3]>,
 }
 
 impl Face {
+    /// How far around a clicked point the face is looked at, in tolerances.
+    const CLICKED_REACH: f64 = 10.0;
+
     fn new(corners: &[[f64; 3]]) -> Option<Self> {
+        let (corner, normal) = Self::plane(corners)?;
+        Some(Self {
+            corners: corners.to_vec(),
+            outside: add(corner, normal),
+            clicked: None,
+            beneath: None,
+        })
+    }
+
+    /// A corner of the largest triangle and the way it looks.
+    fn plane(corners: &[[f64; 3]]) -> Option<([f64; 3], [f64; 3])> {
         let (corner, across) = (corners.as_chunks::<3>().0.iter())
             .map(|[a, b, c]| (*a, cross(sub(*b, *a), sub(*c, *a))))
             .max_by(|(_, one), (_, other)| dot(*one, *one).total_cmp(&dot(*other, *other)))?;
+        Some((corner, normalize(across)?))
+    }
+
+    /// What of the face is at `point`: a small piece of a flat one. A round one stays whole, for
+    /// the triangle that was clicked lies inside it, but only its height at `point` counts.
+    fn at(corners: &[[f64; 3]], point: [f64; 3], tolerance_mm: f64) -> Option<Self> {
+        let (corner, normal) = Self::plane(corners)?;
+        let off = |point: [f64; 3]| dot(sub(point, corner), normal);
+        if (corners.iter()).any(|corner| off(*corner).abs() > tolerance_mm) {
+            return Some(Self {
+                clicked: Some(point),
+                ..Self::new(corners)?
+            });
+        }
+        let point = sub(point, scale(normal, off(point)));
+        let reach = tolerance_mm * Self::CLICKED_REACH;
+        let [across, up] = level_axes(normal)?.map(|axis| scale(axis, reach));
         Some(Self {
-            corners: corners.to_vec(),
-            outside: add(corner, normalize(across)?),
+            corners: vec![
+                add(point, across),
+                add(point, up),
+                sub(point, across),
+                sub(point, up),
+            ],
+            outside: add(point, normal),
+            clicked: Some(point),
+            beneath: Some(sub(point, scale(normal, reach))),
         })
     }
 
@@ -76,6 +129,8 @@ impl Face {
                 .map(|corner| back.transform_point(*corner))
                 .collect(),
             outside: back.transform_point(self.outside),
+            clicked: self.clicked.map(|point| back.transform_point(point)),
+            beneath: self.beneath.map(|point| back.transform_point(point)),
         })
     }
 }
@@ -300,22 +355,40 @@ fn placement(matrix_bits: &[u64; 16]) -> Option<Transform> {
 }
 
 impl ExactBRepGraph {
-    /// The latest cut with a wall or a floor the whole face with triangles of these `corners` lies
-    /// on, in the coordinates of the definition; `None` for a face of the body itself.
+    /// The cut [`Self::origin_of_face`] finds.
     #[must_use]
     pub fn cut_of_face(&self, corners: &[[f64; 3]], tolerance_mm: f64) -> Option<CutOfFace> {
+        self.origin_of_face(corners, tolerance_mm)?.cut
+    }
+
+    /// The latest cut with a wall or a floor the whole face with triangles of these `corners` lies
+    /// on, in the coordinates of the definition, and the joined bodies it came with. A face that
+    /// several bodies share came with none; `None` when nothing tells what made it.
+    #[must_use]
+    pub fn origin_of_face(&self, corners: &[[f64; 3]], tolerance_mm: f64) -> Option<FaceOrigin> {
+        self.origin_of(&Face::new(corners)?, tolerance_mm)
+    }
+
+    /// What [`Self::origin_of_face`] finds for the one of the bodies sharing the face that is at
+    /// `point` of it.
+    #[must_use]
+    pub fn origin_at(
+        &self,
+        corners: &[[f64; 3]],
+        point: [f64; 3],
+        tolerance_mm: f64,
+    ) -> Option<FaceOrigin> {
+        self.origin_of(&Face::at(corners, point, tolerance_mm)?, tolerance_mm)
+    }
+
+    fn origin_of(&self, face: &Face, tolerance_mm: f64) -> Option<FaceOrigin> {
         let last = self.nodes.last()?.id;
-        let face = Face::new(corners)?;
         // A wall can have been moved to where the body has a face, so what the face lies on as it
         // was made comes first.
-        let made = [false, true].into_iter().find_map(|aside| {
+        [false, true].into_iter().find_map(|aside| {
             let unmoved = Moved(vec![0.0]);
             self.made_within(last, face.clone(), unmoved, aside, tolerance_mm)
-        })?;
-        match made {
-            Made::Cut(cut) => Some(cut),
-            Made::Body => None,
-        }
+        })
     }
 
     fn made_within(
@@ -325,10 +398,13 @@ impl ExactBRepGraph {
         mut moved: Moved,
         aside: bool,
         tolerance_mm: f64,
-    ) -> Option<Made> {
+    ) -> Option<FaceOrigin> {
         let mut since = SinceCut::default();
         let mut placements = Vec::new();
         let mut of_body = false;
+        let mut joined = None::<Vec<JoinedWith>>;
+        let mut placed_back = Transform::identity();
+        let mut came_with = Vec::new();
         loop {
             let node = self.nodes.get(at.index())?;
             let sought = Sought {
@@ -373,28 +449,63 @@ impl ExactBRepGraph {
                     blind: None,
                     since,
                 }),
-                ExactBRepOperation::Boolean { tool, .. } => {
-                    match self.made_within(*tool, face.clone(), moved.clone(), aside, tolerance_mm)
-                    {
-                        Some(Made::Cut(found)) => Some(CutOfFace {
-                            since: SinceCut {
-                                stretched: since.stretched || found.since.stretched,
-                                reshaped: true,
-                                finish_mm: since.finish_mm.max(found.since.finish_mm),
-                            },
-                            ..found
-                        }),
-                        Some(Made::Body) => {
-                            of_body = true;
-                            None
+                ExactBRepOperation::Boolean {
+                    operation, tool, ..
+                } => {
+                    let within =
+                        self.made_within(*tool, face.clone(), moved.clone(), aside, tolerance_mm);
+                    within.and_then(|within| {
+                        let own = match self.nodes.get(tool.index()).map(|node| &node.operation) {
+                            Some(ExactBRepOperation::RigidTransform { matrix_bits, .. }) => {
+                                placement(matrix_bits)?.inverse()?.compose(placed_back)
+                            }
+                            _ => placed_back,
+                        };
+                        let with = matches!(operation, ExactBRepBooleanOperation::Union)
+                            .then_some(JoinedWith {
+                                feature_id: FeatureId(node.source_feature_id),
+                                placed_back: own,
+                            })
+                            .into_iter()
+                            .chain(within.joined.into_iter().map(|inner| JoinedWith {
+                                placed_back: inner.placed_back.compose(placed_back),
+                                ..inner
+                            }))
+                            .collect::<Vec<_>>();
+                        if let Some(found) = within.cut {
+                            came_with = with;
+                            return Some(CutOfFace {
+                                since: SinceCut {
+                                    stretched: since.stretched || found.since.stretched,
+                                    reshaped: true,
+                                    finish_mm: since.finish_mm.max(found.since.finish_mm),
+                                },
+                                ..found
+                            });
                         }
-                        None => None,
-                    }
+                        // Of a face that two bodies share neither is told.
+                        if with.is_empty() || joined.is_some() {
+                            of_body = true;
+                        } else {
+                            joined = Some(with);
+                        }
+                        None
+                    })
                 }
                 ExactBRepOperation::Extrude {
                     profile, interval, ..
                 } => {
                     of_body |= self.swept(*profile, *interval, true, false, &sought);
+                    None
+                }
+                ExactBRepOperation::Revolve {
+                    profile,
+                    axis_start_bits,
+                    axis_end_bits,
+                    ..
+                } => {
+                    let axis = [axis_start_bits, axis_end_bits].map(|end| end.map(f64::from_bits));
+                    of_body |= self.turned(*profile, axis, &sought);
                     None
                 }
                 _ => None,
@@ -405,13 +516,17 @@ impl ExactBRepGraph {
                         blind.along = Transform::transform_vector(*placement, blind.along);
                     }
                 }
-                return Some(Made::Cut(found));
+                return Some(FaceOrigin {
+                    cut: Some(found),
+                    joined: came_with,
+                });
             }
             match &node.operation {
                 ExactBRepOperation::RigidTransform { matrix_bits, .. }
                 | ExactBRepOperation::Scale { matrix_bits, .. } => {
                     let placed = placement(matrix_bits)?;
                     face = face.placed_back(placed)?;
+                    placed_back = placed.inverse()?.compose(placed_back);
                     placements.push(placed);
                     since.stretched |= matches!(node.operation, ExactBRepOperation::Scale { .. });
                 }
@@ -424,11 +539,96 @@ impl ExactBRepGraph {
                 }
                 _ => since.reshaped = true,
             }
+            // Where a cut took the material away, what is there now came later.
+            let is_later = moved.0.len() == 1
+                && (face.beneath).is_some_and(|point| match &node.operation {
+                    ExactBRepOperation::ProfileCut {
+                        profile,
+                        depth_bits,
+                        interval,
+                        ..
+                    } => self.sweeps_over(
+                        *profile,
+                        *interval,
+                        depth_bits.is_some(),
+                        point,
+                        tolerance_mm,
+                    ),
+                    ExactBRepOperation::Boolean {
+                        operation: ExactBRepBooleanOperation::Cut,
+                        tool,
+                        ..
+                    } => self.encloses(*tool, point, tolerance_mm),
+                    _ => false,
+                });
             // The body it changes comes first.
-            let Some(target) = node.operation.dependencies().first().copied() else {
-                return of_body.then_some(Made::Body);
+            let before = node.operation.dependencies().first().copied();
+            let Some(target) = before.filter(|_| !is_later) else {
+                return if of_body {
+                    Some(FaceOrigin::default())
+                } else {
+                    joined.map(|joined| FaceOrigin { cut: None, joined })
+                };
             };
             at = target;
+        }
+    }
+
+    /// Whether `point` is in what `profile` sweeps along `interval`, however far when it is not
+    /// `blind`, and not on its outline.
+    fn sweeps_over(
+        &self,
+        profile: ExactBRepProfileId,
+        interval: ExactBRepLinearInterval,
+        blind: bool,
+        point: [f64; 3],
+        tolerance_mm: f64,
+    ) -> bool {
+        self.profile(profile).is_some_and(|profile| {
+            let [origin, x_axis, y_axis, _] = profile.frame().to_vectors();
+            let relative = sub(point, origin);
+            let local = [dot(relative, x_axis), dot(relative, y_axis)];
+            let along = dot(relative, interval.direction());
+            planar_geometry_contains(&profile.geometry, local)
+                && planar_geometry_distance(&profile.geometry, local)
+                    .is_some_and(|distance| distance > tolerance_mm)
+                && (!blind || (interval.start_mm()..=interval.end_mm()).contains(&along))
+        })
+    }
+
+    /// Whether `point` is in the extruded body `at`, or in one made of such.
+    fn encloses(&self, at: ExactBRepNodeId, point: [f64; 3], tolerance_mm: f64) -> bool {
+        let Some(node) = self.nodes.get(at.index()) else {
+            return false;
+        };
+        match &node.operation {
+            ExactBRepOperation::Extrude {
+                profile, interval, ..
+            } => self.sweeps_over(*profile, *interval, true, point, tolerance_mm),
+            ExactBRepOperation::Boolean {
+                operation,
+                target,
+                tool,
+                ..
+            } => {
+                let [target, tool] =
+                    [target, tool].map(|body| self.encloses(*body, point, tolerance_mm));
+                match operation {
+                    ExactBRepBooleanOperation::Cut => target && !tool,
+                    ExactBRepBooleanOperation::Union => target || tool,
+                    ExactBRepBooleanOperation::Intersect => target && tool,
+                    ExactBRepBooleanOperation::Split => false,
+                }
+            }
+            ExactBRepOperation::RigidTransform {
+                target,
+                matrix_bits,
+            } => placement(matrix_bits)
+                .and_then(Transform::inverse)
+                .is_some_and(|back| {
+                    self.encloses(*target, back.transform_point(point), tolerance_mm)
+                }),
+            _ => false,
         }
     }
 
@@ -476,6 +676,41 @@ impl ExactBRepGraph {
                 }),
             _ => false,
         }
+    }
+
+    /// Whether the face lies on the surface `profile` leaves when it is turned about `axis`, not on
+    /// an end of less than a whole turn.
+    fn turned(
+        &self,
+        profile: ExactBRepProfileId,
+        [start, end]: [[f64; 2]; 2],
+        sought: &Sought<'_>,
+    ) -> bool {
+        let Some(profile) = self.profile(profile) else {
+            return false;
+        };
+        let [dx, dy] = [end[0] - start[0], end[1] - start[1]];
+        let length = dx.hypot(dy);
+        let along = [dx / length, dy / length];
+        let [origin, x_axis, y_axis, normal] = profile.frame().to_vectors();
+        (sought.face.corners.iter()).all(|corner| {
+            let relative = sub(*corner, origin);
+            let [x, y] = [
+                dot(relative, x_axis) - start[0],
+                dot(relative, y_axis) - start[1],
+            ];
+            let height = x * along[0] + y * along[1];
+            let radius = (x * along[1] - y * along[0]).hypot(dot(relative, normal));
+            // The outline lies on one side of the axis.
+            [radius, -radius].into_iter().any(|radius| {
+                let turned_back = [
+                    start[0] + height * along[0] + radius * along[1],
+                    start[1] + height * along[1] - radius * along[0],
+                ];
+                planar_geometry_distance(&profile.geometry, turned_back)
+                    .is_some_and(|distance| distance <= sought.tolerance_mm)
+            })
+        })
     }
 
     fn profile(&self, id: ExactBRepProfileId) -> Option<&ExactBRepProfile> {
@@ -543,19 +778,24 @@ impl ExactBRepGraph {
                     side.may_leave(&points, outside, &sides, places, reach, tolerance_mm)
                 })
         };
+        let is_level = high - low <= tolerance_mm;
+        let level = low;
+        if let Some(clicked) = face.clicked {
+            let (_, along) = place(clicked);
+            (low, high) = (along, along);
+        }
         // Beyond the cut the side of the body itself can go on in the plane of a flat wall.
         let meets = matches!(profile.geometry, ExactBRepPlanarGeometry::Circle { .. })
             || (low < end - tolerance_mm && high > start + tolerance_mm);
         let within = !blind || (meets && low >= start - reach && high <= end + reach);
-        let is_level = high - low <= tolerance_mm;
         let at_an_end = blind
             && is_level
             && [(start, hollow), (end, !hollow)]
                 .into_iter()
                 .any(|(at, forward)| {
                     let looks = if forward { 1.0 } else { -1.0 };
-                    (outside_along - low) * looks > 0.0
-                        && is_one_of(places, (low - at) * looks, tolerance_mm)
+                    (outside_along - level) * looks > 0.0
+                        && is_one_of(places, (level - at) * looks, tolerance_mm)
                 });
         (within && on_wall && !is_level) || (at_an_end && inside)
     }

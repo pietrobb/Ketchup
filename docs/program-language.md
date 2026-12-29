@@ -68,8 +68,19 @@ a pair only one of the two reports measured on the exact solids, or neither did 
 edit changed one of its parts: how it sits now is unverified, even where both sides read the
 same. So it does a part in a recess (`pocket`, `removed`, `joint`, or a `contact` or `gap` where one
 part reaches into the box of the other, as in the groove of a profile or a `cut()`) with the same
-numbers though the edit changed one of the two: its play in the recess is not measured, a gap is
-only the least one. So it does an issue whose check one of the reports left open (`motion_unverified`,
+numbers though the edit changed one of the two, where its `play` is missing or `play_unmeasured`.
+`play` is the room of such a part in the recess: for each of its axes with a wall, `sides_mm` gives how
+far it can go against `axis` and along it, to 0.001 mm, `null` where there is no wall within 20 mm. A block
+with 0.1 mm around it whose pocket is made 2 mm wider goes from `[0.1, 0.1]` to `[1.1, 1.1]`. It is
+read on lines in the middle, near the ends and 0.02 mm beside every corner of the two parts there, so a
+rib on a part of a wall counts, and so do rounded or chamfered inner corners of an outline or a `cut()`: a
+6 mm radius in the corners of a recess 2 mm wider all round leaves about 0.49 mm. What is thinner than
+0.2 mm along a line beside a round or sloped face does not, and round walls are followed to about 0.002 mm.
+`play_unmeasured: true` says that a wall may lie further off, or nearer between the lines (a slope along
+none of the part's axes, a pin off the middle of its bore), that a finished edge there leaves material not
+followed (along the floor of a cut, in a pocket, of a tool, between a side and a curve) or took off the very
+place the room was read at, or that the solid is not followed there (swept, lofted, partly revolved or
+imported). So it does an issue whose check one of the reports left open (`motion_unverified`,
 `collision_unverified`, `snap_fit_not_evaluated`, `thermal_not_verified` and the like, as after opening or undo, when the
 state before is known by its boxes only, or a motion blocked by one part and not settled for another): the row of
 `motion_blocked` or `collision` has that open check on the other side,

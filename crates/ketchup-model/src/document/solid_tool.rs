@@ -648,6 +648,35 @@ pub(super) fn solid_tool_result_feature_count(
     Ok(count)
 }
 
+/// Each feature of both bodies of `plan` with its copy in the result. Two copies of one part share
+/// their features, which are then copied twice.
+pub(super) fn solid_tool_feature_copies(
+    snapshot: &Snapshot,
+    plan: &SolidToolPlan,
+) -> Result<Vec<(FeatureId, FeatureId)>, CanonicalError> {
+    let kind = |id: FeatureId| {
+        (snapshot.feature(id))
+            .map(Feature::kind)
+            .ok_or(CanonicalError::FeatureNotFound(id))
+    };
+    let (target, tool) = (kind(plan.target_feature_id)?, kind(plan.tool_feature_id)?);
+    // Imported bodies and plain extrusions, which nothing was cut from or joined to.
+    if five_feature_solid_tool_path(&snapshot.product, target, tool) {
+        return Ok(Vec::new());
+    }
+    let closure = |id| exact_solid_tool_dependency_closure_for_snapshot(snapshot, id);
+    let (target, tool) = (
+        closure(plan.target_feature_id)?,
+        closure(plan.tool_feature_id)?,
+    );
+    let results = plan.result_feature_ids.iter().copied();
+    // The placement of the target lies between the two.
+    let of_tool = results.clone().skip(target.len() + 1);
+    Ok((target.into_iter().zip(results))
+        .chain(tool.into_iter().zip(of_tool))
+        .collect())
+}
+
 pub(super) fn remap_exact_solid_tool_feature_kind(
     kind: &FeatureKind,
     mapping: &BTreeMap<FeatureId, FeatureId>,

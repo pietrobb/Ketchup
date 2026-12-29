@@ -95,6 +95,8 @@ fn instance_members(model: &ProgramModel) -> BTreeMap<String, (usize, &str)> {
 fn unstated(model: &ProgramModel, meeting: bool) -> Vec<Near<'_>> {
     let parts = &model.parts;
     let bounds: Vec<_> = parts.iter().map(Part::world_bounds).collect();
+    // Once per part, not per pair: parts on one spot are millions of pairs.
+    let boxes: Vec<_> = parts.iter().map(Part::obb).collect();
     let boxed: Vec<bool> = parts.iter().map(box_is_solid).collect();
     let solids = (0..parts.len())
         .filter(|index| parts[*index].is_solid() && parts[*index].unread_import().is_none())
@@ -102,14 +104,18 @@ fn unstated(model: &ProgramModel, meeting: bool) -> Vec<Near<'_>> {
     let mut found = Vec::new();
     near_pairs(&bounds, solids, NEAR_GAP_MM, |left, right| {
         let (a, b) = (left.min(right), left.max(right));
-        let (box_a, box_b) = (parts[a].obb(), parts[b].obb());
-        let boxes_mm = box_a.separation(&box_b);
+        let (box_a, box_b) = (&boxes[a], &boxes[b]);
+        if boxed[a] && boxed[b] && box_a.contains(box_b.centre, 0.0) {
+            // They overlap, and no gap is inside whole boxes.
+            return ControlFlow::Continue(());
+        }
+        let boxes_mm = box_a.separation(box_b);
         let near = if boxes_mm <= CONTACT_FIT_MM {
             // The collision check may find boxes a whole contact fit apart not
             // to meet, and then gives no distance: they are asked for here.
             (meeting || boxes_mm > CONTACT_FIT_MM / 2.0) && !(boxed[a] && boxed[b])
         } else {
-            boxes_mm < NEAR_GAP_MM && box_a.distance(&box_b) < NEAR_GAP_MM
+            boxes_mm < NEAR_GAP_MM && box_a.distance(box_b) < NEAR_GAP_MM
         };
         if near {
             found.push((a, b, boxes_mm));

@@ -39,7 +39,7 @@ mod width;
 
 pub use accepted::{ACCEPTED_LIMIT_UNUSED, AcceptedLimit, LimitAccepted, WallSide};
 pub(crate) use accepted::{Exceptions, KINDS, Miss};
-pub(crate) use finishes::{Drawn, drawn};
+pub(crate) use finishes::{Drawn, Effect, Prism, drawn, effects};
 pub(crate) use unchecked::{Unchecked, unchecked};
 
 /// No declared drill or cutter makes a hole of this diameter.
