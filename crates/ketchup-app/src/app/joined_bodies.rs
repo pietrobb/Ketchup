@@ -1,10 +1,13 @@
 //! Which part a body joined to another one by hand was: Union uses that part up, and a click on
 //! the body still tells what it is and what it is for. Kept beside the model by the feature that
 //! joined it, since the document keeps only the shape.
+use super::feature_card::FeatureCard;
 use super::kept_cards::CardsUnread;
 use super::part_card::ProgramCard;
+use crate::live_bridge::program_pick;
 use crate::*;
 use ketchup_model::document::SolidToolPlan;
+use ketchup_program::FaceSample;
 use serde::{Deserialize, Serialize};
 
 const PATH: &str = "joined-bodies-v1.json";
@@ -15,9 +18,9 @@ pub(super) struct JoinedBodies {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-struct JoinedBody {
+pub(super) struct JoinedBody {
     /// The Union.
-    feature: FeatureId,
+    pub(super) feature: FeatureId,
     /// The part it was at `revision`, the last one before the Union.
     path: InstancePath,
     revision: u64,
@@ -78,15 +81,48 @@ impl KetchupApp {
         self.store_kept(PATH, bodies);
     }
 
-    /// The name of the part `feature` joined and what is said of it.
-    pub(super) fn joined_body(&self, feature: FeatureId) -> Option<(String, ProgramCard)> {
-        let kept = self.kept_entry::<JoinedBodies>(PATH)?;
-        let body = (kept.bodies.into_iter()).find(|body| body.feature == feature)?;
-        let mut card = match self.detached_cards_at(body.revision) {
+    /// The bodies joined by hand.
+    pub(super) fn joined_bodies(&self) -> Vec<JoinedBody> {
+        (self.kept_entry::<JoinedBodies>(PATH)).map_or_else(Vec::new, |kept| kept.bodies)
+    }
+
+    /// What is said of the part `body` was.
+    pub(super) fn joined_body_card(&self, body: &JoinedBody) -> FeatureCard {
+        let card = match self.detached_cards_at(body.revision) {
             Ok(cards) => (cards.get(&body.path)).map_or_else(ProgramCard::default, Clone::clone),
             Err(CardsUnread::Pending | CardsUnread::Failed) => ProgramCard::default(),
         };
-        card.note = body.typed_note.or(card.note);
-        Some((body.name, card))
+        FeatureCard {
+            body: body.name.clone(),
+            kind: ketchup_program::FeatureKind::Joined,
+            size_mm: [0.0; 3],
+            title: card.title,
+            note: body.typed_note.clone().or(card.note),
+            by_hand: true,
+        }
+    }
+
+    /// What the program says of the hole, cut or body of the part `body` was that the faces
+    /// `sides` come from, both they and `point` in the frame of that part; `Some(None)` for the
+    /// part itself.
+    pub(super) fn feature_of_joined_body(
+        &self,
+        body: &JoinedBody,
+        sides: &[FaceSample<'_>],
+        point: Option<[f64; 3]>,
+    ) -> Option<Option<FeatureCard>> {
+        if self.program_owned_until()? > body.revision {
+            return None;
+        }
+        let kept = match self.detached_features() {
+            Ok(kept) => kept,
+            Err(CardsUnread::Pending | CardsUnread::Failed) => return None,
+        };
+        let part = (kept.part_at(&body.path, body.revision)?).with_features_told();
+        let feature = program_pick::feature_of_sides(&part, sides, point, false)?;
+        if feature.is_part_itself() {
+            return Some(None);
+        }
+        FeatureCard::of(feature).map(Some)
     }
 }

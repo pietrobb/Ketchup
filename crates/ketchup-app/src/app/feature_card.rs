@@ -24,6 +24,20 @@ pub(crate) struct FeatureCard {
     pub(crate) by_hand: bool,
 }
 
+impl FeatureCard {
+    /// Of a body told by [`ketchup_program::model::Part::with_features_told`].
+    pub(super) fn of(body: &ketchup_program::model::Part) -> Option<Self> {
+        Some(Self {
+            body: body.name.clone(),
+            kind: body.feature_kind()?,
+            size_mm: body.size_mm,
+            title: body.title().map(str::to_owned),
+            note: body.note().map(str::to_owned),
+            by_hand: false,
+        })
+    }
+}
+
 /// The answer for one face of one state of the document and its exact solids.
 pub(crate) struct FeatureCache {
     key: (
@@ -92,14 +106,7 @@ impl KetchupApp {
             if body.is_part_itself() {
                 return Some(None);
             }
-            Some(Some(FeatureCard {
-                body: body.name.clone(),
-                kind: body.feature_kind()?,
-                size_mm: body.size_mm,
-                title: body.title().map(str::to_owned),
-                note: body.note().map(str::to_owned),
-                by_hand: false,
-            }))
+            Some(Some(FeatureCard::of(body)?))
         };
         let card = match &evaluated {
             Some(evaluated) => program_pick::part_name(&snapshot, path)
@@ -117,7 +124,7 @@ impl KetchupApp {
                 (made.and_then(|(part, as_built)| read(part, as_built))).unwrap_or_else(|| {
                     let has_features = made.is_some();
                     (changed.then(|| {
-                        self.made_by_hand(&snapshot, path, &target.reference, has_features)
+                        self.made_by_hand(&snapshot, path, &target.reference, point, has_features)
                     }))?
                 })
             }
@@ -2666,6 +2673,67 @@ box("nicnehovori", (10, 10, 5), at=(10, 40, 10))
         assert_cut_told(app, "joined_body", "feature-kind-joined", ["", ""], when);
         let read = LiveBridge::selected_context(app)["card"]["feature"].clone();
         assert_eq!(read["body"], "nicnehovori", "{when}");
+    }
+
+    /// Review run 1941: the slot and the tooth of the joined part lost what the program says of
+    /// them.
+    #[test]
+    fn the_features_of_a_part_joined_by_hand_stay_told() {
+        const LID_SLOT: &str = r#"
+opening = box("strbina_kryt", (30, 6, 20), at=(10, 20, -5), tool=True)
+describe(opening, title="Otvor na kábel", note="Prechádza ním napájací kábel.")
+subtract(lid, opening)
+"#;
+        // The lever turned where the program puts it, so that its own frame is another one.
+        const TURN: &str = r#"rotate(lever, axis=(0, 0, 1), angle=90, pivot=(80, 15, 0))"#;
+        for (cut, turn) in [("", ""), (LID_SLOT, ""), ("", TURN)] {
+            let mut app = app(&format!(
+                r#"
+lid = box("kryt", (100, 60, 10))
+describe(lid, title="Kryt svorkovnice")
+{cut}
+lever = box("packa", (20, 10, 15), at=(70, 10, 10))
+describe(lever, title="Páčka západky", note="Zatlačením sa kryt uvoľní.")
+slot = box("strbina", (6, 20, 4), at=(77, 5, 15), tool=True)
+describe(slot, title="Vetracia štrbina", note="Odvádza teplo od zdroja.")
+subtract(lever, slot)
+hook = box("zubok", (4, 6, 5), at=(90, 12, 18))
+describe(hook, title="Zúbok západky", note="Zapadne pod hranu krabice.")
+union(lever, hook)
+{turn}
+box("nicnehovori", (10, 10, 5), at=(10, 40, 10))
+"#
+            ));
+            join_by_hand(&mut app, "kryt", "packa");
+            join_by_hand(&mut app, "kryt", "nicnehovori");
+            let folder = tempfile::tempdir().expect("folder");
+            let path = folder.path().join("card.ketchup");
+            assert!(app.save_document_to(&path), "{}", app.digest);
+            let mut opened = KetchupApp::new();
+            assert!(opened.open_document_from(&path), "{}", opened.digest);
+            evaluate_exact(&mut opened);
+            for (mut app, when) in [(app, "joined"), (opened, "after opening the file")] {
+                let block = app.document.current().scene_query()[0]
+                    .instance_path
+                    .root_occurrence();
+                let mut told = BTreeMap::<Vec<&str>, usize>::new();
+                for (centre, face) in faces(&app, block) {
+                    // The lid and the body nothing is said of.
+                    if centre[2] < 10.1 || centre[0] < 21.0 {
+                        continue;
+                    }
+                    assert!(app.select_topological_locator(face));
+                    *told.entry(shown(&mut app)).or_insert(0) += 1;
+                }
+                assert_eq!(
+                    told,
+                    BTreeMap::from([(vec![LEVER[0]], 5), (vec![SLOT[0]], 4), (vec![HOOK[0]], 5)]),
+                    "{when}, slot in the lid {}, turned {}",
+                    !cut.is_empty(),
+                    !turn.is_empty()
+                );
+            }
+        }
     }
 
     /// Undo gives the number of the Union again, to one of another part.

@@ -149,6 +149,17 @@ impl KeptFeatures {
         let as_built = built_of(snapshot, definition) == shape.built;
         Some((&shape.part, as_built))
     }
+
+    /// The part that was at `path` at `revision`, as the program made it.
+    pub(super) fn part_at(
+        &self,
+        path: &InstancePath,
+        revision: u64,
+    ) -> Option<&ketchup_program::model::Part> {
+        let place = self.places.iter().find(|place| place.path == *path)?;
+        let shape = self.shapes.get(place.shape)?;
+        shown_at(place.replaced_at, revision).then_some(&shape.part)
+    }
 }
 
 /// Why the cards of a detached program cannot be told.
@@ -208,6 +219,12 @@ impl KetchupApp {
         let owned = self.document.detached_rule_program_revision()?;
         let kept = self.kept_entry::<KeptFrom>(PATH);
         (kept.map(|kept| kept.revision) != Some(owned.id())).then(|| Arc::clone(owned))
+    }
+
+    /// The last revision the detached program owned, which its cards and features are read from.
+    pub(super) fn program_owned_until(&self) -> Option<u64> {
+        let unread = self.part_cards_to_read().map(|owned| owned.id());
+        unread.or_else(|| Some(self.kept_entry::<KeptFrom>(PATH)?.revision))
     }
 
     /// The cards of the detached program's parts, by instance path.

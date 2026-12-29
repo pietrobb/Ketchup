@@ -42,21 +42,21 @@ pub struct SinceCut {
     pub finish_mm: f64,
 }
 
-/// What a face of a body comes from, when that is not the body itself.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum FaceOrigin {
-    Cut(CutOfFace),
-    /// Another body, joined by this feature.
-    Joined(FeatureId),
+/// What a face comes from; neither for one of the body itself, before anything was cut.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FaceOrigin {
+    pub cut: Option<CutOfFace>,
+    /// The bodies joined to another that the face came with, the innermost last.
+    pub joined: Vec<JoinedWith>,
 }
 
-/// What made a face.
-enum Made {
-    Cut(CutOfFace),
-    /// A body joined by this feature.
-    Joined(FeatureId),
-    /// The body itself, before anything was cut.
-    Body,
+/// A body that was joined to another.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct JoinedWith {
+    /// The feature that joined it.
+    pub feature_id: FeatureId,
+    /// From the coordinates the face is given in to those the body had before it was placed.
+    pub placed_back: Transform,
 }
 
 /// A picked face.
@@ -314,30 +314,22 @@ impl ExactBRepGraph {
     /// The cut [`Self::origin_of_face`] finds.
     #[must_use]
     pub fn cut_of_face(&self, corners: &[[f64; 3]], tolerance_mm: f64) -> Option<CutOfFace> {
-        match self.origin_of_face(corners, tolerance_mm)? {
-            FaceOrigin::Cut(cut) => Some(cut),
-            FaceOrigin::Joined(_) => None,
-        }
+        self.origin_of_face(corners, tolerance_mm)?.cut
     }
 
     /// The latest cut with a wall or a floor the whole face with triangles of these `corners` lies
-    /// on, in the coordinates of the definition, else the innermost joined body it is of; `None`
-    /// for a face of the body itself and one that several bodies share.
+    /// on, in the coordinates of the definition, and the joined bodies it came with. A face that
+    /// several bodies share came with none; `None` when nothing tells what made it.
     #[must_use]
     pub fn origin_of_face(&self, corners: &[[f64; 3]], tolerance_mm: f64) -> Option<FaceOrigin> {
         let last = self.nodes.last()?.id;
         let face = Face::new(corners)?;
         // A wall can have been moved to where the body has a face, so what the face lies on as it
         // was made comes first.
-        let made = [false, true].into_iter().find_map(|aside| {
+        [false, true].into_iter().find_map(|aside| {
             let unmoved = Moved(vec![0.0]);
             self.made_within(last, face.clone(), unmoved, aside, tolerance_mm)
-        })?;
-        match made {
-            Made::Cut(cut) => Some(FaceOrigin::Cut(cut)),
-            Made::Joined(feature_id) => Some(FaceOrigin::Joined(feature_id)),
-            Made::Body => None,
-        }
+        })
     }
 
     fn made_within(
@@ -347,11 +339,13 @@ impl ExactBRepGraph {
         mut moved: Moved,
         aside: bool,
         tolerance_mm: f64,
-    ) -> Option<Made> {
+    ) -> Option<FaceOrigin> {
         let mut since = SinceCut::default();
         let mut placements = Vec::new();
         let mut of_body = false;
-        let mut joined = None;
+        let mut joined = None::<Vec<JoinedWith>>;
+        let mut placed_back = Transform::identity();
+        let mut came_with = Vec::new();
         loop {
             let node = self.nodes.get(at.index())?;
             let sought = Sought {
@@ -399,31 +393,45 @@ impl ExactBRepGraph {
                 ExactBRepOperation::Boolean {
                     operation, tool, ..
                 } => {
-                    match self.made_within(*tool, face.clone(), moved.clone(), aside, tolerance_mm)
-                    {
-                        Some(Made::Cut(found)) => Some(CutOfFace {
-                            since: SinceCut {
-                                stretched: since.stretched || found.since.stretched,
-                                reshaped: true,
-                                finish_mm: since.finish_mm.max(found.since.finish_mm),
-                            },
-                            ..found
-                        }),
-                        Some(within @ (Made::Body | Made::Joined(_))) => {
-                            let by = match within {
-                                Made::Joined(inner) => Some(inner),
-                                _ => matches!(operation, ExactBRepBooleanOperation::Union)
-                                    .then_some(FeatureId(node.source_feature_id)),
-                            };
-                            if by.is_some() && joined.is_none_or(|other| Some(other) == by) {
-                                joined = by;
-                            } else {
-                                of_body = true;
+                    let within =
+                        self.made_within(*tool, face.clone(), moved.clone(), aside, tolerance_mm);
+                    within.and_then(|within| {
+                        let own = match self.nodes.get(tool.index()).map(|node| &node.operation) {
+                            Some(ExactBRepOperation::RigidTransform { matrix_bits, .. }) => {
+                                placement(matrix_bits)?.inverse()?.compose(placed_back)
                             }
-                            None
+                            _ => placed_back,
+                        };
+                        let with = matches!(operation, ExactBRepBooleanOperation::Union)
+                            .then_some(JoinedWith {
+                                feature_id: FeatureId(node.source_feature_id),
+                                placed_back: own,
+                            })
+                            .into_iter()
+                            .chain(within.joined.into_iter().map(|inner| JoinedWith {
+                                placed_back: inner.placed_back.compose(placed_back),
+                                ..inner
+                            }))
+                            .collect::<Vec<_>>();
+                        if let Some(found) = within.cut {
+                            came_with = with;
+                            return Some(CutOfFace {
+                                since: SinceCut {
+                                    stretched: since.stretched || found.since.stretched,
+                                    reshaped: true,
+                                    finish_mm: since.finish_mm.max(found.since.finish_mm),
+                                },
+                                ..found
+                            });
                         }
-                        None => None,
-                    }
+                        // Of a face that two bodies share neither is told.
+                        if with.is_empty() || joined.is_some() {
+                            of_body = true;
+                        } else {
+                            joined = Some(with);
+                        }
+                        None
+                    })
                 }
                 ExactBRepOperation::Extrude {
                     profile, interval, ..
@@ -449,13 +457,17 @@ impl ExactBRepGraph {
                         blind.along = Transform::transform_vector(*placement, blind.along);
                     }
                 }
-                return Some(Made::Cut(found));
+                return Some(FaceOrigin {
+                    cut: Some(found),
+                    joined: came_with,
+                });
             }
             match &node.operation {
                 ExactBRepOperation::RigidTransform { matrix_bits, .. }
                 | ExactBRepOperation::Scale { matrix_bits, .. } => {
                     let placed = placement(matrix_bits)?;
                     face = face.placed_back(placed)?;
+                    placed_back = placed.inverse()?.compose(placed_back);
                     placements.push(placed);
                     since.stretched |= matches!(node.operation, ExactBRepOperation::Scale { .. });
                 }
@@ -471,9 +483,9 @@ impl ExactBRepGraph {
             // The body it changes comes first.
             let Some(target) = node.operation.dependencies().first().copied() else {
                 return if of_body {
-                    Some(Made::Body)
+                    Some(FaceOrigin::default())
                 } else {
-                    joined.map(Made::Joined)
+                    joined.map(|joined| FaceOrigin { cut: None, joined })
                 };
             };
             at = target;

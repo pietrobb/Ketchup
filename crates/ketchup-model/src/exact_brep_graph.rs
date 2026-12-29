@@ -32,7 +32,7 @@ mod threads;
 mod validation;
 pub use bounds::*;
 use compiler::*;
-pub use cut_faces::{BlindCut, CutOfFace, FaceOrigin, SinceCut};
+pub use cut_faces::{BlindCut, CutOfFace, FaceOrigin, JoinedWith, SinceCut};
 use geometry::*;
 use threads::threads_previous_node;
 use validation::*;

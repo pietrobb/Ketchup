@@ -3,7 +3,6 @@
 //! nothing to tell what it is for. A body joined with Union is told as the part it was, see
 //! `joined_bodies`.
 use super::feature_card::FeatureCard;
-use super::part_card::ProgramCard;
 use crate::live_bridge::program_pick;
 use crate::transform_operation::resolved;
 use crate::*;
@@ -12,7 +11,7 @@ use ketchup_model::exact_brep_graph::{CutOfFace, ExactBRepGraph, FaceOrigin};
 use ketchup_model::exact_product::ExactBodyPackage;
 use ketchup_model::tolerance::PICK_MATCH_MM;
 use ketchup_model::topology::TopologicalElementRef;
-use ketchup_program::FeatureKind as CardKind;
+use ketchup_program::{FaceSample, FeatureKind as CardKind};
 
 /// How far into the part a cut goes now.
 enum Reach {
@@ -91,57 +90,99 @@ fn reach(graph: &ExactBRepGraph, solid: &ExactBodyPackage, cut: &CutOfFace) -> R
     }
 }
 
+/// The face moved by `placement`.
+fn placed<'a>(face: &FaceSample<'a>, placement: Transform) -> FaceSample<'a> {
+    FaceSample {
+        corners: (face.corners.iter())
+            .map(|corner| placement.transform_point(*corner))
+            .collect(),
+        point: placement.transform_point(face.point),
+        normal: placement.transform_vector(face.normal),
+        label: None,
+    }
+}
+
 impl KetchupApp {
     /// The cut or the joined body the picked face comes from. An edge is of the one beside it;
-    /// where two meet, of the round cut, as a hole in the floor of a pocket. Of a part the program
-    /// gave features, a joined body nothing is kept of may be one of those.
+    /// where two meet, of the round cut, as a hole in the floor of a pocket. A joined body is told
+    /// as the part it was, with the features the program gave that. Of a part the program gave
+    /// features, a joined body nothing is kept of may be one of those.
     pub(super) fn made_by_hand(
         &self,
         snapshot: &Snapshot,
         path: &InstancePath,
         reference: &TopologicalElementRef,
+        point: Option<[f64; 3]>,
         has_features: bool,
     ) -> Option<FeatureCard> {
         let (solid, faces) = program_pick::picked_faces(self, snapshot, path, reference)?;
         let ExactBodyPackage::Graph(package) = solid else {
             return None;
         };
-        let origins = (faces.iter())
-            .filter_map(|face| package.graph.origin_of_face(&face.corners, PICK_MATCH_MM))
+        let made = (faces.iter())
+            .filter_map(|face| {
+                let origin = package.graph.origin_of_face(&face.corners, PICK_MATCH_MM)?;
+                let feature_id = match (&origin.cut, origin.joined.last()) {
+                    (Some(cut), _) => cut.feature_id,
+                    (None, Some(with)) => with.feature_id,
+                    (None, None) => return None,
+                };
+                Some((face, origin, feature_id))
+            })
             .collect::<Vec<_>>();
-        let feature_of = |origin: &FaceOrigin| match origin {
-            FaceOrigin::Cut(cut) => cut.feature_id,
-            FaceOrigin::Joined(feature_id) => *feature_id,
+        let bodies = self.joined_bodies();
+        // The part joined by hand that a face came with, the innermost of them.
+        let came_with = |origin: &FaceOrigin| {
+            (origin.joined.iter().rev()).find_map(|with| {
+                let body = bodies.iter().find(|body| body.feature == with.feature_id)?;
+                Some((body, with.placed_back))
+            })
         };
-        let the_one = |found: &[FaceOrigin]| {
-            let first = *found.first()?;
+        let of_part = |origin: &FaceOrigin| came_with(origin).map(|(body, _)| body.feature);
+        let one_part = (made.first())
+            .and_then(|(_, first, _)| of_part(first))
+            .filter(|part| (made.iter()).all(|(_, other, _)| of_part(other) == Some(*part)));
+        let the_one = |found: &[&(&FaceSample<'_>, FaceOrigin, FeatureId)]| {
+            let first = found.first()?.2;
             (found.iter())
-                .all(|other| feature_of(other) == feature_of(&first))
+                .all(|other| other.2 == first)
                 .then_some(first)
         };
-        let origin = the_one(&origins).or_else(|| {
-            let round = (origins.iter()).filter(
-                |origin| matches!(origin, FaceOrigin::Cut(cut) if cut.diameter_mm.is_some()),
-            );
-            the_one(&round.copied().collect::<Vec<_>>())
-        })?;
-        let cut = match origin {
-            FaceOrigin::Cut(cut) => cut,
-            FaceOrigin::Joined(feature_id) => {
-                let (body, card) = match self.joined_body(feature_id) {
-                    Some(joined) => joined,
-                    None if has_features => return None,
-                    None => (
-                        snapshot.feature(feature_id)?.name().to_owned(),
-                        ProgramCard::default(),
-                    ),
-                };
+        let all = made.iter().collect::<Vec<_>>();
+        let one = the_one(&all).or_else(|| {
+            let is_round = |cut: &CutOfFace| cut.diameter_mm.is_some();
+            let round =
+                (made.iter()).filter(|(_, origin, _)| origin.cut.as_ref().is_some_and(is_round));
+            the_one(&round.collect::<Vec<_>>())
+        });
+        let told = (made.iter())
+            .filter(|(_, _, feature_id)| one_part.is_some() || one == Some(*feature_id))
+            .collect::<Vec<_>>();
+        let origin = &told.first()?.1;
+        let joined = came_with(origin);
+        if let Some((body, placed_back)) = joined {
+            let sides = (told.iter())
+                .map(|(face, ..)| placed(face, placed_back))
+                .collect::<Vec<_>>();
+            let point = point.map(|point| placed_back.transform_point(point));
+            match self.feature_of_joined_body(body, &sides, point) {
+                Some(Some(card)) => return Some(card),
+                Some(None) => return Some(self.joined_body_card(body)),
+                None => {}
+            }
+        }
+        // Where two features of a joined part meet, it is of the part.
+        let cut = match (one.and(origin.cut), joined) {
+            (Some(cut), _) => cut,
+            (None, Some((body, _))) => return Some(self.joined_body_card(body)),
+            (None, None) if has_features => return None,
+            (None, None) => {
                 return Some(FeatureCard {
-                    body,
+                    body: snapshot.feature(one?)?.name().to_owned(),
                     kind: CardKind::Joined,
                     size_mm: [0.0; 3],
-                    title: card.title,
-                    note: card.note,
+                    title: None,
+                    note: None,
                     by_hand: true,
                 });
             }

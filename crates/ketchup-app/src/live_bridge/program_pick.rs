@@ -302,8 +302,18 @@ pub(crate) fn feature<'a>(
     as_built: bool,
 ) -> Option<&'a Part> {
     let (_, sides) = picked_faces(app, snapshot, instance_path, reference)?;
+    feature_of_sides(part, &sides, point, as_built)
+}
+
+/// The same for a pick on the faces `sides`, in the frame of `part`.
+pub(crate) fn feature_of_sides<'a>(
+    part: &'a Part,
+    sides: &[FaceSample<'_>],
+    point: Option<[f64; 3]>,
+    as_built: bool,
+) -> Option<&'a Part> {
     let there = || {
-        let [face] = sides.as_slice() else {
+        let [face] = sides else {
             return None;
         };
         part.feature_at(face, point?)
@@ -314,7 +324,7 @@ pub(crate) fn feature<'a>(
     {
         return told;
     }
-    let features = part.face_features(&sides, as_built);
+    let features = part.face_features(sides, as_built);
     let mut found = (sides.iter().zip(features))
         .filter_map(|(side, feature)| Some((side, feature?)))
         .collect::<Vec<_>>();
