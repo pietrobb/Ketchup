@@ -206,8 +206,8 @@ impl Stated {
                 .filter(|part| model.load_paths.iter().any(|path| path.member(part)))
                 .map(|part| part.name.clone())
                 .collect(),
-            checks: model.declared_checks.clone(),
-            sheet_layers: model.sheet_layers.clone(),
+            checks: model.checked.checks.clone(),
+            sheet_layers: model.checked.sheet_layers.clone(),
         }
     }
 

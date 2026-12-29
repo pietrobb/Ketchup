@@ -2298,11 +2298,9 @@ pub struct ProgramModel {
     pub snap_fits: Vec<crate::snap_fit::SnapTongue>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub declared_issues: Vec<crate::validate::Issue>,
-    /// Every `check()` made, also those that held.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub declared_checks: Vec<crate::declared_checks::DeclaredChecks>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub sheet_layers: Vec<crate::declared_checks::SheetLayer>,
+    /// What the program checked of what it makes, also where it held; no part of the model.
+    #[serde(skip)]
+    pub checked: crate::declared_checks::Checked,
     /// Sets of tags that are alternative representations (`alternatives()`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alternative_tags: Vec<BTreeSet<String>>,

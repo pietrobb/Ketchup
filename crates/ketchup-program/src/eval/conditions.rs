@@ -32,7 +32,7 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
         let helper = helper
             .as_ref()
             .map(|(name, at)| (name.as_str(), at.clone()));
-        let checks = &mut model.declared_checks;
+        let checks = &mut model.checked.checks;
         crate::declared_checks::record(checks, helper, &parts, message, condition);
         if !condition {
             model.declared_issues.push(crate::validate::Issue {
@@ -71,7 +71,12 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
                 .filter_map(|message| message.unpack_str().map(ToOwned::to_owned))
                 .collect(),
         };
-        state(eval)?.model.borrow_mut().sheet_layers.push(layer);
+        state(eval)?
+            .model
+            .borrow_mut()
+            .checked
+            .sheet_layers
+            .push(layer);
         Ok(NoneType)
     }
 
