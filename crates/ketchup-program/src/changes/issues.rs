@@ -453,8 +453,11 @@ impl Measured {
 
     /// How the two `parts` sit in each report.
     fn pair(&self, parts: &[&str]) -> [Option<&Relation>; 2] {
-        let pair = <[&str; 2]>::try_from(parts).map(|pair| pair.map(ToOwned::to_owned));
-        [0, 1].map(|side| self.relations[side].get(pair.as_ref().ok()?))
+        let &[a, b] = parts else {
+            return [None, None];
+        };
+        let pair = [a, b].map(ToOwned::to_owned);
+        [0, 1].map(|side| self.relations[side].get(&pair))
     }
 
     /// Whether a pair of `parts` was not measured in the report `side`, whose
