@@ -63,9 +63,11 @@ fn whole(
     after: &Snapshot,
     to: &InstancePath,
 ) -> (InstancePath, InstancePath) {
-    let shape = |snapshot: &Snapshot, path: &InstancePath| {
-        let resolved = snapshot.resolve_instance_path(path).ok()?;
-        Some(resolved.definition_id)
+    let of_one_shape = |from: &InstancePath, to: &InstancePath| {
+        let was = before.resolve_instance_path(from);
+        let is = after.resolve_instance_path(to);
+        // A path that ends in a group leads to no object.
+        was.is_ok_and(|was| is.is_ok_and(|is| was.definition_id == is.definition_id))
     };
     let same_steps = (from.steps().iter().rev())
         .zip(to.steps().iter().rev())
@@ -73,10 +75,7 @@ fn whole(
         .count();
     let around = from.prefixes().rev().zip(to.prefixes().rev());
     (around.take(same_steps + 1))
-        .filter(|(from, to)| {
-            let was = shape(before, from);
-            was.is_some() && was == shape(after, to)
-        })
+        .filter(|(from, to)| of_one_shape(from, to))
         .last()
         .unwrap_or_else(|| (from.clone(), to.clone()))
 }
