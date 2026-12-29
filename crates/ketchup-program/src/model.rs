@@ -2301,6 +2301,8 @@ pub struct ProgramModel {
     /// Every `check()` made, also those that held.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub declared_checks: Vec<crate::declared_checks::DeclaredChecks>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sheet_layers: Vec<crate::declared_checks::SheetLayer>,
     /// Sets of tags that are alternative representations (`alternatives()`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alternative_tags: Vec<BTreeSet<String>>,

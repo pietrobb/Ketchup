@@ -49,6 +49,32 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
         Ok(condition)
     }
 
+    /// What the library's `buildup()` says of a layer that is not framed: whether
+    /// it is laid from sheets, and what was `found` of them.
+    fn _sheet_layer<'v>(
+        #[starlark(require = pos)] name: &str,
+        #[starlark(require = named)] parts: Value<'v>,
+        #[starlark(require = named)] laid: bool,
+        #[starlark(require = named)] found: Value<'v>,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<NoneType> {
+        let heap = eval.heap();
+        let layer = crate::declared_checks::SheetLayer {
+            name: name.to_owned(),
+            parts: items(parts, heap, "sheet layer parts")?
+                .into_iter()
+                .map(|part| part_name(part, heap))
+                .collect::<anyhow::Result<_>>()?,
+            laid,
+            found: items(found, heap, "sheet layer found")?
+                .into_iter()
+                .filter_map(|message| message.unpack_str().map(ToOwned::to_owned))
+                .collect(),
+        };
+        state(eval)?.model.borrow_mut().sheet_layers.push(layer);
+        Ok(NoneType)
+    }
+
     /// Keeps the space of the tool body `zone` free: a part (with one of the
     /// tags `only`, when given; not one of `ignore`) reaching into it on the
     /// final model is a `free_space_occupied` error.

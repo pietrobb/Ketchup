@@ -3180,10 +3180,14 @@ def _sheet_joints(name, layers, layer, length, points, edges_u, edges_v):
     joints_v, narrow_v = _board_joints(max([p[1] for p in points]), size_v, size_v, 0.0, narrowest, edges_v)
     return joints_u, joints_v, narrow_u or narrow_v
 
-def _found(message, parts, hint):
+def _found(message, parts, hint, of = []):
     """A warning buildup() gives only where it finds the problem: with it gone nothing is
-    said, so an edit after which it is not said put it right."""
+    said, so an edit after which it is not said put it right. What it finds of boards and
+    their joints it looks for only in a layer with "sheet": `of` lists what was found of
+    each such layer, which _sheet_layer() keeps (review run 1968)."""
     check(False, message, parts = parts, hint = hint, severity = "warning")
+    for found in of:
+        found.append(message)
 
 def buildup(name, origin, along, up, length, layers, height = None, top = None, openings = [], tags = [],
             anchor = None, ratings = None):
@@ -3251,6 +3255,7 @@ def buildup(name, origin, along, up, length, layers, height = None, top = None, 
                             if "spacing" not in layers[k] else ([], [], False))
     offset = 0.0
     firsts = []
+    found = [[] for _ in layers]
     for here in range(len(layers)):
         firsts.append(len(pieces))
         layer = layers[here]
@@ -3311,13 +3316,15 @@ def buildup(name, origin, along, up, length, layers, height = None, top = None, 
                         "on a stud of the layer it is laid on keeps them at least that wide") %
                        (name, label, fmt_mm(narrowest)),
                        parts = [boards[k] for k in strips],
-                       hint = "Move the opening or change the stud spacing, or give the layer a smaller \"min_width\".")
+                       hint = "Move the opening or change the stud spacing, or give the layer a smaller \"min_width\".",
+                       of = [found[here]])
             if narrow:
                 _found(("buildup(%s): layer %s ends in a board narrower than %s mm: no joint on a stud " +
                         "of the layer it is laid on leaves both boards at least that wide") %
                        (name, label, fmt_mm(float(layer.get("min_width", 200)))),
                        parts = boards,
-                       hint = "Change the length or the stud spacing, or give the layer a smaller \"min_width\".")
+                       hint = "Change the length or the stud spacing, or give the layer a smaller \"min_width\".",
+                       of = [found[here]])
             if kind != "board" and "role" not in layer:
                 _found(("buildup(%s): layer %s has no \"sheet\" board size and %s is laid on site " +
                         "(SITE_LAID_WORDS): built on site, no CNC drawing") % (name, label, material)
@@ -3544,7 +3551,8 @@ def buildup(name, origin, along, up, length, layers, height = None, top = None, 
             _found("buildup(%s): layer %s has nothing under the joints of the sheets laid on it at v = %s" %
                    (name, label, ", ".join([fmt_mm(v) for v in backed])),
                    parts = members,
-                   hint = "Use tongue-and-groove boards, or a sheet as long as the panel is wide.")
+                   hint = "Use tongue-and-groove boards, or a sheet as long as the panel is wide.",
+                   of = [found[k] for k in range(len(layers)) if sheet_joints[k][1] and _nearest_framed(layers, k) == here])
         beams, headers, widest = [], [], 0.0
         for k in range(len(holes)):
             ou, ov, ow, oh = holes[k]
@@ -3592,7 +3600,9 @@ def buildup(name, origin, along, up, length, layers, height = None, top = None, 
             for k in range(len(bays)):
                 piece("%s/infill %d" % (label, k + 1), bays[k], offset, thickness, layer["infill"], layer.get("infill_color"), fill_tags, fill_role)
         offset += thickness
-    for layer, first, end in zip(layers, firsts, firsts[1:] + [len(pieces)]):
+    for layer, first, end, said in zip(layers, firsts, firsts[1:] + [len(pieces)], found):
+        if "spacing" not in layer:
+            _sheet_layer("%s/%s" % (name, layer["name"]), parts = pieces[first:end], laid = layer.get("sheet") != None, found = said)
         infill = "%s/%s/infill " % (name, layer["name"])
         for part in pieces[first:end]:
             key = "infill_" if part.name.startswith(infill) else ""

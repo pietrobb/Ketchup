@@ -3560,3 +3560,133 @@ joist = box('joist', (3000, 120, 200), at=(120, 500, 40))
         assert_eq!(rows[0].0, change, "{rows:?}");
     }
 }
+
+/// Review run 1968: `buildup()` looks for a board too narrow, or a joint with
+/// nothing under it, only in a layer with "sheet": deleting that read as one that
+/// put it right.
+#[test]
+fn a_board_no_longer_looked_at_is_not_told_as_put_right() {
+    use ChangeKind::{Added, NotComparable, Removed};
+    const NARROW: &str = "narrower than 200 mm beside an opening";
+    const END: &str = "ends in a board narrower than 200 mm";
+    const JOINTS: &str = "nothing under the joints";
+    let buildup = |name: &str, up: &str, length: &str, layers: &[&str], rest: &str| {
+        let layers = layers.join(", ");
+        format!("buildup('{name}', (0, 0, 0), (1, 0, 0), {up}, {length}, [{layers}]{rest})\n")
+    };
+    let osb =
+        |sheet: &str| format!("{{'name': 'osb', 'thickness': 18, 'material': 'OSB 3'{sheet}}}");
+    let framed = |spacing: &str| {
+        format!("{{'name': 'frame', 'thickness': 200, 'material': 'C24', 'spacing': {spacing}}}")
+    };
+    let sheet = ", 'sheet': (1250, 2600)";
+    let named = |name: &str, length: &str, sheet: &str, opening: &str| {
+        let rest = format!(", height=2600, openings=[{opening}]");
+        buildup(name, "(0, 0, 1)", length, &[&osb(sheet)], &rest)
+    };
+    let wall = |length: &str, sheet: &str, opening: &str| named("wall", length, sheet, opening);
+    let left = "(100, 900, 900, 1000)";
+    let right = "(1600, 900, 900, 1000)";
+    let end = |length: &str, sheet: &str| {
+        let layers = [framed("1250"), osb(sheet)];
+        let layers = layers.each_ref().map(String::as_str);
+        buildup("wall", "(0, 0, 1)", length, &layers, ", height=2600")
+    };
+    let floor = |layers: &[String]| {
+        let layers: Vec<&str> = layers.iter().map(String::as_str).collect();
+        buildup("floor", "(0, 1, 0)", "2500", &layers, ", height=3000")
+    };
+    let laid = |sheet: &str| floor(&[framed("625"), osb(sheet)]);
+    let not_laid = "gives no \"sheet\", so buildup() lays no sheets there";
+    for (what, before, after, says, change) in [
+        (
+            "the narrow board stays",
+            wall("1200", sheet, left),
+            wall("1200", "", left),
+            NARROW,
+            NotComparable,
+        ),
+        (
+            "the opening moved",
+            wall("1200", sheet, left),
+            wall("1200", sheet, "(300, 900, 700, 1000)"),
+            NARROW,
+            Removed,
+        ),
+        (
+            "the narrow board stays under another number",
+            wall("2600", sheet, right),
+            wall("2600", "", right),
+            NARROW,
+            NotComparable,
+        ),
+        (
+            "\"sheet\" given",
+            wall("1200", "", left),
+            wall("1200", sheet, left),
+            NARROW,
+            Added,
+        ),
+        (
+            "no boards laid at the end",
+            end("1300", sheet),
+            end("1300", ""),
+            END,
+            NotComparable,
+        ),
+        (
+            "a longer wall",
+            end("1300", sheet),
+            end("1500", sheet),
+            END,
+            Removed,
+        ),
+        (
+            "no joints laid on the joists",
+            laid(", 'sheet': (1250, 2500)"),
+            laid(""),
+            JOINTS,
+            NotComparable,
+        ),
+        (
+            "boards as long as the floor is wide",
+            laid(", 'sheet': (1250, 2500)"),
+            laid(", 'sheet': (1250, 3000)"),
+            JOINTS,
+            Removed,
+        ),
+        (
+            "nothing on the joists",
+            laid(", 'sheet': (1250, 2500)"),
+            floor(&[framed("625")]),
+            JOINTS,
+            Removed,
+        ),
+    ] {
+        let changes = between(&before, &after);
+        let rows: Vec<_> = told(&changes, "program_condition_failed")
+            .into_iter()
+            .filter(|(_, was, is)| was.contains(says) || is.contains(says))
+            .collect();
+        assert_eq!(rows.len(), 1, "{what}: {changes:#?}");
+        assert_eq!(rows[0].0, change, "{what}: {rows:?}");
+        let unlooked = rows[0].2.contains(not_laid);
+        assert_eq!(unlooked, change == NotComparable, "{what}: {rows:?}");
+    }
+
+    // The build-up called otherwise, its boards are the same ones.
+    let renames: Renames = (1..=4)
+        .map(|k| (format!("wall/osb {k}"), format!("panel/osb {k}")))
+        .collect();
+    let before = report(&wall("1200", sheet, left));
+    for (sheet, opening, change) in [
+        ("", left, NotComparable),
+        (sheet, "(300, 900, 700, 1000)", Removed),
+    ] {
+        let after = report(&named("panel", "1200", sheet, opening));
+        let changes = ReportChanges::between(&before, &renames, &after);
+        let rows = told(&changes, "program_condition_failed");
+        assert_eq!(rows.len(), 1, "{changes:#?}");
+        assert_eq!(rows[0].0, change, "{rows:?}");
+    }
+}

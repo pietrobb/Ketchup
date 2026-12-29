@@ -317,6 +317,13 @@ pub(super) fn issue_changes(
                 not_checked(&mut said[1], why);
             }
         }
+        // Nor does what is looked for only in a layer laid from sheets.
+        if row.missing() == Some(1)
+            && let Some(why) = stated[1].not_laid(&stated[0], issue)
+        {
+            unmade = true;
+            not_checked(&mut said[1], why);
+        }
         // Nor does a condition the program no longer states, or no more so.
         if let Some(side) = row.missing().filter(|_| !came_or_went(&row)) {
             let reports = [before, after];

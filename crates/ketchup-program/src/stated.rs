@@ -6,7 +6,7 @@
 use crate::Report;
 use crate::changes::unmeasured;
 use crate::clearance::{FREE_SPACE_OCCUPIED, FreeSpace};
-use crate::declared_checks::{DeclaredChecks, NotMade, not_made};
+use crate::declared_checks::{DeclaredChecks, NotMade, SheetLayer, no_longer_laid, not_made};
 use crate::eval::number_text;
 use crate::expect::{Expectation, Measure};
 use crate::model::ProgramModel;
@@ -59,6 +59,7 @@ pub(crate) struct Stated {
     /// The parts a `load_path()` holds to be carried.
     members: BTreeSet<String>,
     checks: Vec<DeclaredChecks>,
+    sheet_layers: Vec<SheetLayer>,
 }
 
 /// Whether a report without an issue looked for it.
@@ -107,6 +108,7 @@ pub(crate) enum Why {
     },
     OneUse,
     NotMade(NotMade),
+    NotLaid(String),
 }
 
 impl fmt::Display for Why {
@@ -162,6 +164,10 @@ impl fmt::Display for Why {
             ),
             Self::OneUse => write!(f, "snap_fit() asks for one use, not for repeated=True"),
             Self::NotMade(check) => check.fmt(f),
+            Self::NotLaid(layer) => write!(
+                f,
+                "layer {layer} gives no \"sheet\", so buildup() lays no sheets there"
+            ),
         }
     }
 }
@@ -201,6 +207,7 @@ impl Stated {
                 .map(|part| part.name.clone())
                 .collect(),
             checks: model.declared_checks.clone(),
+            sheet_layers: model.sheet_layers.clone(),
         }
     }
 
@@ -227,10 +234,21 @@ impl Stated {
         for checks in &mut stated.checks {
             checks.call_parts(&now);
         }
+        for layer in &mut stated.sheet_layers {
+            layer.call_parts(&now);
+        }
         stated.tags = (stated.tags.into_iter())
             .map(|(name, tags)| (now(&name), tags))
             .collect();
         stated
+    }
+
+    /// Why the report no longer looks for what `there` found of a layer's sheets,
+    /// though the parts told may be gone with them.
+    pub(crate) fn not_laid(&self, there: &Self, told: &Issue) -> Option<Why> {
+        no_longer_laid(&self.sheet_layers, &there.sheet_layers, told)
+            .filter(|_| told.kind == PROGRAM_CONDITION_FAILED)
+            .map(|layer| Why::NotLaid(layer.to_owned()))
     }
 
     fn motion(&self, there: &Self, told: &Issue, parts: &[&str], later: bool) -> Looked {

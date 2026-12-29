@@ -52,7 +52,8 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   a failing `check()` and for `dowels()`, `arunda()` or `connector()` that did not fit: with the call
   deleted, the answer says that it is not called for these parts. So it does for a `buildup()` whose
   plate is too short for its anchors, or whose joists do not fit their hangers, once the anchors or
-  the hangers are deleted.
+  the hangers are deleted, and for one whose board is too narrow or whose board joint has nothing
+  under it, once the size of the boards (`"sheet"`) is deleted.
 - A report gives how much room a part has in its pocket, groove or cut, on each side in mm, and
   the answer to an edit gives it before and after, such as 0.1 mm and 1.1 mm. Until now the
   answer said only that the fit may have changed. Where the walls cannot be followed, or lie

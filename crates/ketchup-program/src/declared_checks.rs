@@ -46,6 +46,42 @@ impl DeclaredChecks {
     }
 }
 
+/// A layer of a `buildup()` that is not framed. What `buildup()` finds of sheets
+/// and their joints it looks for only where the layer is laid from them, and
+/// without them its parts are others: told by the layer, not by its parts
+/// (review run 1968).
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct SheetLayer {
+    pub name: String,
+    pub parts: BTreeSet<String>,
+    /// Whether it gives the size of its sheets.
+    pub laid: bool,
+    /// The messages of what was found.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub found: BTreeSet<String>,
+}
+
+impl SheetLayer {
+    pub(crate) fn call_parts(&mut self, now: impl Fn(&str) -> String) {
+        self.parts = self.parts.iter().map(|name| now(name)).collect();
+    }
+}
+
+/// The layer `here` that is no longer laid from the sheets `told` was found of
+/// `there`.
+pub(crate) fn no_longer_laid<'a>(
+    here: &'a [SheetLayer],
+    there: &[SheetLayer],
+    told: &Issue,
+) -> Option<&'a str> {
+    (there.iter().filter(|was| was.found.contains(&told.message)))
+        .find_map(|was| {
+            let same = |is: &&SheetLayer| is.name == was.name || !is.parts.is_disjoint(&was.parts);
+            here.iter().find(same).filter(|is| !is.laid)
+        })
+        .map(|is| is.name.as_str())
+}
+
 /// The message with every number as `#`, its sign with it: the measured one
 /// changes with the parts. The hyphen of a name such as `M8-40` is no sign.
 fn without_numbers(message: &str) -> String {
