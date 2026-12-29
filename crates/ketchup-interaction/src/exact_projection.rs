@@ -441,6 +441,18 @@ impl ExactInteractionProjection {
         Ok(selection)
     }
 
+    /// The bodies whose bounds `ray` goes through, each with its part and placement.
+    pub fn bodies_along(
+        &self,
+        ray: Ray,
+    ) -> impl Iterator<Item = (&InstancePath, Transform, &ExactBodyPackage)> {
+        let (indices, _) = self.spatial_index.query_ray(ray);
+        indices.into_iter().map(|index| {
+            let body = &self.occurrences[index];
+            (&body.instance_path, body.transform, &*body.package)
+        })
+    }
+
     #[must_use]
     pub fn exact_surface_pick(&self, ray: Ray) -> Option<ExactSurfaceHit> {
         self.exact_surface_pick_with_stats(ray).0

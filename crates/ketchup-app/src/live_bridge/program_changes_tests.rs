@@ -1022,4 +1022,13 @@ box('c',(60,60,20),at=(3030,30,0),grounded=True)
     let open = row(&rows, "motion_unverified");
     assert_eq!(open["change"], "not_comparable", "{open:#}");
     assert_eq!(open["after"], json!(null), "{open:#}");
+
+    // Taking away what looked at it clears nothing (review run 1928).
+    edit(&mut wire, &blocked, false);
+    let unstated = blocked.replace("expect_motion('swing',clearance=2)\n", "");
+    let rows = edit(&mut wire, &unstated, false);
+    let gone = row(&rows, "motion_blocked");
+    assert_eq!(gone["change"], "not_comparable", "{gone:#}");
+    let after = gone["after"].as_str().unwrap();
+    assert!(after.contains("no expect_motion() covers"), "{gone:#}");
 }

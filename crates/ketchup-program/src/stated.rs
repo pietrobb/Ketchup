@@ -1,0 +1,398 @@
+//! What the conditions a program states hold its parts to. An issue missing from
+//! a report whose program no longer states its condition, or asks for less, is
+//! not put right: nothing looked (review run 1928: an edit that only deleted a
+//! failing `expect_motion()` read as one that cleared the way).
+
+use crate::Report;
+use crate::clearance::{FREE_SPACE_OCCUPIED, FreeSpace};
+use crate::eval::number_text;
+use crate::expect::{Expectation, Measure};
+use crate::model::ProgramModel;
+use crate::motion::{MOTION_BLOCKED, covers};
+use crate::snap_fit::SNAP_FIT_FAILED;
+use crate::thermal::THERMAL_FAILED;
+use crate::validate::Issue;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+/// A declared motion and the conditions on it.
+#[derive(Clone, Debug, PartialEq)]
+struct Motion {
+    name: String,
+    moving: BTreeSet<String>,
+    unit: &'static str,
+    travel: [f64; 2],
+    held: Vec<Held>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Held {
+    subject: String,
+    span: [f64; 2],
+    clearance_mm: f64,
+    ignored: BTreeSet<String>,
+    unchecked: BTreeSet<String>,
+}
+
+impl Held {
+    /// The clearance kept between `parts`; one that may touch keeps none.
+    fn clearance_mm(&self, parts: &[&str]) -> f64 {
+        if parts.iter().any(|&part| self.ignored.contains(part)) {
+            0.0
+        } else {
+            self.clearance_mm
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Stated {
+    motions: Vec<Motion>,
+    expectations: Vec<Expectation>,
+    spaces: Vec<FreeSpace>,
+    /// The tags of every part, when a free space counts only some parts.
+    tags: BTreeMap<String, BTreeSet<String>>,
+}
+
+/// Whether a report without an issue looked for it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Looked {
+    Yes,
+    /// The conditions of these subjects ask for the same.
+    Under(Vec<String>),
+    No(Why),
+}
+
+/// Why a report did not look for an issue.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Why {
+    NoMotionCondition(String),
+    Unchecked(String),
+    LessClearance {
+        parts: String,
+        asked_mm: f64,
+        needed_mm: f64,
+    },
+    TravelLeftOut {
+        motion: String,
+        travel: [f64; 2],
+        unit: &'static str,
+    },
+    /// What is required now.
+    AsksLess(String),
+    NotStated {
+        what: &'static str,
+        name: String,
+    },
+    Ignored {
+        part: String,
+        space: String,
+    },
+    NotCounted {
+        space: String,
+        tags: BTreeSet<String>,
+    },
+    OneUse,
+}
+
+impl fmt::Display for Why {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoMotionCondition(motion) => {
+                write!(f, "no expect_motion() covers motion {motion}")
+            }
+            Self::Unchecked(part) => write!(f, "{part} is in unchecked= of expect_motion()"),
+            Self::LessClearance {
+                parts,
+                asked_mm,
+                needed_mm,
+            } => write!(
+                f,
+                "expect_motion() asks for {} mm between {parts}, not {} mm",
+                number_text(*asked_mm),
+                number_text(*needed_mm)
+            ),
+            Self::TravelLeftOut {
+                motion,
+                travel: [from, to],
+                unit,
+            } => write!(
+                f,
+                "expect_motion() does not cover motion {motion} from {} to {} {unit}",
+                number_text(*from),
+                number_text(*to)
+            ),
+            Self::AsksLess(required) => write!(f, "what is required is {required}"),
+            Self::NotStated { what, name } => write!(f, "{what} {name:?} is not stated"),
+            Self::Ignored { part, space } => {
+                write!(f, "{part} is in ignore= of the free space {space:?}")
+            }
+            Self::NotCounted { space, tags } => {
+                let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
+                write!(
+                    f,
+                    "the free space {space:?} counts only parts tagged {}",
+                    tags.join(", ")
+                )
+            }
+            Self::OneUse => write!(f, "snap_fit() asks for one use, not for repeated=True"),
+        }
+    }
+}
+
+impl Stated {
+    pub(crate) fn of(model: &ProgramModel) -> Self {
+        let covered = model.covered_motions();
+        let motions = (model.motions.iter())
+            .map(|motion| Motion {
+                name: motion.name.clone(),
+                moving: model.member_names(&motion.endpoints[1]),
+                unit: motion.unit(),
+                travel: [motion.limits.min(), motion.limits.max()],
+                held: (covered.iter())
+                    .filter(|covered| covered.motion.name == motion.name)
+                    .map(|covered| Held {
+                        subject: covered.subject(),
+                        span: [covered.from.min(covered.to), covered.from.max(covered.to)],
+                        clearance_mm: covered.condition.clearance_mm,
+                        ignored: covered.ignored.clone(),
+                        unchecked: covered.unchecked.clone(),
+                    })
+                    .collect(),
+            })
+            .collect();
+        let tagged = (model.free_spaces.iter()).any(|space| !space.only_tags.is_empty());
+        Self {
+            motions,
+            expectations: model.expectations.clone(),
+            spaces: model.free_spaces.clone(),
+            tags: (model.parts.iter())
+                .filter(|_| tagged)
+                .map(|part| (part.name.clone(), part.tags.clone()))
+                .collect(),
+        }
+    }
+
+    /// The same with the parts called as `now` calls them.
+    pub(crate) fn called(&self, now: impl Fn(&str) -> String) -> Self {
+        let names = |names: &mut BTreeSet<String>| {
+            *names = names.iter().map(|name| now(name)).collect();
+        };
+        let mut stated = self.clone();
+        for motion in &mut stated.motions {
+            names(&mut motion.moving);
+            for held in &mut motion.held {
+                names(&mut held.ignored);
+                names(&mut held.unchecked);
+            }
+        }
+        for (_, measure) in (stated.expectations.iter_mut()).flat_map(|stated| &mut stated.terms) {
+            measure.call_parts(&now);
+        }
+        for space in &mut stated.spaces {
+            names(&mut space.ignore);
+        }
+        stated.tags = (stated.tags.into_iter())
+            .map(|(name, tags)| (now(&name), tags))
+            .collect();
+        stated
+    }
+
+    fn motion(&self, there: &Self, told: &Issue, parts: &[&str], later: bool) -> Looked {
+        let found = there.motions.iter().find_map(|motion| {
+            let subject = |held: &&Held| Some(&held.subject) == told.subject.as_ref();
+            Some((motion, motion.held.iter().find(subject)?))
+        });
+        let Some((was, asked)) = found else {
+            return Looked::Yes;
+        };
+        // Named otherwise, it is the one that moves the part closest to it.
+        let moves = |motion: &&Motion| {
+            (parts.iter()).any(|&part| was.moving.contains(part) && motion.moving.contains(part))
+        };
+        let same = (self.motions.iter())
+            .find(|motion| motion.name == was.name)
+            .or_else(|| (self.motions.iter().filter(moves)).min_by_key(|m| m.moving.len()));
+        // What no longer moves, or not so far, runs into nothing there.
+        let Some(here) = same else {
+            return Looked::Yes;
+        };
+        let need = if here.unit == was.unit {
+            [
+                asked.span[0].max(here.travel[0]),
+                asked.span[1].min(here.travel[1]),
+            ]
+        } else {
+            here.travel
+        };
+        if need[0] > need[1] {
+            return Looked::Yes;
+        }
+        if here.held.is_empty() {
+            return Looked::No(Why::NoMotionCondition(here.name.clone()));
+        }
+        let reach = |held: &[&Held]| covers(held.iter().map(|held| held.span), need);
+        let out = |held: &Held| parts.iter().find(|&&part| held.unchecked.contains(part));
+        let looking: Vec<&Held> = (here.held.iter())
+            .filter(|held| out(held).is_none())
+            .collect();
+        if looking.is_empty() {
+            let left_out = here.held.iter().find_map(out);
+            return left_out.map_or(Looked::Yes, |&part| {
+                Looked::No(Why::Unchecked(part.to_owned()))
+            });
+        }
+        // An edit that asks for more brings what then fails.
+        let least = if later {
+            asked.clearance_mm(parts)
+        } else {
+            0.0
+        };
+        let enough: Vec<&Held> = (looking.iter().copied())
+            .filter(|held| held.clearance_mm(parts) >= least)
+            .collect();
+        let own: Vec<&Held> = (enough.iter().copied())
+            .filter(|held| held.subject == asked.subject)
+            .collect();
+        if reach(&own) {
+            Looked::Yes
+        } else if reach(&enough) {
+            Looked::Under(enough.iter().map(|held| held.subject.clone()).collect())
+        } else if reach(&looking) {
+            let kept = (looking.iter())
+                .map(|held| held.clearance_mm(parts))
+                .fold(0.0, f64::max);
+            Looked::No(Why::LessClearance {
+                parts: parts.join(" and "),
+                asked_mm: kept,
+                needed_mm: least,
+            })
+        } else {
+            Looked::No(Why::TravelLeftOut {
+                motion: here.name.clone(),
+                travel: need,
+                unit: here.unit,
+            })
+        }
+    }
+
+    fn expectation(&self, there: &Self, told: &Issue, later: bool) -> Looked {
+        let Some(asked) =
+            (there.expectations.iter()).find(|stated| Some(&stated.name) == told.subject.as_ref())
+        else {
+            return Looked::Yes;
+        };
+        let alike: Vec<&Expectation> = (self.expectations.iter())
+            .filter(|stated| stated.terms == asked.terms)
+            .collect();
+        // An edit that asks for more brings what then fails.
+        let enough: Vec<&Expectation> = (alike.iter().copied())
+            .filter(|stated| !later || stated.asks_no_less_than(asked))
+            .collect();
+        if enough.iter().any(|stated| stated.name == asked.name) {
+            Looked::Yes
+        } else if !enough.is_empty() {
+            Looked::Under(enough.iter().map(|stated| stated.name.clone()).collect())
+        } else if let Some(stated) = alike.first() {
+            Looked::No(Why::AsksLess(stated.requirement()))
+        } else {
+            Looked::No(Why::NotStated {
+                what: "the condition",
+                name: asked.name.clone(),
+            })
+        }
+    }
+
+    fn space(&self, told: &Issue, parts: &[&str]) -> Looked {
+        let Some(name) = &told.subject else {
+            return Looked::Yes;
+        };
+        let Some(space) = self.spaces.iter().find(|space| space.name == *name) else {
+            return Looked::No(Why::NotStated {
+                what: "the free space",
+                name: name.clone(),
+            });
+        };
+        if let Some(part) = parts.iter().find(|&&part| space.ignore.contains(part)) {
+            return Looked::No(Why::Ignored {
+                part: (*part).to_owned(),
+                space: name.clone(),
+            });
+        }
+        let counted = space.only_tags.is_empty()
+            || (parts.iter()).any(|&part| {
+                (self.tags.get(part)).is_some_and(|tags| !tags.is_disjoint(&space.only_tags))
+            });
+        if counted {
+            return Looked::Yes;
+        }
+        Looked::No(Why::NotCounted {
+            space: name.clone(),
+            tags: space.only_tags.clone(),
+        })
+    }
+}
+
+/// Whether the report `side` (0 before, 1 after), which has no issue like `told`
+/// of the other one, looked for it between `parts`, by the names they have now
+/// as those in `stated`.
+pub(crate) fn looked(
+    side: usize,
+    told: &Issue,
+    parts: &[&str],
+    reports: [&Report; 2],
+    stated: &[Stated; 2],
+) -> Looked {
+    let (here, there, later) = (&stated[side], &stated[1 - side], side == 1);
+    let not_stated = |what: &'static str| {
+        (told.subject.as_ref()).map_or(Looked::Yes, |name| {
+            Looked::No(Why::NotStated {
+                what,
+                name: name.clone(),
+            })
+        })
+    };
+    match told.kind {
+        MOTION_BLOCKED => here.motion(there, told, parts, later),
+        "expectation_failed" => here.expectation(there, told, later),
+        FREE_SPACE_OCCUPIED => here.space(told, parts),
+        SNAP_FIT_FAILED => {
+            let repeated = |side: usize| {
+                let mut tongues = reports[side].snap_fit.tongues.iter();
+                let tongue = tongues.find(|check| Some(&check.name) == told.subject.as_ref());
+                tongue.map(|check| check.repeated)
+            };
+            match (repeated(side), repeated(1 - side)) {
+                (None, _) => not_stated("the check snap_fit()"),
+                (Some(false), Some(true)) if later => Looked::No(Why::OneUse),
+                _ => Looked::Yes,
+            }
+        }
+        // A build-up names no part, so one that is new came with the edit.
+        THERMAL_FAILED if later => {
+            let mut buildups = reports[side].thermal.buildups.iter();
+            if buildups.any(|check| Some(&check.name) == told.subject.as_ref()) {
+                Looked::Yes
+            } else {
+                not_stated("the check thermal_check()")
+            }
+        }
+        _ => Looked::Yes,
+    }
+}
+
+impl Measure {
+    fn call_parts(&mut self, now: impl Fn(&str) -> String) {
+        use crate::expect::Direction;
+        let names = match self {
+            Self::Reach { part, direction } => match direction {
+                Direction::Face { part: of, .. } => [Some(part), Some(of)],
+                Direction::World(_) => [Some(part), None],
+            },
+            Self::Distance { a, b } | Self::ContactArea { a, b, .. } => [Some(a), Some(b)],
+        };
+        for name in names.into_iter().flatten() {
+            *name = now(name);
+        }
+    }
+}

@@ -182,25 +182,7 @@ impl KetchupApp {
         let first = paths.first();
         let part = first.and_then(|path| live_bridge::program_pick::part_name(&snapshot, path));
         let occurrence = first.and_then(|path| snapshot.occurrence(path.root_occurrence()));
-        // One group or component goes by its name, whatever it holds.
-        let object = match (self.selection.single_group(), first) {
-            (Some(id), _) => Some(PickedObject::Group(id)),
-            (None, Some(path)) if paths.len() == 1 => Some(PickedObject::Occurrence(path.clone())),
-            _ => None,
-        };
-        let name = if measures.parts > 1 {
-            let parts = self.catalog.format(
-                "selection-measures-parts",
-                &BTreeMap::from([("count", measures.parts.to_string())]),
-            );
-            object.map_or(parts.clone(), |object| {
-                format!("{} · {parts}", self.object_name(&object))
-            })
-        } else {
-            part.clone()
-                .or_else(|| occurrence.map(|occurrence| occurrence.name().to_owned()))
-                .unwrap_or_default()
-        };
+        let name = self.selection_name(&measures, &paths);
         let tags = occurrence
             .map(|occurrence| {
                 occurrence
@@ -241,14 +223,7 @@ impl KetchupApp {
                 }
             }
         });
-        if paths.len() == 1
-            && let Some(path) = paths.first()
-            && self.selection.single_group().is_none()
-        {
-            self.show_part_card(ui, path);
-        }
-        self.show_clicked_part_card(ui);
-        self.show_clicked_feature_card(ui);
+        self.show_what_it_is_for(ui, &paths);
         ui.add_space(4.0);
         let size = shown_size(&measures);
         ui.columns(3, |columns| {
@@ -273,6 +248,52 @@ impl KetchupApp {
         }
         ui.add_space(6.0);
         ui.separator();
+    }
+
+    /// What the selection at `paths` goes by: one group or component by its name, whatever it
+    /// holds.
+    pub(super) fn selection_name(
+        &self,
+        measures: &SelectionMeasures,
+        paths: &BTreeSet<InstancePath>,
+    ) -> String {
+        let first = paths.first();
+        if measures.parts <= 1 {
+            let snapshot = self.document.current();
+            return first
+                .and_then(|path| {
+                    live_bridge::program_pick::part_name(&snapshot, path).or_else(|| {
+                        let occurrence = snapshot.occurrence(path.root_occurrence())?;
+                        Some(occurrence.name().to_owned())
+                    })
+                })
+                .unwrap_or_default();
+        }
+        let object = match (self.selection.single_group(), first) {
+            (Some(id), _) => Some(PickedObject::Group(id)),
+            (None, Some(path)) if paths.len() == 1 => Some(PickedObject::Occurrence(path.clone())),
+            _ => None,
+        };
+        let parts = self.catalog.format(
+            "selection-measures-parts",
+            &BTreeMap::from([("count", measures.parts.to_string())]),
+        );
+        object.map_or(parts.clone(), |object| {
+            format!("{} · {parts}", self.object_name(&object))
+        })
+    }
+
+    /// The title and note of the one part at `paths`, of the part of an object that was clicked
+    /// and of the feature under the click.
+    pub(super) fn show_what_it_is_for(&self, ui: &mut egui::Ui, paths: &BTreeSet<InstancePath>) {
+        if paths.len() == 1
+            && let Some(path) = paths.first()
+            && self.selection.single_group().is_none()
+        {
+            self.show_part_card(ui, path);
+        }
+        self.show_clicked_part_card(ui);
+        self.show_clicked_feature_card(ui);
     }
 
     /// `file.star:11–14` for the first lines that build `part`, once the

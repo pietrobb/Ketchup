@@ -11,6 +11,7 @@ use crate::near_gap::{NEAR_GAP, NEAR_GAP_UNVERIFIED};
 use crate::opposing_holes::WALL_TOO_THIN as OPPOSING_WALL_TOO_THIN;
 use crate::relations::{Relation, RelationKind};
 use crate::snap_fit::{SNAP_FIT_FAILED, SNAP_FIT_NOT_EVALUATED};
+use crate::stated::{Looked, looked};
 use crate::thermal::{THERMAL_FAILED, THERMAL_NOT_VERIFIED};
 use crate::validate::{
     COLLISION_UNVERIFIED, HOLE_UNVERIFIED, HOLE_WALL_TOO_THIN, Issue, JOINT_UNVERIFIED,
@@ -210,6 +211,10 @@ pub(super) fn issue_changes(
     let edited = edited(before, renames, after);
     let kept = Renames::new();
     let unchecked = [unchecked(before, renames), unchecked(after, &kept)];
+    let stated = [
+        (before.stated).called(|name| now(renames, name).to_owned()),
+        after.stated.clone(),
+    ];
     let present: [BTreeSet<&str>; 2] = [
         (before.part_prints.keys())
             .map(|name| now(renames, name))
@@ -287,10 +292,52 @@ pub(super) fn issue_changes(
                 });
             if let Some(why) = why {
                 unmade = true;
-                let told = said[side]
-                    .take()
-                    .map_or_else(String::new, |told| told + "; ");
-                said[side] = Some(format!("{told}not checked: {why}"));
+                not_checked(&mut said[side], why);
+            }
+        }
+        // One now accepted, or under an eased limit, is not put right either.
+        if row.missing() == Some(1)
+            && !unmade
+            && !came_or_went(&row)
+            && let Some(&part) = row.about.parts.first()
+        {
+            let accepted =
+                (after.bom.limits_accepted.iter()).find(|accepted| accepted.is_of(issue, part));
+            let [was, is] = [0, 1].map(|side| unchecked[side].get(part));
+            if let Some(accepted) = accepted {
+                unmade = true;
+                said[1] = Some(accepted.told());
+            } else if let Some(why) = is.zip(was).and_then(|(is, was)| is.eased(issue.kind, was)) {
+                unmade = true;
+                not_checked(&mut said[1], why);
+            }
+        }
+        // Nor does a condition the program no longer states, or no more so.
+        if let Some(side) = row.missing().filter(|_| !came_or_went(&row)) {
+            let reports = [before, after];
+            match looked(side, issue, &row.about.parts, reports, &stated) {
+                Looked::Yes => {}
+                Looked::No(why) => {
+                    unmade = true;
+                    not_checked(&mut said[side], why);
+                }
+                Looked::Under(names) => {
+                    let names_now = if side == 0 { renames } else { &kept };
+                    let found = (reports[side].issues.iter()).find(|other| {
+                        let kind = other.kind == issue.kind
+                            || open_kinds(issue.kind).contains(&other.kind);
+                        let mut parts: Vec<&str> = (other.parts.iter())
+                            .map(|part| now(names_now, part))
+                            .collect();
+                        parts.sort_unstable();
+                        kind && other.subject.as_ref().is_some_and(|s| names.contains(s))
+                            && (other.kind != MOTION_BLOCKED || parts == row.about.parts)
+                    });
+                    if let Some(found) = found {
+                        unmade = true;
+                        said[side].get_or_insert_with(|| found.message.clone());
+                    }
+                }
             }
         }
         let change = if not_comparable || unmade {
@@ -326,6 +373,11 @@ pub(super) fn issue_changes(
         )
     });
     changes
+}
+
+fn not_checked(said: &mut Option<String>, why: impl std::fmt::Display) {
+    let told = said.take().map_or_else(String::new, |told| told + "; ");
+    *said = Some(format!("{told}not checked: {why}"));
 }
 
 /// Why `report` did not judge what `told` is about, where it tells of no tool

@@ -3,6 +3,7 @@
 
 use super::{LiveBridge, MAX_SELECTION, program_pick};
 use crate::KetchupApp;
+use crate::app::feature_card::FeatureCard;
 use crate::app::object_pick::PickedObject;
 use crate::transform_operation::resolved;
 use ketchup_interaction::SelectionId;
@@ -186,8 +187,8 @@ fn clicked_json(
 }
 
 /// What the window's card says about the part pointed at, or the one part selected, and about
-/// the body its picked face comes from. Unlike `program` it stays when an edit detaches the
-/// program.
+/// the body its picked face comes from, and the opening the click went through. Unlike `program`
+/// it stays when an edit detaches the program.
 fn card_json(app: &KetchupApp) -> Value {
     let paths = app.selected_instance_paths();
     let path = match &app.selection.clicked {
@@ -199,11 +200,15 @@ fn card_json(app: &KetchupApp) -> Value {
         return Value::Null;
     };
     let card = app.part_card(path);
-    let feature = app
-        .clicked_feature()
-        .map(|feature| json!({"body":feature.body,"kind":feature.kind.name(),"title":feature.title,"note":feature.note}));
+    let told = |feature: FeatureCard| json!({"body":feature.body,"kind":feature.kind.name(),"title":feature.title,"note":feature.note});
+    let through = app.opening_clicked_through().map(|(path, opening)| {
+        let mut opening = told(opening);
+        opening["part"] = json!(app.told_part_name(&path));
+        opening["instance_path"] = path_json(&path);
+        opening
+    });
     json!({"state":app.part_card_state(),"title":card.title,"designation":card.designation,
-        "notes":card.notes,"feature":feature})
+        "notes":card.notes,"feature":app.clicked_feature().map(told),"through":through})
 }
 
 impl LiveBridge {

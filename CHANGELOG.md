@@ -14,6 +14,12 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   the card added a removed body nobody described, such as `leg/trim (0, 0, 0) (0, 0, -1)`.
   Programs say the same of one cut of their own with
   `describe(struct(part="leg", id="taper"), whole=True)`.
+- With the side panel folded, a click on a part, hole or lever tells what it is and what it is
+  for in a card over the model. Until now only the open panel told it.
+- A click in the middle of a slot, window or large hole one sees through tells what the opening
+  is and what it is for. With nothing behind, it selects the part the opening is in; with a part
+  behind, it selects that one and names the opening under it. Until now it told nothing of the
+  opening.
 - The answer to an edit of a program tells when only a joint changed: one taken away or added
   beside another of the same two parts, or one of another kind, fastener or `max_gap`, such as a
   screw turned into `kind="none"`. Until now it said that nothing changed. In a report,
@@ -30,6 +36,11 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   inner corners of an outline too long for the cutters, of a pocket no cutter gets into any more,
   and for a corner with a fillet that could not be worked out. How deep a tool has to reach is
   told the same way for a pocket or hole that no tool fits any more.
+- An edit of a program that deletes or eases a failing condition is no longer told as one that
+  put it right. Without `expect_motion()` a door may still hit the post in its way, so the answer
+  says that the motion was not checked and why. So it does for `expect_gap()` and the other
+  `expect` functions, free spaces, `snap_fit()` and `thermal_check()`, and for a condition that
+  covers less of the travel, leaves the part out or asks for a smaller clearance.
 
 ## 0.7.1 — 2026-12-29
 

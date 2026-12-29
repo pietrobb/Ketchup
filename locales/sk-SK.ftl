@@ -733,6 +733,7 @@ selection-measures-title = Výber
 selection-measures-parts = Vybraté dielce: { $count }
 selection-clicked-part = Kliknutý dielec: { $name }
 selection-clicked-feature = Kliknutý prvok: { $name }
+selection-clicked-through = Kliknuté cez: { $name } ({ $part })
 feature-kind-hole = Diera, priemer { $diameter } mm, hĺbka { $depth } mm
 feature-kind-through-hole = Priechodná diera, priemer { $diameter } mm
 feature-kind-pocket = Slepá drážka, hĺbka { $depth } mm

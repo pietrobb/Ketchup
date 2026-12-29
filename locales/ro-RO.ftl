@@ -733,6 +733,7 @@ selection-measures-title = Selecție
 selection-measures-parts = Piese selectate: { $count }
 selection-clicked-part = Piesa pe care s-a făcut clic: { $name }
 selection-clicked-feature = Elementul pe care s-a făcut clic: { $name }
+selection-clicked-through = Clic prin: { $name } ({ $part })
 feature-kind-hole = Gaură, diametru { $diameter } mm, adâncime { $depth } mm
 feature-kind-through-hole = Gaură străpunsă, diametru { $diameter } mm
 feature-kind-pocket = Buzunar, adâncime { $depth } mm

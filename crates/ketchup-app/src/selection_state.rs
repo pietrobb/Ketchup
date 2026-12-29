@@ -23,6 +23,8 @@ pub(crate) struct SelectionState {
     /// frame of its part: bodies that end flush share one face, and only the place tells them
     /// apart.
     pub(crate) pointed: Option<(SnapshotBoundTopologicalSelection, [f64; 3])>,
+    /// The rim of the opening the last click of the Select tool went through to what it picked.
+    pub(crate) through: Option<SnapshotBoundTopologicalSelection>,
     pub(crate) edit_context: Vec<EditContext>,
     /// What was selected as an object of the open context before the last change of the
     /// document, with the revision the change made ([`KetchupApp::selected_whole`]).
@@ -64,6 +66,7 @@ impl SelectionState {
         self.group_parts.clear();
         self.clicked = None;
         self.pointed = None;
+        self.through = None;
     }
 
     /// Drops the face or edge selected, not the part it is of.
@@ -73,6 +76,7 @@ impl SelectionState {
         self.topological.clear();
         self.clicked = None;
         self.pointed = None;
+        self.through = None;
     }
 
     /// Whether the face `target` names is drawn as selected.
@@ -240,6 +244,7 @@ impl SelectionState {
         self.underlay = None;
         self.clicked = None;
         self.pointed = None;
+        self.through = None;
         let instance_path = selection.instance_path.clone();
         if additive && self.occurrences.contains(&instance_path) {
             self.occurrences.remove(&instance_path);

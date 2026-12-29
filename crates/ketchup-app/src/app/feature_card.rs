@@ -46,6 +46,18 @@ impl KetchupApp {
             (None, [(_, face)]) => face,
             (None, _) => return None,
         };
+        let point = (self.selection.pointed.as_ref())
+            .filter(|(pointed, _)| pointed.target() == face.target())
+            .map(|(_, point)| *point);
+        self.feature_behind(face, point)
+    }
+
+    /// The body `face` comes from, where bodies share it the one at `point`.
+    pub(super) fn feature_behind(
+        &self,
+        face: &SnapshotBoundTopologicalSelection,
+        point: Option<[f64; 3]>,
+    ) -> Option<FeatureCard> {
         let snapshot = self.document.current();
         let evaluated = match self.document.current_rule_program() {
             Some(program) => match self.program_evaluations.try_get(program) {
@@ -55,21 +67,18 @@ impl KetchupApp {
             None => None,
         };
         let target = face.target();
-        let point = (self.selection.pointed.as_ref())
-            .filter(|(pointed, _)| pointed.target() == target)
-            .map(|(_, point)| *point);
         let exact = (
             snapshot.document_id(),
             snapshot.revision_id(),
             self.exact.topology_results.contents_stamp(),
         );
-        let mut cache = self.exact.clicked_feature.borrow_mut();
-        if let Some(held) = cache.as_ref()
-            && held.key.0 == exact
-            && held.key.1 == target.instance_path
-            && held.key.2 == target.reference
-            && held.key.3 == point
-        {
+        let mut cache = self.exact.clicked_features.borrow_mut();
+        if let Some(held) = cache.iter().find(|held| {
+            held.key.0 == exact
+                && held.key.1 == target.instance_path
+                && held.key.2 == target.reference
+                && held.key.3 == point
+        }) {
             return held.card.clone();
         }
         let path = &target.instance_path;
@@ -109,15 +118,19 @@ impl KetchupApp {
                 })
             }
         };
-        *cache = Some(FeatureCache {
-            key: (
-                exact,
-                target.instance_path.clone(),
-                target.reference.clone(),
-                point,
-            ),
-            card: card.clone(),
-        });
+        cache.truncate(1);
+        cache.insert(
+            0,
+            FeatureCache {
+                key: (
+                    exact,
+                    target.instance_path.clone(),
+                    target.reference.clone(),
+                    point,
+                ),
+                card: card.clone(),
+            },
+        );
         card
     }
 
@@ -139,22 +152,41 @@ impl KetchupApp {
     }
 
     /// What the clicked face is of, under the card of its part. Without a title it says what
-    /// the feature is, without a note that nothing tells what it is for.
+    /// the feature is, without a note that nothing tells what it is for. Then the opening the
+    /// click went through, told the same way.
     pub(super) fn show_clicked_feature_card(&self, ui: &mut egui::Ui) {
-        let Some(card) = self.clicked_feature() else {
-            return;
-        };
+        if let Some(card) = self.clicked_feature() {
+            self.show_feature_card(ui, card, |name| {
+                (self.catalog).format(
+                    "selection-clicked-feature",
+                    &BTreeMap::from([("name", name)]),
+                )
+            });
+        }
+        if let Some((path, card)) = self.opening_clicked_through() {
+            let part = self.told_part_name(&path);
+            self.show_feature_card(ui, card, |name| {
+                self.catalog.format(
+                    "selection-clicked-through",
+                    &BTreeMap::from([("name", name), ("part", part)]),
+                )
+            });
+        }
+    }
+
+    fn show_feature_card(
+        &self,
+        ui: &mut egui::Ui,
+        card: FeatureCard,
+        line: impl FnOnce(String) -> String,
+    ) {
         let kind = self.feature_kind_line(&card);
         let name = if card.by_hand {
             kind.clone()
         } else {
             card.title.as_ref().unwrap_or(&card.body).clone()
         };
-        let line = self.catalog.format(
-            "selection-clicked-feature",
-            &BTreeMap::from([("name", name)]),
-        );
-        ui.add(egui::Label::new(egui::RichText::new(line).strong()).wrap());
+        ui.add(egui::Label::new(egui::RichText::new(line(name)).strong()).wrap());
         if card.title.is_none() && !card.by_hand {
             ui.add(egui::Label::new(kind).wrap());
         }
@@ -310,7 +342,7 @@ union(lid, lever)
         assert!(card(&app).is_null(), "nothing is selected");
         let slot = face(&app, [25.0, 20.0, 5.0], [0.0, 1.0, 0.0]);
         assert!(app.select_topological_locator(slot));
-        let told = |feature: serde_json::Value| serde_json::json!({"state": "ready", "title": LID, "designation": null, "notes": [], "feature": feature});
+        let told = |feature: serde_json::Value| serde_json::json!({"state": "ready", "title": LID, "designation": null, "notes": [], "feature": feature, "through": null});
         assert_eq!(
             card(&app),
             told(
@@ -629,6 +661,77 @@ union(lid, bare)
         }
     }
 
+    /// Review run 1927: with the side panel folded a click told neither what the part or the slot
+    /// is nor what it is for.
+    #[test]
+    fn a_click_with_the_side_panel_folded_tells_the_part_and_the_feature_too() {
+        const PART: [&str; 2] = ["Krabica zdroja", "Chráni zdroj pred dotykom."];
+        let mut app = app(&format!(
+            "{PROGRAM}describe(box(\"krabica\", (60, 60, 10), at=(120, 0, 0)), title=\"{}\", note=\"{}\")\n",
+            PART[0], PART[1]
+        ));
+        let mut told = Vec::new();
+        let mut expected = Vec::new();
+        for folded in [false, true] {
+            app.window.panes.dock_collapsed = folded;
+            for (point, titles, features) in [
+                // The top of the lever, the lid itself and the box beside it.
+                ([75.0, 15.0, 25.0], [1, 0, 0], vec![LEVER[0]]),
+                ([50.0, 10.0, 10.0], [1, 0, 0], vec![]),
+                ([150.0, 30.0, 10.0], [0, 1, 1], vec![]),
+            ] {
+                app.selection.clear();
+                click_in_window(&mut app, point);
+                let shown = shown(&mut app);
+                let mut harness = Harness::builder()
+                    .with_size(Vec2::new(1280.0, 800.0))
+                    .build_state(
+                        |context, app: &mut &mut KetchupApp| app.ui(context),
+                        &mut app,
+                    );
+                harness.run_steps(3);
+                let lines = [LID, PART[0], PART[1]];
+                let lines = lines.map(|line| harness.query_all_by_label(line).count());
+                assert_eq!(harness.state().window.panes.dock_collapsed, folded);
+                told.push((folded, point, lines, shown));
+                expected.push((folded, point, titles, features));
+            }
+        }
+        assert_eq!(told, expected);
+
+        // The card lies over the model and takes no click from it.
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(1280.0, 800.0))
+            .build_state(
+                |context, app: &mut &mut KetchupApp| app.ui(context),
+                &mut app,
+            );
+        harness.run_steps(3);
+        let pos = harness.get_by_label(PART[1]).rect().center();
+        let viewport = harness.state().viewport_rect().expect("viewport");
+        assert!(viewport.contains(pos), "{pos:?} in {viewport:?}");
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::PointerMoved(pos));
+        harness.step();
+        for pressed in [true, false] {
+            harness.input_mut().events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            harness.step();
+        }
+        harness.run_steps(2);
+        assert!(
+            harness.query_by_label(PART[1]).is_none(),
+            "nothing is there"
+        );
+        assert!(harness.state().selected_instance_paths().is_empty());
+    }
+
     /// Review run 1886: round bodies set end to end share their wall, and a click on it told
     /// only the part. Two whole rounds did not even join: their merged wall was not valid.
     #[test]
@@ -937,6 +1040,168 @@ hole(lid, "z+", at=(90, 50), diameter=4, depth=10, through=True, id="bez_popisu"
             let expected = (clicks.clone()).map(|(point, expected)| (point, Some(Edge), expected));
             assert_eq!(told, expected, "{source}");
         }
+    }
+
+    /// The names of the parts selected, and what the window and a connected AI say of the
+    /// opening the click went through: its name in the program, title, note and part.
+    fn told_through(app: &mut KetchupApp) -> (Vec<String>, serde_json::Value) {
+        let snapshot = app.document.current();
+        let selected = (app.selected_instance_paths().iter())
+            .filter_map(|path| snapshot.occurrence(path.root_occurrence()))
+            .map(|part| part.name().to_owned())
+            .collect();
+        let through = LiveBridge::selected_context(app)["card"]["through"].clone();
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(1600.0, 1000.0))
+            .build_state(|context, app: &mut &mut KetchupApp| app.ui(context), app);
+        harness.run_steps(3);
+        if let Some(part) = through["part"].as_str() {
+            let name = through["title"].as_str().or(through["body"].as_str());
+            let line = harness.state().catalog.format(
+                "selection-clicked-through",
+                &BTreeMap::from([
+                    ("name", name.expect("name").to_owned()),
+                    ("part", part.to_owned()),
+                ]),
+            );
+            assert!(harness.query_by_label(&line).is_some(), "{line}");
+            if let Some(note) = through["note"].as_str() {
+                assert!(harness.query_by_label(note).is_some(), "{note}");
+            }
+        }
+        let keys = ["body", "title", "note", "part"];
+        let through = (!through.is_null()).then(|| keys.map(|key| through[key].clone()));
+        (selected, serde_json::json!(through))
+    }
+
+    /// Review run 1931: a click into an opening one sees through met no wall of it, so it told
+    /// nothing, or only the part behind.
+    #[test]
+    fn a_click_through_an_open_slot_names_it() {
+        let lid = format!(
+            "lid = box(\"kryt\", (100, 60, 2))\ndescribe(lid, title=\"{LID}\")\nslot = box(\"strbina\", (40, 30, 10), at=(30, 15, -4), tool=True)\ndescribe(slot, title=\"{}\", note=\"{}\")\nsubtract(lid, slot)\n",
+            SLOT[0], SLOT[1]
+        );
+        let behind = "box(\"krabica\", (300, 260, 10), at=(-100, -100, -38))\n";
+        let mouth = [50.0, 30.0, 2.0];
+        for has_behind in [false, true] {
+            let mut app = app(&format!("{lid}{}", if has_behind { behind } else { "" }));
+            for folded in [false, true] {
+                app.window.panes.dock_collapsed = folded;
+                app.selection.clear();
+                click_in_window(&mut app, mouth);
+                let rect = app.viewport_rect().expect("viewport");
+                let at = |[x, y, z]: [f64; 3]| app.project(Vec3::new(x, y, z), rect);
+                let across = at([30.0, 30.0, 2.0]).distance(at([70.0, 30.0, 2.0]));
+                let along = at([50.0, 15.0, 2.0]).distance(at([50.0, 45.0, 2.0]));
+                assert!(across > 40.0 && along > 40.0, "{across} by {along} px");
+                let hits = (app.pick_result_at_screen(at(mouth), rect, 0.0).into_iter())
+                    .flat_map(|pick| pick.overlapping)
+                    .map(|hit| {
+                        app.object_name(&PickedObject::Occurrence(hit.reference.instance_path))
+                    })
+                    .collect::<BTreeSet<_>>();
+                assert!(!hits.contains("kryt"), "{hits:?}");
+                let (selected, through) = told_through(&mut app);
+                if has_behind {
+                    assert_eq!(selected, ["krabica"]);
+                    assert_eq!(
+                        through,
+                        serde_json::json!(["strbina", SLOT[0], SLOT[1], LID])
+                    );
+                } else {
+                    assert_eq!(selected, ["kryt"]);
+                    assert!(through.is_null(), "{through}");
+                    assert_eq!(shown(&mut app), [SLOT[0]]);
+                }
+            }
+        }
+    }
+
+    /// Round and square, in the floor of a pocket and in a group, also once an edit detached the
+    /// program; the floor of the pocket and the lid itself are seen through nothing.
+    #[test]
+    fn a_click_through_any_opening_names_the_one_the_view_goes_through() {
+        let source = format!(
+            r#"
+lid = box("kryt", (200, 100, 4))
+describe(hole(lid, "z+", at=(30, 50), diameter=34, depth=4, through=True, id="otvor"), title="{}", note="{}")
+describe(cut(lid, profile=[["s", (60, 30), (100, 30)], ["e", (100, 30), (100, 70)], ["n", (100, 70), (60, 70)], ["w", (60, 70), (60, 30)]], name="okno", through=True), title="{}", note="{}")
+describe(pocket(lid, "z+", rect=(115, 10, 190, 90), depth=2, id="drazka"), title="{}", note="{}")
+subtract(lid, box("bez_popisu", (40, 40, 20), at=(135, 30, -8), tool=True))
+base = box("krabica", (500, 400, 10), at=(-150, -150, -40))
+box("plain", (20, 30, 5), at=(-140, 150, -30))
+"#,
+            CABLE[0], CABLE[1], HOOK[0], HOOK[1], SLOT[0], SLOT[1]
+        );
+        let null = serde_json::Value::Null;
+        for grouped in [false, true] {
+            let group = if grouped {
+                "group(\"celok\", [lid, base])\n"
+            } else {
+                ""
+            };
+            let mut app = app(&format!("{source}{group}"));
+            for when in ["owned by the program", "detached"] {
+                if when == "detached" {
+                    scale(&mut app, "plain");
+                    assert!(app.document.current_rule_program().is_none());
+                    evaluate_exact(&mut app);
+                }
+                for (point, expected) in [
+                    (
+                        [30.0, 50.0, 4.0],
+                        serde_json::json!(["otvor", CABLE[0], CABLE[1], "kryt"]),
+                    ),
+                    (
+                        [80.0, 50.0, 4.0],
+                        serde_json::json!(["okno", HOOK[0], HOOK[1], "kryt"]),
+                    ),
+                    // Inside the rim of the pocket too; the opening in its floor is the smaller.
+                    (
+                        [155.0, 50.0, 2.0],
+                        serde_json::json!(["bez_popisu", null, null, "kryt"]),
+                    ),
+                    ([125.0, 20.0, 2.0], null.clone()),
+                    ([107.0, 80.0, 4.0], null.clone()),
+                ] {
+                    app.selection.clear();
+                    click_in_window(&mut app, point);
+                    let (_, through) = told_through(&mut app);
+                    assert_eq!(through, expected, "{when}, grouped {grouped}: {point:?}");
+                    if grouped {
+                        assert!(app.selection.single_group().is_some(), "{when}: {point:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_click_through_a_window_made_by_hand_tells_the_window() {
+        let mut app = KetchupApp::new();
+        let block = crate::drawn_shape::tests::blocks(&mut app, &[Transform::identity()])[0];
+        evaluate_exact(&mut app);
+        sink(&mut app, [30.0, 15.0], [70.0, 45.0], "-60");
+        assert!(app.document.current_rule_program().is_none());
+        // From above, for the block is as deep as the window is wide.
+        app.camera.pitch = 0.0;
+        app.selection.clear();
+        click_in_window(&mut app, [50.0, 30.0, 40.0]);
+        assert_eq!(
+            app.selected_instance_paths(),
+            BTreeSet::from([InstancePath::root(block)])
+        );
+        assert_cut_told(
+            &mut app,
+            "cut",
+            "feature-kind-cut",
+            ["", ""],
+            "seen through",
+        );
+        // Beside the block there is still nothing.
+        click_in_window(&mut app, [-30.0, 30.0, 40.0]);
+        assert!(app.selected_instance_paths().is_empty());
     }
 
     #[test]

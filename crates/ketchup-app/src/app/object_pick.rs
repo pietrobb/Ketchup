@@ -726,8 +726,9 @@ impl KetchupApp {
         }
     }
 
-    /// The Select tool pressed at `pointer` on `target`, or on an empty place: it picks at
-    /// once, and a selection window can be drawn on from there (review 2026-12-23 SE-G2).
+    /// The Select tool pressed at `pointer` on `target`, or on an empty place, which in an
+    /// opening of a part is that opening: it picks at once, and a selection window can be drawn
+    /// on from there (review 2026-12-23 SE-G2).
     pub(crate) fn press_with_select(
         &mut self,
         target: Option<SelectionId>,
@@ -735,12 +736,19 @@ impl KetchupApp {
         viewport: Rect,
         additive: bool,
     ) {
-        let pressed = target.map(|target| {
+        // Tab chose what lies further, not what the opening shows.
+        let opening = (self.hover.overlap_index == 0)
+            .then(|| self.opening_at_screen(pointer, viewport))
+            .flatten();
+        let through = (target.as_ref().and(opening.as_ref()))
+            .and_then(|rim| self.topological_selection_at_screen(pointer, viewport, rim));
+        let pressed = target.or(opening).map(|target| {
             let other = self.selection.clone();
             let hit = self.topological_hit_at_screen(pointer, viewport, &target);
             let pointed = (hit.as_ref()).and_then(|(face, point)| Some((face.clone(), (*point)?)));
             self.select_pressed(target, hit.map(|(face, _)| face), additive);
             self.selection.pointed = pointed;
+            self.selection.through = through;
             crate::gesture::PressedSelection {
                 revision: self.document_revision(),
                 other,

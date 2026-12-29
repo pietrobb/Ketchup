@@ -730,6 +730,7 @@ selection-measures-title = Auswahl
 selection-measures-parts = Ausgewählte Teile: { $count }
 selection-clicked-part = Angeklicktes Teil: { $name }
 selection-clicked-feature = Angeklicktes Merkmal: { $name }
+selection-clicked-through = Geklickt durch: { $name } ({ $part })
 feature-kind-hole = Bohrung, Durchmesser { $diameter } mm, { $depth } mm tief
 feature-kind-through-hole = Durchgangsbohrung, Durchmesser { $diameter } mm
 feature-kind-pocket = Tasche, { $depth } mm tief

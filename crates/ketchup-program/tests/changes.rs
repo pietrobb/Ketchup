@@ -2410,7 +2410,7 @@ fn a_workshop_finding_only_one_report_could_check_is_neither_repaired_nor_spoile
             "corner, cutter",
             "inner_corner_too_tight",
             program(corners, &clear),
-            program(unlimited, &clear),
+            program("workshop(cutters=[(2, 20)], corner_radius=1)", &clear),
             Removed,
         ),
         (
@@ -2521,7 +2521,6 @@ fn an_inner_corner_only_one_report_judged_is_neither_repaired_nor_spoiled() {
     const KIND: &str = "inner_corner_too_tight";
     const PLATE: &str = "p = box('plate', (200, 100, 18), grounded=True)\n";
     let shop = "workshop(drills=[(5, 40)], cutters=[(8, 40)], min_wall=4)\n";
-    let accepted = shop.replace("min_wall", "corner_radius=4, min_wall");
     let body = |profile: &str, length: u32| {
         format!("p = extrude('plate', profile=[{profile}], distance={length}, grounded=True)\n")
     };
@@ -2571,12 +2570,6 @@ fn an_inner_corner_only_one_report_judged_is_neither_repaired_nor_spoiled() {
             Changed,
         ),
         (
-            "piece, accepted",
-            format!("{shop}{window}"),
-            format!("{accepted}{window}{}", fillet("'win.a#1','win.b'")),
-            Removed,
-        ),
-        (
             "too narrow",
             pocket("(20, 20)", wide, 10),
             pocket("(20, 20)", narrow, 10),
@@ -2598,6 +2591,210 @@ fn an_inner_corner_only_one_report_judged_is_neither_repaired_nor_spoiled() {
             let right = matches!(rows.as_slice(), [(told, was, is)]
                 if *told == change && (change != NotComparable
                     || was.contains("not checked: ") != is.contains("not checked: ")));
+            if !right {
+                failed.push((what, way, rows));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// Review run 1932: a limit eased below what is there, or a miss of it stated as
+/// meant, read as machining put right.
+#[test]
+fn an_eased_or_accepted_limit_does_not_read_as_machining_put_right() {
+    use ChangeKind::{Added, NotComparable, Removed};
+    const CLIP: &str = "clip = extrude('clip', profile=[(-20, -10), (20, -10), (20, 0), (1, 0), (1, 10.6), (0, 10.6), (0, 0), (-20, 0)], distance=8, material='PC-FR', grounded=True)\n";
+    let plate = |shop: &str, machining: &str| {
+        format!("workshop({shop})\np = box('plate', (200, 100, 18), grounded=True)\n{machining}\n")
+    };
+    let shop = |radius: &str, wall: &str| {
+        format!("cutters=[(8, 20)], corner_radius={radius}, min_wall={wall}")
+    };
+    let pocket =
+        |left: u32| format!("pocket(p, 'z+', rect=({left}, 30, 110, 70), depth=10, id='win')");
+    let blind =
+        |depth: f64| format!("hole(p, 'z+', at=(50, 50), diameter=8, depth={depth}, id='h')");
+    let opposed = "hole(p, 'z+', at=(50, 50), diameter=8, depth=7, id='a')\nhole(p, 'z-', at=(50, 50), diameter=8, depth=7.5, id='b')";
+    let window = "cut(p, profile=[['a',(50,20),(110,20)],['b',(110,20),(110,60)],['c',(110,60),(50,60)],['d',(50,60),(50,20)]], through=True, name='win')";
+    let accepted = |machining: &str, of: &str| {
+        format!("{machining}\naccept_limit(p, {of}, reason='meant so')")
+    };
+    let tongue = |deflection: f64, repeated: &str| {
+        format!(
+            "{CLIP}snap_fit('lid', clip, root=(0, 0, 4), tip=(0, 9.6, 4), bend=(1, 0, 0), deflection={deflection}, layers=(0, 1, 0), repeated={repeated})\n"
+        )
+    };
+    let (thin, clear) = (pocket(1), pocket(20));
+    let kept = plate(&shop("4", "4"), &thin);
+    let mut failed = Vec::new();
+    for (what, kind, before, after, change, says) in [
+        (
+            "wall, eased",
+            "wall_too_thin",
+            kept.clone(),
+            plate(&shop("4", "0.5"), &thin),
+            NotComparable,
+            &["0.5 mm, not 4 mm"][..],
+        ),
+        (
+            "wall, accepted",
+            "wall_too_thin",
+            kept.clone(),
+            plate(
+                &shop("4", "4"),
+                &accepted(&thin, "'win', kind='wall_too_thin', side='beside', value=1"),
+            ),
+            NotComparable,
+            &["accept_limit()", "1 mm", "4 mm", "meant so"],
+        ),
+        (
+            "wall, moved",
+            "wall_too_thin",
+            kept.clone(),
+            plate(&shop("4", "4"), &clear),
+            Removed,
+            &[],
+        ),
+        (
+            "wall, moved and asked for more",
+            "wall_too_thin",
+            kept,
+            plate(&shop("4", "5"), &clear),
+            Removed,
+            &[],
+        ),
+        (
+            "behind a hole, eased",
+            "hole_wall_too_thin",
+            plate("min_wall=4", &blind(14.5)),
+            plate("min_wall=3", &blind(14.5)),
+            NotComparable,
+            &["3 mm, not 4 mm"],
+        ),
+        (
+            "behind a hole, no limit",
+            "hole_wall_too_thin",
+            plate("min_wall=4", &blind(14.5)),
+            plate("drills=[(8, 40)]", &blind(14.5)),
+            NotComparable,
+            &["3 mm, not 4 mm"],
+        ),
+        (
+            "behind a hole, accepted",
+            "hole_wall_too_thin",
+            plate("min_wall=4", &blind(14.5)),
+            plate(
+                "min_wall=4",
+                &accepted(&blind(14.5), "'h', kind='hole_wall_too_thin', value=3.5"),
+            ),
+            NotComparable,
+            &["accept_limit()", "3.5 mm", "4 mm"],
+        ),
+        (
+            "behind a hole, shallower",
+            "hole_wall_too_thin",
+            plate("min_wall=4", &blind(14.5)),
+            plate("min_wall=4", &blind(10.0)),
+            Removed,
+            &[],
+        ),
+        (
+            "opposed holes, eased",
+            "opposing_holes_wall_too_thin",
+            plate("min_wall=4", opposed),
+            plate("min_wall=3", opposed),
+            NotComparable,
+            &["3 mm, not 4 mm"],
+        ),
+        (
+            "corner, eased",
+            "inner_corner_too_tight",
+            plate(&shop("1", "4"), &clear),
+            plate(&shop("4", "4"), &clear),
+            NotComparable,
+            &["4 mm", "not 1 mm"],
+        ),
+        // Whether the fillet rounds the corner is not worked out, nor does it matter.
+        (
+            "corner, eased beside a finish",
+            "inner_corner_too_tight",
+            plate("cutters=[(8, 40)]", window),
+            plate(
+                "cutters=[(8, 40)], corner_radius=4",
+                &format!(
+                    "{window}\nfillet(p, edges=[['win.a#1', 'win.b']], radius=4, name='inner')"
+                ),
+            ),
+            NotComparable,
+            &["4 mm", "not 0 mm"],
+        ),
+        (
+            "corner, accepted",
+            "inner_corner_too_tight",
+            plate(&shop("1", "4"), &clear),
+            plate(
+                &shop("1", "4"),
+                &accepted(&clear, "'win', kind='inner_corner_too_tight', value=4"),
+            ),
+            NotComparable,
+            &["accept_limit()", "4 mm", "1 mm"],
+        ),
+        (
+            "corner, narrower cutter",
+            "inner_corner_too_tight",
+            plate(&shop("1", "4"), &clear),
+            plate("cutters=[(2, 20)], corner_radius=1, min_wall=4", &clear),
+            Removed,
+            &[],
+        ),
+        (
+            "drill, accepted",
+            "drill_missing",
+            plate("drills=[(5, 40)]", &blind(10.0)),
+            plate(
+                "drills=[(5, 40)]",
+                &accepted(&blind(10.0), "'h', kind='drill_missing', value=8"),
+            ),
+            NotComparable,
+            &["accept_limit()", "8 mm"],
+        ),
+        (
+            "drill, declared",
+            "drill_missing",
+            plate("drills=[(5, 40)]", &blind(10.0)),
+            plate("drills=[(5, 40), (8, 40)]", &blind(10.0)),
+            Removed,
+            &[],
+        ),
+        (
+            "tongue, for one use",
+            "snap_fit_failed",
+            tongue(0.3, "True"),
+            tongue(0.3, "False"),
+            NotComparable,
+            &["repeated"],
+        ),
+        (
+            "tongue, bent less",
+            "snap_fit_failed",
+            tongue(0.3, "True"),
+            tongue(0.1, "True"),
+            Removed,
+            &[],
+        ),
+    ] {
+        // The way back asks for more, and brings what then fails.
+        for (way, from, to, change, says) in [
+            ("on", &before, &after, change, says),
+            ("back", &after, &before, Added, &[][..]),
+        ] {
+            let rows = told(&between(from, to), kind);
+            let right = matches!(rows.as_slice(), [(told, was, is)]
+                if *told == change
+                    && was.is_empty() == (change == Added)
+                    && is.is_empty() == (change == Removed)
+                    && says.iter().all(|says| is.contains(says)));
             if !right {
                 failed.push((what, way, rows));
             }
@@ -2819,7 +3016,8 @@ fn a_build_up_is_told_as_repaired_or_spoiled_only_by_what_both_reports_checked()
             [vec![Removed], vec![Added]],
         ),
         ("check added", &none, &unread, [vec![], vec![Added]]),
-        ("check deleted", &weak, &none, [vec![Removed], vec![]]),
+        // The wall may be as weak as it was (review run 1928).
+        ("check deleted", &weak, &none, [vec![NotComparable], vec![]]),
     ] {
         assert_eq!(kinds(before, after), expected, "{what}");
     }
@@ -2840,5 +3038,158 @@ fn a_build_up_is_told_as_repaired_or_spoiled_only_by_what_both_reports_checked()
             },
             "{rows:#?}"
         );
+    }
+}
+
+/// Review run 1928: an edit that only took a failing condition away, or asked for
+/// less, read as one that put it right.
+#[test]
+fn a_failing_condition_no_longer_stated_is_not_told_as_put_right() {
+    use ChangeKind::{Added, NotComparable, Removed};
+    const PARTS: &str = "a = box('a', (100, 100, 100), grounded=True)
+b = box('b', (100, 100, 100), at=(102, 0, 0), grounded=True, tags=['shelf'])
+";
+    let clip = "clip = extrude('clip', profile=[(-20, -10), (20, -10), (20, 0), (1, 0), (1, 10.6), (0, 10.6), (0, 0), (-20, 0)], distance=8, material='PC-FR', grounded=True)\n";
+    let with = |condition: &str| format!("{PARTS}{condition}");
+    let gap = with("expect_gap(a, b, 5)\n");
+    let least = "expect('apart', terms=[(1, ('distance', a, b))], op='>=', value=5, tolerance=0)\n";
+    let space = "free_space('way', (50, 100, 100), (150, 0, 0)";
+    let tongue = format!(
+        "{clip}snap_fit('lid', clip, root=(0, 0, 4), tip=(0, 9.6, 4), bend=(1, 0, 0), deflection=0.7, layers=(0, 1, 0))\n"
+    );
+    let failed = "expectation_failed";
+    let occupied = "free_space_occupied";
+    for (what, kind, before, after, change, says) in [
+        (
+            "gap deleted",
+            failed,
+            gap.clone(),
+            with(""),
+            NotComparable,
+            "is not stated",
+        ),
+        (
+            "gap stated",
+            failed,
+            with(""),
+            gap.clone(),
+            NotComparable,
+            "is not stated",
+        ),
+        (
+            "gap set to what is there",
+            failed,
+            gap.clone(),
+            with("expect_gap(a, b, 2)\n"),
+            NotComparable,
+            "== 2 mm",
+        ),
+        (
+            "less asked for",
+            failed,
+            with(least),
+            with(&least.replace("value=5", "value=1")),
+            NotComparable,
+            ">= 1 mm",
+        ),
+        (
+            "more asked for",
+            failed,
+            with(&least.replace("value=5", "value=1")),
+            with(least),
+            Added,
+            "",
+        ),
+        (
+            "gap made",
+            failed,
+            gap.clone(),
+            gap.replace("(102,", "(105,"),
+            Removed,
+            "",
+        ),
+        (
+            "gap made, more asked for",
+            failed,
+            with(least),
+            with(&least.replace("value=5", "value=6")).replace("(102,", "(107,"),
+            Removed,
+            "",
+        ),
+        (
+            "gap lost",
+            failed,
+            gap.replace("(102,", "(105,"),
+            gap.clone(),
+            Added,
+            "",
+        ),
+        (
+            "named otherwise, still failing",
+            failed,
+            with(least),
+            with(&least.replace("apart", "room")),
+            NotComparable,
+            "room: measured 2 mm",
+        ),
+        (
+            "part and condition gone",
+            failed,
+            gap.clone(),
+            PARTS.lines().next().unwrap().to_owned(),
+            Removed,
+            "",
+        ),
+        (
+            "space deleted",
+            occupied,
+            with(&format!("{space})\n")),
+            with(""),
+            NotComparable,
+            "is not stated",
+        ),
+        (
+            "part ignored",
+            occupied,
+            with(&format!("{space})\n")),
+            with(&format!("{space}, ignore=[b])\n")),
+            NotComparable,
+            "ignore=",
+        ),
+        (
+            "part of no counted tag",
+            occupied,
+            with(&format!("{space})\n")),
+            with(&format!("{space}, only=['door'])\n")),
+            NotComparable,
+            "door",
+        ),
+        (
+            "space cleared",
+            occupied,
+            with(&format!("{space}, only=['shelf'])\n")),
+            with(&format!("{space}, only=['shelf'])\n")).replace("(102,", "(300,"),
+            Removed,
+            "",
+        ),
+        (
+            "tongue not marked",
+            "snap_fit_failed",
+            tongue.clone(),
+            clip.to_owned(),
+            NotComparable,
+            "is not stated",
+        ),
+    ] {
+        let changes = between(&before, &after);
+        let rows = told(&changes, kind);
+        assert!(!rows.is_empty(), "{what}: {changes:#?}");
+        for (told, was, is) in rows {
+            assert_eq!(told, change, "{what}: {was:?} {is:?}");
+            assert!(
+                was.contains(says) || is.contains(says),
+                "{what}: {was:?} {is:?}"
+            );
+        }
     }
 }

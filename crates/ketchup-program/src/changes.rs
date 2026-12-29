@@ -35,7 +35,9 @@ pub enum ChangeKind {
     /// it neither came nor went, and the loads of the others are those
     /// without it. So too an issue whose check one of the reports left open
     /// (`motion_unverified`, `collision_unverified`) or did not make (those of
-    /// `workshop()`): what the other found may have been there all along.
+    /// `workshop()`, or of a condition the program does not state there or that
+    /// asks for less), or whose limit the edit eased or accepted: what the other
+    /// found may have been there all along.
     NotComparable,
 }
 

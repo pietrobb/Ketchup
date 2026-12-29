@@ -57,6 +57,7 @@ pub mod site;
 pub mod snap_fit;
 pub mod source_edit;
 pub mod source_statements;
+mod stated;
 pub mod table;
 pub mod takeoff;
 pub mod thermal;
@@ -177,6 +178,9 @@ pub struct Report {
     /// What the loads do not look at, so that it does not read as gone.
     #[serde(skip)]
     unread_supports: unread_supports::UnreadSupports,
+    /// The conditions of the program, to tell one that holds from one not stated.
+    #[serde(skip)]
+    stated: stated::Stated,
     /// Made by [`report_before_exact`]: only the collisions are listed yet.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     checks_pending: bool,
@@ -348,6 +352,7 @@ impl Report {
         self.part_boxes = part_boxes(&evaluated.model);
         self.unchecked = workshop::unchecked(&evaluated.model);
         self.unread_supports = unread_supports::UnreadSupports::of(&evaluated.model);
+        self.stated = stated::Stated::of(&evaluated.model);
         self
     }
 
@@ -378,6 +383,7 @@ impl Report {
             part_boxes: part_boxes(&evaluated.model),
             unchecked: workshop::unchecked(&evaluated.model),
             unread_supports: unread_supports::UnreadSupports::of(&evaluated.model),
+            stated: stated::Stated::of(&evaluated.model),
             checks_pending: false,
         };
         let mut issues = vec![Issue {
@@ -644,6 +650,7 @@ pub fn report(evaluated: &Evaluated) -> Report {
         part_boxes: part_boxes(&evaluated.model),
         unchecked: workshop::unchecked(&evaluated.model),
         unread_supports: unread_supports::UnreadSupports::of(&evaluated.model),
+        stated: stated::Stated::of(&evaluated.model),
         checks_pending: false,
     }
 }
@@ -677,6 +684,7 @@ pub fn report_before_exact(evaluated: &Evaluated) -> Report {
         part_boxes: part_boxes(&evaluated.model),
         unchecked: workshop::unchecked(&evaluated.model),
         unread_supports: unread_supports::UnreadSupports::of(&evaluated.model),
+        stated: stated::Stated::of(&evaluated.model),
         checks_pending: true,
     };
     let mut issues = validate::collisions_only(&evaluated.model);

@@ -14,6 +14,7 @@ use crate::model::{Part, ProgramModel};
 use crate::relations::polygon_area;
 use crate::validate::{Issue, Severity};
 use ketchup_model::tolerance::CONTACT_FIT_MM;
+use ketchup_tolerance::ROUNDING;
 use serde::{Deserialize, Serialize};
 
 /// A stated condition the measurements at hand do not settle.
@@ -166,6 +167,43 @@ pub struct Expectation {
     pub unit: String,
     pub parts: Vec<String>,
     pub hint: String,
+}
+
+impl Expectation {
+    /// What the measured sum has to be, in words.
+    pub(crate) fn requirement(&self) -> String {
+        let unit = &self.unit;
+        format!(
+            "{} {} {unit} (tolerance {} {unit})",
+            self.comparison.symbol(),
+            round(self.value),
+            round(self.tolerance)
+        )
+    }
+
+    /// Whether whatever holds here would hold for `other`, a condition on the
+    /// same measurements, too.
+    pub(crate) fn asks_no_less_than(&self, other: &Self) -> bool {
+        let ends = |stated: &Self| {
+            let (low, high) = (
+                stated.value - stated.tolerance,
+                stated.value + stated.tolerance,
+            );
+            match stated.comparison {
+                Comparison::Equal => (low, high),
+                Comparison::AtMost => (f64::NEG_INFINITY, high),
+                Comparison::AtLeast => (low, f64::INFINITY),
+                Comparison::Above => (high, f64::INFINITY),
+            }
+        };
+        let ((low, high), (other_low, other_high)) = (ends(self), ends(other));
+        let slack = ROUNDING * other.value.abs().max(1.0);
+        // The end of what lies above a value is not in it.
+        let end_left_out = other.comparison != Comparison::Above
+            || self.comparison == Comparison::Above
+            || low > other_low + slack;
+        low >= other_low - slack && high <= other_high + slack && end_left_out
+    }
 }
 
 fn find<'m>(model: &'m ProgramModel, name: &str) -> Option<&'m Part> {
@@ -427,7 +465,6 @@ pub fn check(model: &ProgramModel, exact: &ExactShapes, issues: &mut Vec<Issue>)
             }
         }
         let (found, hint) = found(model, exact, expectation, known);
-        let unit = &expectation.unit;
         issues.push(Issue {
             source_lines: Vec::new(),
             subject: Some(expectation.name.clone()),
@@ -435,11 +472,9 @@ pub fn check(model: &ProgramModel, exact: &ExactShapes, issues: &mut Vec<Issue>)
             kind: "expectation_failed",
             parts: expectation.parts.clone(),
             message: format!(
-                "{}: {found}, required {} {} {unit} (tolerance {} {unit})",
+                "{}: {found}, required {}",
                 expectation.name,
-                expectation.comparison.symbol(),
-                round(expectation.value),
-                round(expectation.tolerance),
+                expectation.requirement()
             ),
             where_mm: None,
             hint: hint.map_or_else(|| expectation.hint.clone(), str::to_owned),
