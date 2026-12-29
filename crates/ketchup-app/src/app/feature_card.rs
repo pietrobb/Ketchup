@@ -1118,6 +1118,71 @@ hole(lid, "z+", at=(90, 50), diameter=4, depth=10, through=True, id="bez_popisu"
         }
     }
 
+    /// Review run 1935: a slot that runs out at the edge of the part has no closed rim. One with
+    /// a smaller one in its end, a plain corner and what is beyond the edge are told apart.
+    #[test]
+    fn a_click_through_a_slot_open_at_the_edge_names_it() {
+        let lid = format!(
+            r#"
+lid = box("kryt", (100, 60, 2))
+describe(lid, title="{LID}")
+slot = box("strbina", (40, 40, 10), at=(30, -10, -4), tool=True)
+describe(slot, title="{}", note="{}")
+subtract(lid, slot)
+cable = box("otvor", (20, 30, 10), at=(40, 20, -4), tool=True)
+describe(cable, title="{}", note="{}")
+subtract(lid, cable)
+"#,
+            SLOT[0], SLOT[1], CABLE[0], CABLE[1]
+        );
+        let behind = "box(\"krabica\", (300, 260, 10), at=(-100, -100, -38))\n";
+        for has_behind in [false, true] {
+            let mut app = app(&format!("{lid}{}", if has_behind { behind } else { "" }));
+            for (point, expected) in [
+                ([50.0, 14.0, 2.0], Some(("strbina", SLOT))),
+                ([34.0, 5.0, 2.0], Some(("strbina", SLOT))),
+                ([50.0, 40.0, 2.0], Some(("otvor", CABLE))),
+                // Beyond the edge the slot runs out at, and beside a plain edge.
+                ([50.0, -8.0, 2.0], None),
+                ([15.0, -8.0, 2.0], None),
+                ([-8.0, 30.0, 2.0], None),
+            ] {
+                app.selection.clear();
+                click_in_window(&mut app, point);
+                let rect = app.viewport_rect().expect("viewport");
+                let at = app.project(Vec3::new(point[0], point[1], point[2]), rect);
+                let hits = (app.pick_result_at_screen(at, rect, 0.0).into_iter())
+                    .flat_map(|pick| pick.overlapping)
+                    .map(|hit| {
+                        app.object_name(&PickedObject::Occurrence(hit.reference.instance_path))
+                    })
+                    .collect::<BTreeSet<_>>();
+                assert!(!hits.contains("kryt"), "{point:?}: {hits:?}");
+                let (selected, through) = told_through(&mut app);
+                let when = format!("behind {has_behind}: {point:?}: {selected:?} {through}");
+                match (has_behind, expected) {
+                    (true, Some((body, [title, note]))) => {
+                        assert_eq!(selected, ["krabica"], "{when}");
+                        assert_eq!(
+                            through,
+                            serde_json::json!([body, title, note, LID]),
+                            "{when}"
+                        );
+                    }
+                    (true, None) => {
+                        assert_eq!(selected, ["krabica"], "{when}");
+                        assert!(through.is_null(), "{when}");
+                    }
+                    (false, Some((_, [title, _]))) => {
+                        assert_eq!(selected, ["kryt"], "{when}");
+                        assert_eq!(shown(&mut app), [title], "{when}");
+                    }
+                    (false, None) => assert!(selected.is_empty(), "{when}"),
+                }
+            }
+        }
+    }
+
     /// Round and square, in the floor of a pocket and in a group, also once an edit detached the
     /// program; the floor of the pocket and the lid itself are seen through nothing.
     #[test]

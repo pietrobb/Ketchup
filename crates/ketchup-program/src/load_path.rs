@@ -10,7 +10,7 @@ use crate::exact::ExactShapes;
 use crate::model::{Joint, Part, ProgramModel, ProgramPartBody};
 use crate::near_pairs::near_pairs;
 use crate::validate::{
-    Issue, Severity, boxes_settle, gap, is_box, meet_without_face, only_drilled,
+    Issue, MEMBER_NOT_CARRIED, Severity, boxes_settle, gap, is_box, meet_without_face, only_drilled,
 };
 use ketchup_geometry::linalg::cross2;
 use ketchup_model::tolerance::{CONTACT_FIT_MM, DEFAULT_LINEAR_TOLERANCE_MM};
@@ -505,7 +505,7 @@ pub(crate) fn issues<'a>(
                 } else {
                     Severity::Warning
                 },
-                kind: "member_not_carried",
+                kind: MEMBER_NOT_CARRIED,
                 parts: vec![part.name.clone()],
                 message,
                 where_mm: Some((min.map(round), max.map(round))),

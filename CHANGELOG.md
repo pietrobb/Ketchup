@@ -17,7 +17,7 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 - With the side panel folded, a click on a part, hole or lever tells what it is and what it is
   for in a card over the model. Until now only the open panel told it.
 - A click in the middle of a slot, window or large hole one sees through tells what the opening
-  is and what it is for. With nothing behind, it selects the part the opening is in; with a part
+  is and what it is for, also of a slot or notch that runs out at the edge of the part. With nothing behind, it selects the part the opening is in; with a part
   behind, it selects that one and names the opening under it. Until now it told nothing of the
   opening.
 - The answer to an edit of a program tells when only a joint changed: one taken away or added
@@ -39,8 +39,9 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 - An edit of a program that deletes or eases a failing condition is no longer told as one that
   put it right. Without `expect_motion()` a door may still hit the post in its way, so the answer
   says that the motion was not checked and why. So it does for `expect_gap()` and the other
-  `expect` functions, free spaces, `snap_fit()` and `thermal_check()`, and for a condition that
-  covers less of the travel, leaves the part out or asks for a smaller clearance.
+  `expect` functions, free spaces, `snap_fit()` and `thermal_check()`, for a `joint()` between parts
+  too far apart that is deleted or gets a larger `max_gap`, for `load_path()`, and for a condition
+  that covers less of the travel, leaves the part out or asks for a smaller clearance.
 
 ## 0.7.1 — 2026-12-29
 
