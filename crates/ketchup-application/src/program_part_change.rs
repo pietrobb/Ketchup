@@ -734,8 +734,8 @@ fn rename_mismatch(
 }
 
 /// Whether the attributes `new` of a part are the `old` ones but for the name in the ids of
-/// described operations, `card:note@dowel:a:1`, which [`renamed_text`] reads (review run 1915:
-/// a board with described dowel holes could not be renamed).
+/// described operations, `card:note@hole:a:1`, which [`renamed_text`] reads (review run 1915:
+/// a part with described joint holes could not be renamed).
 fn attributes_alike(
     old: &serde_json::Value,
     new: &serde_json::Value,
