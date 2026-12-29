@@ -69,6 +69,8 @@ const NEWER_THAN_OLDEST: &[(&str, u16)] = &[
     // A mesh sheet showing a picture, such as a textured SketchUp face.
     ("format112.bin", 112),
     ("format113-hole-callouts.bin", 113),
+    // Contact joints that fasten their parts: the dowels between the top and the legs.
+    ("table.ketchup", 123),
 ];
 
 fn resaved_schema(path: &Path) -> u16 {
