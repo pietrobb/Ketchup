@@ -25,6 +25,11 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   where it ends flush with the other part. Where nothing was said of it, the click says that a
   body was joined there. Until now the card told only the part it was joined to, and it still
   does for a joined loft, sweep, sheet metal part or imported body.
+- A note typed for every copy of a part stays with it after **Union**, **Subtract**, **Trim**,
+  **Intersect**, **Split** and **Make Unique**, and a click on a joined body tells the one typed
+  for that body. Until now the note was lost.
+- A part drawn after another was undone, deleted or used up no longer shows the note typed for
+  that one. Undo and Redo tell each its own note.
 - The answer to an edit of a program tells when only a joint changed: one taken away or added
   beside another of the same two parts, or one of another kind, fastener or `max_gap`, such as a
   screw turned into `kind="none"`. Until now it said that nothing changed. In a report,

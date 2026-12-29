@@ -237,6 +237,7 @@ mod tool_rail;
 mod tool_snaps;
 mod topological_hit;
 mod transform;
+mod typed_notes;
 mod ui_fonts;
 pub(crate) mod underlay;
 mod underlay_angular_dimension_tool;
