@@ -6,6 +6,7 @@
 use crate::Report;
 use crate::changes::unmeasured;
 use crate::clearance::{FREE_SPACE_OCCUPIED, FreeSpace};
+use crate::declared_checks::{DeclaredChecks, NotMade, not_made};
 use crate::eval::number_text;
 use crate::expect::{Expectation, Measure};
 use crate::model::ProgramModel;
@@ -13,7 +14,7 @@ use crate::motion::{MOTION_BLOCKED, covers};
 use crate::relations::{OverlapStatus, Relation, RelationJoint, RelationKind};
 use crate::snap_fit::SNAP_FIT_FAILED;
 use crate::thermal::THERMAL_FAILED;
-use crate::validate::{Issue, JOINT_WITHOUT_CONTACT, MEMBER_NOT_CARRIED};
+use crate::validate::{Issue, JOINT_WITHOUT_CONTACT, MEMBER_NOT_CARRIED, PROGRAM_CONDITION_FAILED};
 use ketchup_model::tolerance::CONTACT_FIT_MM;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -57,6 +58,7 @@ pub(crate) struct Stated {
     tags: BTreeMap<String, BTreeSet<String>>,
     /// The parts a `load_path()` holds to be carried.
     members: BTreeSet<String>,
+    checks: Vec<DeclaredChecks>,
 }
 
 /// Whether a report without an issue looked for it.
@@ -104,6 +106,7 @@ pub(crate) enum Why {
         asked_mm: f64,
     },
     OneUse,
+    NotMade(NotMade),
 }
 
 impl fmt::Display for Why {
@@ -158,6 +161,7 @@ impl fmt::Display for Why {
                 number_text(*asked_mm)
             ),
             Self::OneUse => write!(f, "snap_fit() asks for one use, not for repeated=True"),
+            Self::NotMade(check) => check.fmt(f),
         }
     }
 }
@@ -196,6 +200,7 @@ impl Stated {
                 .filter(|part| model.load_paths.iter().any(|path| path.member(part)))
                 .map(|part| part.name.clone())
                 .collect(),
+            checks: model.declared_checks.clone(),
         }
     }
 
@@ -218,6 +223,9 @@ impl Stated {
         }
         for space in &mut stated.spaces {
             names(&mut space.ignore);
+        }
+        for checks in &mut stated.checks {
+            checks.call_parts(&now);
         }
         stated.tags = (stated.tags.into_iter())
             .map(|(name, tags)| (now(&name), tags))
@@ -455,6 +463,9 @@ pub(crate) fn looked(
                 _ => Looked::Yes,
             }
         }
+        // One a new call brings came with the edit.
+        PROGRAM_CONDITION_FAILED if later => not_made(&here.checks, &there.checks, told, parts)
+            .map_or(Looked::Yes, |check| Looked::No(Why::NotMade(check))),
         // A build-up names no part, so one that is new came with the edit.
         THERMAL_FAILED if later => {
             let mut buildups = reports[side].thermal.buildups.iter();

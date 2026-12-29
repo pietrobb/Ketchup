@@ -3358,3 +3358,133 @@ b = box('b', (100, 100, 100), at=(102, 0, 0), grounded=True, tags=['shelf'])
         assert_eq!(rows[0].0, change, "{after}: {rows:#?}");
     }
 }
+
+/// Review run 1964: an edit that only deleted a failing `check()`, or the
+/// `dowels()` that made it, read as one that put it right.
+#[test]
+fn a_failing_check_no_longer_made_is_not_told_as_put_right() {
+    use ChangeKind::{Added, NotComparable, Removed};
+    const PARTS: &str = "a = box('a', (100, 100, 100), grounded=True)
+b = box('b', (100, 100, 100), at=(102, 0, 0), grounded=True)
+";
+    const HUNG: &str = "header = box('header', (120, 2000, 240), grounded=True)
+joist = box('joist', (3000, 120, 200), at=(120, 500, 40))
+";
+    let with = |lines: &str| format!("{PARTS}{lines}");
+    let near = |source: &str| source.replace("(102,", "(100,");
+    let dowels = with("dowels(a, b, margin=20)\n");
+    let shifted = near(&with("dowels(a, b, margin=20, offset=30)\n"));
+    let gap = "check(reach(b, (-1, 0, 0)) <= -100 and reach(b, (-1, 0, 0)) > -101, 'b stands %s mm off' % -reach(b, (-1, 0, 0)), parts=[a, b], hint='move b')\n";
+    let own = with(gap);
+    let high = "check(reach(b, (0, 0, 1)) <= 100, 'b is too high', parts=[b, a], hint='lower b')\n";
+    let hung = format!("{HUNG}connector(joist, header, 'SAE380')\n");
+    let wall = |header: &str| {
+        format!(
+            "buildup('wall', (0, 0, 0), (1, 0, 0), (0, 0, 1), 3800, [{{'name': 'frame', 'thickness': 140, 'material': 'C24', 'spacing': 625{header}}}], height=2600, openings=[(1000, 900, 1500, 1250)])\n"
+        )
+    };
+    for (what, before, after, expected) in [
+        (
+            "dowels deleted",
+            dowels.clone(),
+            with(""),
+            vec![(NotComparable, "dowels() is not called for these parts")],
+        ),
+        (
+            "dowels, parts put together",
+            dowels.clone(),
+            near(&dowels),
+            vec![(Removed, "")],
+        ),
+        (
+            "dowels of other parts instead",
+            dowels.clone(),
+            with(
+                "c = box('c', (100, 100, 100), at=(0, 100, 0), grounded=True)\ndowels(a, c, margin=20)\n",
+            ),
+            vec![(NotComparable, "dowels() is not called for these parts")],
+        ),
+        (
+            "one of two dowels deleted",
+            with("dowels(a, b, margin=20)\ndowels(a, b, margin=20)\n"),
+            dowels.clone(),
+            vec![(NotComparable, "called 1x for these parts, not 2x")],
+        ),
+        // The call makes one check less once the row fits.
+        (
+            "row put back",
+            shifted.clone(),
+            shifted.replace("offset=30", "offset=0"),
+            vec![(Removed, "")],
+        ),
+        (
+            "row deleted",
+            shifted.clone(),
+            near(PARTS),
+            vec![(NotComparable, "dowels() is not called for these parts")],
+        ),
+        ("dowels added", with(""), dowels.clone(), vec![(Added, "")]),
+        (
+            "part and dowels gone",
+            dowels.clone(),
+            PARTS.lines().next().unwrap().to_owned(),
+            vec![(Removed, "")],
+        ),
+        (
+            "check deleted",
+            own.clone(),
+            with(""),
+            vec![(NotComparable, "this check() is not made for these parts")],
+        ),
+        ("check held", own.clone(), near(&own), vec![(Removed, "")]),
+        (
+            "check deleted, another one of the parts holds",
+            with(&format!("{gap}{high}")),
+            with(high),
+            vec![(NotComparable, "this check() is not made for these parts")],
+        ),
+        (
+            "another check deleted, this one holds",
+            with(&format!("{gap}{high}")),
+            near(&own),
+            vec![(Removed, "")],
+        ),
+        ("check added", with(""), own.clone(), vec![(Added, "")]),
+        (
+            "connector deleted",
+            hung.clone(),
+            HUNG.to_owned(),
+            vec![(NotComparable, "connector() is not called for these parts")],
+        ),
+        (
+            "joist made to fit the connector",
+            hung.clone(),
+            hung.replace("3000, 120,", "3000, 60,"),
+            vec![(Removed, "")],
+        ),
+        (
+            "header given its depth",
+            wall(""),
+            wall(", 'header': 200"),
+            vec![(Removed, "")],
+        ),
+    ] {
+        let changes = between(&before, &after);
+        let rows = told(&changes, "program_condition_failed");
+        assert_eq!(rows.len(), expected.len(), "{what}: {changes:#?}");
+        for ((told, _, is), (change, says)) in rows.iter().zip(expected) {
+            assert_eq!(*told, change, "{what}: {rows:?}");
+            assert!(is.contains(says), "{what}: {rows:?}");
+        }
+    }
+
+    // Called otherwise, the parts are the same ones.
+    let renames = Renames::from([("b".to_owned(), "c".to_owned())]);
+    for (after, change) in [(near(&dowels), Removed), (with(""), NotComparable)] {
+        let after = report(&after.replace("box('b'", "box('c'"));
+        let changes = ReportChanges::between(&report(&dowels), &renames, &after);
+        let rows = told(&changes, "program_condition_failed");
+        assert_eq!(rows.len(), 1, "{changes:#?}");
+        assert_eq!(rows[0].0, change, "{rows:?}");
+    }
+}

@@ -48,7 +48,9 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   says that the motion was not checked and why. So it does for `expect_gap()` and the other
   `expect` functions, free spaces, `snap_fit()` and `thermal_check()`, for a `joint()` between parts
   too far apart that is deleted or gets a larger `max_gap`, for `load_path()`, and for a condition
-  that covers less of the travel, leaves the part out or asks for a smaller clearance.
+  that covers less of the travel, leaves the part out or asks for a smaller clearance. So it does for
+  a failing `check()` and for `dowels()`, `arunda()` or `connector()` that did not fit: with the call
+  deleted, the answer says that it is not called for these parts.
 - A report gives how much room a part has in its pocket, groove or cut, on each side in mm, and
   the answer to an edit gives it before and after, such as 0.1 mm and 1.1 mm. Until now the
   answer said only that the fit may have changed. Where the walls cannot be followed, or lie

@@ -1325,11 +1325,9 @@ def _fits(fastener):
 def _rated_connector(who, a, b, fastener, rating):
     """The rating, or None with an error issue when the catalogued connector does not fit."""
     misfit = _connector_misfit(fastener, a, b) if rating != None and _fits(fastener) else None
-    if misfit == None:
-        return rating
-    check(False, "%s: %s, so its published values do not hold" % (who, misfit), parts = [a, b],
-          hint = "Choose the model for the section (connector(..., pick=True) picks a catalogued one that fits) or resize the member.")
-    return None
+    fits = check(misfit == None, "%s: %s, so its published values do not hold" % (who, misfit), parts = [a, b],
+                 hint = "Choose the model for the section (connector(..., pick=True) picks a catalogued one that fits) or resize the member.")
+    return rating if fits else None
 
 def _pick_connector(a, b, family, table):
     names = [fastener for fastener in sorted(table.keys()) if fastener.startswith(family) and _fits(fastener)]
@@ -2667,6 +2665,7 @@ def slot_profile(name, designation, length, section = None, section_source = Non
 #     A false condition records a program_condition_failed error (severity="warning": a
 #     warning, for what the model cannot do yet, e.g. a joint no export contains) without aborting.
 #     It evaluates now (for library design rules); use expect_* for final geometry.
+#     Make it always, not only when it fails: an edit after which it is not made puts nothing right.
 #     Parts remain editable. No missing geometry or hardware is silently generated.
 # Stating intent. Each helper records a condition that is measured on the
 # final model (after every move), so write them anywhere; one that does not

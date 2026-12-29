@@ -26,6 +26,13 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
         for part in &parts {
             known_part(&model, part)?;
         }
+        crate::execution_budget::hold_outside(message.len(), "this check()")?;
+        let helper = library_helper(eval, &state.file_name);
+        let helper = helper
+            .as_ref()
+            .map(|(name, at)| (name.as_str(), at.clone()));
+        let checks = &mut model.declared_checks;
+        crate::declared_checks::record(checks, helper, &parts, message, condition);
         if !condition {
             model.declared_issues.push(crate::validate::Issue {
                 source_lines: Vec::new(),
@@ -342,6 +349,20 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
         );
         Ok(NoneType)
     }
+}
+
+/// The library function the program called that makes this `check()`, and where
+/// in the library it does; `None` for one the program makes itself.
+fn library_helper(eval: &Evaluator, file_name: &str) -> Option<(String, String)> {
+    let mut frames = eval.call_stack().frames;
+    let called = (frames.iter()).rposition(|frame| {
+        (frame.location.as_ref()).is_some_and(|location| location.filename() == file_name)
+    })?;
+    let check = frames.pop().filter(|_| called < frames.len())?;
+    Some((
+        frames.swap_remove(called).name,
+        check.location.map_or_else(String::new, |at| at.to_string()),
+    ))
 }
 
 /// Review 2026-11-01 PG-106: a TimberClass names a known product, whose kmod is given in its service class.

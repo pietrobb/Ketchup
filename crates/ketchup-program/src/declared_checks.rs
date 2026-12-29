@@ -1,0 +1,159 @@
+//! Every `check()` the program made, also those that held: without them an edit
+//! that only deleted a failing one, or the helper that made it, read as one
+//! that put it right (review run 1964).
+
+use crate::validate::Issue;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+/// Library helpers that make the parts they check: without the call the parts
+/// are gone too, and some of their checks are made only when they fail.
+const MAKE_THEIR_PARTS: [&str; 1] = ["buildup"];
+
+/// The checks of the same parts, made by one library helper or by the program.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct DeclaredChecks {
+    /// The library helper the program called, if it did not call `check()` itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub helper: Option<String>,
+    pub parts: BTreeSet<String>,
+    /// How often each was made: those of a helper by their place in the library,
+    /// those of the program by their message without its numbers.
+    pub made: BTreeMap<String, usize>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub held: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub failed: BTreeSet<String>,
+}
+
+impl DeclaredChecks {
+    /// How often the check that says `message` was made. A helper makes one of
+    /// its checks in every call, and others only where the first ones hold.
+    fn times(&self, message: &str) -> usize {
+        if self.helper.is_some() {
+            self.made.values().copied().max().unwrap_or(0)
+        } else {
+            (self.made.get(&without_numbers(message)).copied()).unwrap_or(0)
+        }
+    }
+
+    pub(crate) fn call_parts(&mut self, now: impl Fn(&str) -> String) {
+        self.parts = self.parts.iter().map(|name| now(name)).collect();
+    }
+}
+
+/// The message with every number as `#`: the measured one changes with the parts.
+fn without_numbers(message: &str) -> String {
+    let mut text = String::with_capacity(message.len());
+    let mut chars = message.chars().peekable();
+    while let Some(char) = chars.next() {
+        if !char.is_ascii_digit() {
+            text.push(char);
+            continue;
+        }
+        text.push('#');
+        while chars
+            .next_if(|next| next.is_ascii_digit() || *next == '.')
+            .is_some()
+        {}
+    }
+    text
+}
+
+/// Adds a check to `made_checks`, kept in order of helper and parts. `helper`:
+/// its name and where in the library it makes the check.
+pub(crate) fn record(
+    made_checks: &mut Vec<DeclaredChecks>,
+    helper: Option<(&str, String)>,
+    parts: &[String],
+    message: &str,
+    held: bool,
+) {
+    let (helper, made) = match helper {
+        Some((name, _)) if MAKE_THEIR_PARTS.contains(&name) => return,
+        Some((name, place)) => (Some(name.to_owned()), place),
+        None => (None, without_numbers(message)),
+    };
+    let parts: BTreeSet<String> = parts.iter().cloned().collect();
+    let found = made_checks
+        .binary_search_by(|checks| (&checks.helper, &checks.parts).cmp(&(&helper, &parts)));
+    let index = found.unwrap_or_else(|index| {
+        let checks = DeclaredChecks {
+            helper,
+            parts,
+            made: BTreeMap::new(),
+            held: BTreeSet::new(),
+            failed: BTreeSet::new(),
+        };
+        made_checks.insert(index, checks);
+        index
+    });
+    let checks = &mut made_checks[index];
+    *checks.made.entry(made).or_default() += 1;
+    let said = if held {
+        &mut checks.held
+    } else {
+        &mut checks.failed
+    };
+    if !said.contains(message) {
+        said.insert(message.to_owned());
+    }
+}
+
+/// A check of the other report made less often, or not at all.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct NotMade {
+    helper: Option<String>,
+    times: usize,
+    asked: usize,
+}
+
+impl fmt::Display for NotMade {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.helper {
+            Some(helper) => write!(f, "{helper}() is ")?,
+            None => write!(f, "this check() is ")?,
+        }
+        let what = if self.helper.is_some() {
+            "called"
+        } else {
+            "made"
+        };
+        if self.times == 0 {
+            write!(f, "not {what} for these parts")
+        } else {
+            let (times, asked) = (self.times, self.asked);
+            write!(f, "{what} {times}x for these parts, not {asked}x")
+        }
+    }
+}
+
+/// Whether the check of `there` that `told` failed was not made `here`.
+pub(crate) fn not_made(
+    here: &[DeclaredChecks],
+    there: &[DeclaredChecks],
+    told: &Issue,
+    parts: &[&str],
+) -> Option<NotMade> {
+    let of_these = |checks: &&DeclaredChecks| {
+        checks.parts.len() <= parts.len()
+            && parts.iter().all(|&part| checks.parts.contains(part))
+            && checks
+                .parts
+                .iter()
+                .all(|part| parts.contains(&part.as_str()))
+    };
+    let was = (there.iter().filter(of_these)).find(|was| was.failed.contains(&told.message))?;
+    let is = (here.iter().filter(of_these)).find(|is| is.helper == was.helper);
+    if is.is_some_and(|is| is.held.contains(&told.message)) {
+        return None;
+    }
+    let asked = was.times(&told.message);
+    let times = is.map_or(0, |is| is.times(&told.message));
+    (times < asked).then(|| NotMade {
+        helper: was.helper.clone(),
+        times,
+        asked,
+    })
+}
