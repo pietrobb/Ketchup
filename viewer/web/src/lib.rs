@@ -77,10 +77,22 @@ pub async fn start(
         .and_then(|storage| storage.get_item(SETTINGS_KEY).ok().flatten())
         .map_or_else(Preferences::default, |text| Preferences::parse(&text));
     let status_canvas = canvas.clone();
+    let mut options = eframe::WebOptions::default();
+    // Phone GPUs often allow less than egui's desktop defaults (e.g. 4096 px
+    // textures on WebGL2); the Viewer fits within what the device reports.
+    options.wgpu_options.wgpu_setup = eframe::egui_wgpu::WgpuSetupCreateNew {
+        device_descriptor: std::sync::Arc::new(|adapter| eframe::wgpu::DeviceDescriptor {
+            label: Some("Kečup Viewer device"),
+            required_limits: adapter.limits(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+    .into();
     eframe::WebRunner::new()
         .start(
             canvas,
-            eframe::WebOptions::default(),
+            options,
             Box::new(move |cc| {
                 let inbox = Inbox::default();
                 let mut app = ViewerApp::new(cc.wgpu_render_state.clone())
