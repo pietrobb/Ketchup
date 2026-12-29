@@ -26,9 +26,9 @@ use std::cell::{Cell, OnceCell};
 // not a tolerance: the probe step along the line, refined by bisection.
 const STEP_MM: f64 = 0.2;
 
-/// Operations looked at for one report, about a second of work: a board with a
-/// thousand holes and a dowel in each would take minutes. What is left then is
-/// said to be unmeasured.
+/// Operations looked at for one report, about a second of work: a part with a
+/// thousand holes and another part in each would take minutes. What is left then
+/// is said to be unmeasured.
 const MOST_WORK: usize = 50_000_000;
 
 /// The room of a part in the recess of another along one of its axes.

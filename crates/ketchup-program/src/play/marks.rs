@@ -309,7 +309,7 @@ fn collect(
         // Not followed: only its box is known.
         _ => faces.push(block(corners_of(min, max), *feature)),
     }
-    let finished_edges = finished.unwrap_or_default();
+    let finished_edges = finished.unwrap_or(&[]);
     let in_pocket = |names: &[String; 2], id: &str| {
         (names.iter()).any(|name| name.split_once('.').is_some_and(|(of, _)| of == id))
     };
