@@ -78,7 +78,10 @@ the edit; `added` and `removed` are given where both reports settled the check, 
 came or went. So it does an issue of the `workshop()` checks (a thin wall, a tight corner, a missing or
 short tool) that one of the reports could not make for the part, as after a `subtract()` on it or
 without `min_wall`, or for the inner corners alone when no cutter gets in or reaches, or a finish of
-one is not known: the other side says `not checked` and why. So it does for `carries` when a report has `status: not_verified` there: whether that
+one is not known: the other side says `not checked` and why. So it does an issue of a condition the
+program states in only one of the two (`expect_motion()`, `expect_gap()` and the other `expect` functions, a
+free space, `snap_fit()`, a deleted `thermal_check()`), or that after the edit covers less of the travel, leaves
+the part out or asks for less: deleting or easing a failing condition puts nothing right. So it does for `carries` when a report has `status: not_verified` there: whether that
 support carries is not known (`missing` says why), so it is neither lost nor counted, and the
 loads of the other supports are those without it. So too where what hangs from or leans on the
 part that rests may not: its loads are those without it. And so where a load is not known (an

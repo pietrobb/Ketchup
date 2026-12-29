@@ -2819,7 +2819,8 @@ fn a_build_up_is_told_as_repaired_or_spoiled_only_by_what_both_reports_checked()
             [vec![Removed], vec![Added]],
         ),
         ("check added", &none, &unread, [vec![], vec![Added]]),
-        ("check deleted", &weak, &none, [vec![Removed], vec![]]),
+        // The wall may be as weak as it was (review run 1928).
+        ("check deleted", &weak, &none, [vec![NotComparable], vec![]]),
     ] {
         assert_eq!(kinds(before, after), expected, "{what}");
     }
@@ -2840,5 +2841,158 @@ fn a_build_up_is_told_as_repaired_or_spoiled_only_by_what_both_reports_checked()
             },
             "{rows:#?}"
         );
+    }
+}
+
+/// Review run 1928: an edit that only took a failing condition away, or asked for
+/// less, read as one that put it right.
+#[test]
+fn a_failing_condition_no_longer_stated_is_not_told_as_put_right() {
+    use ChangeKind::{Added, NotComparable, Removed};
+    const PARTS: &str = "a = box('a', (100, 100, 100), grounded=True)
+b = box('b', (100, 100, 100), at=(102, 0, 0), grounded=True, tags=['shelf'])
+";
+    let clip = "clip = extrude('clip', profile=[(-20, -10), (20, -10), (20, 0), (1, 0), (1, 10.6), (0, 10.6), (0, 0), (-20, 0)], distance=8, material='PC-FR', grounded=True)\n";
+    let with = |condition: &str| format!("{PARTS}{condition}");
+    let gap = with("expect_gap(a, b, 5)\n");
+    let least = "expect('apart', terms=[(1, ('distance', a, b))], op='>=', value=5, tolerance=0)\n";
+    let space = "free_space('way', (50, 100, 100), (150, 0, 0)";
+    let tongue = format!(
+        "{clip}snap_fit('lid', clip, root=(0, 0, 4), tip=(0, 9.6, 4), bend=(1, 0, 0), deflection=0.7, layers=(0, 1, 0))\n"
+    );
+    let failed = "expectation_failed";
+    let occupied = "free_space_occupied";
+    for (what, kind, before, after, change, says) in [
+        (
+            "gap deleted",
+            failed,
+            gap.clone(),
+            with(""),
+            NotComparable,
+            "is not stated",
+        ),
+        (
+            "gap stated",
+            failed,
+            with(""),
+            gap.clone(),
+            NotComparable,
+            "is not stated",
+        ),
+        (
+            "gap set to what is there",
+            failed,
+            gap.clone(),
+            with("expect_gap(a, b, 2)\n"),
+            NotComparable,
+            "== 2 mm",
+        ),
+        (
+            "less asked for",
+            failed,
+            with(least),
+            with(&least.replace("value=5", "value=1")),
+            NotComparable,
+            ">= 1 mm",
+        ),
+        (
+            "more asked for",
+            failed,
+            with(&least.replace("value=5", "value=1")),
+            with(least),
+            Added,
+            "",
+        ),
+        (
+            "gap made",
+            failed,
+            gap.clone(),
+            gap.replace("(102,", "(105,"),
+            Removed,
+            "",
+        ),
+        (
+            "gap made, more asked for",
+            failed,
+            with(least),
+            with(&least.replace("value=5", "value=6")).replace("(102,", "(107,"),
+            Removed,
+            "",
+        ),
+        (
+            "gap lost",
+            failed,
+            gap.replace("(102,", "(105,"),
+            gap.clone(),
+            Added,
+            "",
+        ),
+        (
+            "named otherwise, still failing",
+            failed,
+            with(least),
+            with(&least.replace("apart", "room")),
+            NotComparable,
+            "room: measured 2 mm",
+        ),
+        (
+            "part and condition gone",
+            failed,
+            gap.clone(),
+            PARTS.lines().next().unwrap().to_owned(),
+            Removed,
+            "",
+        ),
+        (
+            "space deleted",
+            occupied,
+            with(&format!("{space})\n")),
+            with(""),
+            NotComparable,
+            "is not stated",
+        ),
+        (
+            "part ignored",
+            occupied,
+            with(&format!("{space})\n")),
+            with(&format!("{space}, ignore=[b])\n")),
+            NotComparable,
+            "ignore=",
+        ),
+        (
+            "part of no counted tag",
+            occupied,
+            with(&format!("{space})\n")),
+            with(&format!("{space}, only=['door'])\n")),
+            NotComparable,
+            "door",
+        ),
+        (
+            "space cleared",
+            occupied,
+            with(&format!("{space}, only=['shelf'])\n")),
+            with(&format!("{space}, only=['shelf'])\n")).replace("(102,", "(300,"),
+            Removed,
+            "",
+        ),
+        (
+            "tongue not marked",
+            "snap_fit_failed",
+            tongue.clone(),
+            clip.to_owned(),
+            NotComparable,
+            "is not stated",
+        ),
+    ] {
+        let changes = between(&before, &after);
+        let rows = told(&changes, kind);
+        assert!(!rows.is_empty(), "{what}: {changes:#?}");
+        for (told, was, is) in rows {
+            assert_eq!(told, change, "{what}: {was:?} {is:?}");
+            assert!(
+                was.contains(says) || is.contains(says),
+                "{what}: {was:?} {is:?}"
+            );
+        }
     }
 }

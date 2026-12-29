@@ -32,6 +32,11 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   inner corners of an outline too long for the cutters, of a pocket no cutter gets into any more,
   and for a corner with a fillet that could not be worked out. How deep a tool has to reach is
   told the same way for a pocket or hole that no tool fits any more.
+- An edit of a program that deletes or eases a failing condition is no longer told as one that
+  put it right. Without `expect_motion()` a door may still hit the post in its way, so the answer
+  says that the motion was not checked and why. So it does for `expect_gap()` and the other
+  `expect` functions, free spaces, `snap_fit()` and `thermal_check()`, and for a condition that
+  covers less of the travel, leaves the part out or asks for a smaller clearance.
 
 ## 0.7.1 — 2026-12-29
 

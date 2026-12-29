@@ -143,6 +143,25 @@ pub struct UncheckedTravel {
     pub checked: Vec<[f64; 2]>,
 }
 
+/// The spans in order, those that meet as one.
+fn joined(spans: impl Iterator<Item = [f64; 2]>) -> Vec<[f64; 2]> {
+    let mut spans = spans.collect::<Vec<_>>();
+    spans.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    let mut joined: Vec<[f64; 2]> = Vec::new();
+    for [from, to] in spans {
+        match joined.last_mut() {
+            Some(last) if from <= last[1] => last[1] = last[1].max(to),
+            _ => joined.push([from, to]),
+        }
+    }
+    joined
+}
+
+/// Whether the spans together leave nothing of `travel` out.
+pub(crate) fn covers(spans: impl Iterator<Item = [f64; 2]>, travel: [f64; 2]) -> bool {
+    (joined(spans).iter()).any(|[from, to]| *from <= travel[0] && travel[1] <= *to)
+}
+
 impl ProgramMotion {
     /// The unit of its position and limits.
     #[must_use]
@@ -279,20 +298,12 @@ impl ProgramModel {
         let covered = self.covered_motions();
         let unchecked = |motion: &ProgramMotion| {
             let limits = motion.limits;
-            let mut spans = (covered.iter())
+            let spans = (covered.iter())
                 .map(|covered| (covered.motion.name.as_str(), covered.from, covered.to))
                 .chain(asked.filter(|(_, from, to)| limits.contains(*from) && limits.contains(*to)))
                 .filter(|(name, ..)| *name == motion.name)
-                .map(|(_, from, to)| [from.min(to), from.max(to)])
-                .collect::<Vec<_>>();
-            spans.sort_by(|a, b| a[0].total_cmp(&b[0]));
-            let mut checked: Vec<[f64; 2]> = Vec::new();
-            for [from, to] in spans {
-                match checked.last_mut() {
-                    Some(last) if from <= last[1] => last[1] = last[1].max(to),
-                    _ => checked.push([from, to]),
-                }
-            }
+                .map(|(_, from, to)| [from.min(to), from.max(to)]);
+            let checked = joined(spans);
             let travel = [limits.min(), limits.max()];
             (travel[0] < travel[1] && checked != [travel]).then(|| UncheckedTravel {
                 motion: motion.name.clone(),

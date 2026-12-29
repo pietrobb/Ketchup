@@ -749,3 +749,110 @@ fn a_part_leaving_what_it_is_let_into_may_not_run_into_the_rest_of_it() {
         "(12000 mm\u{b3} as modelled)",
     );
 }
+
+/// Review run 1928: an edit that only took the condition away, or let it look at
+/// less, read as one that cleared the way.
+#[test]
+fn a_blocked_motion_no_longer_checked_is_not_told_as_cleared() {
+    let _turn = crate::integration_support::file_turn();
+    const POST: &str = "post=box('post',(50,50,700),at=(300,-420,0),grounded=True)\n";
+    let with = |condition: &str| format!("{DOOR}{POST}{condition}");
+    let blocked = report_of(&with(TWO_MM));
+    let rows = |before: &Report, after: &Report| {
+        let changes = ReportChanges::between(before, &Renames::new(), after);
+        (changes.issues.into_iter())
+            .filter(|change| change.about == "motion_blocked")
+            .map(|change| (change.change, [change.before, change.after]))
+            .collect::<Vec<_>>()
+    };
+    fn text(side: &Option<Value>) -> &str {
+        side.as_ref().map_or("", |side| side.as_str().unwrap())
+    }
+
+    // The post is where it was; what looked at it is not.
+    let unstated = |source: &str| {
+        ketchup_program::run("door.star", source, &Default::default())
+            .unwrap()
+            .1
+    };
+    for (what, after, why) in [
+        ("deleted", unstated(&with("")), "no expect_motion() covers"),
+        (
+            "narrowed",
+            report_of(&with(
+                "expect_motion('swing',start=-10,clearance=2,ignore=[hinge])\n",
+            )),
+            "from -110 to 0 degrees",
+        ),
+        (
+            "left out",
+            report_of(&with(
+                "expect_motion('swing',clearance=2,ignore=[hinge],unchecked=[post])\n",
+            )),
+            "post is in unchecked=",
+        ),
+    ] {
+        for (before, now, unread) in [(&blocked, &after, 1), (&after, &blocked, 0)] {
+            let told = rows(before, now);
+            assert_eq!(told.len(), 1, "{what}: {told:#?}");
+            assert_eq!(told[0].0, ChangeKind::NotComparable, "{what}: {told:#?}");
+            let [open, found] = [unread, 1 - unread].map(|side| text(&told[0].1[side]));
+            assert!(
+                open.starts_with("not checked: ") && open.contains(why),
+                "{what}: {told:#?}"
+            );
+            assert!(found.contains("runs into post"), "{what}: {told:#?}");
+        }
+    }
+
+    // Under another name, or in two halves, the condition is still the same.
+    let halves = "expect_motion('swing',end=-20,clearance=2,ignore=[hinge],name='open')
+expect_motion('swing',start=-20,clearance=2,ignore=[hinge],name='close')
+";
+    let named = report_of(&with(&TWO_MM.replace(")\n", ",name='door free')\n")));
+    for after in [&named, &report_of(&with(halves))] {
+        for (change, sides) in rows(&blocked, after) {
+            assert_eq!(change, ChangeKind::NotComparable, "{sides:#?}");
+            assert!(
+                sides
+                    .iter()
+                    .all(|side| text(side).contains("runs into post"))
+            );
+        }
+    }
+
+    // What the edit did clear is told as cleared: the post went, or moved out of
+    // the way, or the door no longer turns so far.
+    let gone = report_of(&format!("{DOOR}{TWO_MM}"));
+    let moved = with(TWO_MM).replace("at=(300,-420,0)", "at=(300,-1420,0)");
+    let short = with(TWO_MM).replace("-110,0,", "-10,0,");
+    let split = with(halves).replace("at=(300,-420,0)", "at=(300,-1420,0)");
+    for clear in [
+        &gone,
+        &report_of(&moved),
+        &report_of(&short),
+        &report_of(&split),
+    ] {
+        let told = rows(&blocked, clear);
+        assert_eq!(told.len(), 1, "{told:#?}");
+        assert_eq!(told[0].0, ChangeKind::Removed, "{told:#?}");
+        assert_eq!(told[0].1[1], None, "{told:#?}");
+    }
+    assert_eq!(rows(&gone, &blocked)[0].0, ChangeKind::Added);
+
+    // 1.5 mm where 2 mm were asked for: asking for less moves nothing.
+    let near = format!("{DOOR}{TWO_MM}").replace("\"gap\",2", "\"gap\",1.5");
+    let near_report = report_of(&near);
+    for less in ["clearance=1", "clearance=2,ignore=[side]"] {
+        let source = near.replace("clearance=2,ignore=[hinge]", less);
+        let source = source.replace("ignore=[side]", "ignore=[side,hinge]");
+        let source = source.replace("clearance=1)", "clearance=1,ignore=[hinge])");
+        let told = rows(&near_report, &report_of(&source));
+        assert_eq!(told.len(), 1, "{less}: {told:#?}");
+        assert_eq!(told[0].0, ChangeKind::NotComparable, "{less}: {told:#?}");
+        assert!(
+            text(&told[0].1[1]).contains("not 2 mm"),
+            "{less}: {told:#?}"
+        );
+    }
+}
