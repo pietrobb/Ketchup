@@ -7,14 +7,25 @@ use ketchup_model::exact_face_outline::{EdgeMatcher, border_loops};
 use ketchup_model::exact_product::ExactBodyPackage;
 use ketchup_model::tolerance::{DEFAULT_LINEAR_TOLERANCE_MM, ROUNDING};
 use ketchup_program::FeatureKind as CardKind;
+use std::collections::VecDeque;
 
-/// A closed rim of a body the view goes through.
+/// The most edges round a face told for one click: each takes milliseconds, and a comb has
+/// hundreds.
+const MOST_EDGES_TOLD: usize = 16;
+/// How many of the sides nearest to a click may be of the opening it is in.
+const NEAREST_SIDES: usize = 4;
+
+/// A corner in the frame of its body and on the screen.
+type Corner = ([f64; 3], Pos2);
+
+/// A rim of a body the view goes through.
 struct Rim<'a> {
     path: InstancePath,
     package: &'a ExactBodyPackage,
     face: u32,
-    /// In the frame of the body and on the screen.
-    corners: Vec<([f64; 3], Pos2)>,
+    corners: Vec<Corner>,
+    /// An edge of the opening, known where a straight line closes the rim.
+    edge: Option<u32>,
     area_px: f32,
 }
 
@@ -41,7 +52,7 @@ impl Rim<'_> {
 }
 
 /// Twice the area `outline` goes round; `None` when `point` is not inside it.
-fn area_around(point: Pos2, outline: &[([f64; 3], Pos2)]) -> Option<f32> {
+fn area_around(point: Pos2, outline: &[Corner]) -> Option<f32> {
     let (mut inside, mut area) = (false, 0.0);
     for ((_, a), (_, b)) in outline.iter().zip(outline.iter().cycle().skip(1)) {
         let (from, to) = (*a - point, *b - point);
@@ -53,6 +64,17 @@ fn area_around(point: Pos2, outline: &[([f64; 3], Pos2)]) -> Option<f32> {
         }
     }
     inside.then_some(area.abs())
+}
+
+/// Whether no straight line through `point` leaves all of `outline` on one side.
+fn is_among(point: Pos2, outline: &[Corner]) -> bool {
+    let mut ways = (outline.iter().map(|(_, at)| (*at - point).angle())).collect::<Vec<_>>();
+    ways.sort_by(f32::total_cmp);
+    let (Some(first), Some(last)) = (ways.first(), ways.last()) else {
+        return false;
+    };
+    let half = std::f32::consts::PI;
+    first + 2.0 * half - last < half && ways.windows(2).all(|pair| pair[1] - pair[0] < half)
 }
 
 /// How far along `ray` it meets the plane the closed row of `corners` lies about.
@@ -94,58 +116,153 @@ impl KetchupApp {
             }
             for (face, triangles) in faces {
                 for outline in border_loops(&triangles) {
-                    let world = (outline.iter())
-                        .map(|[x, y, z]| transform_model_point(placement, Vec3::new(*x, *y, *z)))
+                    let world =
+                        |[x, y, z]: [f64; 3]| transform_model_point(placement, Vec3::new(x, y, z));
+                    let corners = (outline.into_iter())
+                        .map(|corner| (corner, projector.project(world(corner))))
                         .collect::<Vec<_>>();
-                    let screen = world.iter().map(|corner| projector.project(*corner));
-                    let corners = outline.into_iter().zip(screen).collect::<Vec<_>>();
-                    let Some(area_px) = area_around(pointer, &corners) else {
+                    let openings = if area_around(pointer, &corners).is_some() {
+                        vec![(corners, None)]
+                    } else if !is_among(pointer, &corners) {
                         continue;
+                    } else {
+                        self.openings_at_the_edge(pointer, path, package, face, &corners)
                     };
-                    let is_open = distance_to_rim(ray, &world).is_some_and(|distance| {
-                        distance < met - DEFAULT_LINEAR_TOLERANCE_MM
-                            && self.section_keeps(ray.at(distance))
-                    });
-                    if is_open && corners.iter().any(|(_, corner)| rect.contains(*corner)) {
-                        rims.push(Rim {
-                            path: path.clone(),
-                            package,
-                            face,
-                            corners,
-                            area_px,
+                    for (corners, edge) in openings {
+                        let Some(area_px) = area_around(pointer, &corners) else {
+                            continue;
+                        };
+                        let rim = (corners.iter())
+                            .map(|(corner, _)| world(*corner))
+                            .collect::<Vec<_>>();
+                        let is_open = distance_to_rim(ray, &rim).is_some_and(|distance| {
+                            distance < met - DEFAULT_LINEAR_TOLERANCE_MM
+                                && self.section_keeps(ray.at(distance))
                         });
+                        if is_open && corners.iter().any(|(_, corner)| rect.contains(*corner)) {
+                            rims.push(Rim {
+                                path: path.clone(),
+                                package,
+                                face,
+                                corners,
+                                edge,
+                                area_px,
+                            });
+                        }
                     }
                 }
             }
         }
         rims.sort_by(|left, right| left.area_px.total_cmp(&right.area_px));
         rims.iter().find_map(|rim| {
-            let feature_id = rim.package.producer_feature_id();
-            rim.edges(pointer).into_iter().find_map(|ordinal| {
-                let edge = self.bind_topological_selection(&TopologicalPickLocator {
-                    instance_path: rim.path.clone(),
-                    producer_feature_id: feature_id,
-                    kind: TopologicalElementKind::Edge,
+            let ordinal = rim.edge.or_else(|| {
+                (rim.edges(pointer).into_iter())
+                    .find(|edge| self.opening_of(&rim.path, rim.package, *edge).is_some())
+            })?;
+            Some(SelectionId {
+                definition_id: rim.package.definition_id(),
+                instance_path: rim.path.clone(),
+                element: ElementId::TopologicalEdge {
+                    feature_id: rim.package.producer_feature_id(),
                     ordinal,
-                })?;
-                let opens = matches!(
-                    self.feature_behind(&edge, None)?.kind,
-                    CardKind::Hole
-                        | CardKind::ThroughHole
-                        | CardKind::Pocket
-                        | CardKind::Cut
-                        | CardKind::Removed
-                );
-                opens.then(|| SelectionId {
-                    definition_id: rim.package.definition_id(),
-                    instance_path: rim.path.clone(),
-                    element: ElementId::TopologicalEdge {
-                        feature_id,
-                        ordinal,
-                    },
-                })
+                },
             })
         })
+    }
+
+    /// The hole, pocket or cut the edge `ordinal` of a body is of.
+    fn opening_of(
+        &self,
+        path: &InstancePath,
+        package: &ExactBodyPackage,
+        ordinal: u32,
+    ) -> Option<FeatureCard> {
+        let edge = self.bind_topological_selection(&TopologicalPickLocator {
+            instance_path: path.clone(),
+            producer_feature_id: package.producer_feature_id(),
+            kind: TopologicalElementKind::Edge,
+            ordinal,
+        })?;
+        self.feature_behind(&edge, None).filter(|card| {
+            matches!(
+                card.kind,
+                CardKind::Hole
+                    | CardKind::ThroughHole
+                    | CardKind::Pocket
+                    | CardKind::Cut
+                    | CardKind::Removed
+            )
+        })
+    }
+
+    /// The openings beside `pointer` that run out at the edge of a face, whose `outline` turns in
+    /// along them: the row from the first side of each to its last, which a straight line closes,
+    /// and an edge of it. A smaller opening in its wall does not end the row.
+    fn openings_at_the_edge(
+        &self,
+        pointer: Pos2,
+        path: &InstancePath,
+        package: &ExactBodyPackage,
+        face: u32,
+        outline: &[Corner],
+    ) -> Vec<(Vec<Corner>, Option<u32>)> {
+        let matcher = EdgeMatcher::new(package.edge_evidence());
+        let face = BTreeSet::from([face]);
+        let count = outline.len();
+        let corner = |at: usize| outline[at % count];
+        let mut told = BTreeMap::<u32, Option<FeatureCard>>::new();
+        let mut tell = |side: usize| {
+            let ends = [corner(side).0, corner(side + 1).0];
+            let edge = matcher.edge_of(&face, ends)?.edge_ordinal;
+            if told.len() == MOST_EDGES_TOLD && !told.contains_key(&edge) {
+                return None;
+            }
+            let card = (told.entry(edge)).or_insert_with(|| self.opening_of(path, package, edge));
+            Some((edge, card.clone()?))
+        };
+        let away =
+            |side: &usize| distance_to_segment(pointer, [corner(*side).1, corner(*side + 1).1]);
+        let mut nearest = (0..count).collect::<Vec<_>>();
+        nearest.sort_by(|left, right| away(left).total_cmp(&away(right)));
+        let Some((side, first)) =
+            (nearest.into_iter().take(NEAREST_SIDES)).find_map(|side| Some((side, tell(side)?)))
+        else {
+            return Vec::new();
+        };
+        let mut row = VecDeque::from([first]);
+        // A turn on, for the row to grow back from.
+        let mut start = side + count;
+        let (mut onward, mut back) = (true, true);
+        while onward || back {
+            onward = onward && row.len() < count;
+            if onward {
+                match tell(start + row.len()) {
+                    Some(next) => row.push_back(next),
+                    None => onward = false,
+                }
+            }
+            back = back && row.len() < count;
+            if back {
+                match tell(start - 1) {
+                    Some(next) => {
+                        row.push_front(next);
+                        start -= 1;
+                    }
+                    None => back = false,
+                }
+            }
+        }
+        let mut openings = BTreeMap::<u32, (usize, usize)>::new();
+        for (at, (_, card)) in row.iter().enumerate() {
+            let first = (row.iter().position(|(_, other)| other == card)).unwrap_or(at);
+            openings.insert(row[first].0, (first, at));
+        }
+        (openings.into_iter())
+            .map(|(edge, (first, last))| {
+                let corners = (start + first..=start + last + 1).map(corner).collect();
+                (corners, Some(edge))
+            })
+            .collect()
     }
 
     /// The opening the last click went through to what it picked, and the part it is in; not the

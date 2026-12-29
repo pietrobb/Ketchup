@@ -17,7 +17,7 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 - With the side panel folded, a click on a part, hole or lever tells what it is and what it is
   for in a card over the model. Until now only the open panel told it.
 - A click in the middle of a slot, window or large hole one sees through tells what the opening
-  is and what it is for. With nothing behind, it selects the part the opening is in; with a part
+  is and what it is for, also of a slot or notch that runs out at the edge of the part. With nothing behind, it selects the part the opening is in; with a part
   behind, it selects that one and names the opening under it. Until now it told nothing of the
   opening.
 - The answer to an edit of a program tells when only a joint changed: one taken away or added
