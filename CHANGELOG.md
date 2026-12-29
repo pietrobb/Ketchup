@@ -14,6 +14,8 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   the card added a removed body nobody described, such as `leg/trim (0, 0, 0) (0, 0, -1)`.
   Programs say the same of one cut of their own with
   `describe(struct(part="leg", id="taper"), whole=True)`.
+- With the side panel folded, a click on a part, hole or lever tells what it is and what it is
+  for in a card over the model. Until now only the open panel told it.
 - The answer to an edit of a program tells when only a joint changed: one taken away or added
   beside another of the same two parts, or one of another kind, fastener or `max_gap`, such as a
   screw turned into `kind="none"`. Until now it said that nothing changed. In a report,

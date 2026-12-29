@@ -629,6 +629,77 @@ union(lid, bare)
         }
     }
 
+    /// Review run 1927: with the side panel folded a click told neither what the part or the slot
+    /// is nor what it is for.
+    #[test]
+    fn a_click_with_the_side_panel_folded_tells_the_part_and_the_feature_too() {
+        const PART: [&str; 2] = ["Krabica zdroja", "Chráni zdroj pred dotykom."];
+        let mut app = app(&format!(
+            "{PROGRAM}describe(box(\"krabica\", (60, 60, 10), at=(120, 0, 0)), title=\"{}\", note=\"{}\")\n",
+            PART[0], PART[1]
+        ));
+        let mut told = Vec::new();
+        let mut expected = Vec::new();
+        for folded in [false, true] {
+            app.window.panes.dock_collapsed = folded;
+            for (point, titles, features) in [
+                // The top of the lever, the lid itself and the box beside it.
+                ([75.0, 15.0, 25.0], [1, 0, 0], vec![LEVER[0]]),
+                ([50.0, 10.0, 10.0], [1, 0, 0], vec![]),
+                ([150.0, 30.0, 10.0], [0, 1, 1], vec![]),
+            ] {
+                app.selection.clear();
+                click_in_window(&mut app, point);
+                let shown = shown(&mut app);
+                let mut harness = Harness::builder()
+                    .with_size(Vec2::new(1280.0, 800.0))
+                    .build_state(
+                        |context, app: &mut &mut KetchupApp| app.ui(context),
+                        &mut app,
+                    );
+                harness.run_steps(3);
+                let lines = [LID, PART[0], PART[1]];
+                let lines = lines.map(|line| harness.query_all_by_label(line).count());
+                assert_eq!(harness.state().window.panes.dock_collapsed, folded);
+                told.push((folded, point, lines, shown));
+                expected.push((folded, point, titles, features));
+            }
+        }
+        assert_eq!(told, expected);
+
+        // The card lies over the model and takes no click from it.
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(1280.0, 800.0))
+            .build_state(
+                |context, app: &mut &mut KetchupApp| app.ui(context),
+                &mut app,
+            );
+        harness.run_steps(3);
+        let pos = harness.get_by_label(PART[1]).rect().center();
+        let viewport = harness.state().viewport_rect().expect("viewport");
+        assert!(viewport.contains(pos), "{pos:?} in {viewport:?}");
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::PointerMoved(pos));
+        harness.step();
+        for pressed in [true, false] {
+            harness.input_mut().events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            harness.step();
+        }
+        harness.run_steps(2);
+        assert!(
+            harness.query_by_label(PART[1]).is_none(),
+            "nothing is there"
+        );
+        assert!(harness.state().selected_instance_paths().is_empty());
+    }
+
     /// Review run 1886: round bodies set end to end share their wall, and a click on it told
     /// only the part. Two whole rounds did not even join: their merged wall was not valid.
     #[test]

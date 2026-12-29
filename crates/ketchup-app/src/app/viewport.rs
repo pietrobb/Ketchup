@@ -2781,6 +2781,7 @@ impl KetchupApp {
         }
         self.paint_face_offset_guide(painter, response.rect);
         self.viewport_overlays(ui, response.rect);
+        self.show_folded_card(ui, response.rect);
     }
 
     pub(crate) fn pick_result_at_screen(
