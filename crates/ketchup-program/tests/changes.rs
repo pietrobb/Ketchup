@@ -3492,7 +3492,10 @@ joist = box('joist', (3000, 120, 200), at=(120, 500, 40))
             "connector deleted",
             hung.clone(),
             HUNG.to_owned(),
-            vec![(NotComparable, "connector() is not called for these parts")],
+            vec![(
+                NotComparable,
+                "connector() does not make this check for these parts",
+            )],
         ),
         (
             "joist made to fit the connector",
@@ -3533,6 +3536,30 @@ joist = box('joist', (3000, 120, 200), at=(120, 500, 40))
                 );
                 6
             ],
+        ),
+        // Nothing is known of what these fit, so nothing compares it (review run 1972).
+        (
+            "hangers of joists too wide for them called an unknown name",
+            floor("120", hanger),
+            floor("120", ", 'hanger': 'XYZ100'"),
+            vec![
+                (
+                    NotComparable,
+                    "buildup() does not make this check for these parts"
+                );
+                6
+            ],
+        ),
+        (
+            "connector of a joist too wide for it called an unknown name",
+            hung.clone(),
+            format!(
+                "{HUNG}connector(joist, header, 'XYZ100', ratings=connector_ratings({{'XYZ100': connector_rating(load_n=5000, basis='characteristic', source='own')}}))\n"
+            ),
+            vec![(
+                NotComparable,
+                "connector() does not make this check for these parts",
+            )],
         ),
         (
             "joists made to fit their hangers",

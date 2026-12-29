@@ -10,9 +10,10 @@ use std::fmt;
 /// The library function that says what `buildup()` finds only where it finds it:
 /// not said any more, it was put right.
 pub(crate) const FOUND: &str = "_found";
-/// The library helper that makes the parts it checks: they stay when an
-/// argument that asks for a check is deleted (review run 1966).
-const MAKES_ITS_PARTS: &str = "buildup";
+/// The library helpers that do not make every check in every call: `buildup()`
+/// only what its arguments ask for (review run 1966), both only for a connector
+/// whose geometry the library knows (review run 1972).
+const NOT_IN_EVERY_CALL: [&str; 2] = ["buildup", "connector"];
 
 /// What the program checked. Two programs that make the same are equal whatever they check, so an
 /// edit in the window that renames a part, or changes a value a message tells, is not refused.
@@ -180,22 +181,30 @@ pub(crate) struct NotMade {
 
 impl fmt::Display for NotMade {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match &self.helper {
-            Some(helper) if helper == MAKES_ITS_PARTS => {
-                return write!(f, "{helper}() does not make this check for these parts");
+        let (times, asked) = (self.times, self.asked);
+        let what = match &self.helper {
+            Some(helper) if NOT_IN_EVERY_CALL.contains(&helper.as_str()) => {
+                return if times == 0 {
+                    write!(f, "{helper}() does not make this check for these parts")
+                } else {
+                    write!(
+                        f,
+                        "{helper}() makes this check {times}x for these parts, not {asked}x"
+                    )
+                };
             }
-            Some(helper) => write!(f, "{helper}() is ")?,
-            None => write!(f, "this check() is ")?,
-        }
-        let what = if self.helper.is_some() {
-            "called"
-        } else {
-            "made"
+            Some(helper) => {
+                write!(f, "{helper}() is ")?;
+                "called"
+            }
+            None => {
+                write!(f, "this check() is ")?;
+                "made"
+            }
         };
-        if self.times == 0 {
+        if times == 0 {
             write!(f, "not {what} for these parts")
         } else {
-            let (times, asked) = (self.times, self.asked);
             write!(f, "{what} {times}x for these parts, not {asked}x")
         }
     }

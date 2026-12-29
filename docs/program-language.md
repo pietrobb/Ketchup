@@ -94,9 +94,10 @@ program states in only one of the two (`expect_motion()`, `expect_gap()` and the
 free space, a `joint()` whose parts are too far apart, `load_path()`, `snap_fit()`, a deleted
 `thermal_check()`), or that after the edit covers less of the travel, leaves the part out, asks for less or
 allows a larger `max_gap`: deleting or easing a failing condition puts nothing right. So it does a failed `check()` that is not
-made any more, also one made by a library helper: with `dowels()`, `arunda()` or `connector()` deleted,
-`after` says that it is not called for these parts. With `anchor=` or a layer's `hanger` deleted from a
-`buildup()`, it says that `buildup()` does not make this check. With `"sheet"` deleted from a layer, what it
+made any more, also one made by a library helper: with `dowels()` or `arunda()` deleted,
+`after` says that it is not called for these parts. With `connector()` deleted, or `anchor=` or a layer's
+`hanger` from a `buildup()`, it says that `connector()` or `buildup()` does not make this check, and so it does
+with the connector called a name whose geometry the library does not know: whether it fits is not checked. With `"sheet"` deleted from a layer, what it
 found of the boards there, one too narrow or a joint with nothing under it, is not comparable either:
 it lays no boards there and looks at none. Write `check(condition, ...)`, not `if bad: check(False, ...)`,
 which reads as not made once the parts are put right. What a `check()` compares is not known: one whose own

@@ -1323,8 +1323,12 @@ def _fits(fastener):
     return fastener in _SAE or fastener.startswith("ABR105 pair ")
 
 def _rated_connector(who, a, b, fastener, rating):
-    """The rating, or None with an error issue when the catalogued connector does not fit."""
-    misfit = _connector_misfit(fastener, a, b) if rating != None and _fits(fastener) else None
+    """The rating, or None with an error issue when the catalogued connector does not fit.
+    What a connector without a catalogued geometry fits is not known, so nothing is checked
+    (review run 1972)."""
+    if rating == None or not _fits(fastener):
+        return rating
+    misfit = _connector_misfit(fastener, a, b)
     fits = check(misfit == None, "%s: %s, so its published values do not hold" % (who, misfit), parts = [a, b],
                  hint = "Choose the model for the section (connector(..., pick=True) picks a catalogued one that fits) or resize the member.")
     return rating if fits else None
