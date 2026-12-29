@@ -92,7 +92,8 @@ without `min_wall`, or for the inner corners alone when no cutter gets in or rea
 one is not known: the other side says `not checked` and why. So it does an issue of a condition the
 program states in only one of the two (`expect_motion()`, `expect_gap()` and the other `expect` functions, a
 free space, a `joint()` whose parts are too far apart, `load_path()`, `snap_fit()`, a deleted
-`thermal_check()`), or that after the edit covers less of the travel, leaves the part out, asks for less or
+`thermal_check()`, a `group()` whose parts do not all touch that is deleted, split, made `kind="logical"` or
+left by one of its parts), or that after the edit covers less of the travel, leaves the part out, asks for less or
 allows a larger `max_gap`: deleting or easing a failing condition puts nothing right. So it does a failed `check()` that is not
 made any more, also one made by a library helper: with `dowels()` or `arunda()` deleted,
 `after` says that it is not called for these parts. With `connector()` deleted, or `anchor=` or a layer's

@@ -6,6 +6,7 @@
 use crate::Report;
 use crate::changes::unmeasured;
 use crate::clearance::{FREE_SPACE_OCCUPIED, FreeSpace};
+use crate::connectivity::{DISCONNECTED_GROUP, grouped};
 use crate::declared_checks::{DeclaredChecks, NotMade, SheetLayer, no_longer_laid, not_made};
 use crate::eval::number_text;
 use crate::expect::{Expectation, Measure};
@@ -49,6 +50,14 @@ impl Held {
     }
 }
 
+/// The parts of a `group()`, those of the groups in it too.
+#[derive(Clone, Debug, PartialEq)]
+struct Grouped {
+    name: String,
+    logical: bool,
+    parts: BTreeSet<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Stated {
     motions: Vec<Motion>,
@@ -58,6 +67,7 @@ pub(crate) struct Stated {
     tags: BTreeMap<String, BTreeSet<String>>,
     /// The parts a `load_path()` holds to be carried.
     members: BTreeSet<String>,
+    groups: Vec<Grouped>,
     checks: Vec<DeclaredChecks>,
     sheet_layers: Vec<SheetLayer>,
 }
@@ -68,6 +78,8 @@ pub(crate) enum Looked {
     Yes,
     /// The conditions of these subjects ask for the same.
     Under(Vec<String>),
+    /// It is looked for among all of any of these parts.
+    Among(Vec<BTreeSet<String>>),
     No(Why),
 }
 
@@ -101,6 +113,8 @@ pub(crate) enum Why {
         tags: BTreeSet<String>,
     },
     NoMember(String),
+    /// The group of these parts that is no assembly, if there is one.
+    NoAssembly(Option<String>),
     WiderGap {
         joint: String,
         allowed_mm: f64,
@@ -152,6 +166,13 @@ impl fmt::Display for Why {
                 )
             }
             Self::NoMember(part) => write!(f, "{part} is in no load_path()"),
+            Self::NoAssembly(Some(group)) => write!(
+                f,
+                "group {group:?} is kind=\"logical\", so nothing looks whether its parts touch"
+            ),
+            Self::NoAssembly(None) => {
+                write!(f, "no group() of kind=\"assembly\" holds all these parts")
+            }
             Self::WiderGap {
                 joint,
                 allowed_mm,
@@ -206,6 +227,13 @@ impl Stated {
                 .filter(|part| model.load_paths.iter().any(|path| path.member(part)))
                 .map(|part| part.name.clone())
                 .collect(),
+            groups: grouped(model)
+                .map(|(group, parts)| Grouped {
+                    name: group.name.clone(),
+                    logical: group.logical,
+                    parts: parts.into_keys().map(str::to_owned).collect(),
+                })
+                .collect(),
             checks: model.checked.checks.clone(),
             sheet_layers: model.checked.sheet_layers.clone(),
         }
@@ -230,6 +258,9 @@ impl Stated {
         }
         for space in &mut stated.spaces {
             names(&mut space.ignore);
+        }
+        for group in &mut stated.groups {
+            names(&mut group.parts);
         }
         for checks in &mut stated.checks {
             checks.call_parts(&now);
@@ -356,6 +387,23 @@ impl Stated {
         }
     }
 
+    fn group(&self, parts: &[&str]) -> Looked {
+        let holding: Vec<&Grouped> = (self.groups.iter())
+            .filter(|group| parts.iter().all(|&part| group.parts.contains(part)))
+            .collect();
+        let assemblies: Vec<&Grouped> = (holding.iter().copied())
+            .filter(|group| !group.logical)
+            .collect();
+        if (assemblies.iter()).any(|group| group.parts.len() == parts.len()) {
+            Looked::Yes
+        } else if !assemblies.is_empty() {
+            Looked::Among(assemblies.iter().map(|group| group.parts.clone()).collect())
+        } else {
+            let logical = holding.iter().min_by_key(|group| group.parts.len());
+            Looked::No(Why::NoAssembly(logical.map(|group| group.name.clone())))
+        }
+    }
+
     fn space(&self, told: &Issue, parts: &[&str]) -> Looked {
         let Some(name) = &told.subject else {
             return Looked::Yes;
@@ -463,6 +511,7 @@ pub(crate) fn looked(
         MOTION_BLOCKED => here.motion(there, told, parts, later),
         "expectation_failed" => here.expectation(there, told, later),
         FREE_SPACE_OCCUPIED => here.space(told, parts),
+        DISCONNECTED_GROUP => here.group(parts),
         MEMBER_NOT_CARRIED => (parts.iter())
             .find(|&&part| !here.members.contains(part))
             .map_or(Looked::Yes, |&part| {

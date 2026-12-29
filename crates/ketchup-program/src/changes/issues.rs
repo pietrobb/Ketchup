@@ -328,29 +328,38 @@ pub(super) fn issue_changes(
         if let Some(side) = row.missing().filter(|_| !came_or_went(&row)) {
             let reports = [before, after];
             let pair = measured.pair(&row.about.parts);
-            match looked(side, issue, &row.about.parts, reports, &stated, pair) {
-                Looked::Yes => {}
+            let names_now = if side == 0 { renames } else { &kept };
+            // What it found there of the same, asked by another condition.
+            let found = |of_it: &dyn Fn(&Issue, &[&str]) -> bool| {
+                (reports[side].issues.iter()).find(|other| {
+                    let kind =
+                        other.kind == issue.kind || open_kinds(issue.kind).contains(&other.kind);
+                    let mut parts: Vec<&str> = (other.parts.iter())
+                        .map(|part| now(names_now, part))
+                        .collect();
+                    parts.sort_unstable();
+                    kind && of_it(other, &parts)
+                })
+            };
+            let found = match looked(side, issue, &row.about.parts, reports, &stated, pair) {
+                Looked::Yes => None,
                 Looked::No(why) => {
                     unmade = true;
                     not_checked(&mut said[side], why);
+                    None
                 }
-                Looked::Under(names) => {
-                    let names_now = if side == 0 { renames } else { &kept };
-                    let found = (reports[side].issues.iter()).find(|other| {
-                        let kind = other.kind == issue.kind
-                            || open_kinds(issue.kind).contains(&other.kind);
-                        let mut parts: Vec<&str> = (other.parts.iter())
-                            .map(|part| now(names_now, part))
-                            .collect();
-                        parts.sort_unstable();
-                        kind && other.subject.as_ref().is_some_and(|s| names.contains(s))
-                            && (!OF_A_PAIR.contains(&other.kind) || parts == row.about.parts)
-                    });
-                    if let Some(found) = found {
-                        unmade = true;
-                        said[side].get_or_insert_with(|| found.message.clone());
-                    }
-                }
+                Looked::Under(names) => found(&|other, parts| {
+                    other.subject.as_ref().is_some_and(|s| names.contains(s))
+                        && (!OF_A_PAIR.contains(&other.kind) || parts == row.about.parts)
+                }),
+                Looked::Among(groups) => found(&|_, parts| {
+                    (groups.iter())
+                        .any(|group| group.iter().map(String::as_str).eq(parts.iter().copied()))
+                }),
+            };
+            if let Some(found) = found {
+                unmade = true;
+                said[side].get_or_insert_with(|| found.message.clone());
             }
         }
         let change = if not_comparable || unmade {

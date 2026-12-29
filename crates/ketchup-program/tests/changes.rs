@@ -3717,3 +3717,136 @@ fn a_board_no_longer_looked_at_is_not_told_as_put_right() {
         assert_eq!(rows[0].0, change, "{rows:?}");
     }
 }
+
+/// Review run 1978: only the parts of an assembly are looked at for contact, so
+/// a group made logical, or deleted, read as one whose parts were put together.
+#[test]
+fn a_group_no_longer_checked_for_contact_is_not_told_as_put_together() {
+    use ChangeKind::{Changed, NotComparable, Removed};
+    const PARTS: &str = "a = box('a', (10, 10, 10), grounded=True)
+b = box('b', (10, 10, 10), at=(210, 0, 0), grounded=True)
+c = box('c', (10, 10, 10), at=(0, 10, 0), grounded=True)
+";
+    const NO_GROUP: &str = "not checked: no group() of kind=\"assembly\" holds all these parts";
+    const LOGICAL: &str = "not checked: group \"g\" is kind=\"logical\"";
+    let with = |lines: &str| format!("{PARTS}{lines}\n");
+    let near = |source: &str| source.replace("(210,", "(10,");
+    let pair = with("group('g', [a, b])");
+    let logical = with("group('g', [a, b], kind='logical')");
+    let three = with("group('g', [a, b, c])");
+    let nested = with("g = group('g', [a, b])\ngroup('all', [g, c])");
+    let (ab, abc) = (&["a", "b"][..], &["a", "b", "c"][..]);
+    for (what, before, after, parts, change, says) in [
+        (
+            "made logical",
+            &pair,
+            logical.clone(),
+            ab,
+            NotComparable,
+            LOGICAL,
+        ),
+        ("deleted", &pair, with(""), ab, NotComparable, NO_GROUP),
+        ("put together", &pair, near(&pair), ab, Removed, ""),
+        (
+            "put together, no longer checked",
+            &pair,
+            near(&logical),
+            ab,
+            NotComparable,
+            LOGICAL,
+        ),
+        (
+            "put in separate groups",
+            &pair,
+            with("group('g', [a])\ngroup('h', [b])"),
+            ab,
+            NotComparable,
+            NO_GROUP,
+        ),
+        (
+            "the part apart left out",
+            &three,
+            with("group('g', [a, c])"),
+            abc,
+            NotComparable,
+            NO_GROUP,
+        ),
+        (
+            "called otherwise",
+            &pair,
+            pair.replace("'g'", "'h'"),
+            ab,
+            Changed,
+            "group h has",
+        ),
+        (
+            "called otherwise, put together",
+            &pair,
+            near(&pair.replace("'g'", "'h'")),
+            ab,
+            Removed,
+            "",
+        ),
+        (
+            "joined by a part between them",
+            &pair,
+            with("d = box('d', (200, 10, 10), at=(10, 0, 0))\ngroup('g', [a, b, d])"),
+            ab,
+            Removed,
+            "",
+        ),
+        (
+            "given a part, still apart",
+            &pair,
+            three.clone(),
+            ab,
+            NotComparable,
+            "group g has 2 disconnected",
+        ),
+        (
+            "made logical in an assembly that is apart",
+            &nested,
+            nested.replace("[a, b]", "[a, b], kind='logical'"),
+            ab,
+            NotComparable,
+            "group all has 2 disconnected",
+        ),
+        (
+            "a part gone",
+            &pair,
+            PARTS.lines().next().unwrap().to_owned(),
+            ab,
+            Removed,
+            "",
+        ),
+    ] {
+        let changes = between(before, &after);
+        let rows: Vec<_> = (changes.issues.iter())
+            .filter(|row| row.about == "disconnected_group" && row.parts == parts)
+            .collect();
+        assert_eq!(rows.len(), 1, "{what}: {changes:#?}");
+        assert_eq!(rows[0].change, change, "{what}: {rows:#?}");
+        let after = rows[0].after.as_ref().map(|after| after.as_str().unwrap());
+        assert_eq!(after.is_none(), says.is_empty(), "{what}: {rows:#?}");
+        assert!(after.unwrap_or("").contains(says), "{what}: {rows:#?}");
+    }
+
+    // The gap was there before the edit had it looked at.
+    for (before, says) in [(&logical, LOGICAL), (&with(""), NO_GROUP)] {
+        let changes = between(before, &pair);
+        let rows = told(&changes, "disconnected_group");
+        assert_eq!(rows.len(), 1, "{changes:#?}");
+        assert_eq!(rows[0].0, NotComparable, "{rows:?}");
+        assert!(rows[0].1.contains(says), "{rows:?}");
+    }
+
+    // Called otherwise, the parts are the same ones.
+    let renames = Renames::from([("b".to_owned(), "e".to_owned())]);
+    for (after, change) in [(near(&pair), Removed), (logical.clone(), NotComparable)] {
+        let after = report(&after.replace("box('b'", "box('e'"));
+        let changes = ReportChanges::between(&report(&pair), &renames, &after);
+        let rows = told(&changes, "disconnected_group");
+        assert_eq!(rows.len(), 1, "{changes:#?}");
+        assert_eq!(rows[0].0, change, "{rows:?}");
+    }
+}

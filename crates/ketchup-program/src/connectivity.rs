@@ -1,10 +1,10 @@
 //! Group connectivity is independent of grounding and declared joints.
 use crate::exact::{ExactShapes, box_is_solid};
-use crate::model::{Part, ProgramModel};
+use crate::model::{Part, ProgramGroup, ProgramModel};
 use crate::near_pairs::near_pairs;
 use crate::validate::{Issue, Severity};
 use ketchup_model::tolerance::CONTACT_FIT_MM;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 
 /// Issue kind of a group whose parts do not all touch.
@@ -48,7 +48,10 @@ fn islands<'a>(parts: &[&'a Part], parents: &[usize]) -> Vec<Vec<&'a str>> {
     islands.into_values().collect()
 }
 
-pub(crate) fn issues(model: &ProgramModel, exact: &ExactShapes, issues: &mut Vec<Issue>) {
+/// Every group with its parts by name, those of the groups in it too.
+pub(crate) fn grouped(
+    model: &ProgramModel,
+) -> impl Iterator<Item = (&ProgramGroup, BTreeMap<&str, &Part>)> {
     let parts: BTreeMap<_, _> = model
         .parts
         .iter()
@@ -59,18 +62,24 @@ pub(crate) fn issues(model: &ProgramModel, exact: &ExactShapes, issues: &mut Vec
         .iter()
         .map(|group| (group.name.as_str(), group))
         .collect();
-    let mut pairs = BTreeMap::new();
-    for group in model.groups.iter().filter(|group| !group.logical) {
-        let mut leaves = BTreeSet::new();
+    model.groups.iter().map(move |group| {
+        let mut leaves = BTreeMap::new();
         let mut pending = group.members.iter().map(String::as_str).collect::<Vec<_>>();
         while let Some(name) = pending.pop() {
-            if parts.contains_key(name) {
-                leaves.insert(name);
+            if let Some(&part) = parts.get(name) {
+                leaves.insert(name, part);
             } else if let Some(child) = groups.get(name) {
                 pending.extend(child.members.iter().map(String::as_str));
             }
         }
-        let members = leaves.iter().map(|name| parts[name]).collect::<Vec<_>>();
+        (group, leaves)
+    })
+}
+
+pub(crate) fn issues(model: &ProgramModel, exact: &ExactShapes, issues: &mut Vec<Issue>) {
+    let mut pairs = BTreeMap::new();
+    for (group, leaves) in grouped(model).filter(|(group, _)| !group.logical) {
+        let members = leaves.values().copied().collect::<Vec<_>>();
         if members.len() < 2 {
             continue;
         }
@@ -119,7 +128,7 @@ pub(crate) fn issues(model: &ProgramModel, exact: &ExactShapes, issues: &mut Vec
             subject: None,
             severity: Severity::Warning,
             kind: if detached { DISCONNECTED_GROUP } else { GROUP_CONTACT_UNVERIFIED },
-            parts: leaves.into_iter().map(str::to_owned).collect(),
+            parts: leaves.into_keys().map(str::to_owned).collect(),
             message: format!(
                 "group {} has {} {}: {}",
                 group.name,
