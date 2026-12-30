@@ -537,6 +537,8 @@ pub(crate) struct DrawingsState {
 pub(crate) struct ViewerPrepState {
     /// Notes or sharing choices changed since the document was opened or saved.
     pub(crate) unsaved: bool,
+    /// Since when the work-recovery checkpoint lacks a note or choice stored here.
+    pub(crate) recovery_behind: Option<std::time::Instant>,
     /// Customer comments returned on an export of this document.
     pub(crate) received: crate::app::received_comments::ReceivedComments,
 }

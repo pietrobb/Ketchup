@@ -189,6 +189,7 @@ impl KetchupApp {
         self.file.container_data.set_extension(settings);
         self.file.container_data.set_extension(kept);
         self.viewer_prep.unsaved = true;
+        (self.viewer_prep.recovery_behind).get_or_insert_with(std::time::Instant::now);
         true
     }
 
