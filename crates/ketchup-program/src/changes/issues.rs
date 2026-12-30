@@ -2,6 +2,7 @@
 //! report and settled in the other (the exact solids were measured only once)
 //! says nothing of the edit: what it found may have been there before.
 
+use super::messages::Messages;
 use super::{Change, ChangeKind, Renames, by_parts, comparable, edited, kind_of, now, unmeasured};
 use crate::clearance::{FREE_SPACE_OCCUPIED, FREE_SPACE_UNVERIFIED};
 use crate::connectivity::{DISCONNECTED_GROUP, GROUP_CONTACT_UNVERIFIED};
@@ -14,8 +15,9 @@ use crate::snap_fit::{SNAP_FIT_FAILED, SNAP_FIT_NOT_EVALUATED};
 use crate::stated::{Looked, all_touch, looked};
 use crate::thermal::{THERMAL_FAILED, THERMAL_NOT_VERIFIED};
 use crate::validate::{
-    COLLISION_UNVERIFIED, HOLE_UNVERIFIED, HOLE_WALL_TOO_THIN, Issue, JOINT_UNVERIFIED,
-    JOINT_WITHOUT_CONTACT, MEMBER_NOT_CARRIED, PURCHASED_ASSEMBLY_CONTACT, Severity,
+    COLLISION, COLLISION_UNVERIFIED, FLOATING_PART, HOLE_UNVERIFIED, HOLE_WALL_TOO_THIN, Issue,
+    JOINT_UNVERIFIED, JOINT_WITHOUT_CONTACT, MEMBER_NOT_CARRIED, PURCHASED_ASSEMBLY_CONTACT,
+    Severity,
 };
 use crate::workshop::{
     CUTTER_TOO_WIDE, DRILL_MISSING, INNER_CORNER_TOO_TIGHT, TOOL_TOO_SHORT, Unchecked,
@@ -25,8 +27,6 @@ use crate::{LOOP_OVERWRITES_VARIABLE, Report};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
-const COLLISION: &str = "collision";
-const FLOATING_PART: &str = "floating_part";
 const NO_CUTTER: &str = "no cutter gets in or reaches the floor, which is told first";
 const NO_TOOL: &str = "no tool of the workshop fits, which is told first";
 
@@ -144,13 +144,33 @@ fn thermal_left_open(row: &Row<'_>, reports: [&Report; 2]) -> bool {
 }
 
 /// Issues of one kind about the same are one row whose message changed; those
-/// alike in both reports are none.
-fn differing<'a>(before: &'a Report, renames: &'a Renames, after: &'a Report) -> Vec<Row<'a>> {
+/// alike in both reports, but for the names of parts, are none.
+fn differing<'a>(
+    before: &'a Report,
+    renames: &'a Renames,
+    after: &'a Report,
+    messages: &Messages<'_>,
+) -> Vec<Row<'a>> {
     type Listed<'a> = BTreeMap<(&'a str, About<'a>), [Vec<&'a Issue>; 2]>;
     let renamed: BTreeSet<&str> = (renames.iter())
         .filter(|(was, now)| was != now)
         .map(|(_, now)| now.as_str())
         .collect();
+    let subjects: BTreeSet<(&str, &str)> = (after.issues.iter())
+        .filter_map(|issue| Some((issue.kind, issue.subject.as_deref()?)))
+        .collect();
+    // A motion or a condition may be called after its part.
+    let called_now = |kind: &'a str, was: &'a str| {
+        let same = |is: &&str| messages.same_but_names(was, is);
+        let mut others = (subjects.range((kind, "")..))
+            .take_while(|(other, _)| *other == kind)
+            .map(|(_, is)| *is);
+        if subjects.contains(&(kind, was)) {
+            was
+        } else {
+            others.find(same).unwrap_or(was)
+        }
+    };
     let mut listed = Listed::new();
     for (side, report) in [before, after].into_iter().enumerate() {
         for issue in &report.issues {
@@ -159,7 +179,12 @@ fn differing<'a>(before: &'a Report, renames: &'a Renames, after: &'a Report) ->
                 .collect();
             parts.sort_unstable();
             let renamed = parts.iter().any(|part| renamed.contains(part));
-            let subject = (issue.subject.as_deref()).filter(|_| told_apart(issue.kind, renamed));
+            let subject = (issue.subject.as_deref())
+                .filter(|_| told_apart(issue.kind, renamed))
+                .map(|subject| match side {
+                    0 => called_now(issue.kind, subject),
+                    _ => subject,
+                });
             let about = About { parts, subject };
             listed.entry((issue.kind, about)).or_default()[side].push(issue);
         }
@@ -169,7 +194,7 @@ fn differing<'a>(before: &'a Report, renames: &'a Renames, after: &'a Report) ->
         is.retain(|issue| {
             // The message of an overwritten variable names lines, which an edit above moves.
             let same = was.iter().position(|old| {
-                (old.message == issue.message || issue.kind == LOOP_OVERWRITES_VARIABLE)
+                (issue.kind == LOOP_OVERWRITES_VARIABLE || messages.same(old, issue))
                     && old.severity == issue.severity
             });
             same.map(|index| was.remove(index)).is_none()
@@ -215,6 +240,7 @@ pub(super) fn issue_changes(
     };
     let edited = edited(before, renames, after);
     let kept = Renames::new();
+    let messages = Messages::of([before, after], [renames, &kept]);
     let unchecked = [unchecked(before, renames), unchecked(after, &kept)];
     let stated = [
         (before.stated).called(|name| now(renames, name).to_owned()),
@@ -226,7 +252,7 @@ pub(super) fn issue_changes(
             .collect(),
         after.part_prints.keys().map(String::as_str).collect(),
     ];
-    let (open, settled): (Vec<_>, Vec<_>) = differing(before, renames, after)
+    let (open, settled): (Vec<_>, Vec<_>) = differing(before, renames, after, &messages)
         .into_iter()
         .filter(|row| {
             let kind = row.sides.iter().flatten().map(|issue| issue.kind).next();
@@ -276,8 +302,17 @@ pub(super) fn issue_changes(
             // Open alike in both reports, the check is in no row, and what blocks
             // the motion in one may block it in the other.
             if issue.kind == MOTION_BLOCKED {
+                let same = |other: &Issue| {
+                    let [was, is] = if side == 0 {
+                        [other, issue]
+                    } else {
+                        [issue, other]
+                    };
+                    (was.subject.as_ref().zip(is.subject.as_ref()))
+                        .is_some_and(|(was, is)| messages.same_but_names(was, is))
+                };
                 let left_open = ([before, after][side].issues.iter())
-                    .find(|other| kinds.contains(&other.kind) && other.subject == issue.subject);
+                    .find(|other| kinds.contains(&other.kind) && same(other));
                 sides[side] = sides[side].or(left_open);
             }
             sides[side].is_some()
@@ -358,11 +393,24 @@ pub(super) fn issue_changes(
                     kind && of_it(other, &parts)
                 })
             };
-            let found = match looked(side, issue, &parts, reports, &stated, pair) {
+            let found = match looked(
+                side,
+                issue,
+                &parts,
+                reports,
+                &stated,
+                &measured.relations,
+                pair,
+            ) {
                 Looked::Yes => None,
                 Looked::No(why) => {
                     unmade = true;
                     not_checked(&mut said[side], why);
+                    None
+                }
+                Looked::Settled(there) => {
+                    unmade = true;
+                    said[side] = Some(there.to_string());
                     None
                 }
                 Looked::Under(names) => found(&|other, parts| {

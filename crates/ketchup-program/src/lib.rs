@@ -700,20 +700,32 @@ pub fn report_before_exact(evaluated: &Evaluated) -> Report {
 }
 
 /// A number for the shape and place of each part, its name and those of its
-/// tools aside: an edit that leaves the number leaves the solid.
+/// tools, holes and pockets aside, which may hold it (`joint:a:1`): an
+/// edit that leaves the number leaves the solid.
 fn part_prints(model: &ProgramModel) -> BTreeMap<String, u64> {
-    use model::{Part, ProgramOperation};
+    use model::{Hole, Part, Pocket, ProgramOperation};
     use std::hash::{DefaultHasher, Hash, Hasher};
     fn add(part: &Part, hasher: &mut DefaultHasher) {
         let placed = (part.size_mm, part.at_mm, &part.rotation);
         format!("{:?}", (placed, &part.body)).hash(hasher);
         for operation in &part.operations {
-            if let ProgramOperation::Boolean(boolean) = operation {
-                format!("{:?}", boolean.kind).hash(hasher);
-                add(&boolean.tool, hasher);
-            } else {
-                format!("{operation:?}").hash(hasher);
-            }
+            let unnamed = match operation {
+                ProgramOperation::Boolean(boolean) => {
+                    format!("{:?}", boolean.kind).hash(hasher);
+                    add(&boolean.tool, hasher);
+                    continue;
+                }
+                ProgramOperation::Hole(hole) => ProgramOperation::Hole(Hole {
+                    id: String::new(),
+                    ..hole.clone()
+                }),
+                ProgramOperation::Pocket(pocket) => ProgramOperation::Pocket(Pocket {
+                    id: String::new(),
+                    ..pocket.clone()
+                }),
+                other => other.clone(),
+            };
+            format!("{unnamed:?}").hash(hasher);
         }
     }
     let print = |part: &Part| {

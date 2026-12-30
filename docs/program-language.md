@@ -107,7 +107,17 @@ limit was eased is `removed`. So it does an
 issue whose limit the edit eased (a lower `min_wall`, a larger `corner_radius`, a `snap_fit()` no longer
 `repeated`), even where the edit moved the machining too: whether the old limit is kept now is not
 measured, and `after` gives both limits. So it does one the edit accepted with `accept_limit()`: `after`
-gives the accepted value, the limit and the reason. A limit an edit raises brings what then fails as
+gives the accepted value, the limit and the reason. So it does a `near_gap` that one of the two
+programs states as meant (`expect_gap()`, a `joint()` with a `max_gap` of at most 1 mm) while the parts still
+stand that close: that side gives the gap there and what states it; it is `removed` once the gap is
+closed or 1 mm wide. So it does a `floating_part` that only one of the two programs declares held
+(`grounded=True` on it, on its group or on what it stands on, or a `floor()` put under it): that side says what
+holds it, or that nothing looked for floating parts there, as when no part is grounded or stands on the floor. It
+is `removed` once the part rests on, or is joined to, one that was held before or came with the edit. So it does a
+`collision` that only one of the two allows, in the volume of a `joint()` or as `alternatives()`: that side gives
+how deep the parts overlap and what allows it, or `not checked` for parts that are not whole boxes. It is
+`removed` once they are moved apart or into the volume the joint had already. So it does a `param()` value or
+the position of a motion that only a wider range takes. A limit an edit raises brings what then fails as
 `added`, and a drill or cutter that fits puts right what lacked it. So it does for `carries` when a report has `status: not_verified` there: whether that
 support carries is not known (`missing` says why), so it is neither lost nor counted, and the
 loads of the other supports are those without it. So too where what hangs from or leans on the

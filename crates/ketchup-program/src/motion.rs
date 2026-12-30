@@ -75,6 +75,8 @@ pub struct CoveredMotion<'m> {
     pub unchecked: BTreeSet<String>,
 }
 
+/// Issue kind of a motion whose position its travel does not take.
+pub(crate) const JOINT_OUT_OF_RANGE: &str = "joint_out_of_range";
 /// Issue kind of a motion condition the exact solids have not settled.
 pub const MOTION_UNVERIFIED: &str = "motion_unverified";
 /// Issue kind of a motion condition that does not hold.
@@ -472,9 +474,9 @@ pub(crate) fn issues(model: &ProgramModel, issues: &mut Vec<crate::Issue>) {
         if !motion.limits.contains(motion.position) {
             issues.push(crate::Issue {
                 source_lines: Vec::new(),
-                subject: None,
+                subject: Some(motion.name.clone()),
                 severity: crate::Severity::Error,
-                kind: "joint_out_of_range",
+                kind: JOINT_OUT_OF_RANGE,
                 parts: motion.endpoints.to_vec(),
                 message: format!(
                     "joint {} position {} is outside {}",

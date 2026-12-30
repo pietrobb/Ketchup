@@ -24,6 +24,12 @@ use std::ops::ControlFlow;
 #[path = "validate_joint_tests.rs"]
 mod joint_tests;
 
+/// Issue kind of two parts whose solids overlap.
+pub(crate) const COLLISION: &str = "collision";
+/// Issue kind of a part that nothing anchored holds.
+pub(crate) const FLOATING_PART: &str = "floating_part";
+/// Issue kind of a parameter whose value its range does not take.
+pub(crate) const PARAM_OUT_OF_RANGE: &str = "param_out_of_range";
 /// Issue kind for a box overlap that only the exact solids can decide.
 pub const COLLISION_UNVERIFIED: &str = "collision_unverified";
 /// Issue kind of two parts of one bought assembly file whose solids overlap
@@ -584,7 +590,7 @@ fn collision(
             source_lines: Vec::new(),
             subject: None,
             severity: Severity::Error,
-            kind: "collision",
+            kind: COLLISION,
             parts: vec![a.name.clone(), b.name.clone()],
             message: format!(
                 "{} and {} are the same part of {:?} placed twice in one place: their \
@@ -627,7 +633,7 @@ fn collision(
                     source_lines: Vec::new(),
                     subject: None,
                     severity: Severity::Error,
-                    kind: "collision",
+                    kind: COLLISION,
                     parts: vec![a.name.clone(), b.name.clone()],
                     message: format!(
                         "the solids of {} and {} overlap ({} mm³)",
@@ -650,7 +656,7 @@ fn collision(
                 source_lines: Vec::new(),
                 subject: None,
                 severity: Severity::Error,
-                kind: "collision",
+                kind: COLLISION,
                 parts: vec![a.name.clone(), b.name.clone()],
                 message: format!(
                     "the solids of {} and {} overlap by at least {} mm³: their boxes share \
@@ -695,7 +701,7 @@ fn collision(
         source_lines: Vec::new(),
         subject: None,
         severity: Severity::Error,
-        kind: "collision",
+        kind: COLLISION,
         parts: vec![a.name.clone(), b.name.clone()],
         message: format!(
             "{} and {} overlap by {} x {} x {} mm",
@@ -1109,9 +1115,9 @@ fn params(model: &ProgramModel, issues: &mut Vec<Issue>) {
             };
             issues.push(Issue {
                 source_lines: Vec::new(),
-                subject: None,
+                subject: Some(param.name.clone()),
                 severity: Severity::Error,
-                kind: "param_out_of_range",
+                kind: PARAM_OUT_OF_RANGE,
                 parts: Vec::new(),
                 message: format!(
                     "param {} = {refused} {why}; the default {} is used",
@@ -1127,9 +1133,9 @@ fn params(model: &ProgramModel, issues: &mut Vec<Issue>) {
         if low || high {
             issues.push(Issue {
                 source_lines: Vec::new(),
-                subject: None,
+                subject: Some(param.name.clone()),
                 severity: Severity::Error,
-                kind: "param_out_of_range",
+                kind: PARAM_OUT_OF_RANGE,
                 parts: Vec::new(),
                 message: format!(
                     "param {} = {} is outside {}",
@@ -1244,7 +1250,7 @@ fn support<'a>(
                 source_lines: Vec::new(),
                 subject: None,
                 severity: Severity::Warning,
-                kind: "floating_part",
+                kind: FLOATING_PART,
                 parts: vec![part.name.clone()],
                 message: match unsure.get(&root(&groups, index)) {
                     Some(stands) => format!(

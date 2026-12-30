@@ -67,28 +67,7 @@ fn rename_commands(
 }
 
 fn align_names(model: &mut ProgramModel, mut names: BTreeMap<String, String>) {
-    // Instances are in declaration order, so an enclosing instance sees all child renames.
-    for instance in &model.instances {
-        if let Some(component) = model
-            .components
-            .iter()
-            .find(|c| c.name == instance.component)
-        {
-            let expanded = component
-                .parts
-                .iter()
-                .filter_map(|p| {
-                    names.get(&p.name).map(|name| {
-                        (
-                            format!("{}/{}", instance.name, p.name),
-                            format!("{}/{}", instance.name, name),
-                        )
-                    })
-                })
-                .collect::<Vec<_>>();
-            names.extend(expanded);
-        }
-    }
+    model.name_copies(&mut names);
     let rename = |name: &mut String| {
         if let Some(next) = names.get(name) {
             name.clone_from(next);

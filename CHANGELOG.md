@@ -24,6 +24,21 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   the size of the boards (`"sheet"`) is deleted. Nor is a `group()` whose parts do not touch told
   as put right once it is deleted, split or made `kind="logical"`: nothing looks at them then,
   also when one of its parts is deleted in the same edit.
+- An edit of a program that only states a small gap as meant, with `expect_gap()` or a `joint()`
+  across it, is no longer told as one that closed the gap. The answer gives the gap that is still
+  there, such as 0.3 mm, and the condition or joint that states it. One that the gap breaks, such
+  as `expect_contact()` or a `joint()` without `max_gap`, is told as not met, with what it requires.
+- Nor is a part hanging in the air told as put right by an edit that only adds `grounded=True` or
+  puts a `floor()` under it, or an overlap by one that only allows it with the volume of a
+  `joint()` or with `alternatives()`. The answer says what holds the part, or how deep the two
+  still overlap and what allows it. So it does for a `param()` or a motion outside its range where
+  the edit only widened the range.
+- An edit of a program that renames a part of a component with `continue_part()` no longer tells
+  the gaps, contacts and issues of its other instances as gone and new ones as come. They are told
+  only where the edit changed them, as for the part itself.
+- Nor does an edit that renames a part tell its joints as removed and new ones as added. A joint
+  called after its parts, such as `hanger:beam+a` or the `hinge:door` of `hinge()`, is followed
+  under its new name, and a door with hinges is not told as reshaped by its new name alone.
 
 ## 0.7.2 — 2026-12-29
 

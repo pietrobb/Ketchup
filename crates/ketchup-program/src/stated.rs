@@ -3,20 +3,29 @@
 //! not put right: nothing looked (review run 1928: an edit that only deleted a
 //! failing `expect_motion()` read as one that cleared the way).
 
+mod held;
+mod overlaps;
+mod settled;
+
 use crate::Report;
 use crate::changes::unmeasured;
 use crate::clearance::{FREE_SPACE_OCCUPIED, FreeSpace};
 use crate::connectivity::{DISCONNECTED_GROUP, grouped, join, root};
 use crate::declared_checks::{DeclaredChecks, NotMade, SheetLayer, no_longer_laid, not_made};
-use crate::eval::number_text;
+use crate::eval::{is_whole_override, number_text};
 use crate::expect::{Expectation, Measure};
 use crate::model::ProgramModel;
-use crate::motion::{MOTION_BLOCKED, covers};
+use crate::motion::{JOINT_OUT_OF_RANGE, MOTION_BLOCKED, covers};
+use crate::near_gap::{NEAR_GAP, StatedGaps, near_gap_mm};
 use crate::relations::{OverlapStatus, Relation, RelationJoint, RelationKind};
 use crate::snap_fit::SNAP_FIT_FAILED;
 use crate::thermal::THERMAL_FAILED;
-use crate::validate::{Issue, JOINT_WITHOUT_CONTACT, MEMBER_NOT_CARRIED, PROGRAM_CONDITION_FAILED};
+use crate::validate::{
+    COLLISION, FLOATING_PART, Issue, JOINT_WITHOUT_CONTACT, MEMBER_NOT_CARRIED, PARAM_OUT_OF_RANGE,
+    PROGRAM_CONDITION_FAILED, PURCHASED_ASSEMBLY_CONTACT,
+};
 use ketchup_model::tolerance::CONTACT_FIT_MM;
+use settled::{Allowed, Settled};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -27,6 +36,7 @@ struct Motion {
     moving: BTreeSet<String>,
     unit: &'static str,
     travel: [f64; 2],
+    position: f64,
     held: Vec<Held>,
 }
 
@@ -70,6 +80,9 @@ pub(crate) struct Stated {
     groups: Vec<Grouped>,
     checks: Vec<DeclaredChecks>,
     sheet_layers: Vec<SheetLayer>,
+    gaps: StatedGaps,
+    holds: held::Held,
+    overlaps: overlaps::Overlaps,
 }
 
 /// Whether a report without an issue looked for it.
@@ -81,6 +94,9 @@ pub(crate) enum Looked {
     /// It is looked for among all of any of these parts.
     Among(Vec<BTreeSet<String>>),
     No(Why),
+    /// What it found is there, but what the program states settles
+    /// it: it is meant where that is met only (review run 1989).
+    Settled(Settled),
 }
 
 /// Why a report did not look for an issue.
@@ -123,6 +139,13 @@ pub(crate) enum Why {
     OneUse,
     NotMade(NotMade),
     NotLaid(String),
+    /// The part whose file is not read.
+    Unread(String),
+    NothingStands,
+    OverlapAllowed {
+        parts: String,
+        by: Allowed,
+    },
 }
 
 impl fmt::Display for Why {
@@ -189,6 +212,17 @@ impl fmt::Display for Why {
                 f,
                 "layer {layer} gives no \"sheet\", so buildup() lays no sheets there"
             ),
+            Self::Unread(part) => write!(
+                f,
+                "the file of {part} is not read, so nothing looks for parts that float"
+            ),
+            Self::NothingStands => write!(
+                f,
+                "no part is grounded or stands on z = 0, so nothing looks for parts that float"
+            ),
+            Self::OverlapAllowed { parts, by } => {
+                write!(f, "whether {parts} still overlap; {by}")
+            }
         }
     }
 }
@@ -202,6 +236,7 @@ impl Stated {
                 moving: model.member_names(&motion.endpoints[1]),
                 unit: motion.unit(),
                 travel: [motion.limits.min(), motion.limits.max()],
+                position: motion.position,
                 held: (covered.iter())
                     .filter(|covered| covered.motion.name == motion.name)
                     .map(|covered| Held {
@@ -236,6 +271,9 @@ impl Stated {
                 .collect(),
             checks: model.checked.checks.clone(),
             sheet_layers: model.checked.sheet_layers.clone(),
+            gaps: StatedGaps::of(model),
+            holds: held::Held::of(model),
+            overlaps: overlaps::Overlaps::of(model),
         }
     }
 
@@ -245,6 +283,9 @@ impl Stated {
             *names = names.iter().map(|name| now(name)).collect();
         };
         let mut stated = self.clone();
+        stated.gaps = self.gaps.called(&now);
+        stated.holds = self.holds.called(&now);
+        stated.overlaps = self.overlaps.called(&now);
         names(&mut stated.members);
         for motion in &mut stated.motions {
             names(&mut motion.moving);
@@ -387,6 +428,28 @@ impl Stated {
         }
     }
 
+    /// Whether the position of the motion is one `there` allows too.
+    fn position(&self, there: &Self, told: &Issue) -> Looked {
+        let named = |stated: &Self| {
+            let mut motions = stated.motions.iter();
+            motions
+                .find(|motion| Some(&motion.name) == told.subject.as_ref())
+                .cloned()
+        };
+        let Some((here, was)) = named(self).zip(named(there)) else {
+            return Looked::Yes;
+        };
+        let ([low, high], [from, to]) = (was.travel, here.travel);
+        if (low..=high).contains(&here.position) || here.unit != was.unit {
+            return Looked::Yes;
+        }
+        Looked::Settled(Settled::Position {
+            joint: here.name,
+            position: here.position,
+            range: [from, to],
+        })
+    }
+
     fn group(&self, parts: &[&str]) -> Looked {
         let holding: Vec<&Grouped> = (self.groups.iter())
             .filter(|group| parts.iter().all(|&part| group.parts.contains(part)))
@@ -432,6 +495,60 @@ impl Stated {
             tags: space.only_tags.clone(),
         })
     }
+}
+
+/// Whether the near gap of `parts` is still there, and not told in the report
+/// with these `issues` only as a condition or joint settles it.
+fn near_gap(here: &Stated, issues: &[Issue], parts: &[&str], pair: Option<&Relation>) -> Looked {
+    let &[a, b] = parts else {
+        return Looked::Yes;
+    };
+    let statements = here.gaps.by(a, b);
+    let Some((first, gap_mm)) = statements.first().zip(pair.and_then(near_gap_mm)) else {
+        return Looked::Yes;
+    };
+    let mut by: Vec<String> = (statements.iter())
+        .filter(|statement| statement.failed(issues))
+        .map(|failed| format!("{} {} and is not met", failed.what, failed.requires))
+        .collect();
+    if by.is_empty() {
+        by = if gap_mm.is_some() {
+            vec![format!("{} states the gap", first.what)]
+        } else {
+            (statements.iter())
+                .map(|open| format!("{} {}", open.what, open.requires))
+                .collect()
+        };
+    }
+    Looked::Settled(Settled::Gap {
+        parts: [a, b].map(str::to_owned),
+        gap_mm,
+        by,
+    })
+}
+
+/// Whether the value of the parameter `here` is one its range `there` takes too.
+fn param(here: &Report, there: &Report, told: &Issue) -> Looked {
+    let named = |report: &'_ Report| {
+        let mut params = report.params.iter();
+        params
+            .find(|param| Some(&param.name) == told.subject.as_ref())
+            .cloned()
+    };
+    let Some((here, was)) = named(here).zip(named(there)) else {
+        return Looked::Yes;
+    };
+    let inside =
+        was.min.is_none_or(|min| here.value >= min) && was.max.is_none_or(|max| here.value <= max);
+    if inside && is_whole_override(&was, here.value) {
+        return Looked::Yes;
+    }
+    Looked::Settled(Settled::Param {
+        name: here.name,
+        value: here.value,
+        min: here.min,
+        max: here.max,
+    })
 }
 
 /// Whether the solids of the pair are known to be no further apart than `gap_mm`.
@@ -504,13 +621,15 @@ fn joint(here: Option<&Relation>, there: Option<&Relation>, told: &Issue, later:
 
 /// Whether the report `side` (0 before, 1 after), which has no issue like `told`
 /// of the other one, looked for it between `parts`, by the names they have now
-/// as those in `stated`. `pair`: how they sit in each report, if they are two.
+/// as those in `stated` and `relations`, how the parts sit in each report.
+/// `pair`: how `parts` do, if they are two.
 pub(crate) fn looked(
     side: usize,
     told: &Issue,
     parts: &[&str],
     reports: [&Report; 2],
     stated: &[Stated; 2],
+    relations: &[BTreeMap<[String; 2], Relation>; 2],
     pair: [Option<&Relation>; 2],
 ) -> Looked {
     let (here, there, later) = (&stated[side], &stated[1 - side], side == 1);
@@ -532,6 +651,13 @@ pub(crate) fn looked(
             .map_or(Looked::Yes, |&part| {
                 Looked::No(Why::NoMember(part.to_owned()))
             }),
+        FLOATING_PART => (parts.first()).map_or(Looked::Yes, |part| {
+            (here.holds).looked(&there.holds, part, &relations[side])
+        }),
+        COLLISION | PURCHASED_ASSEMBLY_CONTACT => here.overlaps.looked(&there.overlaps, pair[side]),
+        PARAM_OUT_OF_RANGE => param(reports[side], reports[1 - side], told),
+        JOINT_OUT_OF_RANGE => here.position(there, told),
+        NEAR_GAP => near_gap(here, &reports[side].issues, parts, pair[side]),
         JOINT_WITHOUT_CONTACT => joint(pair[side], pair[1 - side], told, later),
         SNAP_FIT_FAILED => {
             let repeated = |side: usize| {

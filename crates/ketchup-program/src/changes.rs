@@ -19,6 +19,8 @@ use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod issues;
+mod joint_names;
+mod messages;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -37,7 +39,8 @@ pub enum ChangeKind {
     /// (`motion_unverified`, `collision_unverified`) or did not make (those of
     /// `workshop()`, or of a condition the program does not state there or that
     /// asks for less), or whose limit the edit eased or accepted: what the other
-    /// found may have been there all along.
+    /// found may have been there all along. So too a small gap one of the two
+    /// programs states as meant.
     NotComparable,
 }
 
@@ -99,14 +102,17 @@ pub struct ReportChanges {
 /// The names parts of an earlier report have now, by the name they had.
 pub type Renames = BTreeMap<String, String>;
 
-/// `renames` followed by those `model` declares with `continue_part()`.
+/// `renames` followed by those `model` declares with `continue_part()`, which
+/// rename the copies of a shared member with it.
 #[must_use]
 pub fn renamed_by(mut renames: Renames, model: &ProgramModel) -> Renames {
-    for (now, was) in &model.continuations {
-        for name in renames.values_mut().filter(|name| *name == was) {
-            name.clone_from(now);
+    let mut continued = model.continuations.clone();
+    model.name_copies(&mut continued);
+    for (now, was) in continued {
+        for name in renames.values_mut().filter(|name| **name == was) {
+            name.clone_from(&now);
         }
-        renames.entry(was.clone()).or_insert_with(|| now.clone());
+        renames.entry(was).or_insert(now);
     }
     renames
 }
@@ -161,6 +167,13 @@ impl ReportChanges {
 
 fn now<'a>(renames: &'a Renames, name: &'a str) -> &'a str {
     renames.get(name).map_or(name, String::as_str)
+}
+
+/// What `report` calls each of its parts, by the name it has now.
+fn were<'a>(report: &'a Report, renames: &'a Renames) -> BTreeMap<&'a str, &'a str> {
+    (report.part_prints.keys())
+        .map(|name| (now(renames, name), name.as_str()))
+        .collect()
 }
 
 fn kind_of(before: bool, after: bool) -> ChangeKind {
@@ -310,7 +323,8 @@ fn boxes_reach<'a>(
 }
 
 fn relation_changes(before: &Report, renames: &Renames, after: &Report) -> Vec<Change> {
-    let (old, new) = (by_parts(before, renames), by_parts(after, &Renames::new()));
+    let (mut old, new) = (by_parts(before, renames), by_parts(after, &Renames::new()));
+    joint_names::follow_in_relations(&mut old, (before, renames), &new);
     let edited = edited(before, renames, after);
     let reach = boxes_reach(before, renames, after);
     let pairs: BTreeSet<_> = old.keys().chain(new.keys()).collect();
@@ -575,11 +589,8 @@ fn mark_unread(
     other: &StaticStates,
     (other_report, other_renames): (&Report, &Renames),
 ) {
-    let [names, other_names] = [renames, other_renames].map(|renames| -> BTreeMap<&str, &str> {
-        (renames.iter())
-            .map(|(was, now)| (now.as_str(), was.as_str()))
-            .collect()
-    });
+    let names = were(report, renames);
+    let other_names = were(other_report, other_renames);
     let apart: BTreeMap<[&str; 2], bool> = (report.relations.iter())
         .map(|relation| {
             let mut pair = [relation.parts[0].as_str(), relation.parts[1].as_str()];
@@ -690,6 +701,7 @@ fn mark_unread(
 fn static_changes(before: &Report, renames: &Renames, after: &Report) -> Vec<Change> {
     let mut old = static_states(before, renames);
     let mut new = static_states(after, &Renames::new());
+    joint_names::follow_in_statics(&mut old, (before, renames), &new);
     let told = old.clone();
     let none = Renames::new();
     mark_unread(&mut old, (before, renames), &new, (after, &none));
