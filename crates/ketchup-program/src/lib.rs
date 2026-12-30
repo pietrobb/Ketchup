@@ -22,6 +22,7 @@ pub mod contact;
 mod continuous_span;
 pub mod cut_list;
 pub mod cutting;
+pub mod declared_checks;
 pub mod document;
 mod edge_finish_fit;
 pub mod eval;

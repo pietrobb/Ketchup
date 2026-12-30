@@ -547,6 +547,20 @@ fn a_param_that_drives_more_of_the_part_or_the_program_is_not_overridden() {
         message.contains("the expectations of the program"),
         "{message}"
     );
+    // The message of a check() that holds, before and after, declares nothing.
+    let source = "W = param(\"w\", 100)\nbox(\"a\", (W, 20, 10))\n\
+                  check(W > 50, \"a is %s mm wide\" % W, parts=[\"a\"], hint=\"Make it wider.\")\n";
+    let before = model(&program(source));
+    let widened = change(
+        source,
+        "a",
+        PartChange::Parameter {
+            feature: feature_with(&before, "a", "bounds.width"),
+            path: "bounds.width".to_owned(),
+            value: 150.0,
+        },
+    );
+    assert_eq!(widened.overrides, BTreeMap::from([("w".to_owned(), 150.0)]));
     // A length the param() also loads with is this part's own push_pull(),
     // and the load stays.
     let source = "H = param(\"h\", 18)\nbox(\"a\", (10, 20, H))\n\
