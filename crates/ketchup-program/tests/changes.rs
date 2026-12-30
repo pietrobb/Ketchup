@@ -4433,3 +4433,244 @@ b = box('b', (20, 20, 20), at=(70, 70, 0))
         assert_eq!(rows[0].0, change, "{rows:?}");
     }
 }
+
+/// Review run 1993: a part an edit only declared grounded, or an overlap it only
+/// allowed, read as put right.
+#[test]
+fn a_problem_only_declared_as_meant_is_not_told_as_put_right() {
+    use ChangeKind::{Added, NotComparable, Removed};
+    let one = "a = box('a', (100, 100, 100), grounded=True)\n";
+    let hung =
+        |at: &str, more: &str| format!("{one}b = box('b', (100, 100, 100), at=({at}){more})\n");
+    let hang = hung("500, 0, 500", "");
+    let on_b = "c = box('c', (100, 100, 100), at=(500, 0, 600))\n";
+    let low = hang.replace("grounded=True", "at=(0, 0, 50), grounded=True");
+    let clash = |x: f64, more: &str| {
+        format!(
+            "{one}b = box('b', (100, 100, 100), at=({x}, 0, 0), grounded=True)
+alternatives(['x', 'y'])
+production(tags=['x'])
+{more}"
+        )
+    };
+    let glue = |from: f64| {
+        format!("joint(a, b, kind='glue', name='glue', volume=(({from}, 0, 0), (100, 100, 100)))\n")
+    };
+    let tagged = |source: &str| {
+        source
+            .replace("100), grounded", "100), tags=['x'], grounded")
+            .replace("0, 0), grounded", "0, 0), tags=['y'], grounded")
+    };
+    let (floating, collision) = ("floating_part", "collision");
+    let held = "b touches no other part and is held only because it is declared grounded";
+    let by_glue = "a and b overlap by 10 mm; the volume of the joint \"glue\" allows it";
+    for (kind, what, bad, silent, says) in [
+        (
+            floating,
+            "declared grounded",
+            hang.clone(),
+            hung("500, 0, 500", ", grounded=True"),
+            Some(held),
+        ),
+        (
+            floating,
+            "moved in the air and declared grounded",
+            hang.clone(),
+            hung("700, 0, 500", ", grounded=True"),
+            Some(held),
+        ),
+        (
+            floating,
+            "in a group declared grounded",
+            format!("{hang}group('g', [b])\n"),
+            format!("{hang}group('g', [b], grounded=True)\n"),
+            Some(held),
+        ),
+        (
+            floating,
+            "over a floor declared under it",
+            hang.clone(),
+            format!("{hang}floor(500)\n"),
+            Some(
+                "b touches no other part and is held only because the floor is declared at z = 500 mm, where it stands",
+            ),
+        ),
+        (
+            floating,
+            "nothing stands",
+            low.clone(),
+            low.replace(", grounded=True", ""),
+            Some(
+                "not checked: no part is grounded or stands on z = 0, so nothing looks for parts that float",
+            ),
+        ),
+        (
+            floating,
+            "set on a",
+            hang.clone(),
+            hung("0, 0, 100", ""),
+            None,
+        ),
+        (
+            floating,
+            "set on a and declared grounded",
+            hang.clone(),
+            hung("0, 0, 100", ", grounded=True"),
+            None,
+        ),
+        (
+            floating,
+            "set on the floor and declared grounded",
+            hang.clone(),
+            hung("500, 0, 0", ", grounded=True"),
+            None,
+        ),
+        (
+            floating,
+            "on a new part that is grounded",
+            hang.clone(),
+            format!("{hang}box('d', (100, 100, 100), at=(500, 0, 400), grounded=True)\n"),
+            None,
+        ),
+        (
+            collision,
+            "in the volume of a joint",
+            clash(90.0, ""),
+            clash(90.0, &glue(90.0)),
+            Some(by_glue),
+        ),
+        (
+            collision,
+            "in the wider volume of the joint",
+            clash(90.0, &glue(95.0)),
+            clash(90.0, &glue(90.0)),
+            Some(by_glue),
+        ),
+        (
+            collision,
+            "alternatives",
+            clash(90.0, ""),
+            tagged(&clash(90.0, "")),
+            Some("a and b overlap by 10 mm; alternatives() allows it: only one of them is made"),
+        ),
+        (
+            collision,
+            "moved into the volume of the joint",
+            clash(80.0, &glue(90.0)),
+            clash(90.0, &glue(90.0)),
+            None,
+        ),
+        (
+            collision,
+            "moved apart, with a joint",
+            clash(90.0, ""),
+            clash(100.0, &glue(90.0)),
+            None,
+        ),
+        (
+            "param_out_of_range",
+            "a wider range",
+            format!("{one}param('x', 5, min=10)\nparam('y', 5, min=10)\n"),
+            format!("{one}param('x', 5, min=1)\nparam('y', 5, min=10)\n"),
+            Some("param x is 5; its range is [1, inf]"),
+        ),
+        (
+            "param_out_of_range",
+            "another value",
+            format!("{one}param('x', 5, min=10)\n"),
+            format!("{one}param('x', 12, min=1)\n"),
+            None,
+        ),
+    ] {
+        for (before, after, side) in [(&bad, &silent, 1), (&silent, &bad, 0)] {
+            let changes = between(before, after);
+            let rows = told(&changes, kind);
+            assert_eq!(rows.len(), 1, "{what}: {changes:#?}");
+            let (change, was, is) = &rows[0];
+            let expected = match (says, side) {
+                (Some(_), _) => NotComparable,
+                (None, 1) => Removed,
+                (None, _) => Added,
+            };
+            assert_eq!(*change, expected, "{what}: {rows:#?}");
+            let other = if side == 1 { is } else { was };
+            assert_eq!(other, says.unwrap_or_default(), "{what}: {rows:#?}");
+        }
+    }
+
+    // What stands on a part only declared grounded is held by that alone.
+    let changes = between(
+        &format!("{hang}{on_b}"),
+        &(hung("500, 0, 500", ", grounded=True") + on_b),
+    );
+    assert_eq!(
+        of(&changes.issues, &["c"]).after,
+        Some(json!("c is held only because b is declared grounded"))
+    );
+
+    // The part is called otherwise after the edit, or before it.
+    let renames = Renames::from([("b".to_owned(), "z".to_owned())]);
+    let renamed = |source: &str| source.replace("box('b'", "box('z'");
+    let grounded = hung("500, 0, 500", ", grounded=True");
+    let (crossing, glued) = (clash(90.0, ""), clash(90.0, &glue(90.0)));
+    for (kind, before, after) in [
+        (floating, &hang, &grounded),
+        (floating, &grounded, &hang),
+        (collision, &crossing, &glued),
+        (collision, &glued, &crossing),
+    ] {
+        let changes = ReportChanges::between(&report(before), &renames, &report(&renamed(after)));
+        let rows = told(&changes, kind);
+        assert_eq!(rows.len(), 1, "{changes:#?}");
+        assert_eq!(rows[0].0, NotComparable, "{rows:#?}");
+    }
+
+    // Of solids that are not their boxes nothing measures an overlap allowed.
+    let corner =
+        "t = extrude('t', profile=[(0, 0), (100, 0), (0, 100)], distance=20, grounded=True)
+c = box('c', (20, 20, 20), at=(20, 20, 0), grounded=True)
+";
+    let through = ExactPair {
+        common_volume_mm3: 8000.0,
+        common_thickness_mm: 20.0,
+        distance_mm: Some(0.0),
+        ..ExactPair::default()
+    };
+    let glued = format!(
+        "{corner}joint(t, c, kind='glue', name='glue', volume=((20, 20, 0), (40, 40, 20)))\n"
+    );
+    let [before, after] = [corner, &glued].map(|source| measured(source, &[("t", "c", through)]));
+    let rows = told(
+        &ReportChanges::between(&before, &Renames::new(), &after),
+        collision,
+    );
+    assert_eq!(rows.len(), 1, "{rows:#?}");
+    assert_eq!(rows[0].0, NotComparable, "{rows:#?}");
+    assert_eq!(
+        rows[0].2,
+        "not checked: whether c and t still overlap; the volume of the joint \"glue\" allows it"
+    );
+}
+
+/// The travel of a motion widened over its position does not put that right.
+#[test]
+fn a_position_only_its_wider_travel_takes_is_not_told_as_put_right() {
+    let side = |position: f64, to: f64| {
+        format!(
+            "a = box('a', (100, 100, 100), grounded=True)
+b = box('b', (100, 100, 100), at=(100, 0, 0))
+joint(a, b, kind='motion', name='slide', motion=slide((1, 0, 0), 0, {to}), position={position})
+"
+        )
+    };
+    let rows = |before: &str, after: &str| told(&between(before, after), "joint_out_of_range");
+    let widened = rows(&side(80.0, 50.0), &side(80.0, 90.0));
+    assert_eq!(widened.len(), 1);
+    assert_eq!(widened[0].0, ChangeKind::NotComparable, "{widened:#?}");
+    assert_eq!(
+        widened[0].2,
+        "joint slide position is 80; its range is [0, 90]"
+    );
+    let moved = rows(&side(80.0, 50.0), &side(40.0, 90.0));
+    assert_eq!(moved[0].0, ChangeKind::Removed, "{moved:#?}");
+}

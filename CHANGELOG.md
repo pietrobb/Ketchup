@@ -28,6 +28,11 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   across it, is no longer told as one that closed the gap. The answer gives the gap that is still
   there, such as 0.3 mm, and the condition or joint that states it. One that the gap breaks, such
   as `expect_contact()` or a `joint()` without `max_gap`, is told as not met, with what it requires.
+- Nor is a part hanging in the air told as put right by an edit that only adds `grounded=True` or
+  puts a `floor()` under it, or an overlap by one that only allows it with the volume of a
+  `joint()` or with `alternatives()`. The answer says what holds the part, or how deep the two
+  still overlap and what allows it. So it does for a `param()` or a motion outside its range where
+  the edit only widened the range.
 - An edit of a program that renames a part of a component with `continue_part()` no longer tells
   the gaps, contacts and issues of its other instances as gone and new ones as come. They are told
   only where the edit changed them, as for the part itself.

@@ -15,8 +15,9 @@ use crate::snap_fit::{SNAP_FIT_FAILED, SNAP_FIT_NOT_EVALUATED};
 use crate::stated::{Looked, all_touch, looked};
 use crate::thermal::{THERMAL_FAILED, THERMAL_NOT_VERIFIED};
 use crate::validate::{
-    COLLISION_UNVERIFIED, HOLE_UNVERIFIED, HOLE_WALL_TOO_THIN, Issue, JOINT_UNVERIFIED,
-    JOINT_WITHOUT_CONTACT, MEMBER_NOT_CARRIED, PURCHASED_ASSEMBLY_CONTACT, Severity,
+    COLLISION, COLLISION_UNVERIFIED, FLOATING_PART, HOLE_UNVERIFIED, HOLE_WALL_TOO_THIN, Issue,
+    JOINT_UNVERIFIED, JOINT_WITHOUT_CONTACT, MEMBER_NOT_CARRIED, PURCHASED_ASSEMBLY_CONTACT,
+    Severity,
 };
 use crate::workshop::{
     CUTTER_TOO_WIDE, DRILL_MISSING, INNER_CORNER_TOO_TIGHT, TOOL_TOO_SHORT, Unchecked,
@@ -26,8 +27,6 @@ use crate::{LOOP_OVERWRITES_VARIABLE, Report};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
-const COLLISION: &str = "collision";
-const FLOATING_PART: &str = "floating_part";
 const NO_CUTTER: &str = "no cutter gets in or reaches the floor, which is told first";
 const NO_TOOL: &str = "no tool of the workshop fits, which is told first";
 
@@ -394,16 +393,24 @@ pub(super) fn issue_changes(
                     kind && of_it(other, &parts)
                 })
             };
-            let found = match looked(side, issue, &parts, reports, &stated, pair) {
+            let found = match looked(
+                side,
+                issue,
+                &parts,
+                reports,
+                &stated,
+                &measured.relations,
+                pair,
+            ) {
                 Looked::Yes => None,
                 Looked::No(why) => {
                     unmade = true;
                     not_checked(&mut said[side], why);
                     None
                 }
-                Looked::Settled(gap) => {
+                Looked::Settled(there) => {
                     unmade = true;
-                    said[side] = Some(gap.to_string());
+                    said[side] = Some(there);
                     None
                 }
                 Looked::Under(names) => found(&|other, parts| {
