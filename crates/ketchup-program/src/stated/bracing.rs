@@ -190,6 +190,12 @@ impl Bracing {
         gone.map_or(Looked::Yes, |why| Looked::No(Why::NotBraced(why)))
     }
 
+    /// Whether one diaphragm names both sheets.
+    pub(super) fn one_diaphragm(&self, a: &str, b: &str) -> bool {
+        (self.diaphragms.iter())
+            .any(|diaphragm| [a, b].iter().all(|&sheet| diaphragm.sheets.contains(sheet)))
+    }
+
     fn unplaced(&self, parts: &[&str]) -> Option<NotBraced> {
         let &[a, b] = parts else {
             return None;

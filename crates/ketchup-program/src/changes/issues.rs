@@ -3,6 +3,7 @@
 //! says nothing of the edit: what it found may have been there before.
 
 use super::messages::Messages;
+use super::refused::told_again;
 use super::{Change, ChangeKind, Renames, by_parts, comparable, edited, kind_of, now, unmeasured};
 use crate::clearance::{FREE_SPACE_OCCUPIED, FREE_SPACE_UNVERIFIED};
 use crate::connectivity::{DISCONNECTED_GROUP, GROUP_CONTACT_UNVERIFIED};
@@ -12,7 +13,7 @@ use crate::motion::{MOTION_BLOCKED, MOTION_UNVERIFIED};
 use crate::near_gap::{NEAR_GAP, NEAR_GAP_UNVERIFIED};
 use crate::relations::{Relation, RelationKind};
 use crate::snap_fit::{SNAP_FIT_FAILED, SNAP_FIT_NOT_EVALUATED};
-use crate::stated::{Looked, all_touch, looked};
+use crate::stated::{Looked, Stated, all_touch, looked};
 use crate::thermal::{THERMAL_FAILED, THERMAL_NOT_VERIFIED};
 use crate::validate::{
     COLLISION, COLLISION_UNVERIFIED, FLOATING_PART, HOLE_UNVERIFIED, HOLE_WALL_TOO_THIN, Issue,
@@ -212,6 +213,48 @@ fn differing<'a>(
     rows
 }
 
+/// Fills in the rows of what a diaphragm holds nothing of, where the report
+/// without the issue tells it of another sheet; told alike there, it is none.
+fn told_of_other_sheets<'a>(
+    rows: &mut Vec<Row<'a>>,
+    reports: [&'a Report; 2],
+    renames: [&'a Renames; 2],
+    stated: &[Stated; 2],
+    messages: &Messages<'_>,
+) {
+    let mut seen: Vec<[&Issue; 2]> = Vec::new();
+    rows.retain_mut(|row| {
+        let Some((side, told)) = row
+            .missing()
+            .zip(row.sides.iter().flatten().next().copied())
+        else {
+            return true;
+        };
+        let pair = |other: &'a Issue| {
+            if side == 0 {
+                [other, told]
+            } else {
+                [told, other]
+            }
+        };
+        let same = |other: &'a Issue| {
+            let [was, is] = pair(other);
+            messages.same(was, is)
+        };
+        let one_diaphragm = |a: &str, b: &str| stated.iter().any(|of| of.one_diaphragm(a, b));
+        let renames = [renames[1 - side], renames[side]];
+        let Some(other) = told_again(told, reports[side], renames, one_diaphragm, same) else {
+            return true;
+        };
+        let sides = pair(other);
+        row.sides = sides.map(Some);
+        let again = (seen.iter())
+            .any(|seen| (seen.iter().zip(sides)).all(|(seen, issue)| std::ptr::eq(*seen, issue)));
+        seen.push(sides);
+        !same(other) && !again
+    });
+}
+
 /// Whether both are about one check. A motion is blocked by a pair of parts,
 /// while its open check names those the motion joins; that of the holes is one
 /// for all of a part.
@@ -245,8 +288,15 @@ pub(super) fn issue_changes(
             .collect(),
         after.part_prints.keys().map(String::as_str).collect(),
     ];
-    let (open, settled): (Vec<_>, Vec<_>) = differing(before, renames, after, &messages)
-        .into_iter()
+    let mut rows = differing(before, renames, after, &messages);
+    told_of_other_sheets(
+        &mut rows,
+        [before, after],
+        [renames, &kept],
+        &stated,
+        &messages,
+    );
+    let (open, settled): (Vec<_>, Vec<_>) = (rows.into_iter())
         .filter(|row| {
             let kind = row.sides.iter().flatten().map(|issue| issue.kind).next();
             row.missing()

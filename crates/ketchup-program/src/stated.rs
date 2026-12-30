@@ -475,6 +475,11 @@ impl Stated {
         }
     }
 
+    /// Whether one `diaphragm()` names both sheets.
+    pub(crate) fn one_diaphragm(&self, a: &str, b: &str) -> bool {
+        self.bracing.one_diaphragm(a, b)
+    }
+
     /// Whether the condition `told` names no motion names one now, perhaps under
     /// another name.
     fn names_its_motion(&self, there: &Self, told: &Issue) -> bool {

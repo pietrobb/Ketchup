@@ -1820,11 +1820,7 @@ fn anchored_diaphragms<'a>(
             }
         }
         if let Some((reason, hint)) = reason {
-            ignored.push(IgnoredBracing {
-                parts: whole(),
-                reason,
-                hint,
-            });
+            ignored.push(IgnoredBracing::new(whole(), reason, hint));
             continue;
         }
         // From the anchored sheets on, through sheets fastened to each other
@@ -1863,17 +1859,17 @@ fn anchored_diaphragms<'a>(
                     chains.entry(sheet).or_default().extend(&chain);
                     sheet_spots.entry(sheet).or_default().extend(&spots);
                 }
-                None => ignored.push(IgnoredBracing {
-                    parts: vec![parts[sheet].name.clone()],
-                    reason: format!(
+                None => ignored.push(IgnoredBracing::new(
+                    vec![parts[sheet].name.clone()],
+                    format!(
                         "diaphragm(): its sheet {} reaches none of its anchors through sheets fastened to them and to each other where they touch; it holds nothing",
                         parts[sheet].name
                     ),
-                    hint: format!(
+                    format!(
                         "Fasten {} with joint() where it touches a sheet of the diaphragm that reaches an anchor, or to an anchor.",
                         parts[sheet].name
                     ),
-                }),
+                )),
             }
         }
     }
@@ -1949,19 +1945,23 @@ fn declared_bracing<'a>(
         }));
     };
     let refusal = |sheet: usize, held: usize| anchored.refusal(parts, frames, footing, sheet, held);
-    let mut refused: BTreeSet<(usize, String)> = BTreeSet::new();
+    // Where each refusal is told.
+    let mut refused: BTreeMap<(usize, String), usize> = BTreeMap::new();
     for (&sheet, &anchor) in sheet_anchor {
         for held in (0..parts.len()).filter(|held| member[*held] && fastened(sheet, *held)) {
             if let Some((why, hint)) = refusal(sheet, held) {
-                if refused.insert((held, why.clone())) {
-                    ignored.push(IgnoredBracing {
-                        parts: vec![parts[sheet].name.clone(), parts[held].name.clone()],
-                        reason: format!(
+                if let Some(&told) = refused.get(&(held, why.clone())) {
+                    ignored[told].other_sheets.push(parts[sheet].name.clone());
+                } else {
+                    refused.insert((held, why.clone()), ignored.len());
+                    ignored.push(IgnoredBracing::new(
+                        vec![parts[sheet].name.clone(), parts[held].name.clone()],
+                        format!(
                             "diaphragm(): {why}; it holds nothing of {}",
                             parts[held].name
                         ),
                         hint,
-                    });
+                    ));
                 }
                 continue;
             }
@@ -1978,11 +1978,11 @@ fn declared_bracing<'a>(
         let (bys, unknown_bys) = named_parts(model, &declared.by);
         let declared_top = declared.edge == "top";
         let mut ignore = |names: Vec<String>, reason: String, hint: String| {
-            ignored.push(IgnoredBracing {
-                parts: names,
-                reason: format!("brace(): {reason}"),
+            ignored.push(IgnoredBracing::new(
+                names,
+                format!("brace(): {reason}"),
                 hint,
-            });
+            ));
         };
         for name in unknown_members.iter().chain(&unknown_bys) {
             ignore(

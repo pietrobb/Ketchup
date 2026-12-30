@@ -2367,15 +2367,8 @@ joint('deck tie', 'deck b', kind='screw')
     }
 }
 
-/// Review run 2006: a diaphragm that holds nothing of a member read as put right
-/// by an edit that only left the member out of the load path, let go of it, or
-/// took the anchorage of all of the diaphragm. Leaving a member out of its own
-/// diaphragm, as the hint asks, is putting it right.
-#[test]
-fn a_diaphragm_that_holds_nothing_of_a_member_is_not_put_right_unless_it_holds_it() {
-    use ChangeKind::{Added, NotComparable, Removed};
-    const KIND: &str = "declared_bracing_ignored";
-    let deck = "load_path(only=['frame'], carriers=['pad'])
+/// A deck of two sheets tied into one, screwed to two beams.
+const DECK: &str = "load_path(only=['frame'], carriers=['pad'])
 area_load('point', kind='imposed', kn_m2=560, on=['pad'], source='test')
 timber_design({'GL24h': 'GL24h'})
 box('post a', (100, 80, 2000), material='GL24h', grounded=True)
@@ -2395,15 +2388,27 @@ joint('deck b', 'beam', kind='screw')
 joint('deck a', 'beam 2', kind='screw')
 joint('deck b', 'beam 2', kind='screw')
 ";
-    let nub = "box('nub', (10, 10, 10), at=(4000, 35, 2422), material='GL24h', grounded=True)
+/// A pin the deck turns about.
+const NUB: &str = "box('nub', (10, 10, 10), at=(4000, 35, 2422), material='GL24h', grounded=True)
 joint('deck b', 'nub', kind='screw')
 ";
-    let walls =
-        "box('end wall', (100, 1080, 2400), at=(6000, 0, 0), material='GL24h', grounded=True)
+/// Walls that hold the deck at both ends.
+const WALLS: &str =
+    "box('end wall', (100, 1080, 2400), at=(6000, 0, 0), material='GL24h', grounded=True)
 joint('deck b', 'end wall', kind='screw')
 box('start wall', (100, 840, 2400), at=(100, 120, 0), material='GL24h', grounded=True)
 joint('deck a', 'start wall', kind='screw')
 ";
+
+/// Review run 2006: a diaphragm that holds nothing of a member read as put right
+/// by an edit that only left the member out of the load path, let go of it, or
+/// took the anchorage of all of the diaphragm. Leaving a member out of its own
+/// diaphragm, as the hint asks, is putting it right.
+#[test]
+fn a_diaphragm_that_holds_nothing_of_a_member_is_not_put_right_unless_it_holds_it() {
+    use ChangeKind::{Added, NotComparable, Removed};
+    const KIND: &str = "declared_bracing_ignored";
+    let (deck, nub, walls) = (DECK, NUB, WALLS);
     let to_walls = "diaphragm(['deck'], anchored_to=['end wall', 'start wall'])\n";
     let own = format!(
         "{deck}{walls}diaphragm(['deck', 'beam 2'], anchored_to=['end wall', 'start wall'])\n"
@@ -2517,5 +2522,127 @@ joint('deck a', 'start wall', kind='screw')
         rows.retain(|(_, was, _)| was.contains("it holds nothing of beam 2"));
         assert_eq!(rows.len(), 1, "{changes:#?}");
         assert_eq!((rows[0].0, rows[0].2.as_str()), (change, says), "{rows:#?}");
+    }
+}
+
+/// Review run 2007: what a diaphragm holds nothing of is told of one of its
+/// sheets. Told of another one after an edit, it read as put right there and as
+/// new here.
+#[test]
+fn what_a_diaphragm_holds_nothing_of_is_one_problem_under_any_of_its_sheets() {
+    use ChangeKind::{Added, Changed, Removed};
+    const KIND: &str = "declared_bracing_ignored";
+    const TURNS: &str = "so it turns about them; it holds nothing of beam 2.";
+    let screwed = "joint('deck a', 'beam 2', kind='screw')\n";
+    let both = format!("{DECK}{NUB}diaphragm(['deck'], anchored_to=['nub'])\n");
+    let one = both.replace(screwed, "");
+    let sheets: Vec<&str> = (DECK.lines())
+        .filter(|line| line.starts_with("box('deck a'") || line.starts_with("box('deck b'"))
+        .collect();
+    let swapped = both.replace(&sheets.join("\n"), &[sheets[1], sheets[0]].join("\n"));
+    let wider = both.replace("box('nub', (10, 10, 10)", "box('nub', (20, 10, 10)");
+    let anchored = |source: &str| {
+        source.replace(NUB, WALLS).replace(
+            "anchored_to=['nub']",
+            "anchored_to=['end wall', 'start wall']",
+        )
+    };
+    // Each sheet a diaphragm of its own, refused in the same words.
+    let apart = format!(
+        "{DECK}{NUB}box('nub a', (10, 10, 10), at=(1000, 35, 2422), material='GL24h', grounded=True)
+joint('deck a', 'nub a', kind='screw')
+diaphragm(['deck a'], anchored_to=['nub a'])
+diaphragm(['deck b'], anchored_to=['nub'])
+"
+    );
+    let a_held = format!(
+        "{}{WALLS}",
+        apart.replace("anchored_to=['nub a']", "anchored_to=['start wall']")
+    );
+    let refused = |source: &str| -> Vec<Vec<String>> {
+        (report(source).issues.into_iter())
+            .filter(|issue| issue.kind == KIND && issue.message.ends_with(TURNS))
+            .map(|issue| issue.parts)
+            .collect()
+    };
+    for (source, sheet) in [
+        (&one, "deck b"),
+        (&both, "deck a"),
+        (&swapped, "deck b"),
+        (&wider, "deck a"),
+        (&apart, "deck a"),
+        (&a_held, "deck b"),
+    ] {
+        assert_eq!(refused(source), [[sheet, "beam 2"]], "{source}");
+    }
+
+    let none: &[(ChangeKind, &str)] = &[];
+    let mut wrong = Vec::new();
+    for (what, before, after, there, back) in [
+        ("the other sheet screwed", &one, &both, none, none),
+        ("the sheets in another order", &both, &swapped, none, none),
+        (
+            "refused otherwise under the other sheet",
+            &one,
+            &wider,
+            &[(Changed, "")][..],
+            &[(Changed, "")][..],
+        ),
+        (
+            "anchored to walls",
+            &one,
+            &anchored(&both),
+            &[(Removed, "deck b")][..],
+            &[(Added, "deck b")][..],
+        ),
+        (
+            "one diaphragm of two anchored",
+            &apart,
+            &a_held,
+            &[(Removed, "deck a")][..],
+            &[(Added, "deck a")][..],
+        ),
+    ] {
+        for (from, to, expected) in [(before, after, there), (after, before, back)] {
+            let changes = between(from, to);
+            let rows: Vec<_> = (changes.issues.iter())
+                .filter(|row| row.about == KIND && row.parts.iter().any(|part| part == "beam 2"))
+                .collect();
+            let right = rows.len() == expected.len()
+                && (rows.iter().zip(expected)).all(|(row, (change, sheet))| {
+                    row.change == *change
+                        && (sheet.is_empty() || row.parts.iter().any(|part| part == sheet))
+                        && row.before.is_some() == (*change != Added)
+                        && row.after.is_some() == (*change != Removed)
+                });
+            if !right {
+                wrong.push(format!("{what}: {rows:#?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+
+    // The sheet and the member are called otherwise after the edit.
+    let renames = Renames::from([
+        ("deck a".to_owned(), "board".to_owned()),
+        ("beam 2".to_owned(), "a joist".to_owned()),
+    ]);
+    let called = |source: &str| {
+        report(
+            &source
+                .replace("'deck a'", "'board'")
+                .replace("'beam 2'", "'a joist'"),
+        )
+    };
+    for (before, after, rows) in [
+        (&one, &both, 0),
+        (&both, &one, 0),
+        (&one, &anchored(&both), 1),
+    ] {
+        let changes = ReportChanges::between(&report(before), &renames, &called(after));
+        let mut left = told(&changes, KIND);
+        left.retain(|(_, was, is)| was.ends_with(TURNS) || is.contains("nothing of a joist"));
+        assert_eq!(left.len(), rows, "{left:#?}");
+        assert!(left.iter().all(|row| row.0 == Removed), "{left:#?}");
     }
 }

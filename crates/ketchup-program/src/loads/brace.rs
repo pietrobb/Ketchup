@@ -60,6 +60,21 @@ pub struct IgnoredBracing {
     pub reason: String,
     #[serde(default)]
     pub hint: String,
+    /// The other sheets that hold nothing of the same member for that reason,
+    /// which is told once, of the first of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_sheets: Vec<String>,
+}
+
+impl IgnoredBracing {
+    pub(super) fn new(parts: Vec<String>, reason: String, hint: String) -> Self {
+        Self {
+            parts,
+            reason,
+            hint,
+            other_sheets: Vec::new(),
+        }
+    }
 }
 
 /// The fasteners of every joint between the parts named `a` and `b`, in millimetres.
