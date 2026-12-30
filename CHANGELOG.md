@@ -30,6 +30,9 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 - An edit of a program that renames a part of a component with `continue_part()` no longer tells
   the gaps, contacts and issues of its other instances as gone and new ones as come. They are told
   only where the edit changed them, as for the part itself.
+- Nor does an edit that renames a part tell its joints as removed and new ones as added. A joint
+  called after its parts, such as `hanger:beam+a` or the `hinge:door` of `hinge()`, is followed
+  under its new name, and a door with hinges is not told as reshaped by its new name alone.
 
 ## 0.7.2 — 2026-12-29
 

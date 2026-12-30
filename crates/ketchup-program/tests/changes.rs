@@ -691,6 +691,116 @@ fn a_support_that_is_only_not_verified_is_not_told_as_lost() {
     }
 }
 
+/// Review run 1987: a joint is called after its parts, so an edit that only
+/// renamed one read as one that took a bearing joint away and made another.
+#[test]
+fn a_joint_called_after_a_renamed_part_is_still_that_joint() {
+    let hung = |post: &str, names: [&str; 2]| {
+        let [on_a, on_b] = names.map(|name| match name {
+            "" => String::new(),
+            name => format!(", name=\"{name}\""),
+        });
+        BEAM.replace(
+            "(3000, 100, 200), at=(0, 0, 1000)",
+            "(2800, 100, 200), at=(100, 0, 800)",
+        )
+        .replace(
+            "box(\"a\", (100, 100, 1000), grounded=True, material=\"C24\")",
+            post,
+        ) + &format!(
+            "joint(\"beam\", p, kind=\"hanger\", bearing=True{on_a})\njoint(\"beam\", \"b\", kind=\"hanger\", bearing=True{on_b})\n"
+        )
+    };
+    let a = "p = box(\"a\", (100, 100, 1000), grounded=True, material=\"C24\")";
+    let leg = "p = continue_part(box(\"leg\", (100, 100, 1000), grounded=True, material=\"C24\"), was=\"a\")";
+    let renamed = |before: &str, after: &str| {
+        let (evaluated, after) = run("changes.star", after, &BTreeMap::new()).unwrap();
+        let renames = renamed_by(Renames::new(), &evaluated.model);
+        let changes = ReportChanges::between(&report(before), &renames, &after);
+        let joints: Vec<Change> = (changes.statics.into_iter())
+            .filter(|change| change.about == "joint")
+            .collect();
+        (changes.relations, joints)
+    };
+    // Called by the program after its parts, by joint(), or by the program's author.
+    for names in [["", ""], ["left", "right"], ["left", ""]] {
+        let (relations, joints) = renamed(&hung(a, names), &hung(leg, names));
+        assert_eq!((relations, joints), (vec![], vec![]), "{names:?}");
+    }
+    let (relations, joints) = renamed(
+        &hung(a, ["shoe a (left)", ""]),
+        &hung(leg, ["shoe leg (left)", ""]),
+    );
+    assert_eq!((relations, joints), (vec![], vec![]));
+
+    // One the edit called otherwise by itself is told, under both names.
+    let (relations, joints) = renamed(&hung(a, ["left", ""]), &hung(leg, ["west", ""]));
+    let pair = of(&relations, &["beam", "leg"]);
+    assert_eq!(pair.before.as_ref().unwrap()["joints"][0]["name"], "left");
+    assert_eq!(pair.after.as_ref().unwrap()["joints"][0]["name"], "west");
+    let told: Vec<_> = (joints.iter())
+        .map(|change| (change.change, change.joint.as_deref()))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            (ChangeKind::Removed, Some("left")),
+            (ChangeKind::Added, Some("west"))
+        ]
+    );
+
+    // And so is one that is gone.
+    let gone =
+        hung(leg, ["", ""]).replace("joint(\"beam\", p, kind=\"hanger\", bearing=True)\n", "");
+    let (relations, joints) = renamed(&hung(a, ["", ""]), &gone);
+    let pair = of(&relations, &["beam", "leg"]);
+    assert_eq!(
+        pair.before.as_ref().unwrap()["joints"][0]["name"],
+        "hanger:beam+a"
+    );
+    assert_eq!(pair.after.as_ref().unwrap().get("joints"), None);
+    assert_eq!(joints.len(), 1, "{joints:#?}");
+    assert_eq!(joints[0].change, ChangeKind::Removed);
+    assert_eq!(joints[0].joint.as_deref(), Some("hanger:beam+a"));
+
+    // Both parts renamed, whose names now come in the other order, in two joints and their copies.
+    let boards = |first: &str, second: &str, kind: &str| {
+        format!(
+            "a = {first}\nb = {second}\njoint(a, b, kind='{kind}')\njoint(a, b, kind='glue', fastener='PVA')\nc = component('cab', [a, b])\ni = instance('copy', c, at=(2000, 0, 0))\no = component('row', [c, i])\ninstance('far', o, at=(0, 3000, 0))\n"
+        )
+    };
+    let side = |name: &str| format!("box('{name}', (18, 300, 700), grounded=True)");
+    let shelf = |name: &str| format!("box('{name}', (600, 300, 18), at=(18, 0, 300))");
+    let before = boards(&side("side"), &shelf("shelf"), "screw");
+    let moved = |name: String, was: &str| format!("continue_part({name}, was='{was}')");
+    let after = |kind: &str| {
+        boards(
+            &moved(side("z side"), "side"),
+            &moved(shelf("board"), "shelf"),
+            kind,
+        )
+    };
+    assert_eq!(renamed(&before, &after("screw")).0, []);
+    let (relations, _) = renamed(&before, &after("dowel"));
+    assert_eq!(relations.len(), 4, "{relations:#?}");
+
+    // The hinges of a door are called after the door alone.
+    let door = |name: &str, was: &str| {
+        let door = format!("box('{name}', (400, 18, 700), at=(20, -20, 0), grounded=True)");
+        let door = if was.is_empty() {
+            door
+        } else {
+            moved(door, was)
+        };
+        format!(
+            "side = box('side', (18, 300, 700), grounded=True)\ndoor = {door}\nhinge(door, side)\n"
+        )
+    };
+    let before = door("door", "");
+    assert_eq!(report(&before).relations[0].joints[0].name, "hinge:door");
+    assert_eq!(renamed(&before, &door("front", "door")).0, []);
+}
+
 /// The post a beam may hang on takes a load that is not counted, so its own
 /// check does not pass on what else it carries.
 #[test]
@@ -1221,14 +1331,23 @@ box(\"beam\", (3000, 100, 200), at=(0, 0, 1000), material=\"C24\", tags=[\"f\"])
     let row = bearing(&between(&standing, &cut), ["beam", "a"]).unwrap();
     assert_eq!((row.change, row.after), (ChangeKind::Removed, None));
 
-    // A new name does not hide that the part is still there.
-    let renames = Renames::from([("a".to_owned(), "leg".to_owned())]);
-    let renamed = report(&ignored.replace("\"a\"", "\"leg\""));
-    let row = bearing(
-        &ReportChanges::between(&report(&base), &renames, &renamed),
-        ["beam", "leg"],
-    );
-    assert_eq!(row.unwrap().change, ChangeKind::NotComparable);
+    // A new name does not hide that the part is still there, nor does one it
+    // had in between, which neither report knows.
+    let renamed = |source: &str| report(&source.replace("\"a\"", "\"leg\""));
+    for earlier in [&["a"][..], &["a", "post"]] {
+        let renames: Renames = (earlier.iter())
+            .map(|name| ((*name).to_owned(), "leg".to_owned()))
+            .collect();
+        for (before, after) in [(&base, &ignored), (&ignored, &base)] {
+            let changes = ReportChanges::between(&report(before), &renames, &renamed(after));
+            let row = bearing(&changes, ["beam", "leg"]).unwrap();
+            assert_eq!(
+                row.change,
+                ChangeKind::NotComparable,
+                "{earlier:?} {row:#?}"
+            );
+        }
+    }
 }
 
 /// Review run 1768: a load on a deck that is no carrier any more vanished from

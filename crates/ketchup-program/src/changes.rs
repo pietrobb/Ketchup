@@ -19,6 +19,7 @@ use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod issues;
+mod joint_names;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -165,6 +166,13 @@ impl ReportChanges {
 
 fn now<'a>(renames: &'a Renames, name: &'a str) -> &'a str {
     renames.get(name).map_or(name, String::as_str)
+}
+
+/// What `report` calls each of its parts, by the name it has now.
+fn were<'a>(report: &'a Report, renames: &'a Renames) -> BTreeMap<&'a str, &'a str> {
+    (report.part_prints.keys())
+        .map(|name| (now(renames, name), name.as_str()))
+        .collect()
 }
 
 fn kind_of(before: bool, after: bool) -> ChangeKind {
@@ -314,7 +322,8 @@ fn boxes_reach<'a>(
 }
 
 fn relation_changes(before: &Report, renames: &Renames, after: &Report) -> Vec<Change> {
-    let (old, new) = (by_parts(before, renames), by_parts(after, &Renames::new()));
+    let (mut old, new) = (by_parts(before, renames), by_parts(after, &Renames::new()));
+    joint_names::follow_in_relations(&mut old, (before, renames), &new);
     let edited = edited(before, renames, after);
     let reach = boxes_reach(before, renames, after);
     let pairs: BTreeSet<_> = old.keys().chain(new.keys()).collect();
@@ -579,11 +588,8 @@ fn mark_unread(
     other: &StaticStates,
     (other_report, other_renames): (&Report, &Renames),
 ) {
-    let [names, other_names] = [renames, other_renames].map(|renames| -> BTreeMap<&str, &str> {
-        (renames.iter())
-            .map(|(was, now)| (now.as_str(), was.as_str()))
-            .collect()
-    });
+    let names = were(report, renames);
+    let other_names = were(other_report, other_renames);
     let apart: BTreeMap<[&str; 2], bool> = (report.relations.iter())
         .map(|relation| {
             let mut pair = [relation.parts[0].as_str(), relation.parts[1].as_str()];
@@ -694,6 +700,7 @@ fn mark_unread(
 fn static_changes(before: &Report, renames: &Renames, after: &Report) -> Vec<Change> {
     let mut old = static_states(before, renames);
     let mut new = static_states(after, &Renames::new());
+    joint_names::follow_in_statics(&mut old, (before, renames), &new);
     let told = old.clone();
     let none = Renames::new();
     mark_unread(&mut old, (before, renames), &new, (after, &none));
