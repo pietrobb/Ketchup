@@ -215,3 +215,28 @@ fn a_number_read_off_the_boxes_says_which_way_it_may_be_off() {
     assert_eq!(row["measured_before"]["value"], 500.0, "{row:#}");
     assert_eq!(row["measured_after"]["value"], 200.0, "{row:#}");
 }
+
+/// Of a tool that is not followed only the body's thickness is known: the wall is
+/// at most that, also once it is accepted (review run 2013).
+#[test]
+fn a_wall_known_from_the_body_alone_is_at_most_that_also_accepted() {
+    let thin = format!(
+        "{SHOP}p = box('plate', (200, 100, 18), grounded=True)
+hole(p, 'z+', at=(50, 50), diameter=5, depth=16, id='bore')
+t = loft('t', sections=[([(40, 40), (60, 40), (60, 60), (40, 60)], 0), ([(45, 45), (55, 45), (55, 55), (45, 55)], 1)], tool=True)
+subtract(p, t)
+"
+    );
+    let accepted = format!(
+        "{thin}accept_limit(p, 'bore', kind='hole_wall_too_thin', value=2, reason='hidden')\n"
+    );
+    let mut at_most = mm(2.0, ">=", 4.0);
+    at_most["bound"] = json!("at_most");
+    assert_eq!(
+        issue(&report(&thin), "hole_wall_too_thin")["measured"],
+        at_most
+    );
+    let row = change(&between(&thin, &accepted), "hole_wall_too_thin");
+    assert_eq!(row["measured_before"], at_most, "{row:#}");
+    assert_eq!(row["measured_after"], at_most, "{row:#}");
+}

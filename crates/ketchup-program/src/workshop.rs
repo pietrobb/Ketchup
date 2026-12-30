@@ -499,6 +499,7 @@ fn drilled(
         side: None,
         face: None,
         measured_mm,
+        bound: None,
         limit_mm,
         assumes,
     };
@@ -1044,6 +1045,7 @@ fn milled(
                 side: None,
                 face: None,
                 measured_mm,
+                bound: None,
                 limit_mm: Some(limit_mm),
                 assumes,
             },
@@ -1205,6 +1207,7 @@ fn thin(
             side,
             face: face.map(ToOwned::to_owned),
             measured_mm: wall,
+            bound: None,
             limit_mm: Some(least),
             assumes: None,
         },

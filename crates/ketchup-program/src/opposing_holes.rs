@@ -78,6 +78,7 @@ pub(crate) fn issues(
                 side: None,
                 face: None,
                 measured_mm: clearance,
+                bound: None,
                 limit_mm: Some(least),
                 assumes: None,
             };

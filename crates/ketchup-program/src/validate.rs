@@ -894,6 +894,7 @@ pub(crate) fn part_holes(
                 side: None,
                 face: None,
                 measured_mm: thickness - hole.depth_mm,
+                bound,
                 limit_mm: Some(least),
                 assumes: None,
             };
@@ -901,7 +902,7 @@ pub(crate) fn part_holes(
                 continue;
             };
             issues.push(Issue {
-                measured: Some(miss.measured().bounded(bound)),
+                measured: Some(miss.measured()),
                 source_lines: Vec::new(),
                 subject: Some(miss.subject()),
                 severity: Severity::Warning,
