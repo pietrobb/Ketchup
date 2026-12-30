@@ -4,6 +4,7 @@
 //! failing `expect_motion()` read as one that cleared the way).
 
 mod alternatives;
+mod bracing;
 mod cut;
 mod held;
 mod load;
@@ -110,6 +111,7 @@ pub(crate) struct Stated {
     overlaps: overlaps::Overlaps,
     cuts: cut::Cuts,
     loads: load::Declared,
+    bracing: bracing::Bracing,
     alternatives: alternatives::Alternatives,
 }
 
@@ -178,6 +180,7 @@ pub(crate) enum Why {
     },
     NotCut(cut::NotCut),
     NotLoaded(load::NotLoaded),
+    NotBraced(bracing::NotBraced),
     /// The part a sheet may be laid out with either way round.
     Turns(String),
     /// The tags of the representations that are all made.
@@ -261,6 +264,7 @@ impl fmt::Display for Why {
                 write!(f, "whether {parts} still overlap; {by}")
             }
             Self::NotLoaded(why) => why.fmt(f),
+            Self::NotBraced(why) => why.fmt(f),
             Self::NotCut(why) => write!(f, "{why}, so no cutting plan lays it out"),
             Self::Turns(part) => write!(
                 f,
@@ -329,6 +333,7 @@ impl Stated {
             overlaps: overlaps::Overlaps::of(model),
             cuts: cut::Cuts::of(model),
             loads: load::Declared::of(model),
+            bracing: bracing::Bracing::of(model),
             alternatives: alternatives::Alternatives::of(model),
         }
     }
@@ -344,6 +349,7 @@ impl Stated {
         stated.overlaps = self.overlaps.called(&now);
         stated.cuts = self.cuts.called(&now);
         stated.loads = self.loads.called(&now);
+        stated.bracing = self.bracing.called(&now);
         stated.alternatives = self.alternatives.called(&now);
         names(&mut stated.members);
         for motion in &mut stated.motions {
@@ -754,6 +760,16 @@ pub(crate) fn looked(
             })
         })
     };
+    let loads = || {
+        here.loads.looked(
+            &there.loads,
+            told,
+            parts,
+            [reports[side], reports[1 - side]],
+            [&here.members, &there.members],
+            later,
+        )
+    };
     match told.kind {
         MOTION_BLOCKED => here.motion(there, told, parts, later),
         // One the edit states came with it. One that names no motion is of no part.
@@ -779,21 +795,19 @@ pub(crate) fn looked(
             (here.holds).looked(&there.holds, part, &relations[side])
         }),
         COLLISION | PURCHASED_ASSEMBLY_CONTACT => here.overlaps.looked(&there.overlaps, pair[side]),
-        LOAD_UNASSIGNED
-        | OWN_WEIGHT_UNCOUNTED
-        | DECLARED_BRACING_IGNORED
-        | FASTENER_OFF_CONTACT
-        | AREA_LOAD_EDGE_ON
-        | ANCHORAGE_SMALL
-        | JOINT_KIND_DOUBTFUL
-        | JOINT_KIND_UNKNOWN => here.loads.looked(
-            &there.loads,
-            told,
-            parts,
-            [reports[side], reports[1 - side]],
-            [&here.members, &there.members],
-            later,
-        ),
+        LOAD_UNASSIGNED | OWN_WEIGHT_UNCOUNTED | AREA_LOAD_EDGE_ON | ANCHORAGE_SMALL
+        | JOINT_KIND_DOUBTFUL | JOINT_KIND_UNKNOWN => loads(),
+        // One the edit declares came with it.
+        DECLARED_BRACING_IGNORED | FASTENER_OFF_CONTACT => match loads() {
+            Looked::Yes if later => here.bracing.looked(
+                &there.bracing,
+                told,
+                parts,
+                [reports[side], reports[1 - side]],
+                &there.members,
+            ),
+            looked => looked,
+        },
         // One the edit declares came with it.
         LOADS_UNVERIFIED | LOAD_TAG_UNUSED if later => {
             (here.loads).declares(&there.loads, told, [reports[side], reports[1 - side]])

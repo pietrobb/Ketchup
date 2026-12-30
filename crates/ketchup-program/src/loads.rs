@@ -1495,7 +1495,10 @@ type ContactHold = (Vec<[f64; 3]>, Vec<[f64; 3]>);
 
 /// The parts `names` name: the part of each name, else the parts of that tag;
 /// with the names that are neither.
-fn named_parts<'n>(model: &ProgramModel, names: &'n [String]) -> (Vec<usize>, Vec<&'n str>) {
+pub(crate) fn named_parts<'n>(
+    model: &ProgramModel,
+    names: &'n [String],
+) -> (Vec<usize>, Vec<&'n str>) {
     let mut found = Vec::new();
     let mut unknown = Vec::new();
     for name in names {

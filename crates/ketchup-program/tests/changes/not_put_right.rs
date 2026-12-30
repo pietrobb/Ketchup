@@ -2111,3 +2111,258 @@ fn an_open_thermal_check_or_alternatives_no_longer_stated_are_not_told_as_put_ri
     assert_eq!(rows.len(), 1, "{changes:#?}");
     assert_eq!(rows[0].0, NotComparable, "{rows:#?}");
 }
+
+/// Review run 2005: a declared brace or diaphragm that holds nothing read as put
+/// right by an edit that only deleted it, and so did fasteners away from where
+/// their parts touch by one that only no longer said where they are.
+#[test]
+fn bracing_no_longer_declared_is_not_told_as_put_right() {
+    use ChangeKind::{Added, NotComparable, Removed};
+    const KIND: &str = "declared_bracing_ignored";
+    const STRAY: &str = "fastener_off_contact";
+    let frame = "load_path(only=['frame'], carriers=['pad'])
+area_load('point', kind='imposed', kn_m2=560, on=['pad'], source='test')
+timber_design({'GL24h': 'GL24h'})
+box('plinth', (100, 80, 10), at=(5800, 0, -10), material='GL24h', grounded=True)
+box('post a', (100, 80, 2000), material='GL24h', grounded=True)
+box('post b', (100, 80, 2000), at=(5800, 0, 0), material='GL24h', tags=['frame'])
+box('beam', (5900, 80, 400), at=(0, 0, 2000), material='GL24h', tags=['frame'])
+box('pad', (300, 80, 50), at=(2800, 0, 2400), material='GL24h', tags=['pad'])
+box('wall', (5900, 100, 2400), at=(0, 1000, 0), material='GL24h', grounded=True)
+";
+    let lath = |x: i32, z: i32| {
+        format!(
+            "box('lath {x}', (50, 920, 50), at=({x}, 80, {z}), material='GL24h')
+joint('lath {x}', 'beam', kind='screw')
+"
+        )
+    };
+    let tie = |x: i32| format!("joint('lath {x}', 'wall', kind='screw')\n");
+    let brace = |held: &str, by: &str, edge: &str| {
+        format!("brace(['{held}'], by=['{by}'], edge='{edge}')\n")
+    };
+    let top = brace("beam", "lath 300", "top");
+    let laths = format!(
+        "{frame}{}{}{}",
+        lath(300, 2350),
+        lath(2100, 2350),
+        tie(2100)
+    );
+    let tied = format!("{laths}{}", tie(300));
+    let low = format!("{frame}{}{}", lath(300, 2000), tie(300));
+    let decks = format!(
+        "{frame}box('end wall', (100, 1080, 2400), at=(6000, 0, 0), material='GL24h', grounded=True)
+box('deck a', (2750, 920, 22), at=(0, 0, 2400), material='GL24h', tags=['deck'])
+box('deck b', (2950, 920, 22), at=(3150, 0, 2400), material='GL24h', tags=['deck'])
+joint('deck a', 'beam', kind='screw')
+joint('deck b', 'beam', kind='screw')
+"
+    );
+    let end = "joint('deck b', 'end wall', kind='screw')\n";
+    let bridge =
+        "box('deck tie', (700, 700, 22), at=(2600, 200, 2422), material='GL24h', tags=['deck'])
+joint('deck tie', 'deck a', kind='screw')
+joint('deck tie', 'deck b', kind='screw')
+";
+    let plane =
+        |sheets: &str, anchor: &str| format!("diaphragm(['{sheets}'], anchored_to=['{anchor}'])\n");
+    let whole = plane("deck", "end wall");
+    let placed = |y: i32| {
+        tied.replace(
+            "joint('lath 300', 'beam', kind='screw')",
+            &format!("joint('lath 300', 'beam', kind='screw', fasteners=[(325, {y}, 2375)])"),
+        )
+    };
+    let not_held = Some("not checked: no brace() holds beam by lath 300");
+    let mut wrong = Vec::new();
+    for (what, kind, before, after, says) in [
+        (
+            "deleted",
+            KIND,
+            format!("{laths}{top}"),
+            laths.clone(),
+            not_held,
+        ),
+        (
+            "anchored",
+            KIND,
+            format!("{laths}{top}"),
+            format!("{tied}{top}"),
+            None,
+        ),
+        // The geometry shows that it holds the edge.
+        (
+            "anchored and deleted",
+            KIND,
+            format!("{laths}{top}"),
+            tied.clone(),
+            None,
+        ),
+        (
+            "another lath declared instead",
+            KIND,
+            format!("{laths}{top}"),
+            format!("{laths}{}", brace("beam", "lath 2100", "top")),
+            not_held,
+        ),
+        (
+            "other edge deleted",
+            KIND,
+            format!("{low}{top}"),
+            low.clone(),
+            not_held,
+        ),
+        (
+            "edge put right",
+            KIND,
+            format!("{low}{top}"),
+            format!("{low}{}", brace("beam", "lath 300", "bottom")),
+            None,
+        ),
+        (
+            "both edges, the other one deleted",
+            KIND,
+            format!("{low}{top}{}", brace("beam", "lath 300", "bottom")),
+            format!("{low}{}", brace("beam", "lath 300", "bottom")),
+            not_held,
+        ),
+        (
+            "by nothing, deleted",
+            KIND,
+            format!("{tied}{}", brace("beam", "lath 30", "top")),
+            tied.clone(),
+            Some("not checked: no brace() holds beam"),
+        ),
+        (
+            "by nothing, put right",
+            KIND,
+            format!("{tied}{}", brace("beam", "lath 30", "top")),
+            format!("{tied}{top}"),
+            None,
+        ),
+        (
+            "of nothing, deleted",
+            KIND,
+            format!("{tied}{}", brace("baem", "lath 300", "top")),
+            tied.clone(),
+            Some("not checked: no brace() is by lath 300"),
+        ),
+        // Its bracing is not used, so leaving it out is what the hint asks for.
+        (
+            "column left out",
+            KIND,
+            format!("{tied}{}", brace("post b", "lath 300", "top")),
+            tied.clone(),
+            None,
+        ),
+        (
+            "no member, left out",
+            KIND,
+            format!("{tied}{}", brace("pad", "lath 300", "top")),
+            tied.clone(),
+            None,
+        ),
+        (
+            "deleted with its lath",
+            KIND,
+            format!("{laths}{top}"),
+            laths.replace(&lath(300, 2350), ""),
+            None,
+        ),
+        (
+            "diaphragm deleted",
+            KIND,
+            format!("{decks}{whole}"),
+            decks.clone(),
+            Some("not checked: no diaphragm() names deck a"),
+        ),
+        (
+            "diaphragm anchored",
+            KIND,
+            format!("{decks}{whole}"),
+            format!("{decks}{bridge}{end}{whole}"),
+            None,
+        ),
+        (
+            "sheet that reaches no anchor left out",
+            KIND,
+            format!("{decks}{end}{whole}"),
+            format!("{decks}{end}{}", plane("deck b", "end wall")),
+            Some("not checked: no diaphragm() names deck a"),
+        ),
+        (
+            "sheet that reaches no anchor joined",
+            KIND,
+            format!("{decks}{end}{whole}"),
+            format!("{decks}{end}{bridge}{whole}"),
+            None,
+        ),
+        (
+            "anchored to nothing, deleted",
+            KIND,
+            format!("{decks}{bridge}{end}{}", plane("deck", "end wal")),
+            format!("{decks}{bridge}{end}"),
+            Some("not checked: no diaphragm() names deck a"),
+        ),
+        (
+            "anchored to nothing, put right",
+            KIND,
+            format!("{decks}{bridge}{end}{}", plane("deck", "end wal")),
+            format!("{decks}{bridge}{end}{whole}"),
+            None,
+        ),
+        (
+            "of no sheet, deleted",
+            KIND,
+            format!("{decks}{end}{}", plane("dekc", "end wall")),
+            format!("{decks}{end}"),
+            Some("not checked: no diaphragm() is declared"),
+        ),
+        (
+            "fasteners no longer placed",
+            STRAY,
+            placed(500),
+            tied.clone(),
+            Some("not checked: no joint() of beam and lath 300 says where its fasteners are"),
+        ),
+        ("fastener moved", STRAY, placed(500), placed(80), None),
+        (
+            "joint of the fastener deleted",
+            STRAY,
+            placed(500),
+            tied.replace("joint('lath 300', 'beam', kind='screw')\n", ""),
+            None,
+        ),
+    ] {
+        // One the edit declares came with it.
+        for (from, to, says, side) in [(&before, &after, says, 1), (&after, &before, None, 0)] {
+            let rows = told(&between(from, to), kind);
+            let expected = match (says, side) {
+                (Some(_), _) => NotComparable,
+                (None, 1) => Removed,
+                (None, _) => Added,
+            };
+            let right = matches!(&rows[..], [(change, was, is)] if *change == expected
+                && if side == 1 { is } else { was } == says.unwrap_or_default());
+            if !right {
+                wrong.push((what, side, rows));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+
+    // The lath is called otherwise after the edit.
+    let renames = Renames::from([("lath 300".to_owned(), "batten".to_owned())]);
+    let called = |source: &str| report(&source.replace("'lath 300'", "'batten'"));
+    let loose = format!("{laths}{top}");
+    for (after, change) in [
+        (&laths, NotComparable),
+        (&format!("{tied}{top}"), Removed),
+        (&tied, Removed),
+    ] {
+        let changes = ReportChanges::between(&report(&loose), &renames, &called(after));
+        let rows = told(&changes, KIND);
+        assert_eq!(rows.len(), 1, "{changes:#?}");
+        assert_eq!(rows[0].0, change, "{rows:#?}");
+    }
+}
