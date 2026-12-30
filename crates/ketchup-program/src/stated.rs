@@ -3,7 +3,9 @@
 //! not put right: nothing looked (review run 1928: an edit that only deleted a
 //! failing `expect_motion()` read as one that cleared the way).
 
+mod cut;
 mod held;
+mod load;
 mod overlaps;
 mod settled;
 
@@ -11,9 +13,14 @@ use crate::Report;
 use crate::changes::unmeasured;
 use crate::clearance::{FREE_SPACE_OCCUPIED, FreeSpace};
 use crate::connectivity::{DISCONNECTED_GROUP, grouped, join, root};
+use crate::cutting::CUTTING_UNPLACED;
 use crate::declared_checks::{DeclaredChecks, NotMade, SheetLayer, no_longer_laid, not_made};
 use crate::eval::{is_whole_override, number_text};
 use crate::expect::{EXPECTATION_UNMEASURABLE, Expectation, Measure};
+use crate::loads::{
+    ANCHORAGE_SMALL, AREA_LOAD_EDGE_ON, DECLARED_BRACING_IGNORED, FASTENER_OFF_CONTACT,
+    JOINT_KIND_DOUBTFUL, JOINT_KIND_UNKNOWN, LOAD_UNASSIGNED, OWN_WEIGHT_UNCOUNTED,
+};
 use crate::model::ProgramModel;
 use crate::motion::{JOINT_OUT_OF_RANGE, MOTION_BLOCKED, covers};
 use crate::near_gap::{NEAR_GAP, StatedGaps, near_gap_mm};
@@ -83,6 +90,8 @@ pub(crate) struct Stated {
     gaps: StatedGaps,
     holds: held::Held,
     overlaps: overlaps::Overlaps,
+    cuts: cut::Cuts,
+    loads: load::Declared,
 }
 
 /// Whether a report without an issue looked for it.
@@ -148,6 +157,10 @@ pub(crate) enum Why {
         parts: String,
         by: Allowed,
     },
+    NotCut(cut::NotCut),
+    NotLoaded(load::NotLoaded),
+    /// The part a sheet may be laid out with either way round.
+    Turns(String),
 }
 
 impl fmt::Display for Why {
@@ -226,6 +239,12 @@ impl fmt::Display for Why {
             Self::OverlapAllowed { parts, by } => {
                 write!(f, "whether {parts} still overlap; {by}")
             }
+            Self::NotLoaded(why) => why.fmt(f),
+            Self::NotCut(why) => write!(f, "{why}, so no cutting plan lays it out"),
+            Self::Turns(part) => write!(
+                f,
+                "whether {part} fits with its grain along the sheet; nothing holds it that way"
+            ),
         }
     }
 }
@@ -277,6 +296,8 @@ impl Stated {
             gaps: StatedGaps::of(model),
             holds: held::Held::of(model),
             overlaps: overlaps::Overlaps::of(model),
+            cuts: cut::Cuts::of(model),
+            loads: load::Declared::of(model),
         }
     }
 
@@ -289,6 +310,8 @@ impl Stated {
         stated.gaps = self.gaps.called(&now);
         stated.holds = self.holds.called(&now);
         stated.overlaps = self.overlaps.called(&now);
+        stated.cuts = self.cuts.called(&now);
+        stated.loads = self.loads.called(&now);
         names(&mut stated.members);
         for motion in &mut stated.motions {
             names(&mut motion.moving);
@@ -690,6 +713,24 @@ pub(crate) fn looked(
             (here.holds).looked(&there.holds, part, &relations[side])
         }),
         COLLISION | PURCHASED_ASSEMBLY_CONTACT => here.overlaps.looked(&there.overlaps, pair[side]),
+        LOAD_UNASSIGNED
+        | OWN_WEIGHT_UNCOUNTED
+        | DECLARED_BRACING_IGNORED
+        | FASTENER_OFF_CONTACT
+        | AREA_LOAD_EDGE_ON
+        | ANCHORAGE_SMALL
+        | JOINT_KIND_DOUBTFUL
+        | JOINT_KIND_UNKNOWN => here.loads.looked(
+            &there.loads,
+            told,
+            parts,
+            [reports[side], reports[1 - side]],
+            [&here.members, &there.members],
+            later,
+        ),
+        CUTTING_UNPLACED => (parts.first()).map_or(Looked::Yes, |part| {
+            here.cuts.looked(&there.cuts, part, later)
+        }),
         PARAM_OUT_OF_RANGE => param(reports[side], reports[1 - side], told),
         JOINT_OUT_OF_RANGE => here.position(there, told),
         NEAR_GAP => near_gap(here, &reports[side].issues, parts, pair[side]),

@@ -4931,3 +4931,304 @@ fn a_condition_that_can_no_longer_be_measured_is_not_told_as_put_right() {
         "{rows:#?}"
     );
 }
+
+/// Review run 1999: a piece that fitted no stock read as put right by an edit that
+/// only deleted the `stock()`.
+#[test]
+fn a_piece_no_longer_laid_on_stock_is_not_told_as_put_right() {
+    use ChangeKind::{Added, NotComparable, Removed};
+    const KIND: &str = "cutting_unplaced";
+    let bar = |stock: &str, length: i32, more: &str| {
+        format!("{stock}box('b', ({length}, 60, 120), material='KVH', grounded=True{more})\n")
+    };
+    let kvh = "bar_stock('KVH', [6000], kerf=4)\n";
+    let long = bar(kvh, 6500, "");
+    let sheet = |stock: &str, attributes: &str| {
+        format!("{stock}box('b', (2300, 1200, 15), material='OSB', grounded=True{attributes})\n")
+    };
+    let (grained, plain) = (
+        "sheet_stock('OSB', [(2500, 1250)], grain=True)\n",
+        "sheet_stock('OSB', [(2500, 1250)])\n",
+    );
+    let across = ", attributes={'grain': 'y'}";
+    let laid = sheet(grained, across);
+    let no_stock =
+        "not checked: no stock() is declared for \"KVH\", so no cutting plan lays it out";
+    let not_made = "not checked: the part is bought or left out of production(), so no cutting plan lays it out";
+    let turns =
+        "not checked: whether b fits with its grain along the sheet; nothing holds it that way";
+    let made = "production(tags=['made'])\nbox('x', (10, 10, 10), at=(0, 900, 0), grounded=True, tags=['made'])\n";
+    let mut wrong = Vec::new();
+    for (what, before, after, says) in [
+        ("stock deleted", &long, bar("", 6500, ""), Some(no_stock)),
+        (
+            "stock deleted, and shorter",
+            &long,
+            bar("", 5500, ""),
+            Some(no_stock),
+        ),
+        (
+            "of a material without stock",
+            &long,
+            long.replace("material='KVH'", "material='C24'"),
+            Some("not checked: no stock() is declared for \"C24\", so no cutting plan lays it out"),
+        ),
+        (
+            "of no material",
+            &long,
+            long.replace("material='KVH', ", ""),
+            Some("not checked: the part has no material, so no cutting plan lays it out"),
+        ),
+        (
+            "left out of production",
+            &long,
+            format!("{made}{long}"),
+            Some(not_made),
+        ),
+        (
+            "bought",
+            &long,
+            bar(kvh, 6500, ", attributes={'designation': 'beam'}"),
+            Some(not_made),
+        ),
+        (
+            "longer stock",
+            &long,
+            bar(&kvh.replace("6000", "7000"), 6500, ""),
+            None,
+        ),
+        ("shorter", &long, bar(kvh, 5500, ""), None),
+        ("grain not kept", &laid, sheet(plain, across), Some(turns)),
+        ("no grain", &laid, sheet(grained, ""), Some(turns)),
+        (
+            "grain the other way",
+            &laid,
+            sheet(grained, ", attributes={'grain': 'x'}"),
+            None,
+        ),
+        (
+            "larger sheets",
+            &laid,
+            sheet(&grained.replace("1250", "2400"), across),
+            None,
+        ),
+    ] {
+        // Asked to keep the grain, a piece fails by the edit; put on stock at last,
+        // it may have been too long before.
+        let back = says.filter(|says| *says != turns);
+        for (from, to, says, side) in [(before, &after, says, 1), (&after, before, back, 0)] {
+            let rows = told(&between(from, to), KIND);
+            let expected = match (says, side) {
+                (Some(_), _) => NotComparable,
+                (None, 1) => Removed,
+                (None, _) => Added,
+            };
+            let right = matches!(&rows[..], [(change, was, is)] if *change == expected
+                && if side == 1 { is } else { was } == says.unwrap_or_default());
+            if !right {
+                wrong.push((what, side, rows));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+
+    // The part is called otherwise after the edit, or before it.
+    let renames = Renames::from([("b".to_owned(), "c".to_owned())]);
+    let called = |source: &str| report(&source.replace("box('b'", "box('c'"));
+    for (before, after) in [
+        (&long, bar("", 6500, "")),
+        (&bar("", 6500, ""), long.clone()),
+    ] {
+        let changes = ReportChanges::between(&report(before), &renames, &called(&after));
+        let rows = told(&changes, KIND);
+        assert_eq!(rows.len(), 1, "{changes:#?}");
+        assert_eq!(rows[0].0, NotComparable, "{rows:#?}");
+    }
+    // A part that is gone is cut from nothing.
+    let other = "box('x', (10, 10, 10), at=(0, 900, 0), grounded=True)\n";
+    let gone = told(&between(&format!("{long}{other}"), other), KIND);
+    assert_eq!(gone.len(), 1, "{gone:#?}");
+    assert_eq!(gone[0].0, Removed, "{gone:#?}");
+}
+
+/// Review run 1999: so did a problem of the loads by an edit that only deleted
+/// what declared them.
+#[test]
+fn a_load_no_longer_declared_is_not_told_as_put_right() {
+    use ChangeKind::{Added, NotComparable, Removed};
+    let path = "load_path(only=['frame'], carriers=['pad'])\n";
+    let weight = "self_weight(['frame', 'steel'])\n";
+    let point = "area_load('point', kind='imposed', kn_m2=2, on=['pad'], source='test')\n";
+    let beam = "material_weight('steel', kg_m3=7850, source='test')
+timber_design({'C24': 'C24'})
+box('post a', (100, 100, 2000), material='C24', grounded=True)
+box('post b', (100, 100, 2000), at=(3900, 0, 0), material='C24', grounded=True)
+box('beam', (4000, 100, 160), at=(0, 0, 2000), material='C24', tags=['frame'])
+";
+    let block =
+        "box('block', (100, 637, 1000), at=(1950, 0, 1000), material='steel', tags=['steel'])\n";
+    let hung = format!("{path}{weight}{beam}{block}");
+    let edge = "box('pad', (300, 40, 50), at=(1800, 20, 2160), material='C24', tags=['pad'])\n";
+    let on_edge = format!("{path}{weight}{point}{beam}{edge}");
+    // Braced by a batten from a block smaller than it is deep.
+    let small = format!(
+        "{path}{point}timber_design({{'GL24h': 'GL24h'}})
+box('post a', (100, 80, 2000), material='GL24h', grounded=True)
+box('post b', (100, 80, 2000), at=(5800, 0, 0), material='GL24h', grounded=True)
+box('beam', (5900, 80, 400), at=(0, 0, 2000), material='GL24h', tags=['frame'])
+box('pad', (300, 80, 50), at=(2800, 0, 2400), material='GL24h', tags=['pad'])
+box('wall', (50, 10, 10), at=(500, 1000, 2390), material='GL24h', grounded=True)
+box('batten', (50, 1100, 50), at=(500, 0, 2400), material='GL24h')
+joint('batten', 'wall', kind='screw')
+joint('batten', 'beam', kind='screw')
+box('stand', (5900, 600, 2390), at=(0, 800, 0), material='GL24h', grounded=True)
+joint('wall', 'stand', kind='screw')
+"
+    );
+    let no_path = "not checked: no load_path() is declared, so no loads are calculated";
+    let mut wrong = Vec::new();
+    for (what, kind, before, after, says, back) in [
+        (
+            "path deleted",
+            "load_unassigned",
+            &hung,
+            hung.replace(path, ""),
+            Some(no_path),
+            Some(no_path),
+        ),
+        (
+            "weight of the block deleted",
+            "load_unassigned",
+            &hung,
+            hung.replace(", 'steel'])\nm", "])\nm"),
+            Some("not checked: no self_weight() or area_load() loads block"),
+            None,
+        ),
+        (
+            "all weight deleted",
+            "load_unassigned",
+            &hung,
+            hung.replace(weight, ""),
+            Some("not checked: no self_weight() or area_load() loads block"),
+            None,
+        ),
+        (
+            "joined",
+            "load_unassigned",
+            &hung,
+            format!("{hung}joint('block', 'beam', kind='screw')\n"),
+            None,
+            None,
+        ),
+        (
+            "area load deleted",
+            "area_load_edge_on",
+            &on_edge,
+            on_edge.replace(point, ""),
+            Some("not checked: the area load \"point\" is not stated"),
+            None,
+        ),
+        (
+            "path of the pad deleted",
+            "area_load_edge_on",
+            &on_edge,
+            on_edge.replace(path, ""),
+            Some(no_path),
+            Some(no_path),
+        ),
+        (
+            "laid flat",
+            "area_load_edge_on",
+            &on_edge,
+            on_edge.replace("(300, 40, 50)", "(300, 80, 50)"),
+            None,
+            None,
+        ),
+        (
+            "load put on a flat board",
+            "area_load_edge_on",
+            &on_edge,
+            on_edge.replace("on=['pad']", "on=['slab']")
+                + "box('slab', (300, 100, 20), at=(500, 0, 2160), material='C24', tags=['slab'])\n",
+            None,
+            None,
+        ),
+        (
+            "beam no member",
+            "anchorage_small",
+            &small,
+            small.replace("only=['frame']", "only=['pad']"),
+            Some("not checked: beam is in no load_path()"),
+            None,
+        ),
+        (
+            "a larger anchorage",
+            "anchorage_small",
+            &small,
+            small
+                .replace(
+                    "(50, 10, 10), at=(500, 1000, 2390)",
+                    "(50, 10, 800), at=(500, 1000, 1600)",
+                )
+                .replace("(5900, 600, 2390)", "(5900, 600, 1600)"),
+            None,
+            None,
+        ),
+    ] {
+        for (from, to, says, side) in [(before, &after, says, 1), (&after, before, back, 0)] {
+            let rows = told(&between(from, to), kind);
+            let expected = match (says, side) {
+                (Some(_), _) => NotComparable,
+                (None, 1) => Removed,
+                (None, _) => Added,
+            };
+            let right = matches!(&rows[..], [(change, was, is)] if *change == expected
+                && if side == 1 { is } else { was } == says.unwrap_or_default());
+            if !right {
+                wrong.push((what, side, rows));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+
+    // The part is called otherwise after the edit.
+    let renames = Renames::from([("block".to_owned(), "crate".to_owned())]);
+    let called = |source: &str| report(&source.replace("box('block'", "box('crate'"));
+    let unloaded = hung.replace(weight, "self_weight(['frame'])\n");
+    let joined = format!("{hung}joint('crate', 'beam', kind='screw')\n");
+    for (after, change) in [(&unloaded, NotComparable), (&joined, Removed)] {
+        let changes = ReportChanges::between(&report(&hung), &renames, &called(after));
+        let rows = told(&changes, "load_unassigned");
+        assert_eq!(rows.len(), 1, "{changes:#?}");
+        assert_eq!(rows[0].0, change, "{rows:#?}");
+    }
+
+    // `run` of these tests leaves out every weight not counted.
+    let light = format!(
+        "{path}{point}{beam}box('pad', (300, 100, 50), at=(1800, 0, 2160), material='C24', tags=['pad'])\n"
+    );
+    let direct = |source: &str| {
+        ketchup_program::run("changes.star", source, &BTreeMap::new())
+            .unwrap()
+            .1
+    };
+    let left_out = "not checked: weight_left_out() leaves out the own weight of beam";
+    for (after, change, says) in [
+        (
+            format!("{light}weight_left_out(['frame', 'pad'], reason='test')\n"),
+            NotComparable,
+            left_out,
+        ),
+        (
+            format!("{light}self_weight(['frame', 'pad'])\n"),
+            Removed,
+            "",
+        ),
+        (light.replace(path, ""), NotComparable, no_path),
+    ] {
+        let changes = ReportChanges::between(&direct(&light), &Renames::new(), &direct(&after));
+        let rows = told(&changes, "own_weight_uncounted");
+        assert_eq!(rows.len(), 1, "{changes:#?}");
+        assert_eq!((rows[0].0, rows[0].2.as_str()), (change, says), "{rows:#?}");
+    }
+}
