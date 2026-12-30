@@ -260,6 +260,79 @@ fn a_renamed_part_keeps_its_relations() {
     assert_eq!(changes.relations, []);
 }
 
+/// Review run 1985: `continue_part()` names the shared member alone, and its
+/// copies are called after it, so each read as a gap put right and a new one.
+#[test]
+fn a_renamed_member_keeps_what_its_copies_had() {
+    let source = |shelf: &str| {
+        format!(
+            "a = box('side', (18, 300, 700), grounded=True)
+b = {shelf}
+c = component('cab', [a, b])
+i = instance('copy', c, at=(2000, 0, 0))
+o = component('row', [c, i])
+instance('far', o, at=(0, 3000, 0))
+"
+        )
+    };
+    let was = report(&source("box('shelf', (600, 300, 18), at=(18.5, 0, 300))"));
+    let after = |x: &str| {
+        let board = format!("box('board', (600, 300, 18), at=({x}, 0, 300))");
+        let source = source(&format!("continue_part({board}, was='shelf')"));
+        let (evaluated, after) = run("changes.star", &source, &BTreeMap::new()).unwrap();
+        let renames = renamed_by(Renames::new(), &evaluated.model);
+        (
+            renames.clone(),
+            ReportChanges::between(&was, &renames, &after),
+        )
+    };
+    let copies = ["", "copy/", "far/", "far/copy/"];
+    assert!(
+        copies.iter().all(|copy| was.issues.iter().any(|issue| {
+            issue.kind == "near_gap" && issue.parts.contains(&format!("{copy}shelf"))
+        })),
+        "{:#?}",
+        was.issues
+    );
+
+    let (renames, renamed) = after("18.5");
+    // A later edit renames it once more: the first report still knows each copy.
+    let again = source("continue_part(box('plank', (600, 300, 18)), was='board')");
+    let (again, _) = run("changes.star", &again, &BTreeMap::new()).unwrap();
+    let renames = renamed_by(renames, &again.model);
+    for copy in copies {
+        assert_eq!(renames[&format!("{copy}shelf")], format!("{copy}plank"));
+    }
+    assert_eq!(renamed.relations, []);
+    assert!(
+        renamed
+            .issues
+            .iter()
+            .all(|issue| issue.change == ChangeKind::Changed),
+        "{:#?}",
+        renamed.issues
+    );
+
+    // Renamed and moved, every copy tells its own gap once, with both numbers.
+    let (_, moved) = after("18.3");
+    assert_eq!(
+        moved.relations.len(),
+        copies.len(),
+        "{:#?}",
+        moved.relations
+    );
+    for copy in copies {
+        let pair = [format!("{copy}board"), format!("{copy}side")];
+        let row = of(&moved.relations, &[&pair[0], &pair[1]]);
+        assert_eq!(row.change, ChangeKind::Changed);
+        let gap = |side: &Option<serde_json::Value>| side.as_ref().unwrap()["gap_mm"].clone();
+        assert_eq!(
+            (gap(&row.before), gap(&row.after)),
+            (json!(0.5), json!(0.3))
+        );
+    }
+}
+
 /// A pair read off the boxes and then measured on the solids differs without
 /// any edit: it is told apart from what the edit did.
 #[test]

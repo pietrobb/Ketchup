@@ -2339,6 +2339,24 @@ impl ProgramModel {
             .collect()
     }
 
+    /// Adds to `names`, which gives parts of this model another name, that of
+    /// each of their copies: `instance()` calls a copy after its member.
+    pub fn name_copies(&self, names: &mut BTreeMap<String, String>) {
+        // Instances are in declaration order, so an enclosing one sees those inside it.
+        for instance in &self.instances {
+            let copies: Vec<_> = (self.components.iter())
+                .filter(|component| component.name == instance.component)
+                .flat_map(|component| &component.parts)
+                .filter_map(|part| names.get_key_value(&part.name))
+                .map(|(name, other)| {
+                    let copy = |name| format!("{}/{name}", instance.name);
+                    (copy(name), copy(other))
+                })
+                .collect();
+            names.extend(copies);
+        }
+    }
+
     /// Whether the part is made: it carries a tag of `production()`, or the
     /// program declares no production scope.
     #[must_use]

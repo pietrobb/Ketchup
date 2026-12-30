@@ -100,14 +100,17 @@ pub struct ReportChanges {
 /// The names parts of an earlier report have now, by the name they had.
 pub type Renames = BTreeMap<String, String>;
 
-/// `renames` followed by those `model` declares with `continue_part()`.
+/// `renames` followed by those `model` declares with `continue_part()`, which
+/// rename the copies of a shared member with it.
 #[must_use]
 pub fn renamed_by(mut renames: Renames, model: &ProgramModel) -> Renames {
-    for (now, was) in &model.continuations {
-        for name in renames.values_mut().filter(|name| *name == was) {
-            name.clone_from(now);
+    let mut continued = model.continuations.clone();
+    model.name_copies(&mut continued);
+    for (now, was) in continued {
+        for name in renames.values_mut().filter(|name| **name == was) {
+            name.clone_from(&now);
         }
-        renames.entry(was.clone()).or_insert_with(|| now.clone());
+        renames.entry(was).or_insert(now);
     }
     renames
 }
