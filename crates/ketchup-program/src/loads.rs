@@ -27,7 +27,7 @@ use crate::validate::{Issue, Severity};
 use anchorage::{Anchorage, Footing, across_beyond, beyond_side, reaches_beyond, weaker};
 use beam::{LastBearing, support_shares};
 use brace::fasteners_between;
-pub use brace::{Brace, BraceAnchorage, IgnoredBracing};
+pub use brace::{Brace, BraceAnchorage, DeclaredBrace, Diaphragm, IgnoredBracing};
 use ketchup_geometry::linalg::{self, cross, dot, length, sub};
 use ketchup_model::tolerance::CONTACT_FIT_MM;
 pub use own_weight::{MaterialWeight, OWN_WEIGHT_UNCOUNTED, OwnWeight, WeightLeftOut};
@@ -274,31 +274,6 @@ pub struct DoubtfulSupport {
     pub on: Option<String>,
     /// As the `missing` of every part and joint whose loads it leaves open.
     pub reason: String,
-}
-
-/// A part declared to hold members' edge sideways (`brace()`, review
-/// 2026-11-08 §5.1): it holds each member it is fastened to by a joint that
-/// fastens, on `edge`, every `spacing_mm` along where it crosses the member,
-/// or at the joint's fasteners there (the middle when it names none), when it
-/// is grounded, in an anchored diaphragm or fastened to a grounded part.
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-pub struct DeclaredBrace {
-    pub members: Vec<String>,
-    pub by: Vec<String>,
-    /// `top` or `bottom`.
-    pub edge: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub spacing_mm: Option<f64>,
-}
-
-/// Sheets declared to act as one stiff plane anchored to grounded parts
-/// (`diaphragm()`, review 2026-11-08 §5.1): each sheet holds the members it
-/// is fastened to as if it reached the anchorage itself, when every part of
-/// `anchored_to` is grounded and fastened to one of the sheets.
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-pub struct Diaphragm {
-    pub sheets: Vec<String>,
-    pub anchored_to: Vec<String>,
 }
 
 /// A joint of `parts` whose `kind` the catalogue does not know (review

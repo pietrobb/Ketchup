@@ -52,6 +52,31 @@ pub struct BraceAnchorage {
     pub force_n: Option<f64>,
 }
 
+/// A part declared to hold members' edge sideways (`brace()`, review
+/// 2026-11-08 §5.1): it holds each member it is fastened to by a joint that
+/// fastens, on `edge`, every `spacing_mm` along where it crosses the member,
+/// or at the joint's fasteners there (the middle when it names none), when it
+/// is grounded, in an anchored diaphragm or fastened to a grounded part.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct DeclaredBrace {
+    pub members: Vec<String>,
+    pub by: Vec<String>,
+    /// `top` or `bottom`.
+    pub edge: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spacing_mm: Option<f64>,
+}
+
+/// Sheets declared to act as one stiff plane anchored to grounded parts
+/// (`diaphragm()`, review 2026-11-08 §5.1): each sheet holds the members it
+/// is fastened to as if it reached the anchorage itself, when every part of
+/// `anchored_to` is grounded and fastened to one of the sheets.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct Diaphragm {
+    pub sheets: Vec<String>,
+    pub anchored_to: Vec<String>,
+}
+
 /// A declared brace or diaphragm that holds nothing, why, and what to do about
 /// that reason (review 2026-11-09 PG-310: one hint for every reason).
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
