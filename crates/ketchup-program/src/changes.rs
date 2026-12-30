@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod issues;
 mod joint_names;
+mod messages;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]

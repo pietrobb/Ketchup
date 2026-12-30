@@ -276,8 +276,8 @@ instance('far', o, at=(0, 3000, 0))
         )
     };
     let was = report(&source("box('shelf', (600, 300, 18), at=(18.5, 0, 300))"));
-    let after = |x: &str| {
-        let board = format!("box('board', (600, 300, 18), at=({x}, 0, 300))");
+    let after = |name: &str, x: &str| {
+        let board = format!("box('{name}', (600, 300, 18), at=({x}, 0, 300))");
         let source = source(&format!("continue_part({board}, was='shelf')"));
         let (evaluated, after) = run("changes.star", &source, &BTreeMap::new()).unwrap();
         let renames = renamed_by(Renames::new(), &evaluated.model);
@@ -295,7 +295,10 @@ instance('far', o, at=(0, 3000, 0))
         was.issues
     );
 
-    let (renames, renamed) = after("18.5");
+    // Also under a name that comes after that of the side in every list.
+    let (_, last) = after("top", "18.5");
+    assert_eq!(last, ReportChanges::default());
+    let (renames, renamed) = after("board", "18.5");
     // A later edit renames it once more: the first report still knows each copy.
     let again = source("continue_part(box('plank', (600, 300, 18)), was='board')");
     let (again, _) = run("changes.star", &again, &BTreeMap::new()).unwrap();
@@ -303,18 +306,10 @@ instance('far', o, at=(0, 3000, 0))
     for copy in copies {
         assert_eq!(renames[&format!("{copy}shelf")], format!("{copy}plank"));
     }
-    assert_eq!(renamed.relations, []);
-    assert!(
-        renamed
-            .issues
-            .iter()
-            .all(|issue| issue.change == ChangeKind::Changed),
-        "{:#?}",
-        renamed.issues
-    );
+    assert_eq!(renamed, ReportChanges::default());
 
     // Renamed and moved, every copy tells its own gap once, with both numbers.
-    let (_, moved) = after("18.3");
+    let (_, moved) = after("board", "18.3");
     assert_eq!(
         moved.relations.len(),
         copies.len(),
@@ -330,7 +325,105 @@ instance('far', o, at=(0, 3000, 0))
             (gap(&row.before), gap(&row.after)),
             (json!(0.5), json!(0.3))
         );
+        let row = of(&moved.issues, &[&pair[0], &pair[1]]);
+        let says = |side: &Option<serde_json::Value>, name: &str, mm: &str| {
+            let text = side.as_ref().unwrap().as_str().unwrap();
+            assert!(
+                text.contains(name) && text.contains(&format!("{mm} mm apart")),
+                "{text}"
+            );
+        };
+        assert_eq!(
+            (row.about.as_str(), row.change),
+            ("near_gap", ChangeKind::Changed)
+        );
+        says(&row.before, &format!("{copy}shelf"), "0.5");
+        says(&row.after, &format!("{copy}board"), "0.3");
     }
+    assert_eq!(moved.issues.len(), copies.len(), "{:#?}", moved.issues);
+}
+
+/// Review run 1991: an issue that lists parts lists them by name, so a new name
+/// moves the part in the list. Which parts are together is still told.
+#[test]
+fn a_renamed_part_in_a_list_of_an_issue_is_no_change() {
+    let between = |before: &str, after: &str| {
+        let (evaluated, is) = run("changes.star", after, &BTreeMap::new()).unwrap();
+        let renames = renamed_by(Renames::new(), &evaluated.model);
+        ReportChanges::between(&report(before), &renames, &is)
+    };
+    let beam = "load_path(only=['frame'])
+box('b', (100, 100, 2000), at=(2900, 0, 0), tags=['frame'])
+box('beam', (2800, 100, 200), at=(100, 0, 1800), tags=['frame'])
+";
+    let was = format!("{beam}box('a', (100, 100, 2000), tags=['frame'])\n");
+    let post = "continue_part(box('side', (100, 100, 2000), tags=['frame']), was='a')\n";
+    let told = (report(&was).issues.iter())
+        .find(|issue| issue.kind == "member_not_carried")
+        .unwrap()
+        .message
+        .clone();
+    // The message has the new name in it as a word too.
+    assert!(told.contains("only touches a, b from the side"), "{told}");
+    assert_eq!(
+        between(&was, &format!("{beam}{post}")),
+        ReportChanges::default()
+    );
+
+    // A motion called after the part, whose name is that of its condition too.
+    let door = |part: &str, name: &str, end: u32| {
+        format!(
+            "side = box('side', (10, 10, 10), grounded=True)
+door = {part}
+joint(door, side, kind='motion', name='swing {name}', motion=slide((1, 0, 0), 0, 100))
+expect_motion('swing {name}', end={end})
+"
+        )
+    };
+    let was = door("box('door', (10, 10, 10), at=(50, 0, 0))", "door", 100);
+    let leaf = "continue_part(box('leaf', (10, 10, 10), at=(50, 0, 0)), was='door')";
+    assert!((report(&was).issues.iter()).any(|issue| issue.kind == "motion_unverified"));
+    assert_eq!(
+        between(&was, &door(leaf, "leaf", 100)),
+        ReportChanges::default()
+    );
+    let shorter = between(&was, &door(leaf, "leaf", 90));
+    let told: Vec<_> = (shorter.issues.iter())
+        .map(|row| {
+            (
+                row.about.as_str(),
+                row.before.is_some(),
+                row.after.is_some(),
+            )
+        })
+        .collect();
+    assert_eq!(told, [("motion_unverified", true, true)], "{shorter:#?}");
+
+    // Two pairs of blocks, one of which is called otherwise and changes sides.
+    let blocks = |c: &str, [b, d]: [u32; 2]| {
+        format!(
+            "g = [box('a', (10, 10, 10)), box('b', (10, 10, 10), at=({b}, 0, 0)), {c},
+    box('d', (10, 10, 10), at=({d}, 0, 0))]
+group('set', g)
+"
+        )
+    };
+    let was = blocks("box('c', (10, 10, 10), at=(100, 0, 0))", [10, 110]);
+    let named = "continue_part(box('z', (10, 10, 10), at=(100, 0, 0)), was='c')";
+    assert_eq!(
+        between(&was, &blocks(named, [10, 110])),
+        ReportChanges::default()
+    );
+    let swapped = between(&was, &blocks(named, [110, 10]));
+    let row = (swapped.issues.iter())
+        .find(|issue| issue.about == "disconnected_group")
+        .unwrap_or_else(|| panic!("{swapped:#?}"));
+    let says = |side: &Option<serde_json::Value>, sets: &str| {
+        let text = side.as_ref().unwrap().as_str().unwrap();
+        assert!(text.ends_with(sets), "{text}");
+    };
+    says(&row.before, "[a, b]; [c, d]");
+    says(&row.after, "[a, d]; [b, z]");
 }
 
 /// A pair read off the boxes and then measured on the solids differs without
@@ -3775,9 +3868,13 @@ b = box('b', (100, 100, 100), at=(102, 0, 0), grounded=True, tags=['shelf'])
     // The name a joint is given holds those of its parts, which the edit changed.
     let renames = Renames::from([("b".to_owned(), "c".to_owned())]);
     let renamed = |source: &str| source.replace("box('b'", "box('c'");
+    assert_eq!(
+        ReportChanges::between(&report(&glued), &renames, &report(&renamed(&glued))),
+        ReportChanges::default()
+    );
     let wider = with(&joint(", max_gap=2"));
     for (after, change) in [
-        (glued.clone(), Changed),
+        (glued.replace("(102,", "(103,"), Changed),
         (glued.replace("(102,", "(100,"), Removed),
         (wider.clone(), NotComparable),
         (wider.replace("(102,", "(100,"), Removed),
