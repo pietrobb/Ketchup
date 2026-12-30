@@ -237,9 +237,14 @@ impl KetchupApp {
         source: &CopySource,
         map: Transform,
     ) -> Result<CopyRoots, Rejection> {
-        let CopiesPlan { commands, copies } = self.planned_copies(source, &[map])?;
+        let CopiesPlan {
+            commands,
+            copies,
+            originals,
+        } = self.planned_copies(source, &[map])?;
         self.apply_batch_with_work_recovery(&CommandBatch::new(commands))
             .map_err(|error| failed("copy.commit", error))?;
+        self.keep_originals_of_copies(source.snapshot(), &originals);
         self.last_copy(copies)
     }
 
@@ -465,10 +470,14 @@ impl KetchupApp {
             .document
             .tip_replacement_parent()
             .map_err(|error| failed("copy.again", error))?;
-        let CopiesPlan { commands, copies } =
-            plan_copies(parent.snapshot(), &copied.source, &maps, copied.open_group)
-                .map_err(|refusal| self.copy_refusal(copied.source.snapshot(), refusal))?;
+        let CopiesPlan {
+            commands,
+            copies,
+            originals,
+        } = plan_copies(parent.snapshot(), &copied.source, &maps, copied.open_group)
+            .map_err(|refusal| self.copy_refusal(copied.source.snapshot(), refusal))?;
         self.commit_transform_correction(&parent, CommandBatch::new(commands))?;
+        self.keep_originals_of_copies(copied.source.snapshot(), &originals);
         let last = self.last_copy(copies)?;
         Ok(self.select_copy(&copied.source, &last, Some(&copied.grabbed)))
     }
@@ -645,7 +654,7 @@ fn step_beside(step: f64) -> Result<Transform, Rejection> {
 }
 
 /// Whether parts of one shape placed by `a` and `b` lie in each other.
-fn same_place(a: Transform, b: Transform) -> bool {
+pub(super) fn same_place(a: Transform, b: Transform) -> bool {
     let entries = a.matrix().iter().zip(b.matrix());
     entries.fold(0.0_f64, |most, (a, b)| most.max((a - b).abs())) <= DEFAULT_LINEAR_TOLERANCE_MM
 }

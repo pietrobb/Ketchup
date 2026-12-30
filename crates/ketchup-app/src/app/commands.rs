@@ -679,10 +679,18 @@ impl KetchupApp {
                 }
                 // Undo and Redo go to a revision made before.
                 let made = self.document_revision() >= next;
+                let moved = if made {
+                    super::moved_parts::moved_parts(&edited, &self.document.current())
+                } else {
+                    BTreeMap::new()
+                };
                 if by_hand && made {
                     self.part_cards_follow_edit(&edited);
                 }
-                self.typed_notes_follow_step(&edited, made);
+                if made {
+                    self.copied_parts_follow_edit(&edited, &moved);
+                }
+                self.typed_notes_follow_step(&edited, &moved, made);
                 if noticed.is_some() {
                     self.keep_notice_of_corrected_edit(noticed);
                 }

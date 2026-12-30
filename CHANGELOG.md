@@ -10,6 +10,12 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   for that body. Until now the note was lost.
 - A part drawn after another was undone, deleted or used up no longer shows the note typed for
   that one. Undo and Redo tell each its own note.
+- A copy of a described part made with **Duplicate**, **Paste**, **Mirror**, a pattern or a
+  copying **Move** or **Rotate** tells what the part and its openings are for, as the original
+  does. Until now it said that nothing describes it.
+- A described part put into a component with **Make component**, or taken out of one with
+  **Ungroup**, still tells what the part and its openings are for, and keeps the note typed for it.
+  Until now it said that nothing describes it.
 - An edit of a program that deletes a failing `check()`, or `dowels()`, `arunda()` or
   `connector()` that did not fit, is no longer told as one that put it right: the answer says that
   it is not called for these parts any more. So it does for a `buildup()` whose plate is too short

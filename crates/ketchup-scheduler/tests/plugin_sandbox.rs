@@ -19,6 +19,9 @@ const DEFINITION: DefinitionId = DefinitionId(10);
 const PROFILE: FeatureId = FeatureId(11);
 const EXTRUSION: FeatureId = FeatureId(12);
 const PRINCIPAL: u64 = 7001;
+/// The time of a run that is to end by itself: Python alone can take more than
+/// 5 s to start on a loaded machine, and the run returns as soon as it is done.
+const PATIENT: Duration = Duration::from_secs(60);
 
 fn dimension(token: &str, value: f64) -> Dimension {
     Dimension::new(token, value).unwrap()
@@ -121,7 +124,7 @@ fn run_example(
         ],
         &store.current(),
         grant,
-        Duration::from_secs(5),
+        PATIENT,
         &AtomicBool::new(false),
     )
 }
@@ -168,7 +171,7 @@ fn host_max_query_state_fits_the_declared_response_line() {
         &[OsString::from("-c"), OsString::from(script)],
         &store.current(),
         pilot_grant(PluginLimits::HOST_MAX),
-        Duration::from_secs(5),
+        PATIENT,
         &AtomicBool::new(false),
     )
     .unwrap();
@@ -180,37 +183,44 @@ fn host_max_query_state_fits_the_declared_response_line() {
 #[test]
 fn host_max_response_honors_timeout_when_plugin_stops_reading() {
     let _turn = crate::integration_support::file_turn();
-    let store = host_max_store();
-    let directory = tempfile::tempdir().unwrap();
-    let stopped_reading = directory.path().join("stopped-reading");
-    let script = "import pathlib,sys,time\nprint('HELLO\\tketchup.plugin.v1\\torg.ketchup.backpressure\\t1.0.0\\t7001\\tquery.agent-state.v1\\t1\\t65536\\t1', flush=True)\nsys.stdin.readline()\nprint('QUERY\\tAGENT_STATE', flush=True)\npathlib.Path(sys.argv[1]).touch()\ntime.sleep(30)";
-    let (sender, receiver) = mpsc::channel();
-    let marker = stopped_reading.clone().into_os_string();
-    std::thread::spawn(move || {
-        let result = run_plugin_process(
-            python(),
-            &[OsString::from("-c"), OsString::from(script), marker],
-            &store.current(),
-            pilot_grant(PluginLimits::HOST_MAX),
-            // Long enough to reach the blocked response even with slow startup.
-            Duration::from_secs(3),
-            &AtomicBool::new(false),
-        );
-        if sender.send(result).is_err() {
-            // The test has stopped waiting and reports the timeout.
-        }
-    });
+    let script = "import pathlib,sys,time\nprint('HELLO\\tketchup.plugin.v1\\torg.ketchup.backpressure\\t1.0.0\\t7001\\tquery.agent-state.v1\\t1\\t65536\\t1', flush=True)\nsys.stdin.readline()\nprint('QUERY\\tAGENT_STATE', flush=True)\npathlib.Path(sys.argv[1]).touch()\ntime.sleep(300)";
+    // A short deadline is enough where Python starts at once; where it passes
+    // before the plugin blocks the response, a patient one follows.
+    for timeout in [Duration::from_secs(3), PATIENT] {
+        let store = host_max_store();
+        let directory = tempfile::tempdir().unwrap();
+        let stopped_reading = directory.path().join("stopped-reading");
+        let (sender, receiver) = mpsc::channel();
+        let marker = stopped_reading.clone().into_os_string();
+        std::thread::spawn(move || {
+            let result = run_plugin_process(
+                python(),
+                &[OsString::from("-c"), OsString::from(script), marker],
+                &store.current(),
+                pilot_grant(PluginLimits::HOST_MAX),
+                timeout,
+                &AtomicBool::new(false),
+            );
+            if sender.send(result).is_err() {
+                // The test has stopped waiting and reports the timeout.
+            }
+        });
 
-    // A host still blocked on the write would only return when the plugin
-    // exits after 30 s; a responsive host returns shortly after its deadline.
-    let result = receiver
-        .recv_timeout(Duration::from_secs(10))
-        .expect("plugin host remained blocked writing a bounded response after its deadline");
-    assert!(matches!(result, Err(PluginHostError::TimedOut)));
-    assert!(
-        stopped_reading.exists(),
-        "the deadline expired before the plugin blocked the host response"
-    );
+        // A host still blocked on the write would only return when the plugin
+        // exits after 300 s. The deadline counts from the started process, so
+        // the wait leaves time for starting it.
+        let result = receiver
+            .recv_timeout(timeout + PATIENT)
+            .expect("plugin host remained blocked writing a bounded response after its deadline");
+        assert!(
+            matches!(result, Err(PluginHostError::TimedOut)),
+            "{result:?}"
+        );
+        if stopped_reading.exists() {
+            return;
+        }
+    }
+    panic!("the deadline expired before the plugin blocked the host response");
 }
 
 #[test]
@@ -366,7 +376,7 @@ fn asking_for_inputs_spends_the_request_budget() {
         &[OsString::from("-c"), OsString::from(script)],
         &store.current(),
         pilot_grant(PluginLimits::M7B_PILOT),
-        Duration::from_secs(5),
+        PATIENT,
         &AtomicBool::new(false),
     );
 
@@ -392,7 +402,7 @@ fn plugin_process_does_not_inherit_parent_environment() {
         &[OsString::from("-c"), OsString::from(script)],
         &store.current(),
         pilot_grant(PluginLimits::M7B_PILOT),
-        Duration::from_secs(5),
+        PATIENT,
         &AtomicBool::new(false),
     )
     .unwrap();
@@ -413,7 +423,7 @@ fn process_rejects_direct_mutation_vocabulary_and_oversized_input() {
         &[OsString::from("-c"), OsString::from(direct_mutation)],
         &store.current(),
         pilot_grant(PluginLimits::M7B_PILOT),
-        Duration::from_secs(5),
+        PATIENT,
         &AtomicBool::new(false),
     );
     assert!(matches!(
@@ -431,7 +441,7 @@ fn process_rejects_direct_mutation_vocabulary_and_oversized_input() {
         &[OsString::from("-c"), OsString::from(not_a_program)],
         &store.current(),
         pilot_grant(PluginLimits::M7B_PILOT),
-        Duration::from_secs(5),
+        PATIENT,
         &AtomicBool::new(false),
     );
     assert!(matches!(
@@ -447,7 +457,7 @@ fn process_rejects_direct_mutation_vocabulary_and_oversized_input() {
         &[OsString::from("-c"), OsString::from(oversized)],
         &store.current(),
         pilot_grant(PluginLimits::M7B_PILOT),
-        Duration::from_secs(5),
+        PATIENT,
         &AtomicBool::new(false),
     );
     assert!(matches!(result, Err(PluginHostError::Transport(_))));
@@ -574,7 +584,7 @@ fn completed_runs_terminate_plugin_descendants_on_success_and_failure() {
             ],
             &store.current(),
             pilot_grant(PluginLimits::M7B_PILOT),
-            Duration::from_secs(5),
+            PATIENT,
             &AtomicBool::new(false),
         )
         .map(|run| run.manifest.package().to_owned());

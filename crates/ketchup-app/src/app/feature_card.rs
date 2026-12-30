@@ -209,7 +209,7 @@ impl KetchupApp {
 }
 
 #[cfg(test)]
-pub(super) use tests::{app, face, join_by_hand, solid_tool_by_hand};
+pub(super) use tests::{app, face, face_of, join_by_hand, solid_tool_by_hand};
 
 #[cfg(test)]
 mod tests {
@@ -270,7 +270,7 @@ union(lid, lever)
         face_of(app, scene.first().expect("part"), point, normal)
     }
 
-    fn face_of(
+    pub(in crate::app) fn face_of(
         app: &KetchupApp,
         part: &SceneOccurrence,
         point: [f64; 3],

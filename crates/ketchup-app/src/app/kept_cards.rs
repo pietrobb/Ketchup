@@ -3,6 +3,7 @@
 //! the last revision the program owned and kept beside the model, since the Undo history
 //! lets go of that revision after some edits. Bound to the instance path, never to a
 //! matching name.
+use super::copied_cards::CopiedPart;
 use super::part_card::ProgramCard;
 use crate::program_evaluation::Lookup;
 use crate::*;
@@ -13,11 +14,47 @@ const NAMESPACE: &str = "org.ketchup.program";
 const PATH: &str = "part-cards-v1.json";
 const FEATURES_PATH: &str = "part-features-v1.json";
 
-#[derive(Default, Serialize, Deserialize)]
-struct KeptCards {
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub(super) struct KeptCards {
     /// The revision they were read from, the last one the program owned.
-    revision: u64,
+    pub(super) revision: u64,
     cards: Vec<KeptCard>,
+}
+
+impl KeptCards {
+    /// What the program that owned `snapshot` says of its parts.
+    pub(super) fn read(snapshot: &Snapshot, evaluated: &ketchup_program::Evaluated) -> Self {
+        Self {
+            revision: snapshot.revision_id(),
+            cards: (described(snapshot, evaluated).into_iter())
+                .map(|(path, card)| KeptCard {
+                    path,
+                    title: card.title,
+                    note: card.note,
+                    designation: card.designation,
+                    replaced_at: None,
+                })
+                .collect(),
+        }
+    }
+
+    pub(super) fn retain(&mut self, keeps: impl Fn(&InstancePath) -> bool) {
+        self.cards.retain(|card| keeps(&card.path));
+    }
+
+    /// The cards of the parts there were at `revision`.
+    pub(super) fn at(&self, revision: u64) -> impl Iterator<Item = (&InstancePath, ProgramCard)> {
+        (self.cards.iter())
+            .filter(move |card| self.revision <= revision && shown_at(card.replaced_at, revision))
+            .map(|card| {
+                let told = ProgramCard {
+                    title: card.title.clone(),
+                    note: card.note.clone(),
+                    designation: card.designation.clone(),
+                };
+                (&card.path, told)
+            })
+    }
 }
 
 /// Which revision the kept cards were read from, without reading the cards.
@@ -26,7 +63,7 @@ struct KeptFrom {
     revision: u64,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct KeptCard {
     path: InstancePath,
     title: Option<String>,
@@ -40,12 +77,12 @@ struct KeptCard {
 }
 
 /// Whether what is kept of a part is shown at `revision`; see [`KeptCard::replaced_at`].
-fn shown_at(replaced_at: Option<u64>, revision: u64) -> bool {
+pub(super) fn shown_at(replaced_at: Option<u64>, revision: u64) -> bool {
     replaced_at.is_none_or(|replaced| revision < replaced)
 }
 
 /// Brings `replaced_at` of what is kept for `path` up to an edit; `true` when it changed.
-fn follow_edit(
+pub(super) fn follow_edit(
     path: &InstancePath,
     replaced_at: &mut Option<u64>,
     before: &Snapshot,
@@ -64,13 +101,13 @@ fn follow_edit(
 
 /// The parts with holes, cuts or joined bodies, as the program made them: which of those a face
 /// comes from is only told once it is clicked.
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub(super) struct KeptFeatures {
     shapes: Vec<KeptShape>,
     places: Vec<KeptPlace>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct KeptShape {
     /// The features of the solid the program made of `part`.
     built: Vec<String>,
@@ -78,12 +115,21 @@ struct KeptShape {
 }
 
 /// One part of the model and which of the shapes it has.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct KeptPlace {
     path: InstancePath,
     shape: usize,
+    /// The revision that made it as a copy of another part; it is not stored.
+    #[serde(skip)]
+    copied_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     replaced_at: Option<u64>,
+}
+
+impl KeptPlace {
+    fn is_at(&self, revision: u64) -> bool {
+        self.copied_at <= revision && shown_at(self.replaced_at, revision)
+    }
 }
 
 /// The features the solid of `definition` is made of, each as its content.
@@ -95,7 +141,7 @@ fn built_of(snapshot: &Snapshot, definition: DefinitionId) -> Vec<String> {
 }
 
 impl KeptFeatures {
-    fn read(snapshot: &Snapshot, evaluated: &ketchup_program::Evaluated) -> Self {
+    pub(super) fn read(snapshot: &Snapshot, evaluated: &ketchup_program::Evaluated) -> Self {
         let parts = evaluated.model.parts_by_name();
         let mut kept = Self::default();
         if !parts.values().any(|part| part.has_features()) {
@@ -127,10 +173,68 @@ impl KeptFeatures {
             kept.places.push(KeptPlace {
                 path,
                 shape,
+                copied_at: 0,
                 replaced_at: None,
             });
         }
         kept
+    }
+
+    pub(super) fn retain(&mut self, keeps: impl Fn(&InstancePath) -> bool) {
+        self.places.retain(|place| keeps(&place.path));
+        if self.places.is_empty() {
+            self.shapes.clear();
+        }
+    }
+
+    /// Adds the parts `copies` made of parts of `earlier`, which an earlier program made.
+    pub(super) fn add_copies_of(&mut self, earlier: Self, copies: &[CopiedPart]) {
+        let mut earlier = earlier;
+        let (made, shapes) = (earlier.places.len(), self.shapes.len());
+        earlier.add_copies(copies);
+        self.shapes.extend(earlier.shapes);
+        let copied = earlier.places.into_iter().skip(made);
+        self.places.extend(copied.map(|place| KeptPlace {
+            shape: place.shape + shapes,
+            ..place
+        }));
+    }
+
+    /// Adds the parts `copies` made, each with the shape its original had.
+    pub(super) fn add_copies(&mut self, copies: &[CopiedPart]) {
+        let mut places = BTreeMap::<OccurrenceId, Vec<&KeptPlace>>::new();
+        for place in &self.places {
+            let root = place.path.root_occurrence();
+            places.entry(root).or_default().push(place);
+        }
+        let copied = (copies.iter())
+            .flat_map(|copy| {
+                let of = places.get(&copy.original_root()).into_iter().flatten();
+                of.filter(|place| shown_at(place.replaced_at, copy.original_at))
+                    .filter_map(|place| {
+                        Some(KeptPlace {
+                            path: copy.path_of(&place.path)?,
+                            shape: place.shape,
+                            copied_at: copy.made_at,
+                            replaced_at: copy.replaced_at,
+                        })
+                    })
+            })
+            .collect::<Vec<_>>();
+        self.places.extend(copied);
+    }
+
+    /// The shape of each part there was at `revision`.
+    pub(super) fn shapes_at(&self, revision: u64) -> impl Iterator<Item = (&InstancePath, usize)> {
+        (self.places.iter())
+            .filter(move |place| place.is_at(revision))
+            .map(|place| (&place.path, place.shape))
+    }
+
+    fn place(&self, path: &InstancePath, revision: u64) -> Option<&KeptPlace> {
+        (self.places.iter())
+            .filter(|place| place.path == *path && place.is_at(revision))
+            .max_by_key(|place| place.copied_at)
     }
 
     /// The part at `path`, of `definition` now, as the program made it, and whether its solid
@@ -141,10 +245,7 @@ impl KeptFeatures {
         path: &InstancePath,
         definition: DefinitionId,
     ) -> Option<(&ketchup_program::model::Part, bool)> {
-        let place = self.places.iter().find(|place| place.path == *path)?;
-        if !shown_at(place.replaced_at, snapshot.revision_id()) {
-            return None;
-        }
+        let place = self.place(path, snapshot.revision_id())?;
         let shape = self.shapes.get(place.shape)?;
         let as_built = built_of(snapshot, definition) == shape.built;
         Some((&shape.part, as_built))
@@ -156,9 +257,8 @@ impl KeptFeatures {
         path: &InstancePath,
         revision: u64,
     ) -> Option<&ketchup_program::model::Part> {
-        let place = self.places.iter().find(|place| place.path == *path)?;
-        let shape = self.shapes.get(place.shape)?;
-        shown_at(place.replaced_at, revision).then_some(&shape.part)
+        let place = self.place(path, revision)?;
+        Some(&self.shapes.get(place.shape)?.part)
     }
 }
 
@@ -198,6 +298,14 @@ impl KetchupApp {
                 ketchup_rejection::log!("the kept part descriptions cannot be read: {error}");
             })
             .ok()
+    }
+
+    /// The same, empty when nothing is kept or it cannot be read, which the log says.
+    pub(super) fn kept_or_empty<T: serde::de::DeserializeOwned + Default>(&self, path: &str) -> T {
+        let Some(kept) = self.kept_entry(path) else {
+            return T::default();
+        };
+        kept
     }
 
     pub(super) fn store_kept(&mut self, path: &str, kept: &impl Serialize) {
@@ -243,45 +351,36 @@ impl KetchupApp {
         &self,
         revision: u64,
     ) -> Result<BTreeMap<InstancePath, ProgramCard>, CardsUnread> {
+        let kept = self.cards_of_the_program()?;
+        let mut cards = (kept.at(revision))
+            .map(|(path, card)| (path.clone(), card))
+            .collect::<BTreeMap<_, _>>();
+        self.add_copied_cards(&kept, revision, &mut cards);
+        Ok(cards)
+    }
+
+    /// The cards of the parts the detached program made, without those of their copies.
+    pub(super) fn cards_of_the_program(&self) -> Result<KeptCards, CardsUnread> {
         if let Some(owned) = self.part_cards_to_read()
             && let Some(program) = owned.rule_program()
         {
-            if owned.id() > revision {
-                return Ok(BTreeMap::new());
-            }
             return match self.program_evaluations.try_get(program) {
-                Lookup::Ready(Ok(evaluated)) => Ok(described(owned.snapshot(), &evaluated)),
+                Lookup::Ready(Ok(evaluated)) => Ok(KeptCards::read(owned.snapshot(), &evaluated)),
                 Lookup::Ready(Err(_)) => Err(CardsUnread::Failed),
                 Lookup::Pending => Err(CardsUnread::Pending),
             };
         }
-        let kept = self.kept_entry::<KeptCards>(PATH);
-        let Some(kept) = kept.filter(|kept| kept.revision <= revision) else {
-            return Ok(BTreeMap::new());
-        };
-        Ok((kept.cards.into_iter())
-            .filter(|card| shown_at(card.replaced_at, revision))
-            .map(
-                |KeptCard {
-                     path,
-                     title,
-                     note,
-                     designation,
-                     ..
-                 }| {
-                    let card = ProgramCard {
-                        title,
-                        note,
-                        designation,
-                    };
-                    (path, card)
-                },
-            )
-            .collect())
+        Ok(self.kept_or_empty(PATH))
     }
 
-    /// The parts of the detached program with features.
+    /// The parts of the detached program with features, and their copies.
     pub(super) fn detached_features(&self) -> Result<KeptFeatures, CardsUnread> {
+        let mut kept = self.features_of_the_program()?;
+        self.add_copied_features(&mut kept);
+        Ok(kept)
+    }
+
+    fn features_of_the_program(&self) -> Result<KeptFeatures, CardsUnread> {
         if let Some(owned) = self.part_cards_to_read()
             && let Some(program) = owned.rule_program()
         {
@@ -293,10 +392,7 @@ impl KetchupApp {
                 Lookup::Pending => Err(CardsUnread::Pending),
             };
         }
-        let Some(kept) = self.kept_entry(FEATURES_PATH) else {
-            return Ok(KeptFeatures::default());
-        };
-        Ok(kept)
+        Ok(self.kept_or_empty(FEATURES_PATH))
     }
 
     /// Keeps the cards of a detached program beside the model as soon as they can be read.
@@ -305,28 +401,17 @@ impl KetchupApp {
         if self.file.activity.saving.is_some() {
             return;
         }
-        let Some(owned) = self.part_cards_to_read() else {
+        if self.part_cards_to_read().is_none() {
             return;
-        };
-        let (cards, features) = match (self.detached_cards(), self.detached_features()) {
+        }
+        let read = (self.cards_of_the_program(), self.features_of_the_program());
+        let (cards, features) = match read {
             (Ok(cards), Ok(features)) => (cards, features),
             // The card says so; the next frame asks again.
             (Err(CardsUnread::Pending | CardsUnread::Failed), _)
             | (_, Err(CardsUnread::Pending | CardsUnread::Failed)) => return,
         };
         self.store_kept(FEATURES_PATH, &features);
-        let cards = KeptCards {
-            revision: owned.id(),
-            cards: (cards.into_iter())
-                .map(|(path, card)| KeptCard {
-                    path,
-                    title: card.title,
-                    note: card.note,
-                    designation: card.designation,
-                    replaced_at: None,
-                })
-                .collect(),
-        };
         self.store_kept(PATH, &cards);
     }
 

@@ -2,6 +2,7 @@
 //! later can get the number of one that is gone. At the step that makes it the note there is set
 //! aside; Undo of that step brings it back and sets aside the one typed since, Redo the other
 //! way round. They are kept beside the model for as long as those steps are.
+use super::moved_parts::rebased;
 use super::viewer_settings::ViewerSettings;
 use crate::*;
 use serde::{Deserialize, Serialize};
@@ -65,14 +66,22 @@ impl Owner {
     }
 }
 
-/// The notes of the components made since `before`, each of the one its parts were of. One made
-/// of nothing has none.
+/// The notes of the components made since `before`, each of the one its parts were of, and those
+/// of the parts `moved` since. One made of nothing has none.
 fn carried_notes(
     before: &Snapshot,
     after: &Snapshot,
+    moved: &BTreeMap<InstancePath, InstancePath>,
     settings: &ViewerSettings,
 ) -> BTreeMap<Owner, String> {
     let mut carried = BTreeMap::new();
+    for (path, note) in &settings.occurrence_notes {
+        // Of a part and what holds it, the innermost.
+        let to = (path.prefixes().rev()).find_map(|from| rebased(path, &from, moved.get(&from)?));
+        if let Some(to) = to {
+            carried.insert(Owner::Part(to), note.clone());
+        }
+    }
     if settings.definition_notes.is_empty() {
         return carried;
     }
@@ -93,7 +102,12 @@ fn carried_notes(
 
 impl KetchupApp {
     /// Brings the typed notes up to one step from `before`: an edit just made, Undo or Redo.
-    pub(super) fn typed_notes_follow_step(&mut self, before: &Snapshot, made: bool) {
+    pub(super) fn typed_notes_follow_step(
+        &mut self,
+        before: &Snapshot,
+        moved: &BTreeMap<InstancePath, InstancePath>,
+        made: bool,
+    ) {
         let after = self.document.current();
         let undone = after.revision_id() < before.revision_id();
         let (older, newer) = if undone {
@@ -117,7 +131,7 @@ impl KetchupApp {
             .collect::<Vec<_>>();
         let changed = made && self.set_aside_follows_edit(&mut aside, before, step);
         let mut carried = if made {
-            carried_notes(before, &after, &settings)
+            carried_notes(before, &after, moved, &settings)
         } else {
             BTreeMap::new()
         };
