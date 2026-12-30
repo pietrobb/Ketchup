@@ -35,7 +35,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 pub use uncalculated::{LOAD_TAG_UNUSED, LOADS_UNVERIFIED, Uncalculated};
-pub(crate) use uncalculated::{NO_LOAD_PATH, unused_tags};
+pub(crate) use uncalculated::{NO_LOAD_PATH, SELF_WEIGHT, TIMBER_DESIGN, area_load, unused_tags};
 
 pub(crate) const MAINTENANCE_LOAD: &str = "roof";
 pub const LOAD_KINDS: [&str; 4] = ["permanent", "imposed", MAINTENANCE_LOAD, "snow"];

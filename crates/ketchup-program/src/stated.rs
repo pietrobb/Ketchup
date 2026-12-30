@@ -3,6 +3,7 @@
 //! not put right: nothing looked (review run 1928: an edit that only deleted a
 //! failing `expect_motion()` read as one that cleared the way).
 
+mod alternatives;
 mod cut;
 mod held;
 mod load;
@@ -19,7 +20,8 @@ use crate::eval::{is_whole_override, number_text};
 use crate::expect::{EXPECTATION_UNMEASURABLE, Expectation, Measure};
 use crate::loads::{
     ANCHORAGE_SMALL, AREA_LOAD_EDGE_ON, DECLARED_BRACING_IGNORED, FASTENER_OFF_CONTACT,
-    JOINT_KIND_DOUBTFUL, JOINT_KIND_UNKNOWN, LOAD_UNASSIGNED, OWN_WEIGHT_UNCOUNTED,
+    JOINT_KIND_DOUBTFUL, JOINT_KIND_UNKNOWN, LOAD_TAG_UNUSED, LOAD_UNASSIGNED, LOADS_UNVERIFIED,
+    OWN_WEIGHT_UNCOUNTED,
 };
 use crate::model::ProgramModel;
 use crate::motion::{
@@ -28,10 +30,10 @@ use crate::motion::{
 use crate::near_gap::{NEAR_GAP, StatedGaps, near_gap_mm};
 use crate::relations::{OverlapStatus, Relation, RelationJoint, RelationKind};
 use crate::snap_fit::SNAP_FIT_FAILED;
-use crate::thermal::THERMAL_FAILED;
+use crate::thermal::{THERMAL_FAILED, THERMAL_NOT_VERIFIED};
 use crate::validate::{
-    COLLISION, FLOATING_PART, Issue, JOINT_WITHOUT_CONTACT, MEMBER_NOT_CARRIED, PARAM_OUT_OF_RANGE,
-    PROGRAM_CONDITION_FAILED, PURCHASED_ASSEMBLY_CONTACT,
+    ALTERNATIVES_COUNTED, COLLISION, FLOATING_PART, Issue, JOINT_WITHOUT_CONTACT,
+    MEMBER_NOT_CARRIED, PARAM_OUT_OF_RANGE, PROGRAM_CONDITION_FAILED, PURCHASED_ASSEMBLY_CONTACT,
 };
 use ketchup_model::tolerance::CONTACT_FIT_MM;
 use settled::{Allowed, Settled};
@@ -108,6 +110,7 @@ pub(crate) struct Stated {
     overlaps: overlaps::Overlaps,
     cuts: cut::Cuts,
     loads: load::Declared,
+    alternatives: alternatives::Alternatives,
 }
 
 /// Whether a report without an issue looked for it.
@@ -177,6 +180,8 @@ pub(crate) enum Why {
     NotLoaded(load::NotLoaded),
     /// The part a sheet may be laid out with either way round.
     Turns(String),
+    /// The tags of the representations that are all made.
+    NoAlternatives(String),
 }
 
 impl fmt::Display for Why {
@@ -261,6 +266,10 @@ impl fmt::Display for Why {
                 f,
                 "whether {part} fits without being turned on the sheet; nothing holds it one way round"
             ),
+            Self::NoAlternatives(tags) => write!(
+                f,
+                "no alternatives() names {tags}, so nothing looks whether they are counted more than once"
+            ),
         }
     }
 }
@@ -320,6 +329,7 @@ impl Stated {
             overlaps: overlaps::Overlaps::of(model),
             cuts: cut::Cuts::of(model),
             loads: load::Declared::of(model),
+            alternatives: alternatives::Alternatives::of(model),
         }
     }
 
@@ -334,6 +344,7 @@ impl Stated {
         stated.overlaps = self.overlaps.called(&now);
         stated.cuts = self.cuts.called(&now);
         stated.loads = self.loads.called(&now);
+        stated.alternatives = self.alternatives.called(&now);
         names(&mut stated.members);
         for motion in &mut stated.motions {
             names(&mut motion.moving);
@@ -783,6 +794,11 @@ pub(crate) fn looked(
             [&here.members, &there.members],
             later,
         ),
+        // One the edit declares came with it.
+        LOADS_UNVERIFIED | LOAD_TAG_UNUSED if later => {
+            (here.loads).declares(&there.loads, told, [reports[side], reports[1 - side]])
+        }
+        ALTERNATIVES_COUNTED => here.alternatives.looked(&there.alternatives, parts),
         CUTTING_UNPLACED => (parts.first()).map_or(Looked::Yes, |part| {
             here.cuts.looked(&there.cuts, part, later)
         }),
@@ -806,7 +822,7 @@ pub(crate) fn looked(
         PROGRAM_CONDITION_FAILED if later => not_made(&here.checks, &there.checks, told, parts)
             .map_or(Looked::Yes, |check| Looked::No(Why::NotMade(check))),
         // A build-up names no part, so one that is new came with the edit.
-        THERMAL_FAILED if later => {
+        THERMAL_FAILED | THERMAL_NOT_VERIFIED if later => {
             let mut buildups = reports[side].thermal.buildups.iter();
             if buildups.any(|check| Some(&check.name) == told.subject.as_ref()) {
                 Looked::Yes

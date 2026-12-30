@@ -7,6 +7,7 @@ use super::{Change, ChangeKind, Renames, by_parts, comparable, edited, kind_of, 
 use crate::clearance::{FREE_SPACE_OCCUPIED, FREE_SPACE_UNVERIFIED};
 use crate::connectivity::{DISCONNECTED_GROUP, GROUP_CONTACT_UNVERIFIED};
 use crate::expect::EXPECTATION_UNVERIFIED;
+use crate::loads::LOAD_TAG_UNUSED;
 use crate::motion::{MOTION_BLOCKED, MOTION_UNVERIFIED};
 use crate::near_gap::{NEAR_GAP, NEAR_GAP_UNVERIFIED};
 use crate::relations::{Relation, RelationKind};
@@ -82,9 +83,10 @@ fn of_one_check(a: &str, b: &str) -> bool {
 
 /// Whether a subject tells issues of `kind` apart. Like holes are one issue,
 /// which stays that issue when one of them goes, and so are the joints of a pair,
-/// which are all as far apart.
+/// which are all as far apart. A load may be called otherwise.
 fn told_apart(kind: &str) -> bool {
-    const JOINED: [&str; 6] = [
+    const JOINED: [&str; 7] = [
+        LOAD_TAG_UNUSED,
         JOINT_WITHOUT_CONTACT,
         JOINT_UNVERIFIED,
         DRILL_MISSING,

@@ -1906,3 +1906,208 @@ joint(a, b, kind='motion', name='travel', motion=slide((1, 0, 0), 0, 100))
     let changes = ReportChanges::between(&report(&far), &renames, &called(&far));
     assert_eq!(told(&changes, KIND).len(), 0, "{changes:#?}");
 }
+
+/// Review run 2003: loads that no member was checked with read as put right by an
+/// edit that only deleted what declared them.
+#[test]
+fn a_load_check_no_longer_asked_for_is_not_told_as_put_right() {
+    use ChangeKind::{Added, NotComparable, Removed};
+    const OPEN: &str = "loads_unverified";
+    const TAG: &str = "load_tag_unused";
+    let beam = "box('beam', (1000, 100, 100), material='C24', grounded=True, tags=['frame'])\n";
+    let other = "box('x', (10, 10, 10), at=(0, 900, 0), grounded=True)\n";
+    let deck = "box('deck', (1000, 200, 20), at=(0, 0, 100), material='OSB', tags=['deck'])\n";
+    let path = "load_path(only=['frame'], carriers=['deck'])\n";
+    let weight = "self_weight(['frame'])\n";
+    let design = "timber_design({'C24': 'C24'})\n";
+    let snow =
+        |on: &str| format!("area_load('snow', kind='snow', kn_m2=1, on=[{on}], source='test')\n");
+    let model = |calls: &[&str]| calls.concat() + beam + deck + other;
+    let on_deck = snow("'deck'");
+    let (misspelled, partly) = (snow("'dekc'"), snow("'deck', 'rof'"));
+    let weighed = model(&[weight]);
+    let mut wrong = Vec::new();
+    for (what, kind, before, after, says) in [
+        (
+            "weight deleted",
+            OPEN,
+            &weighed,
+            model(&[]),
+            Some("not checked: self_weight() is not declared"),
+        ),
+        (
+            "area load deleted",
+            OPEN,
+            &model(&[&on_deck]),
+            model(&[]),
+            Some("not checked: area_load(\"snow\") is not declared"),
+        ),
+        (
+            "strength classes deleted",
+            OPEN,
+            &model(&[design]),
+            model(&[]),
+            Some("not checked: timber_design() is not declared"),
+        ),
+        (
+            "all deleted",
+            OPEN,
+            &model(&[weight, &on_deck, design]),
+            model(&[]),
+            Some(
+                "not checked: area_load(\"snow\"), self_weight(), timber_design() are not declared",
+            ),
+        ),
+        (
+            "path added, the snow deleted",
+            OPEN,
+            &model(&[weight, &on_deck]),
+            model(&[path, weight]),
+            Some("not checked: area_load(\"snow\") is not declared"),
+        ),
+        (
+            "load on no part deleted",
+            OPEN,
+            &model(&[path, weight, &misspelled]),
+            model(&[path, weight]),
+            Some("not checked: area_load(\"snow\") is not declared"),
+        ),
+        (
+            "load with a tag no part carries deleted",
+            TAG,
+            &model(&[path, weight, &partly]),
+            model(&[path, weight]),
+            Some("not checked: area_load(\"snow\") is not declared"),
+        ),
+        ("path added", OPEN, &weighed, model(&[path, weight]), None),
+        (
+            "path added, the snow called otherwise",
+            OPEN,
+            &model(&[&on_deck]),
+            model(&[
+                path,
+                weight,
+                &on_deck.replace("'snow', kind", "'snow load', kind"),
+            ]),
+            None,
+        ),
+        (
+            "tag put right",
+            OPEN,
+            &model(&[path, weight, &misspelled]),
+            model(&[path, weight, &on_deck]),
+            None,
+        ),
+        // It loads what it did, and now says so.
+        (
+            "tag no part carries left out",
+            TAG,
+            &model(&[path, weight, &partly]),
+            model(&[path, weight, &on_deck]),
+            None,
+        ),
+        // Nothing is left to check.
+        (
+            "deleted with its parts",
+            OPEN,
+            &weighed,
+            deck.to_owned() + other,
+            None,
+        ),
+    ] {
+        // One the edit declares came with it.
+        for (from, to, says, side) in [(before, &after, says, 1), (&after, before, None, 0)] {
+            let rows = told(&between(from, to), kind);
+            let expected = match (says, side) {
+                (Some(_), _) => NotComparable,
+                (None, 1) => Removed,
+                (None, _) => Added,
+            };
+            let right = matches!(&rows[..], [(change, was, is)] if *change == expected
+                && if side == 1 { is } else { was } == says.unwrap_or_default());
+            if !right {
+                wrong.push((what, side, rows));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+
+    // The part is called otherwise after the edit.
+    let renames = Renames::from([("beam".to_owned(), "joist".to_owned())]);
+    let called = |source: &str| report(&source.replace("box('beam'", "box('joist'"));
+    for (after, change) in [
+        (model(&[]), NotComparable),
+        (model(&[path, weight]), Removed),
+    ] {
+        let changes = ReportChanges::between(&report(&weighed), &renames, &called(&after));
+        let rows = told(&changes, OPEN);
+        assert_eq!(rows.len(), 1, "{changes:#?}");
+        assert_eq!(rows[0].0, change, "{rows:#?}");
+    }
+}
+
+/// Found with review run 2003: so did a thermal check left open, and parts counted
+/// more than once.
+#[test]
+fn an_open_thermal_check_or_alternatives_no_longer_stated_are_not_told_as_put_right() {
+    use ChangeKind::{Added, NotComparable, Removed};
+    let block = "site('SK')\nbox('block', (100, 100, 100), grounded=True)\n";
+    let wall = "thermal_check('S', element='wall', layers=[{'name': 'masonry', 'thickness': 240, 'mu': 10}], theta_i=20, theta_e=-15)\n";
+    let open = format!("{block}{wall}");
+    let rows = told(&between(&open, block), "thermal_not_verified");
+    assert_eq!(rows.len(), 1, "{rows:#?}");
+    assert_eq!(
+        (rows[0].0, rows[0].2.as_str()),
+        (
+            NotComparable,
+            "not checked: the check thermal_check() \"S\" is not stated"
+        ),
+        "{rows:#?}"
+    );
+    let rows = told(&between(block, &open), "thermal_not_verified");
+    assert_eq!(rows.len(), 1, "{rows:#?}");
+    assert_eq!(rows[0].0, Added, "{rows:#?}");
+
+    const KIND: &str = "production_counts_alternatives";
+    let beam = |tag: &str| {
+        format!("box('{tag}', (2000, 100, 200), material='KVH', grounded=True, tags=['{tag}'])\n")
+    };
+    let both = beam("simple") + &beam("detailed");
+    let stated = format!("{both}alternatives(['simple', 'detailed'])\n");
+    let one = "production(tags=['detailed'])\n";
+    let unsaid = "not checked: no alternatives() names \"detailed\", \"simple\", so nothing looks whether they are counted more than once";
+    let mut wrong = Vec::new();
+    for (what, after, says) in [
+        ("deleted", both.clone(), Some(unsaid)),
+        ("one of them made", format!("{stated}{one}"), None),
+        // Nothing is counted twice, said or not.
+        ("deleted, one of them made", format!("{both}{one}"), None),
+        (
+            "one of them deleted",
+            beam("simple") + "alternatives(['simple', 'detailed'])\n",
+            None,
+        ),
+    ] {
+        for (from, to, side) in [(&stated, &after, 1), (&after, &stated, 0)] {
+            let rows = told(&between(from, to), KIND);
+            let expected = match (says, side) {
+                (Some(_), _) => NotComparable,
+                (None, 1) => Removed,
+                (None, _) => Added,
+            };
+            let right = matches!(&rows[..], [(change, was, is)] if *change == expected
+                && if side == 1 { is } else { was } == says.unwrap_or_default());
+            if !right {
+                wrong.push((what, side, rows));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+
+    let renames = Renames::from([("simple".to_owned(), "plain".to_owned())]);
+    let called = |source: &str| report(&source.replace("box('simple'", "box('plain'"));
+    let changes = ReportChanges::between(&report(&stated), &renames, &called(&both));
+    let rows = told(&changes, KIND);
+    assert_eq!(rows.len(), 1, "{changes:#?}");
+    assert_eq!(rows[0].0, NotComparable, "{rows:#?}");
+}

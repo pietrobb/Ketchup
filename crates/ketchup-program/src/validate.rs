@@ -59,6 +59,8 @@ pub enum Severity {
 
 /// Issue kind of a failed `check()`: the only issue a program model carries.
 pub const PROGRAM_CONDITION_FAILED: &str = "program_condition_failed";
+/// Issue kind of `alternatives()` of which more than one is made.
+pub(crate) const ALTERNATIVES_COUNTED: &str = "production_counts_alternatives";
 
 /// An issue as a program worker sends it: only a program's own issue kind is accepted.
 #[derive(Deserialize)]
@@ -1420,7 +1422,7 @@ fn alternatives_counted(model: &ProgramModel, issues: &mut Vec<Issue>) {
             .join(", ");
         issues.push(Issue {
             severity: Severity::Warning,
-            kind: "production_counts_alternatives",
+            kind: ALTERNATIVES_COUNTED,
             parts: made.iter().map(|part| part.name.clone()).collect(),
             message: format!(
                 "alternatives(): the representations {quoted} are all made, so the cut list, \
