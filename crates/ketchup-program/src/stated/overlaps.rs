@@ -2,8 +2,7 @@
 //! alternatives of which one is made. Solids that reach into each other as before
 //! are not put right by it (review run 1993).
 
-use super::{Looked, Why};
-use crate::eval::number_text;
+use super::{Allowed, Looked, Settled, Why};
 use crate::exact::box_is_solid;
 use crate::model::{Part, ProgramModel};
 use crate::relations::{OverlapStatus, Relation};
@@ -79,7 +78,6 @@ impl Overlaps {
             return Looked::Yes;
         };
         let parts = sorted(relation.parts.clone());
-        let [a, b] = &parts;
         let by = match relation.status {
             Some(OverlapStatus::Joint) => {
                 let Some((jointed, shared)) =
@@ -99,19 +97,18 @@ impl Overlaps {
                 let Some(joint) = allowing(jointed) else {
                     return Looked::Yes;
                 };
-                format!("the volume of the joint {joint:?} allows it")
+                Allowed::Joint(joint)
             }
-            Some(OverlapStatus::Alternatives) => {
-                "alternatives() allows it: only one of them is made".to_owned()
-            }
+            Some(OverlapStatus::Alternatives) => Allowed::Alternatives,
             _ => return Looked::Yes,
         };
         let whole = parts.iter().all(|name| self.whole.contains(name));
         match relation.depth_mm.filter(|_| whole) {
-            Some(depth) => Looked::Settled(format!(
-                "{a} and {b} overlap by {} mm; {by}",
-                number_text(depth)
-            )),
+            Some(depth_mm) => Looked::Settled(Settled::Overlap {
+                parts,
+                depth_mm,
+                by,
+            }),
             None => Looked::No(Why::OverlapAllowed {
                 parts: parts.join(" and "),
                 by,

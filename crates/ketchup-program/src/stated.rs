@@ -5,13 +5,14 @@
 
 mod held;
 mod overlaps;
+mod settled;
 
 use crate::Report;
 use crate::changes::unmeasured;
 use crate::clearance::{FREE_SPACE_OCCUPIED, FreeSpace};
 use crate::connectivity::{DISCONNECTED_GROUP, grouped, join, root};
 use crate::declared_checks::{DeclaredChecks, NotMade, SheetLayer, no_longer_laid, not_made};
-use crate::eval::{is_whole_override, number_text, range_text};
+use crate::eval::{is_whole_override, number_text};
 use crate::expect::{Expectation, Measure};
 use crate::model::ProgramModel;
 use crate::motion::{JOINT_OUT_OF_RANGE, MOTION_BLOCKED, covers};
@@ -24,6 +25,7 @@ use crate::validate::{
     PROGRAM_CONDITION_FAILED, PURCHASED_ASSEMBLY_CONTACT,
 };
 use ketchup_model::tolerance::CONTACT_FIT_MM;
+use settled::{Allowed, Settled};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -92,9 +94,9 @@ pub(crate) enum Looked {
     /// It is looked for among all of any of these parts.
     Among(Vec<BTreeSet<String>>),
     No(Why),
-    /// What it found is there, as this says, but what the program states settles
+    /// What it found is there, but what the program states settles
     /// it: it is meant where that is met only (review run 1989).
-    Settled(String),
+    Settled(Settled),
 }
 
 /// Why a report did not look for an issue.
@@ -142,7 +144,7 @@ pub(crate) enum Why {
     NothingStands,
     OverlapAllowed {
         parts: String,
-        by: String,
+        by: Allowed,
     },
 }
 
@@ -441,12 +443,11 @@ impl Stated {
         if (low..=high).contains(&here.position) || here.unit != was.unit {
             return Looked::Yes;
         }
-        Looked::Settled(format!(
-            "joint {} position is {}; its range is {}",
-            here.name,
-            number_text(here.position),
-            range_text(Some(from), Some(to))
-        ))
+        Looked::Settled(Settled::Position {
+            joint: here.name,
+            position: here.position,
+            range: [from, to],
+        })
     }
 
     fn group(&self, parts: &[&str]) -> Looked {
@@ -519,11 +520,11 @@ fn near_gap(here: &Stated, issues: &[Issue], parts: &[&str], pair: Option<&Relat
                 .collect()
         };
     }
-    let apart = match gap_mm {
-        Some(gap) => format!("{a} and {b} are {} mm apart", number_text(gap)),
-        None => format!("how far apart {a} and {b} are was not measured"),
-    };
-    Looked::Settled(format!("{apart}; {}", by.join("; ")))
+    Looked::Settled(Settled::Gap {
+        parts: [a, b].map(str::to_owned),
+        gap_mm,
+        by,
+    })
 }
 
 /// Whether the value of the parameter `here` is one its range `there` takes too.
@@ -542,12 +543,12 @@ fn param(here: &Report, there: &Report, told: &Issue) -> Looked {
     if inside && is_whole_override(&was, here.value) {
         return Looked::Yes;
     }
-    Looked::Settled(format!(
-        "param {} is {}; its range is {}",
-        here.name,
-        number_text(here.value),
-        range_text(here.min, here.max)
-    ))
+    Looked::Settled(Settled::Param {
+        name: here.name,
+        value: here.value,
+        min: here.min,
+        max: here.max,
+    })
 }
 
 /// Whether the solids of the pair are known to be no further apart than `gap_mm`.

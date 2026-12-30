@@ -410,7 +410,7 @@ pub(super) fn issue_changes(
                 }
                 Looked::Settled(there) => {
                     unmade = true;
-                    said[side] = Some(there);
+                    said[side] = Some(there.to_string());
                     None
                 }
                 Looked::Under(names) => found(&|other, parts| {

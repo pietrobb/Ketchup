@@ -1,0 +1,127 @@
+//! What a report found and does not tell as an issue, as what the program states
+//! settles it.
+
+use crate::eval::{number_text, range_text};
+use std::fmt;
+
+/// What allows two parts to overlap.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Allowed {
+    /// The volume of the joint of this name.
+    Joint(String),
+    Alternatives,
+}
+
+impl fmt::Display for Allowed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Joint(joint) => write!(f, "the volume of the joint {joint:?} allows it"),
+            Self::Alternatives => {
+                write!(f, "alternatives() allows it: only one of them is made")
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Settled {
+    Gap {
+        parts: [String; 2],
+        /// `None` where it was not measured.
+        gap_mm: Option<f64>,
+        /// The conditions and joints that state it.
+        by: Vec<String>,
+    },
+    Held {
+        part: String,
+        touches_none: bool,
+        /// The part whose hold is declared, if it is another one.
+        by: Option<String>,
+        /// The declared floor it stands on; `None` where it is declared grounded.
+        floor_mm: Option<f64>,
+    },
+    Overlap {
+        parts: [String; 2],
+        depth_mm: f64,
+        by: Allowed,
+    },
+    Position {
+        joint: String,
+        position: f64,
+        range: [f64; 2],
+    },
+    Param {
+        name: String,
+        value: f64,
+        min: Option<f64>,
+        max: Option<f64>,
+    },
+}
+
+impl fmt::Display for Settled {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Gap {
+                parts: [a, b],
+                gap_mm,
+                by,
+            } => {
+                match gap_mm {
+                    Some(gap) => write!(f, "{a} and {b} are {} mm apart", number_text(*gap))?,
+                    None => write!(f, "how far apart {a} and {b} are was not measured")?,
+                }
+                write!(f, "; {}", by.join("; "))
+            }
+            Self::Held {
+                part,
+                touches_none,
+                by,
+                floor_mm,
+            } => {
+                write!(f, "{part} ")?;
+                if *touches_none {
+                    write!(f, "touches no other part and ")?;
+                }
+                let held = by.as_deref().unwrap_or("it");
+                match floor_mm {
+                    None => write!(f, "is held only because {held} is declared grounded"),
+                    Some(floor) => write!(
+                        f,
+                        "is held only because the floor is declared at z = {} mm, where {held} stands",
+                        number_text(*floor)
+                    ),
+                }
+            }
+            Self::Overlap {
+                parts: [a, b],
+                depth_mm,
+                by,
+            } => write!(
+                f,
+                "{a} and {b} overlap by {} mm; {by}",
+                number_text(*depth_mm)
+            ),
+            Self::Position {
+                joint,
+                position,
+                range: [from, to],
+            } => write!(
+                f,
+                "joint {joint} position is {}; its range is {}",
+                number_text(*position),
+                range_text(Some(*from), Some(*to))
+            ),
+            Self::Param {
+                name,
+                value,
+                min,
+                max,
+            } => write!(
+                f,
+                "param {name} is {}; its range is {}",
+                number_text(*value),
+                range_text(*min, *max)
+            ),
+        }
+    }
+}

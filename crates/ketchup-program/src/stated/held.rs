@@ -2,8 +2,7 @@
 //! not put right by an edit that only declares it grounded, or the floor where it
 //! hangs (review run 1993).
 
-use super::{Looked, Why, within};
-use crate::eval::number_text;
+use super::{Looked, Settled, Why, within};
 use crate::load_path::on_floor;
 use crate::model::ProgramModel;
 use crate::relations::{Relation, RelationKind};
@@ -100,18 +99,12 @@ impl Held {
         let touches = (relations.iter()).any(|(pair, relation)| {
             pair.iter().any(|name| name == part) && relation.kind != RelationKind::Gap
         });
-        let (touching, name) = match (touches, name == part) {
-            (false, true) => (format!("{part} touches no other part and"), "it"),
-            (_, true) => (part.to_owned(), "it"),
-            (_, false) => (part.to_owned(), name),
-        };
-        let why = if grounded {
-            format!("{name} is declared grounded")
-        } else {
-            let floor = number_text(self.floor());
-            format!("the floor is declared at z = {floor} mm, where {name} stands")
-        };
-        Looked::Settled(format!("{touching} is held only because {why}"))
+        Looked::Settled(Settled::Held {
+            part: part.to_owned(),
+            touches_none: !touches && name == part,
+            by: (name != part).then(|| name.to_owned()),
+            floor_mm: (!grounded).then(|| self.floor()),
+        })
     }
 }
 
