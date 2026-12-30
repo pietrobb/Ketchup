@@ -6,7 +6,7 @@
 use crate::Report;
 use crate::changes::unmeasured;
 use crate::clearance::{FREE_SPACE_OCCUPIED, FreeSpace};
-use crate::connectivity::{DISCONNECTED_GROUP, grouped};
+use crate::connectivity::{DISCONNECTED_GROUP, grouped, join, root};
 use crate::declared_checks::{DeclaredChecks, NotMade, SheetLayer, no_longer_laid, not_made};
 use crate::eval::number_text;
 use crate::expect::{Expectation, Measure};
@@ -394,8 +394,8 @@ impl Stated {
         let assemblies: Vec<&Grouped> = (holding.iter().copied())
             .filter(|group| !group.logical)
             .collect();
-        if (assemblies.iter()).any(|group| group.parts.len() == parts.len()) {
-            Looked::Yes
+        if let Some(own) = (assemblies.iter()).find(|group| group.parts.len() == parts.len()) {
+            Looked::Among(vec![own.parts.clone()])
         } else if !assemblies.is_empty() {
             Looked::Among(assemblies.iter().map(|group| group.parts.clone()).collect())
         } else {
@@ -446,6 +446,21 @@ fn within(relation: &Relation, gap_mm: f64) -> bool {
             }
             RelationKind::Touch => false,
         }
+}
+
+/// Whether `parts` are known to be in one piece, by how they sit in a report.
+pub(crate) fn all_touch(parts: &[&str], relations: &[Relation]) -> bool {
+    let mut sets: Vec<usize> = (0..parts.len()).collect();
+    let index = |name: &String| parts.iter().position(|part| part == name);
+    for relation in relations {
+        let meet = relation.kind == RelationKind::Touch && !relation.approx;
+        if (meet || within(relation, 0.0))
+            && let [Some(a), Some(b)] = [0, 1].map(|end| index(&relation.parts[end]))
+        {
+            join(&mut sets, a, b);
+        }
+    }
+    (0..sets.len()).all(|part| root(&sets, part) == root(&sets, 0))
 }
 
 /// Whether the pair, whose joint of `there` failed, is held to as small a gap `here`.

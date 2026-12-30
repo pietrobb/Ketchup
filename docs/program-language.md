@@ -86,7 +86,8 @@ state before is known by its boxes only, or a motion blocked by one part and not
 `motion_blocked` or `collision` has that open check on the other side,
 or the open one stands alone where the other report found nothing. It may have been there before
 the edit; `added` and `removed` are given where both reports settled the check, or a part of it
-came or went. So it does an issue of the `workshop()` checks (a thin wall, a tight corner, a missing or
+came or went (with a part of a `group()` deleted, those left must be known to touch: else they may be as far
+apart as they were, and the row is not comparable unless a group still looks at them). So it does an issue of the `workshop()` checks (a thin wall, a tight corner, a missing or
 short tool) that one of the reports could not make for the part, as after a `subtract()` on it or
 without `min_wall`, or for the inner corners alone when no cutter gets in or reaches, or a finish of
 one is not known: the other side says `not checked` and why. So it does an issue of a condition the

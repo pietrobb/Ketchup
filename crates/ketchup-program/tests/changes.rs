@@ -3731,6 +3731,7 @@ c = box('c', (10, 10, 10), at=(0, 10, 0), grounded=True)
     const LOGICAL: &str = "not checked: group \"g\" is kind=\"logical\"";
     let with = |lines: &str| format!("{PARTS}{lines}\n");
     let near = |source: &str| source.replace("(210,", "(10,");
+    let without_c = |source: &str| source.replace(PARTS.lines().nth(2).unwrap(), "");
     let pair = with("group('g', [a, b])");
     let logical = with("group('g', [a, b], kind='logical')");
     let three = with("group('g', [a, b, c])");
@@ -3819,6 +3820,47 @@ c = box('c', (10, 10, 10), at=(0, 10, 0), grounded=True)
             Removed,
             "",
         ),
+        // Review run 1979: the parts left are as far apart as they were.
+        (
+            "a part gone, made logical",
+            &three,
+            without_c(&logical),
+            abc,
+            NotComparable,
+            LOGICAL,
+        ),
+        (
+            "a part gone, deleted",
+            &three,
+            without_c(&with("")),
+            abc,
+            NotComparable,
+            NO_GROUP,
+        ),
+        (
+            "a part gone, still apart",
+            &three,
+            without_c(&pair),
+            abc,
+            NotComparable,
+            "group g has 2 disconnected",
+        ),
+        (
+            "a part gone, put together",
+            &three,
+            near(&without_c(&pair)),
+            abc,
+            Removed,
+            "",
+        ),
+        (
+            "the part apart gone, deleted",
+            &three,
+            with("").replace(PARTS.lines().nth(1).unwrap(), ""),
+            abc,
+            Removed,
+            "",
+        ),
     ] {
         let changes = between(before, &after);
         let rows: Vec<_> = (changes.issues.iter())
@@ -3830,6 +3872,18 @@ c = box('c', (10, 10, 10), at=(0, 10, 0), grounded=True)
         assert_eq!(after.is_none(), says.is_empty(), "{what}: {rows:#?}");
         assert!(after.unwrap_or("").contains(says), "{what}: {rows:#?}");
     }
+
+    // Whether the parts left touch was not known, and is not looked at any more.
+    let solids = "a = extrude('a', profile=[(0, 0), (100, 0), (0, 100)], distance=20)
+b = box('b', (20, 20, 20), at=(70, 70, 0))
+";
+    let changes = between(
+        &format!("{solids}c = box('c', (10, 10, 10), at=(0, 0, 20))\ngroup('g', [a, b, c])"),
+        solids,
+    );
+    let rows = told(&changes, "group_contact_unverified");
+    assert_eq!(rows.len(), 1, "{changes:#?}");
+    assert_eq!(rows[0].0, NotComparable, "{rows:?}");
 
     // The gap was there before the edit had it looked at.
     for (before, says) in [(&logical, LOGICAL), (&with(""), NO_GROUP)] {
