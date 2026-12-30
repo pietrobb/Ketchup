@@ -6,7 +6,7 @@ use super::{Looked, Why};
 use crate::Report;
 use crate::loads::{
     ANCHORAGE_SMALL, AREA_LOAD_EDGE_ON, LOAD_UNASSIGNED, OWN_WEIGHT_UNCOUNTED, SELF_WEIGHT,
-    TIMBER_DESIGN, area_load,
+    STRENGTH_CLASSES, area_load,
 };
 use crate::model::{Part, ProgramModel};
 use crate::validate::Issue;
@@ -88,7 +88,7 @@ fn calls(model: &ProgramModel) -> BTreeMap<String, Call> {
             (part.material.as_ref())
                 .is_some_and(|material| model.strength_classes.contains_key(material))
         });
-        calls.insert(TIMBER_DESIGN.to_owned(), Call { kind: None, on });
+        calls.insert(STRENGTH_CLASSES.to_owned(), Call { kind: None, on });
     }
     calls
 }

@@ -41,7 +41,7 @@ impl Uncalculated {
             declared.push(SELF_WEIGHT.to_owned());
         }
         if !model.strength_classes.is_empty() {
-            declared.push(TIMBER_DESIGN.to_owned());
+            declared.push(STRENGTH_CLASSES.to_owned());
         }
         if declared.is_empty() {
             return Vec::new();
@@ -112,7 +112,7 @@ impl Uncalculated {
 }
 
 pub(crate) const SELF_WEIGHT: &str = "self_weight()";
-pub(crate) const TIMBER_DESIGN: &str = "timber_design()";
+pub(crate) const STRENGTH_CLASSES: &str = "timber_design()";
 
 pub(crate) fn area_load(name: &str) -> String {
     format!("area_load({name:?})")
