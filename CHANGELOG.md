@@ -42,6 +42,10 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 - After a part was renamed, an edit that puts one of its conditions right while another one now
   fails is told as just that: the first as removed and the second as added. They were told as one
   condition that changed, also in every later edit, and one deleted in the edit went untold.
+- An edit that takes away the face a failing condition measures, such as `x+` of a `box()` made an
+  `extrude()`, is no longer told as one that put the condition right: the answer says that it was
+  not checked and why. Nor is a condition that could not be measured told as put right once it is
+  deleted.
 
 ## 0.7.2 — 2026-12-29
 

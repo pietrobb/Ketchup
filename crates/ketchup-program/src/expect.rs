@@ -20,6 +20,9 @@ use serde::{Deserialize, Serialize};
 /// A stated condition the measurements at hand do not settle.
 pub const EXPECTATION_UNVERIFIED: &str = "expectation_unverified";
 
+/// A stated condition on a part or face the final model does not have.
+pub(crate) const EXPECTATION_UNMEASURABLE: &str = "expectation_unmeasurable";
+
 /// The advice for a condition the exact check settles once it has run.
 pub const MEASURE_THE_SOLIDS: &str = "Do not move the parts for this: the Kečup window (program \
      apply or validate) measures the exact solids; a box-only check cannot.";
@@ -445,7 +448,7 @@ pub fn check(model: &ProgramModel, exact: &ExactShapes, issues: &mut Vec<Issue>)
                 source_lines: Vec::new(),
                 subject: Some(expectation.name.clone()),
                 severity: Severity::Error,
-                kind: "expectation_unmeasurable",
+                kind: EXPECTATION_UNMEASURABLE,
                 parts: expectation.parts.clone(),
                 message: format!(
                     "{}: a measure names a part or face the model does not have",

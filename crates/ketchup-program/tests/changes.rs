@@ -4796,3 +4796,138 @@ joint(a, b, kind='motion', name='slide', motion=slide((1, 0, 0), 0, {to}), posit
     let moved = rows(&side(80.0, 50.0), &side(40.0, 90.0));
     assert_eq!(moved[0].0, ChangeKind::Removed, "{moved:#?}");
 }
+
+/// Review run 1997: a failing condition whose face an edit took from the part is
+/// measured by nothing, and read as one put right.
+#[test]
+fn a_condition_that_can_no_longer_be_measured_is_not_told_as_put_right() {
+    use ChangeKind::{Added, NotComparable, Removed};
+    const FAILED: &str = "expectation_failed";
+    const UNMEASURABLE: &str = "expectation_unmeasurable";
+    let boxed = "a = box('a', (100, 100, 100), grounded=True)\n";
+    let drawn = "a = extrude('a', profile=[(0, 0), (100, 0), (100, 100), (0, 100)], distance=100, grounded=True)\n";
+    let with = |a: &str, x: i32, conditions: &str| {
+        format!("{a}b = box('b', (100, 100, 100), at=({x}, 0, 100))\n{conditions}")
+    };
+    let flush = "expect_flush(b, a, 'x+', name='flush')\n";
+    let other = "expect_contact(b, a)\n";
+    let failing = with(boxed, 3, flush);
+    let unmeasured = with(drawn, 3, flush);
+    let subjects = |source: &str| -> Vec<(&'static str, Option<String>)> {
+        (report(source).issues.iter())
+            .filter(|issue| issue.kind.starts_with("expectation"))
+            .map(|issue| (issue.kind, issue.subject.clone()))
+            .collect()
+    };
+    let named = Some("flush".to_owned());
+    assert_eq!(subjects(&failing), [(FAILED, named.clone())]);
+    assert_eq!(subjects(&unmeasured), [(UNMEASURABLE, named)]);
+
+    let no_face = "not checked: flush: a measure names a part or face the model does not have";
+    let deleted = "not checked: the condition \"flush\" is not stated";
+    let mut wrong = Vec::new();
+    for (what, kind, before, after, change, side) in [
+        (
+            "face gone",
+            FAILED,
+            failing.clone(),
+            unmeasured.clone(),
+            NotComparable,
+            [None, Some(no_face)],
+        ),
+        (
+            "face gone, told as an error",
+            UNMEASURABLE,
+            failing.clone(),
+            unmeasured.clone(),
+            Added,
+            [Some(""), None],
+        ),
+        (
+            "face there again",
+            FAILED,
+            unmeasured.clone(),
+            failing.clone(),
+            NotComparable,
+            [Some(no_face), None],
+        ),
+        (
+            "face there again, no longer an error",
+            UNMEASURABLE,
+            unmeasured.clone(),
+            failing.clone(),
+            Removed,
+            [None, Some("")],
+        ),
+        (
+            "put right",
+            FAILED,
+            failing.clone(),
+            with(boxed, 0, flush),
+            Removed,
+            [None, Some("")],
+        ),
+        (
+            "another face named",
+            UNMEASURABLE,
+            unmeasured.clone(),
+            with(drawn, 0, &flush.replace("x+", "segment2")),
+            Removed,
+            [None, Some("")],
+        ),
+        (
+            "another face named, no name given",
+            UNMEASURABLE,
+            unmeasured.replace(", name='flush'", ""),
+            with(drawn, 0, "expect_flush(b, a, 'segment2')\n"),
+            Removed,
+            [None, Some("")],
+        ),
+        (
+            "deleted",
+            UNMEASURABLE,
+            unmeasured.clone(),
+            with(drawn, 3, ""),
+            NotComparable,
+            [None, Some(deleted)],
+        ),
+        (
+            "deleted, another one stays",
+            UNMEASURABLE,
+            with(drawn, 3, &format!("{flush}{other}")),
+            with(drawn, 3, other),
+            NotComparable,
+            [None, Some(deleted)],
+        ),
+        (
+            "stated",
+            UNMEASURABLE,
+            with(drawn, 3, ""),
+            unmeasured.clone(),
+            Added,
+            [Some(""), None],
+        ),
+    ] {
+        let changes = between(&before, &after);
+        let rows = told(&changes, kind);
+        let as_told = matches!(&rows[..], [(told, was, is)] if *told == change
+            && side[0].is_none_or(|side| was == side) && side[1].is_none_or(|side| is == side));
+        if !as_told {
+            wrong.push((what, rows));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+
+    // The name such a condition is given holds those of its parts.
+    let renames = Renames::from([("b".to_owned(), "c".to_owned())]);
+    let unnamed = |source: &str| source.replace(", name='flush'", "");
+    let after = unnamed(&unmeasured).replace("box('b'", "box('c'");
+    let changes = ReportChanges::between(&report(&unnamed(&failing)), &renames, &report(&after));
+    let rows = told(&changes, FAILED);
+    assert_eq!(rows.len(), 1, "{changes:#?}");
+    assert_eq!(rows[0].0, NotComparable, "{rows:#?}");
+    assert!(
+        rows[0].2.contains("face the model does not have"),
+        "{rows:#?}"
+    );
+}

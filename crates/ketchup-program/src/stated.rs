@@ -13,7 +13,7 @@ use crate::clearance::{FREE_SPACE_OCCUPIED, FreeSpace};
 use crate::connectivity::{DISCONNECTED_GROUP, grouped, join, root};
 use crate::declared_checks::{DeclaredChecks, NotMade, SheetLayer, no_longer_laid, not_made};
 use crate::eval::{is_whole_override, number_text};
-use crate::expect::{Expectation, Measure};
+use crate::expect::{EXPECTATION_UNMEASURABLE, Expectation, Measure};
 use crate::model::ProgramModel;
 use crate::motion::{JOINT_OUT_OF_RANGE, MOTION_BLOCKED, covers};
 use crate::near_gap::{NEAR_GAP, StatedGaps, near_gap_mm};
@@ -116,6 +116,8 @@ pub(crate) enum Why {
     },
     /// What is required now.
     AsksLess(String),
+    /// What the report says of the condition it could not measure.
+    Unmeasurable(String),
     NotStated {
         what: &'static str,
         name: String,
@@ -176,6 +178,7 @@ impl fmt::Display for Why {
                 number_text(*to)
             ),
             Self::AsksLess(required) => write!(f, "what is required is {required}"),
+            Self::Unmeasurable(told) => f.write_str(told),
             Self::NotStated { what, name } => write!(f, "{what} {name:?} is not stated"),
             Self::Ignored { part, space } => {
                 write!(f, "{part} is in ignore= of the free space {space:?}")
@@ -401,7 +404,8 @@ impl Stated {
         }
     }
 
-    fn expectation(&self, there: &Self, told: &Issue, later: bool) -> Looked {
+    /// `issues`: those of this report.
+    fn expectation(&self, there: &Self, told: &Issue, issues: &[Issue], later: bool) -> Looked {
         let Some(asked) =
             (there.expectations.iter()).find(|stated| Some(&stated.name) == told.subject.as_ref())
         else {
@@ -414,6 +418,15 @@ impl Stated {
         let enough: Vec<&Expectation> = (alike.iter().copied())
             .filter(|stated| !later || stated.asks_no_less_than(asked))
             .collect();
+        let unmeasurable = issues.iter().find(|issue| {
+            issue.kind == EXPECTATION_UNMEASURABLE
+                && (enough.iter()).any(|stated| {
+                    Some(&stated.name) == issue.subject.as_ref() && stated.parts == issue.parts
+                })
+        });
+        if let Some(issue) = unmeasurable {
+            return Looked::No(Why::Unmeasurable(issue.message.clone()));
+        }
         if enough.iter().any(|stated| stated.name == asked.name) {
             Looked::Yes
         } else if !enough.is_empty() {
@@ -426,6 +439,24 @@ impl Stated {
                 name: asked.name.clone(),
             })
         }
+    }
+
+    /// Whether the condition `told` could not be measured is still stated of
+    /// `parts`, perhaps of another face and so under another name.
+    fn states_as_many(&self, there: &Self, told: &Issue, parts: &[&str]) -> bool {
+        let named = |stated: &Expectation| Some(&stated.name) == told.subject.as_ref();
+        let of = |stated: &Self, parts: &[&str]| {
+            (stated.expectations.iter())
+                .filter(|stated| {
+                    stated.parts.len() == parts.len()
+                        && parts
+                            .iter()
+                            .all(|&part| stated.parts.iter().any(|p| p == part))
+                })
+                .count()
+        };
+        let was: Vec<&str> = told.parts.iter().map(String::as_str).collect();
+        self.expectations.iter().any(named) || of(self, parts) >= of(there, &was)
     }
 
     /// Whether the position of the motion is one `there` allows too.
@@ -643,7 +674,11 @@ pub(crate) fn looked(
     };
     match told.kind {
         MOTION_BLOCKED => here.motion(there, told, parts, later),
-        "expectation_failed" => here.expectation(there, told, later),
+        "expectation_failed" => here.expectation(there, told, &reports[side].issues, later),
+        // One the edit states came with it.
+        EXPECTATION_UNMEASURABLE if later && !here.states_as_many(there, told, parts) => {
+            not_stated("the condition")
+        }
         FREE_SPACE_OCCUPIED => here.space(told, parts),
         DISCONNECTED_GROUP => here.group(parts),
         MEMBER_NOT_CARRIED => (parts.iter())
