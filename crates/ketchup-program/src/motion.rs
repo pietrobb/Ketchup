@@ -77,6 +77,8 @@ pub struct CoveredMotion<'m> {
 
 /// Issue kind of a motion whose position its travel does not take.
 pub(crate) const JOINT_OUT_OF_RANGE: &str = "joint_out_of_range";
+/// Issue kind of a motion condition that names no motion or leaves its limits.
+pub(crate) const MOTION_CONDITION_INVALID: &str = "motion_condition_invalid";
 /// Issue kind of a motion condition the exact solids have not settled.
 pub const MOTION_UNVERIFIED: &str = "motion_unverified";
 /// Issue kind of a motion condition that does not hold.
@@ -111,6 +113,12 @@ impl CoveredMotion<'_> {
     #[must_use]
     pub fn subject(&self) -> String {
         format!("{}: {}", self.condition.name, self.motion.name)
+    }
+
+    /// Whether the motion takes all of the travel the condition asks for.
+    pub(crate) fn within_limits(&self) -> bool {
+        let limits = self.motion.limits;
+        limits.contains(self.from) && limits.contains(self.to)
     }
 
     /// The condition was not settled, and `reason` says why.
@@ -285,10 +293,7 @@ impl ProgramModel {
         self.motion_conditions
             .iter()
             .flat_map(|condition| self.motions_of(condition))
-            .filter(|covered| {
-                covered.motion.limits.contains(covered.from)
-                    && covered.motion.limits.contains(covered.to)
-            })
+            .filter(CoveredMotion::within_limits)
             .collect()
     }
 
@@ -317,7 +322,7 @@ impl ProgramModel {
         self.motions.iter().filter_map(unchecked).collect()
     }
 
-    fn motions_of<'m>(
+    pub(crate) fn motions_of<'m>(
         &'m self,
         condition: &'m MotionCondition,
     ) -> impl Iterator<Item = CoveredMotion<'m>> {
@@ -503,11 +508,11 @@ fn condition_issues(
     condition: &MotionCondition,
     issues: &mut Vec<crate::Issue>,
 ) {
-    let invalid = |parts: Vec<String>, message: String, hint: &str| crate::Issue {
+    let invalid = |subject: String, parts: Vec<String>, message: String, hint: &str| crate::Issue {
         source_lines: Vec::new(),
-        subject: None,
+        subject: Some(subject),
         severity: crate::Severity::Error,
-        kind: "motion_condition_invalid",
+        kind: MOTION_CONDITION_INVALID,
         parts,
         message: format!("{}: {message}", condition.name),
         where_mm: None,
@@ -516,6 +521,7 @@ fn condition_issues(
     let mut covered = model.motions_of(condition).peekable();
     if covered.peek().is_none() {
         issues.push(invalid(
+            condition.name.clone(),
             Vec::new(),
             format!("the program has no motion named {:?}", condition.motion),
             "Name a motion declared with joint(a, b, kind=\"motion\", name=..., motion=...).",
@@ -523,13 +529,14 @@ fn condition_issues(
     }
     for covered in covered {
         let limits = covered.motion.limits;
-        if limits.contains(covered.from) && limits.contains(covered.to) {
+        if covered.within_limits() {
             issues.push(covered.unverified(
                 "the exact solids were not checked",
                 "Apply or validate the program in Kečup, which checks the whole travel.".to_owned(),
             ));
         } else {
             issues.push(invalid(
+                covered.subject(),
                 covered.motion.endpoints.to_vec(),
                 format!(
                     "the travel {} to {} leaves the limits of motion {}, {}",

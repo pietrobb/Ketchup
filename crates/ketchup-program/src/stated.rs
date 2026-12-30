@@ -22,7 +22,9 @@ use crate::loads::{
     JOINT_KIND_DOUBTFUL, JOINT_KIND_UNKNOWN, LOAD_UNASSIGNED, OWN_WEIGHT_UNCOUNTED,
 };
 use crate::model::ProgramModel;
-use crate::motion::{JOINT_OUT_OF_RANGE, MOTION_BLOCKED, covers};
+use crate::motion::{
+    CoveredMotion, JOINT_OUT_OF_RANGE, MOTION_BLOCKED, MOTION_CONDITION_INVALID, covers,
+};
 use crate::near_gap::{NEAR_GAP, StatedGaps, near_gap_mm};
 use crate::relations::{OverlapStatus, Relation, RelationJoint, RelationKind};
 use crate::snap_fit::SNAP_FIT_FAILED;
@@ -45,6 +47,8 @@ struct Motion {
     travel: [f64; 2],
     position: f64,
     held: Vec<Held>,
+    /// What conditions ask that leave its limits, so nothing checks them.
+    beyond: Vec<Held>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -57,6 +61,16 @@ struct Held {
 }
 
 impl Held {
+    fn of(covered: &CoveredMotion<'_>) -> Self {
+        Self {
+            subject: covered.subject(),
+            span: [covered.from.min(covered.to), covered.from.max(covered.to)],
+            clearance_mm: covered.condition.clearance_mm,
+            ignored: covered.ignored.clone(),
+            unchecked: covered.unchecked.clone(),
+        }
+    }
+
     /// The clearance kept between `parts`; one that may touch keeps none.
     fn clearance_mm(&self, parts: &[&str]) -> f64 {
         if parts.iter().any(|&part| self.ignored.contains(part)) {
@@ -78,6 +92,8 @@ struct Grouped {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Stated {
     motions: Vec<Motion>,
+    /// The name of every motion condition, and whether the program has its motion.
+    motion_conditions: Vec<(String, bool)>,
     expectations: Vec<Expectation>,
     spaces: Vec<FreeSpace>,
     /// The tags of every part, when a free space counts only some parts.
@@ -251,7 +267,15 @@ impl fmt::Display for Why {
 
 impl Stated {
     pub(crate) fn of(model: &ProgramModel) -> Self {
-        let covered = model.covered_motions();
+        let (covered, beyond): (Vec<_>, Vec<_>) = (model.motion_conditions.iter())
+            .flat_map(|condition| model.motions_of(condition))
+            .partition(CoveredMotion::within_limits);
+        let held = |covered: &[CoveredMotion<'_>], motion: &str| -> Vec<Held> {
+            (covered.iter())
+                .filter(|covered| covered.motion.name == motion)
+                .map(Held::of)
+                .collect()
+        };
         let motions = (model.motions.iter())
             .map(|motion| Motion {
                 name: motion.name.clone(),
@@ -259,21 +283,19 @@ impl Stated {
                 unit: motion.unit(),
                 travel: [motion.limits.min(), motion.limits.max()],
                 position: motion.position,
-                held: (covered.iter())
-                    .filter(|covered| covered.motion.name == motion.name)
-                    .map(|covered| Held {
-                        subject: covered.subject(),
-                        span: [covered.from.min(covered.to), covered.from.max(covered.to)],
-                        clearance_mm: covered.condition.clearance_mm,
-                        ignored: covered.ignored.clone(),
-                        unchecked: covered.unchecked.clone(),
-                    })
-                    .collect(),
+                held: held(&covered, &motion.name),
+                beyond: held(&beyond, &motion.name),
             })
             .collect();
         let tagged = (model.free_spaces.iter()).any(|space| !space.only_tags.is_empty());
         Self {
             motions,
+            motion_conditions: (model.motion_conditions.iter())
+                .map(|condition| {
+                    let named = model.motions_of(condition).next().is_some();
+                    (condition.name.clone(), named)
+                })
+                .collect(),
             expectations: model.expectations.clone(),
             spaces: model.free_spaces.clone(),
             tags: (model.parts.iter())
@@ -315,7 +337,7 @@ impl Stated {
         names(&mut stated.members);
         for motion in &mut stated.motions {
             names(&mut motion.moving);
-            for held in &mut motion.held {
+            for held in motion.held.iter_mut().chain(&mut motion.beyond) {
                 names(&mut held.ignored);
                 names(&mut held.unchecked);
             }
@@ -352,7 +374,8 @@ impl Stated {
     fn motion(&self, there: &Self, told: &Issue, parts: &[&str], later: bool) -> Looked {
         let found = there.motions.iter().find_map(|motion| {
             let subject = |held: &&Held| Some(&held.subject) == told.subject.as_ref();
-            Some((motion, motion.held.iter().find(subject)?))
+            let mut asked = motion.held.iter().chain(&motion.beyond);
+            Some((motion, asked.find(subject)?))
         });
         let Some((was, asked)) = found else {
             return Looked::Yes;
@@ -376,14 +399,22 @@ impl Stated {
         } else {
             here.travel
         };
-        if need[0] > need[1] {
+        let beyond = told.kind == MOTION_CONDITION_INVALID;
+        if need[0] > need[1] && !beyond {
             return Looked::Yes;
         }
         if here.held.is_empty() {
             return Looked::No(Why::NoMotionCondition(here.name.clone()));
         }
+        // None of what it asked for was travel of the motion.
+        if need[0] > need[1] {
+            return Looked::Yes;
+        }
         let reach = |held: &[&Held]| covers(held.iter().map(|held| held.span), need);
-        let out = |held: &Held| parts.iter().find(|&&part| held.unchecked.contains(part));
+        let out = |held: &Held| {
+            (parts.iter())
+                .find(|&&part| held.unchecked.contains(part) && !asked.unchecked.contains(part))
+        };
         let looking: Vec<&Held> = (here.held.iter())
             .filter(|held| out(held).is_none())
             .collect();
@@ -425,6 +456,23 @@ impl Stated {
                 unit: here.unit,
             })
         }
+    }
+
+    /// Whether the condition `told` names no motion names one now, perhaps under
+    /// another name.
+    fn names_its_motion(&self, there: &Self, told: &Issue) -> bool {
+        let named = |stated: &Self| {
+            (stated.motion_conditions.iter())
+                .filter(|(_, named)| *named)
+                .count()
+        };
+        let own = |stated: &Self| {
+            (stated.motion_conditions.iter())
+                .any(|(name, named)| *named && Some(name) == told.subject.as_ref())
+        };
+        (own(self) && !own(there))
+            || (self.motion_conditions.len() >= there.motion_conditions.len()
+                && named(self) > named(there))
     }
 
     /// `issues`: those of this report.
@@ -697,6 +745,13 @@ pub(crate) fn looked(
     };
     match told.kind {
         MOTION_BLOCKED => here.motion(there, told, parts, later),
+        // One the edit states came with it. One that names no motion is of no part.
+        MOTION_CONDITION_INVALID if later && !told.parts.is_empty() => {
+            here.motion(there, told, parts, later)
+        }
+        MOTION_CONDITION_INVALID if later && !here.names_its_motion(there, told) => {
+            not_stated("the motion condition")
+        }
         "expectation_failed" => here.expectation(there, told, &reports[side].issues, later),
         // One the edit states came with it.
         EXPECTATION_UNMEASURABLE if later && !here.states_as_many(there, told, parts) => {

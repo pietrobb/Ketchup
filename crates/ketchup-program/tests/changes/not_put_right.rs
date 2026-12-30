@@ -1764,3 +1764,145 @@ joint('wall', 'stand', kind='screw')
         assert_eq!((rows[0].0, rows[0].2.as_str()), (change, says), "{rows:#?}");
     }
 }
+
+/// Review run 2001: a motion condition that could not be checked read as put right
+/// by an edit that only deleted it.
+#[test]
+fn a_motion_condition_no_longer_stated_is_not_told_as_put_right() {
+    use ChangeKind::{Added, NotComparable, Removed};
+    const KIND: &str = "motion_condition_invalid";
+    let parts = "a = box('a', (10, 10, 10), grounded=True)
+b = box('b', (10, 10, 10), at=(50, 0, 0))
+joint(a, b, kind='motion', name='travel', motion=slide((1, 0, 0), 0, 100))
+";
+    let with = |conditions: &str| format!("{parts}{conditions}");
+    let far = with("expect_motion('travel', end=120)\n");
+    let beyond = with("expect_motion('travel', start=110, end=120)\n");
+    let apart = with("expect_motion('travel', end=120, clearance=5, name='apart')\n");
+    let swing = with("expect_motion('swing')\n");
+    let whole = "expect_motion('travel')\n";
+    let uncovered = "not checked: no expect_motion() covers motion travel";
+    let deleted = "not checked: the motion condition \"swing runs clear\" is not stated";
+    let mut wrong = Vec::new();
+    for (what, before, after, says) in [
+        ("deleted", &far, with(""), Some(uncovered)),
+        (
+            "deleted, all of it beyond the limits",
+            &beyond,
+            with(""),
+            Some(uncovered),
+        ),
+        (
+            "end put right",
+            &far,
+            with("expect_motion('travel', end=100)\n"),
+            None,
+        ),
+        (
+            "put inside the limits",
+            &beyond,
+            with("expect_motion('travel', start=10, end=20)\n"),
+            None,
+        ),
+        (
+            "limits widened",
+            &far,
+            far.replace("0, 100)", "0, 150)"),
+            None,
+        ),
+        (
+            "end put right under another name",
+            &far,
+            with("expect_motion('travel', name='way')\n"),
+            None,
+        ),
+        (
+            "only half of the travel left",
+            &far,
+            with("expect_motion('travel', end=50)\n"),
+            Some("not checked: expect_motion() does not cover motion travel from 0 to 100 mm"),
+        ),
+        (
+            "deleted, another one covers as much",
+            &with(&format!(
+                "{whole}expect_motion('travel', end=120, name='far')\n"
+            )),
+            with(whole),
+            None,
+        ),
+        (
+            "deleted, another one asks for less",
+            &format!("{apart}{whole}"),
+            with(whole),
+            Some("not checked: expect_motion() asks for 0 mm between a and b, not 5 mm"),
+        ),
+        (
+            "motion called otherwise",
+            &far,
+            far.replace("name='travel'", "name='way'"),
+            Some("not checked: no expect_motion() covers motion way"),
+        ),
+        (
+            "nothing moves",
+            &far,
+            parts
+                .lines()
+                .take(2)
+                .map(|line| format!("{line}\n"))
+                .collect(),
+            None,
+        ),
+        ("no such motion, deleted", &swing, with(""), Some(deleted)),
+        (
+            "no such motion, deleted, another one stays",
+            &format!("{swing}{whole}"),
+            with(whole),
+            Some(deleted),
+        ),
+        ("motion named right", &swing, with(whole), None),
+        (
+            "motion called as the condition says",
+            &swing,
+            swing.replace("name='travel'", "name='swing'"),
+            None,
+        ),
+    ] {
+        // One the edit states came with it.
+        for (from, to, says, side) in [(before, &after, says, 1), (&after, before, None, 0)] {
+            // The motion called otherwise leaves a condition that names none.
+            let rows: Vec<_> = (told(&between(from, to), KIND).into_iter())
+                .filter(|(_, was, is)| {
+                    if side == 1 {
+                        !was.is_empty()
+                    } else {
+                        !is.is_empty()
+                    }
+                })
+                .collect();
+            let expected = match (says, side) {
+                (Some(_), _) => NotComparable,
+                (None, 1) => Removed,
+                (None, _) => Added,
+            };
+            let right = matches!(&rows[..], [(change, was, is)] if *change == expected
+                && if side == 1 { is } else { was } == says.unwrap_or_default());
+            if !right {
+                wrong.push((what, side, rows));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+
+    // The part that moves is called otherwise after the edit.
+    let renames = Renames::from([("b".to_owned(), "c".to_owned())]);
+    let called = |source: &str| report(&source.replace("box('b'", "box('c'"));
+    for (after, change) in [(with(""), NotComparable), (with(whole), Removed)] {
+        let changes = ReportChanges::between(&report(&far), &renames, &called(&after));
+        let rows = told(&changes, KIND);
+        assert_eq!(rows.len(), 1, "{changes:#?}");
+        assert_eq!(rows[0].0, change, "{rows:#?}");
+    }
+    // Still wrong alike, it did not change.
+    let changes = ReportChanges::between(&report(&far), &renames, &called(&far));
+    assert_eq!(told(&changes, KIND).len(), 0, "{changes:#?}");
+}
