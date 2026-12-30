@@ -243,7 +243,7 @@ impl fmt::Display for Why {
             Self::NotCut(why) => write!(f, "{why}, so no cutting plan lays it out"),
             Self::Turns(part) => write!(
                 f,
-                "whether {part} fits with its grain along the sheet; nothing holds it that way"
+                "whether {part} fits without being turned on the sheet; nothing holds it one way round"
             ),
         }
     }

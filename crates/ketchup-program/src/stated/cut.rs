@@ -1,6 +1,6 @@
 //! Which parts a cutting plan lays on stock, and which way. A piece that fitted no
 //! stock is not put right where no `stock()` is declared for it any more, or
-//! nothing holds its grain along the sheet (review run 1999).
+//! nothing holds it one way round on the sheet (review run 1999).
 
 use super::{Looked, Why};
 use crate::cutting::{Stock, StockKind};
