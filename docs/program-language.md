@@ -86,15 +86,24 @@ state before is known by its boxes only, or a motion blocked by one part and not
 `motion_blocked` or `collision` has that open check on the other side,
 or the open one stands alone where the other report found nothing. It may have been there before
 the edit; `added` and `removed` are given where both reports settled the check, or a part of it
-came or went. So it does an issue of the `workshop()` checks (a thin wall, a tight corner, a missing or
+came or went (with a part of a `group()` deleted, those left must be known to touch: else they may be as far
+apart as they were, and the row is not comparable unless a group still looks at them). So it does an issue of the `workshop()` checks (a thin wall, a tight corner, a missing or
 short tool) that one of the reports could not make for the part, as after a `subtract()` on it or
 without `min_wall`, or for the inner corners alone when no cutter gets in or reaches, or a finish of
 one is not known: the other side says `not checked` and why. So it does an issue of a condition the
 program states in only one of the two (`expect_motion()`, `expect_gap()` and the other `expect` functions, a
 free space, a `joint()` whose parts are too far apart, `load_path()`, `snap_fit()`, a deleted
-`thermal_check()`), or that after the edit covers less of the travel, leaves the part out, asks for less or
-allows a larger `max_gap`: deleting or easing a failing condition puts nothing right. A failed `check()`
-alone is `removed` also when its call was deleted: one that holds leaves no trace. So it does an
+`thermal_check()`, a `group()` whose parts do not all touch that is deleted, split, made `kind="logical"` or
+left by one of its parts), or that after the edit covers less of the travel, leaves the part out, asks for less or
+allows a larger `max_gap`: deleting or easing a failing condition puts nothing right. So it does a failed `check()` that is not
+made any more, also one made by a library helper: with `dowels()` or `arunda()` deleted,
+`after` says that it is not called for these parts. With `connector()` deleted, or `anchor=` or a layer's
+`hanger` from a `buildup()`, it says that `connector()` or `buildup()` does not make this check, and so it does
+with the connector called a name whose geometry the library does not know: whether it fits is not checked. With `"sheet"` deleted from a layer, what it
+found of the boards there, one too narrow or a joint with nothing under it, is not comparable either:
+it lays no boards there and looks at none. Write `check(condition, ...)`, not `if bad: check(False, ...)`,
+which reads as not made once the parts are put right. What a `check()` compares is not known: one whose own
+limit was eased is `removed`. So it does an
 issue whose limit the edit eased (a lower `min_wall`, a larger `corner_radius`, a `snap_fit()` no longer
 `repeated`), even where the edit moved the machining too: whether the old limit is kept now is not
 measured, and `after` gives both limits. So it does one the edit accepted with `accept_limit()`: `after`

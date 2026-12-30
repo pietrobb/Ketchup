@@ -6,6 +6,8 @@
 use crate::Report;
 use crate::changes::unmeasured;
 use crate::clearance::{FREE_SPACE_OCCUPIED, FreeSpace};
+use crate::connectivity::{DISCONNECTED_GROUP, grouped, join, root};
+use crate::declared_checks::{DeclaredChecks, NotMade, SheetLayer, no_longer_laid, not_made};
 use crate::eval::number_text;
 use crate::expect::{Expectation, Measure};
 use crate::model::ProgramModel;
@@ -14,7 +16,7 @@ use crate::near_gap::{NEAR_GAP, StatedGaps, near_gap_mm};
 use crate::relations::{OverlapStatus, Relation, RelationJoint, RelationKind};
 use crate::snap_fit::SNAP_FIT_FAILED;
 use crate::thermal::THERMAL_FAILED;
-use crate::validate::{Issue, JOINT_WITHOUT_CONTACT, MEMBER_NOT_CARRIED};
+use crate::validate::{Issue, JOINT_WITHOUT_CONTACT, MEMBER_NOT_CARRIED, PROGRAM_CONDITION_FAILED};
 use ketchup_model::tolerance::CONTACT_FIT_MM;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -49,6 +51,14 @@ impl Held {
     }
 }
 
+/// The parts of a `group()`, those of the groups in it too.
+#[derive(Clone, Debug, PartialEq)]
+struct Grouped {
+    name: String,
+    logical: bool,
+    parts: BTreeSet<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Stated {
     motions: Vec<Motion>,
@@ -58,6 +68,9 @@ pub(crate) struct Stated {
     tags: BTreeMap<String, BTreeSet<String>>,
     /// The parts a `load_path()` holds to be carried.
     members: BTreeSet<String>,
+    groups: Vec<Grouped>,
+    checks: Vec<DeclaredChecks>,
+    sheet_layers: Vec<SheetLayer>,
     gaps: StatedGaps,
 }
 
@@ -67,6 +80,8 @@ pub(crate) enum Looked {
     Yes,
     /// The conditions of these subjects ask for the same.
     Under(Vec<String>),
+    /// It is looked for among all of any of these parts.
+    Among(Vec<BTreeSet<String>>),
     No(Why),
     /// It is there, but the program states it as meant.
     Meant(MeantGap),
@@ -123,12 +138,16 @@ pub(crate) enum Why {
         tags: BTreeSet<String>,
     },
     NoMember(String),
+    /// The group of these parts that is no assembly, if there is one.
+    NoAssembly(Option<String>),
     WiderGap {
         joint: String,
         allowed_mm: f64,
         asked_mm: f64,
     },
     OneUse,
+    NotMade(NotMade),
+    NotLaid(String),
 }
 
 impl fmt::Display for Why {
@@ -172,6 +191,13 @@ impl fmt::Display for Why {
                 )
             }
             Self::NoMember(part) => write!(f, "{part} is in no load_path()"),
+            Self::NoAssembly(Some(group)) => write!(
+                f,
+                "group {group:?} is kind=\"logical\", so nothing looks whether its parts touch"
+            ),
+            Self::NoAssembly(None) => {
+                write!(f, "no group() of kind=\"assembly\" holds all these parts")
+            }
             Self::WiderGap {
                 joint,
                 allowed_mm,
@@ -183,6 +209,11 @@ impl fmt::Display for Why {
                 number_text(*asked_mm)
             ),
             Self::OneUse => write!(f, "snap_fit() asks for one use, not for repeated=True"),
+            Self::NotMade(check) => check.fmt(f),
+            Self::NotLaid(layer) => write!(
+                f,
+                "layer {layer} gives no \"sheet\", so buildup() lays no sheets there"
+            ),
         }
     }
 }
@@ -221,6 +252,15 @@ impl Stated {
                 .filter(|part| model.load_paths.iter().any(|path| path.member(part)))
                 .map(|part| part.name.clone())
                 .collect(),
+            groups: grouped(model)
+                .map(|(group, parts)| Grouped {
+                    name: group.name.clone(),
+                    logical: group.logical,
+                    parts: parts.into_keys().map(str::to_owned).collect(),
+                })
+                .collect(),
+            checks: model.checked.checks.clone(),
+            sheet_layers: model.checked.sheet_layers.clone(),
             gaps: StatedGaps::of(model),
         }
     }
@@ -246,10 +286,27 @@ impl Stated {
         for space in &mut stated.spaces {
             names(&mut space.ignore);
         }
+        for group in &mut stated.groups {
+            names(&mut group.parts);
+        }
+        for checks in &mut stated.checks {
+            checks.call_parts(&now);
+        }
+        for layer in &mut stated.sheet_layers {
+            layer.call_parts(&now);
+        }
         stated.tags = (stated.tags.into_iter())
             .map(|(name, tags)| (now(&name), tags))
             .collect();
         stated
+    }
+
+    /// Why the report no longer looks for what `there` found of a layer's sheets,
+    /// though the parts told may be gone with them.
+    pub(crate) fn not_laid(&self, there: &Self, told: &Issue) -> Option<Why> {
+        no_longer_laid(&self.sheet_layers, &there.sheet_layers, told)
+            .filter(|_| told.kind == PROGRAM_CONDITION_FAILED)
+            .map(|layer| Why::NotLaid(layer.to_owned()))
     }
 
     fn motion(&self, there: &Self, told: &Issue, parts: &[&str], later: bool) -> Looked {
@@ -357,6 +414,23 @@ impl Stated {
         }
     }
 
+    fn group(&self, parts: &[&str]) -> Looked {
+        let holding: Vec<&Grouped> = (self.groups.iter())
+            .filter(|group| parts.iter().all(|&part| group.parts.contains(part)))
+            .collect();
+        let assemblies: Vec<&Grouped> = (holding.iter().copied())
+            .filter(|group| !group.logical)
+            .collect();
+        if let Some(own) = (assemblies.iter()).find(|group| group.parts.len() == parts.len()) {
+            Looked::Among(vec![own.parts.clone()])
+        } else if !assemblies.is_empty() {
+            Looked::Among(assemblies.iter().map(|group| group.parts.clone()).collect())
+        } else {
+            let logical = holding.iter().min_by_key(|group| group.parts.len());
+            Looked::No(Why::NoAssembly(logical.map(|group| group.name.clone())))
+        }
+    }
+
     fn space(&self, told: &Issue, parts: &[&str]) -> Looked {
         let Some(name) = &told.subject else {
             return Looked::Yes;
@@ -414,6 +488,21 @@ fn within(relation: &Relation, gap_mm: f64) -> bool {
             }
             RelationKind::Touch => false,
         }
+}
+
+/// Whether `parts` are known to be in one piece, by how they sit in a report.
+pub(crate) fn all_touch(parts: &[&str], relations: &[Relation]) -> bool {
+    let mut sets: Vec<usize> = (0..parts.len()).collect();
+    let index = |name: &String| parts.iter().position(|part| part == name);
+    for relation in relations {
+        let meet = relation.kind == RelationKind::Touch && !relation.approx;
+        if (meet || within(relation, 0.0))
+            && let [Some(a), Some(b)] = [0, 1].map(|end| index(&relation.parts[end]))
+        {
+            join(&mut sets, a, b);
+        }
+    }
+    (0..sets.len()).all(|part| root(&sets, part) == root(&sets, 0))
 }
 
 /// Whether the pair, whose joint of `there` failed, is held to as small a gap `here`.
@@ -479,6 +568,7 @@ pub(crate) fn looked(
         MOTION_BLOCKED => here.motion(there, told, parts, later),
         "expectation_failed" => here.expectation(there, told, later),
         FREE_SPACE_OCCUPIED => here.space(told, parts),
+        DISCONNECTED_GROUP => here.group(parts),
         MEMBER_NOT_CARRIED => (parts.iter())
             .find(|&&part| !here.members.contains(part))
             .map_or(Looked::Yes, |&part| {
@@ -498,6 +588,9 @@ pub(crate) fn looked(
                 _ => Looked::Yes,
             }
         }
+        // One a new call brings came with the edit.
+        PROGRAM_CONDITION_FAILED if later => not_made(&here.checks, &there.checks, told, parts)
+            .map_or(Looked::Yes, |check| Looked::No(Why::NotMade(check))),
         // A build-up names no part, so one that is new came with the edit.
         THERMAL_FAILED if later => {
             let mut buildups = reports[side].thermal.buildups.iter();

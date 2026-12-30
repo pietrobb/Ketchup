@@ -51,6 +51,8 @@ pub struct CopiesPlan {
     pub commands: Vec<CanonicalCommand>,
     /// The new objects of each map, in the order of the maps.
     pub copies: Vec<CopyRoots>,
+    /// The part of the source each new part is a copy of.
+    pub originals: BTreeMap<OccurrenceId, OccurrenceId>,
 }
 
 pub(crate) fn refused(code: &'static str, target: String) -> Rejection {
@@ -281,6 +283,7 @@ pub(crate) fn plan_copies_keeping_ids(
         group_names: FreeNames::beside(into.groups().map(Group::name)),
         ids: NewIds::new(&[kept, into], source.parts.len() * maps.len())?,
         commands: shapes.commands,
+        originals: BTreeMap::new(),
     };
     let copies = maps
         .iter()
@@ -289,6 +292,7 @@ pub(crate) fn plan_copies_keeping_ids(
     Ok(CopiesPlan {
         commands: copier.commands,
         copies,
+        originals: copier.originals,
     })
 }
 
@@ -433,6 +437,7 @@ struct Copier<'a> {
     group_names: FreeNames,
     ids: NewIds,
     commands: Vec<CanonicalCommand>,
+    originals: BTreeMap<OccurrenceId, OccurrenceId>,
 }
 
 /// A group the copies of one map go into: its ID and its place in the world.
@@ -504,6 +509,7 @@ impl Copier<'_> {
             };
             let new_id = self.ids.part()?;
             self.place(part, new_id, parent.id, transform);
+            self.originals.insert(new_id, *id);
             if copied_parent.is_none() {
                 made.parts.insert(new_id);
             }

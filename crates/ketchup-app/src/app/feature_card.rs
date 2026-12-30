@@ -209,6 +209,9 @@ impl KetchupApp {
 }
 
 #[cfg(test)]
+pub(super) use tests::{app, face, face_of, join_by_hand, solid_tool_by_hand};
+
+#[cfg(test)]
 mod tests {
     use crate::drawn_shape::tests::evaluate_exact;
     use crate::live_bridge::LiveBridge;
@@ -240,7 +243,7 @@ union(lever, hook)
 union(lid, lever)
 "#;
 
-    fn app(source: &str) -> KetchupApp {
+    pub(in crate::app) fn app(source: &str) -> KetchupApp {
         let mut app = KetchupApp::new();
         app.apply_program_source(
             RuleProgramSource {
@@ -258,12 +261,16 @@ union(lid, lever)
 
     /// The one face centred at `point` (NaN: anywhere) looking along `normal`, both in the
     /// frame of the part.
-    fn face(app: &KetchupApp, point: [f64; 3], normal: [f64; 3]) -> TopologicalPickLocator {
+    pub(in crate::app) fn face(
+        app: &KetchupApp,
+        point: [f64; 3],
+        normal: [f64; 3],
+    ) -> TopologicalPickLocator {
         let scene = app.document.current().scene_query();
         face_of(app, scene.first().expect("part"), point, normal)
     }
 
-    fn face_of(
+    pub(in crate::app) fn face_of(
         app: &KetchupApp,
         part: &SceneOccurrence,
         point: [f64; 3],
@@ -2580,14 +2587,24 @@ box("plain", (20, 30, 40), at=(200, 0, 0))
     }
 
     /// Joins the part named `tool` to the one named `target` with Model > Union.
-    fn join_by_hand(app: &mut KetchupApp, target: &str, tool: &str) {
+    pub(in crate::app) fn join_by_hand(app: &mut KetchupApp, target: &str, tool: &str) {
+        solid_tool_by_hand(app, AppCommand::SolidUnion, target, tool);
+    }
+
+    /// Runs `command` of the Model menu, which uses the part named `tool` up; only Split keeps it.
+    pub(in crate::app) fn solid_tool_by_hand(
+        app: &mut KetchupApp,
+        command: AppCommand,
+        target: &str,
+        tool: &str,
+    ) {
         let snapshot = app.document.current();
         let named = |name: &str| {
             let mut parts = snapshot.occurrences();
             parts.find(|part| part.name() == name).expect(name).id()
         };
         let (target, tool) = (named(target), named(tool));
-        app.dispatch_command(AppCommand::SolidUnion);
+        app.dispatch_command(command);
         assert!(app.headless_select_solid_tool_operand(target, false));
         assert!(
             app.headless_select_solid_tool_operand(tool, false),
@@ -2601,11 +2618,12 @@ box("plain", (20, 30, 40), at=(200, 0, 0))
         );
         app.finish_window_edit();
         app.cancel_or_deselect(false);
-        // Union stays the tool, and would take the clicks that follow.
+        // It stays the tool, and would take the clicks that follow.
         app.dispatch_command(AppCommand::Select);
         evaluate_exact(app);
         assert!(app.document.current_rule_program().is_none());
-        assert!(app.document.current().occurrence(tool).is_none());
+        let kept = app.document.current().occurrence(tool).is_some();
+        assert_eq!(kept, command == AppCommand::SolidSplit);
     }
 
     /// Review run 1939: a click on a part joined to another by hand told only of the other one.

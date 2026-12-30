@@ -2359,7 +2359,7 @@ dependencies = [
 
 [[package]]
 name = "ketchup-analysis"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "ed25519-dalek",
  "ketchup-geometry",
@@ -2371,7 +2371,7 @@ dependencies = [
 
 [[package]]
 name = "ketchup-app"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "ab_glyph",
  "eframe",
@@ -2421,7 +2421,7 @@ dependencies = [
 
 [[package]]
 name = "ketchup-application"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "ketchup-analysis",
  "ketchup-assistant",
@@ -2443,7 +2443,7 @@ dependencies = [
 
 [[package]]
 name = "ketchup-assistant"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "ketchup-geometry",
  "ketchup-model",
@@ -2457,14 +2457,14 @@ dependencies = [
 
 [[package]]
 name = "ketchup-dwg"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "acadrust",
 ]
 
 [[package]]
 name = "ketchup-exact"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "cxx",
  "cxx-build",
@@ -2474,7 +2474,7 @@ dependencies = [
 
 [[package]]
 name = "ketchup-geometry"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "ketchup-tolerance",
  "serde",
@@ -2482,7 +2482,7 @@ dependencies = [
 
 [[package]]
 name = "ketchup-headless"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "ketchup-analysis",
  "ketchup-application",
@@ -2500,7 +2500,7 @@ dependencies = [
 
 [[package]]
 name = "ketchup-interaction"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "ketchup-geometry",
  "ketchup-model",
@@ -2509,7 +2509,7 @@ dependencies = [
 
 [[package]]
 name = "ketchup-macos-open"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "objc2 0.6.4",
  "objc2-foundation 0.3.2",
@@ -2517,7 +2517,7 @@ dependencies = [
 
 [[package]]
 name = "ketchup-manufacturing"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "ab_glyph",
  "base64",
@@ -2539,7 +2539,7 @@ dependencies = [
 
 [[package]]
 name = "ketchup-mcp"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "getrandom 0.3.4",
  "ketchup-program",
@@ -2555,7 +2555,7 @@ dependencies = [
 
 [[package]]
 name = "ketchup-model"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "ciborium",
  "ed25519-dalek",
@@ -2577,7 +2577,7 @@ dependencies = [
 
 [[package]]
 name = "ketchup-pdm"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "ketchup-model",
  "ketchup-rejection",
@@ -2590,7 +2590,7 @@ dependencies = [
 
 [[package]]
 name = "ketchup-program"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "allocative",
  "anyhow",
@@ -2608,7 +2608,7 @@ dependencies = [
 
 [[package]]
 name = "ketchup-rejection"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "ketchup-user-files",
  "serde",
@@ -2618,7 +2618,7 @@ dependencies = [
 
 [[package]]
 name = "ketchup-scheduler"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "ciborium",
  "ed25519-dalek",
@@ -2645,7 +2645,7 @@ dependencies = [
 
 [[package]]
 name = "ketchup-skp"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "ketchup-geometry",
  "openskp",
@@ -2656,11 +2656,11 @@ dependencies = [
 
 [[package]]
 name = "ketchup-test-env"
-version = "0.7.1"
+version = "0.7.2"
 
 [[package]]
 name = "ketchup-test-gpu"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "eframe",
  "egui_kittest",
@@ -2670,14 +2670,14 @@ dependencies = [
 
 [[package]]
 name = "ketchup-tolerance"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "ketchup-user-files"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "libc",
  "rustix 1.1.6",
@@ -2686,7 +2686,7 @@ dependencies = [
 
 [[package]]
 name = "ketchup-view-format"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "ketchup-manufacturing",
  "ketchup-model",
@@ -2700,7 +2700,7 @@ dependencies = [
 
 [[package]]
 name = "ketchup-viewer"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "eframe",
  "egui_kittest",
@@ -2725,7 +2725,7 @@ dependencies = [
 
 [[package]]
 name = "ketchup-viewer-android"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "android-activity",
  "android_logger",
@@ -2739,7 +2739,7 @@ dependencies = [
 
 [[package]]
 name = "ketchup-viewer-ios"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "eframe",
  "ketchup-rejection",
@@ -2756,7 +2756,7 @@ dependencies = [
 
 [[package]]
 name = "ketchup-viewer-macos"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "ketchup-macos-open",
  "ketchup-viewer",
@@ -2764,7 +2764,7 @@ dependencies = [
 
 [[package]]
 name = "ketchup-viewer-web"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "eframe",
  "js-sys",
@@ -6300,9 +6300,9 @@ dependencies = [
 
 [[package]]
 name = "zbus"
-version = "5.18.0"
+version = "5.19.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe18fb60dc696039e738717b76eaea21e7a4489bbb1885020b43c94236d7e98a"
+checksum = "ab2f4ff70bd33dde7eeb4f4cc8d227d919fdbb45227c26ea72e4e343fb9ffd7b"
 dependencies = [
  "async-broadcast",
  "async-executor",
@@ -6359,14 +6359,14 @@ dependencies = [
 
 [[package]]
 name = "zbus_macros"
-version = "5.18.0"
+version = "5.19.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe96480bed92df2b442a1a30df364e12d08eed03aeb061f2b8dc6afb2be91119"
+checksum = "c7c03dd632319a517712c52b4839b3ea69b4fe702dc4d695886db808dc5307bd"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
  "quote",
- "syn 2.0.119",
+ "syn 3.0.3",
  "zbus_names",
  "zvariant",
  "zvariant_utils",
@@ -6393,6 +6393,15 @@ dependencies = [
  "winnow",
  "zbus_names",
  "zvariant",
+]
+
+[[package]]
+name = "zcheapstr"
+version = "1.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2da34e7164b75d803c3197b86e6cf61b874106fbd472c5082575a8bc5fbd0907"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
@@ -6498,41 +6507,42 @@ dependencies = [
 
 [[package]]
 name = "zvariant"
-version = "5.13.1"
+version = "5.15.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bee2a0bcd2a907786a456fff45aaaaf54c9ba5f50b71ae9ec1a4edd200c94911"
+checksum = "e00fd8728c81d48b67a05acc60dae50faeefd3e22affd54593d1012f6d766346"
 dependencies = [
  "endi",
  "enumflags2",
  "serde",
  "url",
  "winnow",
+ "zcheapstr",
  "zvariant_derive",
  "zvariant_utils",
 ]
 
 [[package]]
 name = "zvariant_derive"
-version = "5.13.1"
+version = "5.15.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "38a708216a18780796770bfe3f4739c7c83a3e8f789b755534bbbc06e4e23e12"
+checksum = "ef2672456ba1cb54b5eaec136e63135b3c7495fb938e53b28a62e633496d486d"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
  "quote",
- "syn 2.0.119",
+ "syn 3.0.3",
  "zvariant_utils",
 ]
 
 [[package]]
 name = "zvariant_utils"
-version = "3.5.0"
+version = "4.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "90cb9383f9b45290407a1258b202d3f8f01db719eb60b4e4055c6375af4fc7c7"
+checksum = "4ffb822eb6f6c1e6270fb5b36ed350e44ac6ae864ac333f9e055d72007b507da"
 dependencies = [
  "proc-macro2",
  "quote",
  "serde",
- "syn 2.0.119",
+ "syn 3.0.3",
  "winnow",
 ]

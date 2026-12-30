@@ -1323,13 +1323,15 @@ def _fits(fastener):
     return fastener in _SAE or fastener.startswith("ABR105 pair ")
 
 def _rated_connector(who, a, b, fastener, rating):
-    """The rating, or None with an error issue when the catalogued connector does not fit."""
-    misfit = _connector_misfit(fastener, a, b) if rating != None and _fits(fastener) else None
-    if misfit == None:
+    """The rating, or None with an error issue when the catalogued connector does not fit.
+    What a connector without a catalogued geometry fits is not known, so nothing is checked
+    (review run 1972)."""
+    if rating == None or not _fits(fastener):
         return rating
-    check(False, "%s: %s, so its published values do not hold" % (who, misfit), parts = [a, b],
-          hint = "Choose the model for the section (connector(..., pick=True) picks a catalogued one that fits) or resize the member.")
-    return None
+    misfit = _connector_misfit(fastener, a, b)
+    fits = check(misfit == None, "%s: %s, so its published values do not hold" % (who, misfit), parts = [a, b],
+                 hint = "Choose the model for the section (connector(..., pick=True) picks a catalogued one that fits) or resize the member.")
+    return rating if fits else None
 
 def _pick_connector(a, b, family, table):
     names = [fastener for fastener in sorted(table.keys()) if fastener.startswith(family) and _fits(fastener)]
@@ -2667,6 +2669,7 @@ def slot_profile(name, designation, length, section = None, section_source = Non
 #     A false condition records a program_condition_failed error (severity="warning": a
 #     warning, for what the model cannot do yet, e.g. a joint no export contains) without aborting.
 #     It evaluates now (for library design rules); use expect_* for final geometry.
+#     Make it always, not only when it fails: an edit after which it is not made puts nothing right.
 #     Parts remain editable. No missing geometry or hardware is silently generated.
 # Stating intent. Each helper records a condition that is measured on the
 # final model (after every move), so write them anywhere; one that does not
@@ -3181,6 +3184,15 @@ def _sheet_joints(name, layers, layer, length, points, edges_u, edges_v):
     joints_v, narrow_v = _board_joints(max([p[1] for p in points]), size_v, size_v, 0.0, narrowest, edges_v)
     return joints_u, joints_v, narrow_u or narrow_v
 
+def _found(message, parts, hint, of = []):
+    """A warning buildup() gives only where it finds the problem: with it gone nothing is
+    said, so an edit after which it is not said put it right. What it finds of boards and
+    their joints it looks for only in a layer with "sheet": `of` lists what was found of
+    each such layer, which _sheet_layer() keeps (review run 1968)."""
+    check(False, message, parts = parts, hint = hint, severity = "warning")
+    for found in of:
+        found.append(message)
+
 def buildup(name, origin, along, up, length, layers, height = None, top = None, openings = [], tags = [],
             anchor = None, ratings = None):
     """A panel built of layers: sheets, and framed layers with plates, studs and infill.
@@ -3247,6 +3259,7 @@ def buildup(name, origin, along, up, length, layers, height = None, top = None, 
                             if "spacing" not in layers[k] else ([], [], False))
     offset = 0.0
     firsts = []
+    found = [[] for _ in layers]
     for here in range(len(layers)):
         firsts.append(len(pieces))
         layer = layers[here]
@@ -3303,27 +3316,29 @@ def buildup(name, origin, along, up, length, layers, height = None, top = None, 
             boards = [piece(label if len(parts) == 1 else "%s %d" % (label, k + 1), parts[k], offset, thickness, material, color, layer_tags, role, extra)
                       for k in range(len(parts))]
             if strips:
-                check(False, ("buildup(%s): layer %s has boards narrower than %s mm beside an opening: no joint " +
-                              "on a stud of the layer it is laid on keeps them at least that wide") %
-                             (name, label, fmt_mm(narrowest)),
-                      parts = [boards[k] for k in strips], severity = "warning",
-                      hint = "Move the opening or change the stud spacing, or give the layer a smaller \"min_width\".")
+                _found(("buildup(%s): layer %s has boards narrower than %s mm beside an opening: no joint " +
+                        "on a stud of the layer it is laid on keeps them at least that wide") %
+                       (name, label, fmt_mm(narrowest)),
+                       parts = [boards[k] for k in strips],
+                       hint = "Move the opening or change the stud spacing, or give the layer a smaller \"min_width\".",
+                       of = [found[here]])
             if narrow:
-                check(False, ("buildup(%s): layer %s ends in a board narrower than %s mm: no joint on a stud " +
-                              "of the layer it is laid on leaves both boards at least that wide") %
-                             (name, label, fmt_mm(float(layer.get("min_width", 200)))),
-                      parts = boards, severity = "warning",
-                      hint = "Change the length or the stud spacing, or give the layer a smaller \"min_width\".")
+                _found(("buildup(%s): layer %s ends in a board narrower than %s mm: no joint on a stud " +
+                        "of the layer it is laid on leaves both boards at least that wide") %
+                       (name, label, fmt_mm(float(layer.get("min_width", 200)))),
+                       parts = boards,
+                       hint = "Change the length or the stud spacing, or give the layer a smaller \"min_width\".",
+                       of = [found[here]])
             if kind != "board" and "role" not in layer:
-                check(False, ("buildup(%s): layer %s has no \"sheet\" board size and %s is laid on site " +
-                              "(SITE_LAID_WORDS): built on site, no CNC drawing") % (name, label, material)
-                             if site_laid else
-                             ("buildup(%s): layer %s has no \"sheet\" board size and %s is neither a board " +
-                              "(BOARD_WORDS) nor laid on site (SITE_LAID_WORDS): drawn for the CNC as cut " +
-                              "from boards") % (name, label, material),
-                      parts = boards, severity = "warning",
-                      hint = "Give the layer \"sheet\" or \"role\": MANUFACTURED_ITEM to cut it in the shop, " +
-                             "or \"role\": SITE_BUILT_ITEM to keep it on site.")
+                _found(("buildup(%s): layer %s has no \"sheet\" board size and %s is laid on site " +
+                        "(SITE_LAID_WORDS): built on site, no CNC drawing") % (name, label, material)
+                       if site_laid else
+                       ("buildup(%s): layer %s has no \"sheet\" board size and %s is neither a board " +
+                        "(BOARD_WORDS) nor laid on site (SITE_LAID_WORDS): drawn for the CNC as cut " +
+                        "from boards") % (name, label, material),
+                       parts = boards,
+                       hint = "Give the layer \"sheet\" or \"role\": MANUFACTURED_ITEM to cut it in the shop, " +
+                              "or \"role\": SITE_BUILT_ITEM to keep it on site.")
             offset += thickness
             continue
         stud = float(layer.get("stud", 60))
@@ -3517,11 +3532,11 @@ def buildup(name, origin, along, up, length, layers, height = None, top = None, 
                 if tall < stud - 0.001:
                     packers.append((members[-1], tall))
         if packers:
-            check(False, ("buildup(%s): layer %s has pieces only %s mm long between a plate and a sill or header, " +
-                          "shorter than the stud is wide: packers, not members") %
-                         (name, label, ", ".join(sorted({fmt_mm(t): 0 for _, t in packers}.keys()))),
-                  parts = [p for p, _ in packers], severity = "warning",
-                  hint = "Move the opening so its sill rests on the plate or leaves room for a stud at least as long as it is wide.")
+            _found(("buildup(%s): layer %s has pieces only %s mm long between a plate and a sill or header, " +
+                    "shorter than the stud is wide: packers, not members") %
+                   (name, label, ", ".join(sorted({fmt_mm(t): 0 for _, t in packers}.keys()))),
+                   parts = [p for p, _ in packers],
+                   hint = "Move the opening so its sill rests on the plate or leaves room for a stud at least as long as it is wide.")
         if [r for r in rows if r]:
             nog_tags = base_tags + _names(layer.get("noggin_tags", layer.get("tags")))
             count = 0
@@ -3537,10 +3552,11 @@ def buildup(name, origin, along, up, length, layers, height = None, top = None, 
                 piece("%s/joint noggin %d" % (label, count), _rect(studs[k] + stud, lo, studs[k + 1], hi),
                       offset, thickness, material, color, layer_tags, role, along_u)
         if backed and not upright:
-            check(False, "buildup(%s): layer %s has nothing under the joints of the sheets laid on it at v = %s" %
-                         (name, label, ", ".join([fmt_mm(v) for v in backed])),
-                  parts = members, severity = "warning",
-                  hint = "Use tongue-and-groove boards, or a sheet as long as the panel is wide.")
+            _found("buildup(%s): layer %s has nothing under the joints of the sheets laid on it at v = %s" %
+                   (name, label, ", ".join([fmt_mm(v) for v in backed])),
+                   parts = members,
+                   hint = "Use tongue-and-groove boards, or a sheet as long as the panel is wide.",
+                   of = [found[k] for k in range(len(layers)) if sheet_joints[k][1] and _nearest_framed(layers, k) == here])
         beams, headers, widest = [], [], 0.0
         for k in range(len(holes)):
             ou, ov, ow, oh = holes[k]
@@ -3555,11 +3571,11 @@ def buildup(name, origin, along, up, length, layers, height = None, top = None, 
         # The default header depth is the stud width, which nothing sized for the
         # opening under it (review 2026-10-24 PG-26).
         if upright and headers and "header" not in layer:
-            check(False, ("buildup(%s): layer %s gives no header depth, so the headers over its openings, " +
-                          "up to %s mm wide, are %s mm deep, its stud width, which nothing sized for them") %
-                         (name, label, fmt_mm(widest), fmt_mm(head)),
-                  parts = headers, severity = "warning",
-                  hint = "Give the layer \"header\": the depth its widest opening needs, and check it with load_path() and timber_design().")
+            _found(("buildup(%s): layer %s gives no header depth, so the headers over its openings, " +
+                    "up to %s mm wide, are %s mm deep, its stud width, which nothing sized for them") %
+                   (name, label, fmt_mm(widest), fmt_mm(head)),
+                   parts = headers,
+                   hint = "Give the layer \"header\": the depth its widest opening needs, and check it with load_path() and timber_design().")
         # In a floor or roof the headers hang on hangers from the joists beside the
         # opening, and the joists cut short by the opening hang on the headers.
         hanger = layer.get("hanger")
@@ -3588,7 +3604,9 @@ def buildup(name, origin, along, up, length, layers, height = None, top = None, 
             for k in range(len(bays)):
                 piece("%s/infill %d" % (label, k + 1), bays[k], offset, thickness, layer["infill"], layer.get("infill_color"), fill_tags, fill_role)
         offset += thickness
-    for layer, first, end in zip(layers, firsts, firsts[1:] + [len(pieces)]):
+    for layer, first, end, said in zip(layers, firsts, firsts[1:] + [len(pieces)], found):
+        if "spacing" not in layer:
+            _sheet_layer("%s/%s" % (name, layer["name"]), parts = pieces[first:end], laid = layer.get("sheet") != None, found = said)
         infill = "%s/%s/infill " % (name, layer["name"])
         for part in pieces[first:end]:
             key = "infill_" if part.name.startswith(infill) else ""

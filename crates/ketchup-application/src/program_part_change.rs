@@ -472,13 +472,10 @@ impl Expected {
                 }
                 // Review 2026-10-26 WB-41: the first value it makes otherwise.
                 let (expected, kept) = renamed_expected(before, after, from, to, was);
-                serde_json::to_value(after)
-                    .ok()
-                    .and_then(|after| rename_mismatch(&expected, &after, from, to, &kept, ""))
-                    .map_or_else(
-                        || "its parts changed besides the name".to_owned(),
-                        |mismatch| format!("{mismatch} besides the name"),
-                    )
+                rename_mismatch(&expected, &compared(after), from, to, &kept, "").map_or_else(
+                    || "its parts changed besides the name".to_owned(),
+                    |mismatch| format!("{mismatch} besides the name"),
+                )
             }
         }
     }
@@ -507,9 +504,7 @@ impl Expected {
             Self::Same(expected) => **expected == *after,
             Self::Renamed { from, to, was, .. } => {
                 let (expected, kept) = renamed_expected(before, after, from, to, was);
-                serde_json::to_value(after).is_ok_and(|after| {
-                    rename_mismatch(&expected, &after, from, to, &kept, "").is_none()
-                })
+                rename_mismatch(&expected, &compared(after), from, to, &kept, "").is_none()
             }
         }
     }
@@ -640,8 +635,17 @@ fn renamed_expected(
     let mut expected = before.clone();
     expected.continuations.remove(from);
     expected.continuations.insert(to.to_owned(), was.to_owned());
-    let expected = serde_json::to_value(expected).expect("models serialize");
-    (expected, kept)
+    (compared(&expected), kept)
+}
+
+/// The model as JSON to compare with another, without what it checks: that makes and declares
+/// nothing, and its messages tell the names and values of the parts.
+fn compared(model: &ProgramModel) -> serde_json::Value {
+    let mut value = serde_json::to_value(model).expect("models serialize");
+    if let Some(fields) = value.as_object_mut() {
+        fields.remove("checked");
+    }
+    value
 }
 
 /// `text` with every whole `from` in it read as `to`: at its start ("a/notch")
@@ -1958,7 +1962,7 @@ fn skeleton(part: &Part) -> serde_json::Value {
 /// named for a message.
 fn declarations_changed(before: &ProgramModel, after: &ProgramModel) -> Vec<String> {
     let fields = |model: &ProgramModel| {
-        let mut value = serde_json::to_value(model).expect("models serialize");
+        let mut value = compared(model);
         let mut fields = value
             .as_object_mut()
             .map(std::mem::take)

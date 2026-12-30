@@ -11,7 +11,7 @@ use crate::near_gap::{NEAR_GAP, NEAR_GAP_UNVERIFIED};
 use crate::opposing_holes::WALL_TOO_THIN as OPPOSING_WALL_TOO_THIN;
 use crate::relations::{Relation, RelationKind};
 use crate::snap_fit::{SNAP_FIT_FAILED, SNAP_FIT_NOT_EVALUATED};
-use crate::stated::{Looked, looked};
+use crate::stated::{Looked, all_touch, looked};
 use crate::thermal::{THERMAL_FAILED, THERMAL_NOT_VERIFIED};
 use crate::validate::{
     COLLISION_UNVERIFIED, HOLE_UNVERIFIED, HOLE_WALL_TOO_THIN, Issue, JOINT_UNVERIFIED,
@@ -242,6 +242,18 @@ pub(super) fn issue_changes(
     let came_or_went = |row: &Row<'_>| {
         (row.about.parts.iter()).any(|part| present[0].contains(part) != present[1].contains(part))
     };
+    // What the edit left of a group may be as far apart as it was (review run 1979).
+    let left_apart = |row: &Row<'_>| -> Vec<&str> {
+        let of_group = (row.sides[0].filter(|_| row.missing() == Some(1)))
+            .is_some_and(|was| [DISCONNECTED_GROUP, GROUP_CONTACT_UNVERIFIED].contains(&was.kind));
+        let mut left: Vec<&str> = (present[1].iter().copied())
+            .filter(|part| of_group && row.about.parts.contains(part))
+            .collect();
+        if all_touch(&left, &after.relations) {
+            left.clear();
+        }
+        left
+    };
     let mut told = BTreeSet::new();
     let mut changes = Vec::new();
     for row in settled {
@@ -317,37 +329,59 @@ pub(super) fn issue_changes(
                 not_checked(&mut said[1], why);
             }
         }
+        // Nor does what is looked for only in a layer laid from sheets.
+        if row.missing() == Some(1)
+            && let Some(why) = stated[1].not_laid(&stated[0], issue)
+        {
+            unmade = true;
+            not_checked(&mut said[1], why);
+        }
         // Nor does a condition the program no longer states, or no more so.
-        if let Some(side) = row.missing().filter(|_| !came_or_went(&row)) {
+        let parts = if came_or_went(&row) {
+            Some(left_apart(&row)).filter(|left| !left.is_empty())
+        } else {
+            Some(row.about.parts.clone())
+        };
+        if let Some((side, parts)) = row.missing().zip(parts) {
             let reports = [before, after];
             let pair = measured.pair(&row.about.parts);
-            match looked(side, issue, &row.about.parts, reports, &stated, pair) {
-                Looked::Yes => {}
+            let names_now = if side == 0 { renames } else { &kept };
+            // What it found there of the same, asked by another condition.
+            let found = |of_it: &dyn Fn(&Issue, &[&str]) -> bool| {
+                (reports[side].issues.iter()).find(|other| {
+                    let kind =
+                        other.kind == issue.kind || open_kinds(issue.kind).contains(&other.kind);
+                    let mut parts: Vec<&str> = (other.parts.iter())
+                        .map(|part| now(names_now, part))
+                        .collect();
+                    parts.sort_unstable();
+                    kind && of_it(other, &parts)
+                })
+            };
+            let found = match looked(side, issue, &parts, reports, &stated, pair) {
+                Looked::Yes => None,
                 Looked::No(why) => {
                     unmade = true;
                     not_checked(&mut said[side], why);
+                    None
                 }
                 Looked::Meant(gap) => {
                     unmade = true;
                     said[side] = Some(gap.to_string());
+                    None
                 }
-                Looked::Under(names) => {
-                    let names_now = if side == 0 { renames } else { &kept };
-                    let found = (reports[side].issues.iter()).find(|other| {
-                        let kind = other.kind == issue.kind
-                            || open_kinds(issue.kind).contains(&other.kind);
-                        let mut parts: Vec<&str> = (other.parts.iter())
-                            .map(|part| now(names_now, part))
-                            .collect();
-                        parts.sort_unstable();
-                        kind && other.subject.as_ref().is_some_and(|s| names.contains(s))
-                            && (!OF_A_PAIR.contains(&other.kind) || parts == row.about.parts)
-                    });
-                    if let Some(found) = found {
-                        unmade = true;
-                        said[side].get_or_insert_with(|| found.message.clone());
-                    }
-                }
+                Looked::Under(names) => found(&|other, parts| {
+                    other.subject.as_ref().is_some_and(|s| names.contains(s))
+                        && (!OF_A_PAIR.contains(&other.kind) || parts == row.about.parts)
+                }),
+                Looked::Among(groups) => found(&|_, parts| {
+                    (groups.iter())
+                        .any(|group| group.iter().map(String::as_str).eq(parts.iter().copied()))
+                }),
+            };
+            if let Some(found) = found {
+                unmade = true;
+                said[side].get_or_insert_with(|| found.message.clone());
             }
         }
         let change = if not_comparable || unmade {
@@ -365,7 +399,8 @@ pub(super) fn issue_changes(
             continue;
         }
         // The check of a part only one report has came or went with it.
-        let change = if came_or_went(row) && row.missing().is_some() {
+        let with_part = came_or_went(row) && left_apart(row).is_empty();
+        let change = if with_part && row.missing().is_some() {
             kind_of(row.sides[0].is_some(), row.sides[1].is_some())
         } else {
             ChangeKind::NotComparable

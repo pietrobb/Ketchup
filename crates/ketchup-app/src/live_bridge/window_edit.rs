@@ -8,7 +8,9 @@ use super::plugin_menu::rejection_reason;
 use super::window_request::{Polled, WindowRequest};
 use super::*;
 use crate::app::hole::HoleSpec;
+use crate::program_transform::named_roots;
 use crate::{EditContext, GroupId, InstancePath, ObjectSet, PickedObject};
+use ketchup_application::copies::CopySource;
 use ketchup_interaction::{Ray, Vec3};
 use ketchup_model::document::DefinitionId;
 
@@ -40,6 +42,8 @@ struct QueuedCopy {
     edit_context: Vec<EditContext>,
     /// What the copies do not have, for the digest.
     note: String,
+    /// The parts one copy is made of, in the order they are copied.
+    parts: Vec<OccurrenceId>,
 }
 
 /// What the status line says once a running edit is published.
@@ -122,9 +126,12 @@ impl KetchupApp {
         committed_digest_key: &'static str,
         repick: Option<Repick>,
     ) {
-        let copy = operation.copied().is_some().then(|| {
+        let copy = operation.copied().map(|selector| {
             let source = self.selected_copy_source().ok();
+            let copied = named_roots(selector)
+                .and_then(|roots| CopySource::new(&self.document.current(), roots).ok());
             QueuedCopy {
+                parts: copied.map_or_else(Vec::new, |copied| copied.members().collect()),
                 selected: self.selected_objects(),
                 edit_context: self.selection.edit_context.clone(),
                 note: source.map_or_else(String::new, |source| self.joints_left_note(&source)),
@@ -215,6 +222,7 @@ impl KetchupApp {
                 edits.chain.push(self.document.mutation_epoch());
                 let copying = self.live.edits.copying.take();
                 let note = copying.map_or_else(String::new, |(copy, before)| {
+                    self.keep_originals_of_queued(&copy.parts, &before);
                     self.select_copies(copy, &before)
                 });
                 self.digest = self.catalog.text(committed.digest_key) + &note;
@@ -240,6 +248,19 @@ impl KetchupApp {
             "digest-exact-refused",
             &BTreeMap::from([("reason", rejection_reason(refusal))]),
         )
+    }
+
+    /// Keeps which of `parts` each part added to `before` is a copy of: they are copied in their
+    /// order, once for each place.
+    fn keep_originals_of_queued(&mut self, parts: &[OccurrenceId], before: &Snapshot) {
+        let after = self.document.current();
+        let made = (after.occurrences().map(|part| part.id()))
+            .filter(|id| before.occurrence(*id).is_none())
+            .collect::<BTreeSet<_>>();
+        if !parts.is_empty() && made.len().is_multiple_of(parts.len()) {
+            let originals = made.into_iter().zip(parts.iter().copied().cycle());
+            self.keep_originals_of_copies(before, &originals.collect());
+        }
     }
 
     /// Selects what an edit added to `before`, unless something else was selected since it was

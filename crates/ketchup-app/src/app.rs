@@ -26,6 +26,7 @@ mod component_authoring;
 #[path = "app/component_authoring_tests.rs"]
 pub(crate) mod component_authoring_tests;
 pub(crate) mod connect_ai;
+mod copied_cards;
 pub(crate) mod copy_selection;
 pub(crate) mod dialog_keys;
 pub(crate) mod dimension_style;
@@ -126,6 +127,7 @@ mod model_dimension_tool;
 #[cfg(test)]
 #[path = "app/model_dimension_tool_tests.rs"]
 mod model_dimension_tool_tests;
+mod moved_parts;
 pub(crate) mod new_outline;
 pub(crate) mod object_pick;
 #[cfg(test)]
@@ -237,6 +239,7 @@ mod tool_rail;
 mod tool_snaps;
 mod topological_hit;
 mod transform;
+mod typed_notes;
 mod ui_fonts;
 pub(crate) mod underlay;
 mod underlay_angular_dimension_tool;
@@ -392,6 +395,7 @@ pub(crate) mod written_drawings;
 
 pub(crate) use cam_export::{CamExportDialog, CamProgramRun, Machining};
 pub(crate) use commands::*;
+pub(crate) use copied_cards::ToldParts;
 pub(crate) use document::SaveFailure;
 pub(crate) use drawing::*;
 pub(crate) use fea_review::FeaReviewDialog;

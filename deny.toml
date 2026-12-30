@@ -13,8 +13,7 @@ targets = [
 [advisories]
 yanked = "deny"
 # Unmaintained, not vulnerable, and with no maintained release of the crate
-# that brings them in, except the one vulnerability marked below. A new
-# advisory, or any other vulnerability, still fails.
+# that brings them in. A new advisory, or a vulnerability, still fails.
 ignore = [
     { id = "RUSTSEC-2024-0388", reason = "derivative: brought in by the vendored starlark 0.13 (third_party/starlark)" },
     { id = "RUSTSEC-2025-0057", reason = "fxhash: brought in by starlark_map 0.13 of the vendored starlark" },
@@ -25,12 +24,6 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "zvariant: in zbus 5, via accesskit_unix of eframe 0.32 and ashpd of rfd 0.15" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names: in zbus 5 and atspi-common, via accesskit_unix of eframe 0.32 and ashpd of rfd 0.15" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: the derive macros of zvariant in zbus 5, via accesskit_unix of eframe 0.32 and ashpd of rfd 0.15" },
-    # A vulnerability (medium, 5.5; Linux only): another local program can cut
-    # Ketchup off from D-Bus, so file dialogs or screen readers may stop working;
-    # no data is read or changed. Fixed in zbus 6.9.0, but the newest eframe
-    # checked (0.38.1) still needs zbus 5. Allowed by the owner on 2026-12-27.
-    # Remove this line once eframe and rfd accept zbus 6.9.0 or newer.
-    { id = "RUSTSEC-2026-0724", reason = "zbus: denial of service by a local program on Linux; no fixed zbus 5, via accesskit_unix of eframe 0.32 and ashpd of rfd 0.15" },
 ]
 
 [licenses]

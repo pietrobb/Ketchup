@@ -8,6 +8,10 @@ use crate::*;
 use ketchup_model::persistence::{self, FileIdentity, FilePersistenceError};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
+/// How long a typed note can be missing from the work-recovery checkpoint: it is
+/// not written at every letter.
+const NOTES_BEHIND: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// When an edit's work-recovery checkpoint is written.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Checkpoint {
@@ -87,6 +91,29 @@ impl KetchupApp {
         // Nothing else writes the checkpoint until this write is settled.
         self.file.work_recovery_digest = Some(self.document.history_digest());
         self.file.activity.checkpointing = Some(CheckpointTask { path, receiver });
+    }
+
+    /// Writes the checkpoint again, on a thread, for notes typed since: they change
+    /// no revision, so [`Self::refresh_work_recovery_checkpoint`] sees nothing new.
+    pub(super) fn checkpoint_typed_notes(&mut self, context: &egui::Context) {
+        let Some(since) = self.viewer_prep.recovery_behind else {
+            return;
+        };
+        let left = NOTES_BEHIND.saturating_sub(since.elapsed());
+        if !left.is_zero() {
+            context.request_repaint_after(left);
+            return;
+        }
+        if !self.settle_background_checkpoint(false)
+            || self.file.pending_work_recovery_cleanup.is_some()
+        {
+            return;
+        }
+        self.viewer_prep.recovery_behind = None;
+        self.file.work_recovery_digest = None;
+        let frame = self.file.activity.context.replace(context.clone());
+        self.start_background_checkpoint();
+        self.file.activity.context = frame;
     }
 
     /// Takes the result of the checkpoint written on a thread, waiting for it

@@ -662,10 +662,11 @@ impl KetchupApp {
         let owned_before =
             (self.document.current_rule_program().is_some()).then(|| self.document.current());
         let noticed = self.revision_before_noticed_edit();
-        let by_hand = owned_before.is_none().then(|| {
+        let by_hand = owned_before.is_none();
+        if by_hand {
             self.keep_part_cards();
-            (self.document.current(), self.document.next_revision_id())
-        });
+        }
+        let (edited, next) = (self.document.current(), self.document.next_revision_id());
         let result = self.mutate_document_with_work_recovery(checkpoint, mutate);
         match result {
             Ok(((value, publication), publication_error)) => {
@@ -677,11 +678,19 @@ impl KetchupApp {
                     self.program_detach_warned = true;
                 }
                 // Undo and Redo go to a revision made before.
-                if let Some((before, next)) = by_hand
-                    && self.document_revision() >= next
-                {
-                    self.part_cards_follow_edit(&before);
+                let made = self.document_revision() >= next;
+                let moved = if made {
+                    super::moved_parts::moved_parts(&edited, &self.document.current())
+                } else {
+                    BTreeMap::new()
+                };
+                if by_hand && made {
+                    self.part_cards_follow_edit(&edited);
                 }
+                if made {
+                    self.copied_parts_follow_edit(&edited, &moved);
+                }
+                self.typed_notes_follow_step(&edited, &moved, made);
                 if noticed.is_some() {
                     self.keep_notice_of_corrected_edit(noticed);
                 }

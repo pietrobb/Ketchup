@@ -387,7 +387,7 @@ impl KetchupApp {
 }
 
 /// The parts and groups `selector` names by ID.
-fn named_roots(selector: &AssistantCadEntitySelector) -> Option<CopyRoots> {
+pub(crate) fn named_roots(selector: &AssistantCadEntitySelector) -> Option<CopyRoots> {
     let (parts, groups) = match selector {
         AssistantCadEntitySelector::Occurrences { occurrence_ids } => (occurrence_ids, &[][..]),
         AssistantCadEntitySelector::Roots {

@@ -1108,11 +1108,22 @@ fn a_part_that_may_touch_the_door_fails_the_validation_when_it_is_run_into() {
         )
     };
     let mut wire = Wire::new();
-    let failed = wire.apply_settled(apply(&source("ignore"), true));
+    // An apply may answer before its check ends; the validation waits for it.
+    let mut validated = |lists: &str, replace: bool| {
+        wire.apply_settled(apply(&source(lists), replace));
+        let validate = Request::ValidateProgram {
+            expected: None,
+            validators: None,
+            motion: None,
+        };
+        let answer = wire.call_within(validate, Duration::from_secs(120));
+        answer.result.unwrap()
+    };
+    let failed = validated("ignore", true);
     let intent = &failed["validation"]["declared_intent"];
     assert_eq!(intent["state"], "failed", "{failed}");
     assert_eq!(intent["motions_not_proven"], Value::Null);
-    let passed = wire.apply_settled(apply(&source("unchecked"), false));
+    let passed = validated("unchecked", false);
     let intent = &passed["validation"]["declared_intent"];
     assert_eq!(intent["state"], "passed", "{passed}");
     assert_eq!(intent["motions_not_proven"]["count"], 1, "{passed}");
