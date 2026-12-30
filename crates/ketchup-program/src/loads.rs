@@ -328,6 +328,7 @@ impl LoadReport {
                 ),
             };
             Issue {
+                measured: None,
                 severity: Severity::Warning,
                 kind: FASTENER_OFF_CONTACT,
                 parts: stray.parts.to_vec(),
@@ -344,6 +345,7 @@ impl LoadReport {
                 let mut parts = vec![part.clone()];
                 parts.extend(self.touched.get(part).into_iter().flatten().cloned());
                 Issue {
+                    measured: None,
                     severity: Severity::Warning,
                     kind: LOAD_UNASSIGNED,
                     parts,
@@ -359,6 +361,7 @@ impl LoadReport {
             .chain(self.uncalculated.iter().map(Uncalculated::issue))
             .chain(self.own_weight.uncounted.iter().map(|out| out.issue()))
             .chain(self.ignored_bracing.iter().map(|ignored| Issue {
+                measured: None,
                 severity: Severity::Warning,
                 kind: DECLARED_BRACING_IGNORED,
                 parts: ignored.parts.clone(),
@@ -369,6 +372,7 @@ impl LoadReport {
                 subject: None,
             }))
             .chain(self.edge_on.iter().map(|(part, loads)| Issue {
+                measured: None,
                 severity: Severity::Warning,
                 kind: AREA_LOAD_EDGE_ON,
                 parts: vec![part.clone()],
@@ -383,6 +387,7 @@ impl LoadReport {
                 subject: None,
             }))
             .chain(self.small_anchorages.iter().map(|[member, anchorage]| Issue {
+                measured: None,
                 severity: Severity::Warning,
                 kind: ANCHORAGE_SMALL,
                 parts: vec![member.clone(), anchorage.clone()],
@@ -418,6 +423,7 @@ impl LoadReport {
                     ),
                 };
                 Issue {
+                    measured: None,
                     severity: Severity::Warning,
                     kind: issue,
                     parts: doubtful.parts.to_vec(),

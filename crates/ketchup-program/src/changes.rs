@@ -6,6 +6,7 @@
 use crate::frame::Obb;
 use crate::joint_kind::fastening;
 use crate::loads::Loads;
+use crate::measured::Measured;
 use crate::model::JointFastening;
 use crate::near_gap::{NEAR_GAP, NEAR_GAP_UNVERIFIED};
 use crate::relations::{OverlapStatus, RELATIONS_TRUNCATED, Relation, RelationJoint, RelationKind};
@@ -60,6 +61,12 @@ pub struct Change {
     pub parts: Vec<String>,
     pub before: Option<Value>,
     pub after: Option<Value>,
+    /// The number of an issue's check on each side, where one was measured
+    /// there: `before` and `after` of an issue are its sentences.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub measured_before: Option<Measured>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub measured_after: Option<Measured>,
 }
 
 /// How many entries of each kind a list of changes holds.
@@ -354,6 +361,8 @@ fn relation_changes(before: &Report, renames: &Renames, after: &Report) -> Vec<C
         changes.push((
             relation_rank(was, is, comparable),
             Change {
+                measured_before: None,
+                measured_after: None,
                 change: if comparable {
                     kind_of(was.is_some(), is.is_some())
                 } else {
@@ -767,6 +776,8 @@ fn static_changes(before: &Report, renames: &Renames, after: &Report) -> Vec<Cha
         changes.push((
             rank,
             Change {
+                measured_before: None,
+                measured_after: None,
                 change,
                 about: about.to_owned(),
                 severity: None,

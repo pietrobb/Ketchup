@@ -59,6 +59,11 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 - Of two `diaphragm()` calls that hold nothing of the same member for the same reason, each has a
   warning of its own. Until now only the first was named, and an edit that broke the second or put
   it right told nothing of it.
+- A problem found in a program tells the measured value, its unit and what is required as numbers
+  too, such as 0.5 mm of a wall that has to keep 4 mm, and the answer to an edit gives them before
+  and after it. Until now an AI had to read them out of a sentence. So it is for thin walls, holes,
+  tools that do not reach, small gaps, joints, `expect_gap()` and the other `expect` conditions,
+  blocked motions and overlapping solids.
 
 ## 0.7.2 — 2026-12-29
 

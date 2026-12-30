@@ -5,6 +5,7 @@ use ketchup_program::{ExactPair, ExactShapes, Report, ReportChanges, refine};
 use serde_json::json;
 use std::collections::BTreeMap;
 
+mod measured;
 mod not_put_right;
 
 fn report(source: &str) -> Report {

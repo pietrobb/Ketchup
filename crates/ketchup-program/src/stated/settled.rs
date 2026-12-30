@@ -2,6 +2,7 @@
 //! settles it.
 
 use crate::eval::{number_text, range_text};
+use crate::measured::Measured;
 use std::fmt;
 
 /// What allows two parts to overlap.
@@ -56,6 +57,18 @@ pub(crate) enum Settled {
         min: Option<f64>,
         max: Option<f64>,
     },
+}
+
+impl Settled {
+    /// The number of what is there: how far apart the two are, or how deep they
+    /// overlap.
+    pub fn measured(&self) -> Option<Measured> {
+        match self {
+            Self::Gap { gap_mm, .. } => gap_mm.map(|gap| Measured::of(gap, "mm")),
+            Self::Overlap { depth_mm, .. } => Some(Measured::of(*depth_mm, "mm")),
+            Self::Held { .. } | Self::Position { .. } | Self::Param { .. } => None,
+        }
+    }
 }
 
 impl fmt::Display for Settled {

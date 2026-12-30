@@ -242,7 +242,8 @@ fn near_gaps(report: &Report) -> Value {
         "count": pairs.len(),
         "more_left_out": !more.is_empty(),
         "pairs": pairs.iter().take(8).map(|issue| json!({
-            "parts": issue.parts, "found": issue.message, "where_mm": issue.where_mm,
+            "parts": issue.parts, "found": issue.message, "measured": issue.measured,
+            "where_mm": issue.where_mm,
         })).collect::<Vec<_>>(),
         "missing": "Whether these gaps are meant: close each, or state it with expect_gap(a, b, mm), which then checks it, or by a joint() of the two with max_gap of at most 1 mm.",
         "details": "program action=report section=issues: every near_gap with its place and hint",
@@ -1109,6 +1110,7 @@ snap_fit('lid', clip, root = (0, 0, 4), tip = (0, 9.6, 4), bend = (1, 0, 0), def
             ketchup_program::run("box.star", "box('a', (10, 10, 10))", &BTreeMap::new()).unwrap();
         let mut state = |kind, severity| {
             report.set_issues(vec![ketchup_program::Issue {
+                measured: None,
                 severity,
                 kind,
                 parts: vec!["a".to_owned()],
@@ -1154,6 +1156,10 @@ shelf = box('shelf', (100, 50, 20), at = ({x}, 0, 100), grounded = True)
         assert_eq!(gaps["pairs"][0]["parts"], json!(["post", "shelf"]));
         let found = gaps["pairs"][0]["found"].as_str().unwrap();
         assert!(found.contains("0.5 mm apart, under 1 mm"), "{measured:#}");
+        assert_eq!(
+            gaps["pairs"][0]["measured"],
+            json!({"value": 0.5, "unit": "mm", "required": {"comparison": ">=", "value": 1.0}})
+        );
         assert_eq!(
             gaps["pairs"][0]["where_mm"],
             json!([[50.0, 0.0, 100.0], [50.5, 50.0, 120.0]])

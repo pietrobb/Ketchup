@@ -173,6 +173,7 @@ fn exact_verdicts_settle_unverified_overlaps() {
     );
     let mut collision = report.clone();
     collision.set_issues(vec![Issue {
+        measured: None,
         source_lines: Vec::new(),
         subject: None,
         severity: Severity::Error,

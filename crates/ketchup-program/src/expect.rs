@@ -10,6 +10,7 @@ use crate::contact::contact;
 use crate::exact::{ExactShapes, box_is_solid};
 use crate::extent::finished_reach;
 use crate::frame;
+use crate::measured::{Bound, Measured};
 use crate::model::{Part, ProgramModel};
 use crate::relations::polygon_area;
 use crate::validate::{Issue, Severity};
@@ -329,14 +330,14 @@ fn pairs<'m>(
     })
 }
 
-/// What was found, for the message of a condition that does not hold, and the
-/// hint when it is not the condition's own.
+/// What was found, for the message of a condition that does not hold and as a
+/// number, and the hint when it is not the condition's own.
 fn found(
     model: &ProgramModel,
     exact: &ExactShapes,
     expectation: &Expectation,
     known: Known,
-) -> (String, Option<&'static str>) {
+) -> (String, Measured, Option<&'static str>) {
     let overlap = pairs(model, expectation)
         .find_map(|(a, b)| shared_mm3(exact, a, b).map(|shared| (a, b, shared)));
     if let Some((a, b, (volume, measured))) = overlap {
@@ -347,26 +348,36 @@ fn found(
             if measured { "" } else { "at least " },
             (volume * 10.0).round() / 10.0
         );
+        // The limit is one of a gap or an area, not of a volume.
         return (
             text,
+            Measured::of(volume, "mm³").bounded((!measured).then_some(Bound::AtLeast)),
             Some("Move or resize one part so they no longer overlap, then check again."),
         );
     }
     let unit = &expectation.unit;
-    let text = if known.low == known.high {
-        format!("measured {} {unit}", round(known.low))
+    let (text, value, bound) = if known.low == known.high {
+        let text = format!("measured {} {unit}", round(known.low));
+        (text, known.low, None)
     } else if known.high <= expectation.value + expectation.tolerance {
-        format!("at most {} {unit} by the bounding boxes", round(known.high))
+        let text = format!("at most {} {unit} by the bounding boxes", round(known.high));
+        (text, known.high, Some(Bound::AtMost))
     } else {
-        format!("at least {} {unit} by the bounding boxes", round(known.low))
+        let text = format!("at least {} {unit} by the bounding boxes", round(known.low));
+        (text, known.low, Some(Bound::AtLeast))
     };
-    (text, None)
+    let measured = Measured::of(value, unit)
+        .bounded(bound)
+        .required(expectation.comparison, expectation.value)
+        .within(expectation.tolerance);
+    (text, measured, None)
 }
 
 fn unverified(model: &ProgramModel, exact: &ExactShapes, expectation: &Expectation) -> Issue {
     let point = (expectation.terms.iter()).find_map(|(_, term)| unread(model, term));
     if let Some((part, file)) = point.and_then(|part| Some((part, part.unread_import()?))) {
         return Issue {
+            measured: None,
             source_lines: Vec::new(),
             subject: Some(expectation.name.clone()),
             severity: Severity::Warning,
@@ -407,6 +418,7 @@ fn unverified(model: &ProgramModel, exact: &ExactShapes, expectation: &Expectati
     };
     let tool = open.is_some_and(|(a, b)| model.part(&a.name).and(model.part(&b.name)).is_none());
     Issue {
+        measured: None,
         source_lines: Vec::new(),
         subject: Some(expectation.name.clone()),
         severity: Severity::Warning,
@@ -445,6 +457,7 @@ pub fn check(model: &ProgramModel, exact: &ExactShapes, issues: &mut Vec<Issue>)
             // A part or face the final model does not have: the condition
             // cannot be measured and must not look met.
             issues.push(Issue {
+                measured: None,
                 source_lines: Vec::new(),
                 subject: Some(expectation.name.clone()),
                 severity: Severity::Error,
@@ -467,8 +480,9 @@ pub fn check(model: &ProgramModel, exact: &ExactShapes, issues: &mut Vec<Issue>)
                 continue;
             }
         }
-        let (found, hint) = found(model, exact, expectation, known);
+        let (found, measured, hint) = found(model, exact, expectation, known);
         issues.push(Issue {
+            measured: Some(measured),
             source_lines: Vec::new(),
             subject: Some(expectation.name.clone()),
             severity: Severity::Error,

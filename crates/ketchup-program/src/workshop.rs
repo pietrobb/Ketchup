@@ -418,6 +418,7 @@ fn report(part: &Part, found: Vec<Finding>, issues: &mut Vec<Issue>) {
         let corners = worst.where_mm.map(|at| part.to_world(at));
         let round = |value: f64| (value * 1000.0).round() / 1000.0 + 0.0;
         issues.push(Issue {
+            measured: Some(worst.miss.measured()),
             source_lines: Vec::new(),
             subject: Some(subject),
             severity: Severity::Warning,

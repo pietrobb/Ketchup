@@ -176,6 +176,7 @@ impl Uncounted {
             more => format!(" and {more} more"),
         };
         Issue {
+            measured: None,
             severity: Severity::Warning,
             kind: OWN_WEIGHT_UNCOUNTED,
             parts: self.parts.clone(),

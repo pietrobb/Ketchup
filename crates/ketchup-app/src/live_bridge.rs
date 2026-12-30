@@ -79,6 +79,8 @@ pub use image_request::{
 };
 pub(crate) mod interchange;
 use interchange::ReadAlready;
+mod issue_row;
+use issue_row::compact_issue;
 mod program_access;
 mod program_changes;
 mod program_check;
@@ -1032,26 +1034,6 @@ fn restore_error_details(details: Option<Value>) {
 
 const MAX_REPORTED_ISSUES: usize = 12;
 const MAX_REPORTED_PARTS: usize = 100;
-const MAX_ISSUE_BYTES: usize = 1024;
-
-/// One issue reduced to its scalar fields when it is too large for a frame.
-fn compact_issue(issue: &Value) -> Value {
-    if serde_json::to_vec(issue).map_or(0, |bytes| bytes.len()) <= MAX_ISSUE_BYTES {
-        return issue.clone();
-    }
-    let mut compact = serde_json::Map::new();
-    let mut size = 0;
-    for (key, value) in issue.as_object().into_iter().flatten() {
-        let scalar = value.is_string() || value.is_number() || value.is_boolean();
-        let length = serde_json::to_vec(value).map_or(usize::MAX, |bytes| bytes.len());
-        if scalar && size + key.len() + length < MAX_ISSUE_BYTES {
-            size += key.len() + length;
-            compact.insert(key.clone(), value.clone());
-        }
-    }
-    compact.insert("truncated".to_owned(), json!(true));
-    Value::Object(compact)
-}
 
 /// Issues of every validator that reported any, flattened and bounded so the
 /// response stays inside one bridge frame. `validation.issue_count` keeps the total.

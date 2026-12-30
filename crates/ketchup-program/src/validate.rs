@@ -5,10 +5,11 @@ use crate::certain_overlap::{certain_overlap_mm3, facing_mm2};
 use crate::connectivity::{join, root};
 use crate::contact::ContactFaces;
 use crate::exact::{ExactShapes, box_is_solid};
-use crate::expect::MEASURE_THE_SOLIDS;
+use crate::expect::{Comparison, MEASURE_THE_SOLIDS};
 use crate::faces::FaceKind;
 use crate::frame::{self, Obb};
 use crate::load_path::{doubted_floor, on_floor};
+use crate::measured::{Bound, Measured};
 use crate::model::{
     Part, ProgramBooleanKind, ProgramModel, ProgramOperation, ProgramPartBody,
     ProgramProfileSegment,
@@ -75,6 +76,8 @@ struct DeclaredIssue {
     #[serde(default)]
     subject: Option<String>,
     #[serde(default)]
+    measured: Option<Measured>,
+    #[serde(default)]
     source_lines: Vec<crate::SourceLines>,
 }
 
@@ -96,6 +99,7 @@ impl<'de> Deserialize<'de> for Issue {
             where_mm: issue.where_mm,
             hint: issue.hint,
             subject: issue.subject,
+            measured: issue.measured,
             source_lines: issue.source_lines,
         })
     }
@@ -109,6 +113,7 @@ pub(crate) fn report_issues<'de, D: serde::Deserializer<'de>>(
         .into_iter()
         .map(|issue| {
             Ok(Issue {
+                measured: issue.measured,
                 severity: issue.severity,
                 kind: crate::wire_names::known(issue.kind)?,
                 parts: issue.parts,
@@ -136,6 +141,10 @@ pub struct Issue {
     /// operations of the part it is about, whatever was measured there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subject: Option<String>,
+    /// The number the check judged and what it has to be; none where nothing was
+    /// measured or no one number tells it, so an open check never looks like one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measured: Option<Measured>,
     /// The program lines that define the issue's parts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub source_lines: Vec<crate::SourceLines>,
@@ -490,6 +499,7 @@ fn too_many_collisions(kind: &'static str, limit: usize) -> Issue {
         )
     };
     Issue {
+        measured: None,
         source_lines: Vec::new(),
         subject: None,
         severity,
@@ -589,6 +599,7 @@ fn collision(
     let (min, max) = region;
     if crate::imported::same_part_twice(a, b) {
         issues.push(Issue {
+            measured: None,
             source_lines: Vec::new(),
             subject: None,
             severity: Severity::Error,
@@ -612,6 +623,7 @@ fn collision(
         match exact.between(a, b) {
             Some(pair) if pair.penetrating() && crate::imported::same_assembly_placement(a, b) => {
                 issues.push(Issue {
+                    measured: Some(Measured::of(pair.common_volume_mm3, "mm³")),
                     source_lines: Vec::new(),
                     subject: None,
                     severity: Severity::Warning,
@@ -632,6 +644,7 @@ fn collision(
             }
             Some(pair) if pair.penetrating() => {
                 issues.push(Issue {
+                    measured: Some(Measured::of(pair.common_volume_mm3, "mm³")),
                     source_lines: Vec::new(),
                     subject: None,
                     severity: Severity::Error,
@@ -655,6 +668,7 @@ fn collision(
         }
         if let Some(volume) = crate::certain_overlap::certain_overlap_mm3(a, b) {
             issues.push(Issue {
+                measured: Some(Measured::of(volume, "mm³").bounded(Some(Bound::AtLeast))),
                 source_lines: Vec::new(),
                 subject: None,
                 severity: Severity::Error,
@@ -678,6 +692,7 @@ fn collision(
             return true;
         }
         issues.push(Issue {
+            measured: None,
             source_lines: Vec::new(),
             subject: None,
             severity: Severity::Warning,
@@ -700,6 +715,7 @@ fn collision(
         return false;
     }
     issues.push(Issue {
+        measured: None,
         source_lines: Vec::new(),
         subject: None,
         severity: Severity::Error,
@@ -782,12 +798,16 @@ pub(crate) fn part_holes(
         let depth = hole.depth_mm;
         // What is not followed has at most the body's thickness, which can
         // settle a hole on its own.
+        let mut bound = None;
         let thickness = if !hole.through {
             let limit = span.min(depth + least + 1.0);
             finished
                 .behind_blind(local_entry, local_inward, rim, depth, limit)
                 .map(|(material, _)| material)
-                .or_else(|| (span - depth < least - CONTACT_FIT_MM).then_some(span))
+                .or_else(|| {
+                    bound = Some(Bound::AtMost);
+                    (span - depth < least - CONTACT_FIT_MM).then_some(span)
+                })
         } else if depth >= span - CONTACT_FIT_MM {
             Some(span)
         } else {
@@ -795,6 +815,7 @@ pub(crate) fn part_holes(
         };
         if let Some((false, at, face)) = fit {
             issues.push(Issue {
+                measured: None,
                 source_lines: Vec::new(),
                 subject: Some(hole.id.clone()),
                 severity: Severity::Error,
@@ -819,8 +840,17 @@ pub(crate) fn part_holes(
             unverified.push((&hole.id, entry));
             continue;
         };
+        // The wall behind a blind hole; negative: how far it goes past the material.
+        let wall_left = |thickness: f64| {
+            Measured::of(thickness - hole.depth_mm, "mm")
+                .bounded(bound)
+                .required(Comparison::AtLeast, least)
+        };
         if hole.through && hole.depth_mm < thickness - CONTACT_FIT_MM {
             issues.push(Issue {
+                measured: Some(
+                    Measured::of(hole.depth_mm, "mm").required(Comparison::AtLeast, thickness),
+                ),
                 source_lines: Vec::new(),
                 subject: Some(hole.id.clone()),
                 severity: Severity::Error,
@@ -839,6 +869,7 @@ pub(crate) fn part_holes(
             });
         } else if !hole.through && hole.depth_mm >= thickness - CONTACT_FIT_MM {
             issues.push(Issue {
+                measured: Some(wall_left(thickness)),
                 source_lines: Vec::new(),
                 subject: Some(hole.id.clone()),
                 severity: Severity::Error,
@@ -870,6 +901,7 @@ pub(crate) fn part_holes(
                 continue;
             };
             issues.push(Issue {
+                measured: Some(miss.measured().bounded(bound)),
                 source_lines: Vec::new(),
                 subject: Some(miss.subject()),
                 severity: Severity::Warning,
@@ -893,6 +925,7 @@ pub(crate) fn part_holes(
     }
     if let Some((_, first)) = unverified.first() {
         issues.push(Issue {
+            measured: None,
             source_lines: Vec::new(),
             subject: None,
             severity: Severity::Warning,
@@ -993,16 +1026,19 @@ fn joints<'a>(
                 .then_some(Some(gap))
             }
         };
+        let mut measured = None;
         let why = match apart {
             // The boxes' gap is only a least one of cut or shaped solids
             // (review run 1757: 4 mm said of solids 104 mm apart).
             Some(Some(gap)) => {
-                let measured = answer.is_some_and(|pair| pair.gap_mm().is_some());
-                let least = if measured || boxes_settle(a, b) {
-                    ""
-                } else {
-                    "at least "
-                };
+                let settled =
+                    answer.is_some_and(|pair| pair.gap_mm().is_some()) || boxes_settle(a, b);
+                let least = if settled { "" } else { "at least " };
+                measured = Some(
+                    Measured::of(gap, "mm")
+                        .bounded((!settled).then_some(Bound::AtLeast))
+                        .required(Comparison::AtMost, joint.max_gap_mm),
+                );
                 Some(format!("they are {least}{} mm apart", round(gap)))
             }
             Some(None) if boxes_settle(a, b) => continue,
@@ -1046,6 +1082,7 @@ fn joints<'a>(
             ),
         };
         issues.push(Issue {
+            measured,
             source_lines: Vec::new(),
             subject: Some(joint.name.clone()),
             severity,
@@ -1116,6 +1153,7 @@ fn params(model: &ProgramModel, issues: &mut Vec<Issue>) {
                 ),
             };
             issues.push(Issue {
+                measured: None,
                 source_lines: Vec::new(),
                 subject: Some(param.name.clone()),
                 severity: Severity::Error,
@@ -1134,6 +1172,7 @@ fn params(model: &ProgramModel, issues: &mut Vec<Issue>) {
         let high = param.max.is_some_and(|max| param.value > max);
         if low || high {
             issues.push(Issue {
+                measured: None,
                 source_lines: Vec::new(),
                 subject: Some(param.name.clone()),
                 severity: Severity::Error,
@@ -1249,6 +1288,7 @@ fn support<'a>(
     for (index, part) in model.parts.iter().enumerate() {
         if part.is_solid() && !any_unread && !standing.contains(&root(&groups, index)) {
             issues.push(Issue {
+                measured: None,
                 source_lines: Vec::new(),
                 subject: None,
                 severity: Severity::Warning,
@@ -1283,6 +1323,7 @@ fn unread_imports(model: &ProgramModel, issues: &mut Vec<Issue>) {
             continue;
         };
         issues.push(Issue {
+            measured: None,
             source_lines: Vec::new(),
             subject: None,
             severity: Severity::Warning,
@@ -1344,6 +1385,7 @@ fn production(model: &ProgramModel, issues: &mut Vec<Issue>) {
     );
     if !unused.is_empty() {
         issues.push(Issue {
+            measured: None,
             severity: if made_any {
                 Severity::Warning
             } else {
@@ -1381,6 +1423,7 @@ fn production(model: &ProgramModel, issues: &mut Vec<Issue>) {
         .filter(|part| part.cut_length_mm().is_some())
         .count();
     issues.push(Issue {
+        measured: None,
         severity: Severity::Warning,
         kind: "production_leaves_out_ordered_parts",
         parts: left_out.iter().map(|part| part.name.clone()).collect(),
@@ -1421,6 +1464,7 @@ fn alternatives_counted(model: &ProgramModel, issues: &mut Vec<Issue>) {
             .collect::<Vec<_>>()
             .join(", ");
         issues.push(Issue {
+            measured: None,
             severity: Severity::Warning,
             kind: ALTERNATIVES_COUNTED,
             parts: made.iter().map(|part| part.name.clone()).collect(),

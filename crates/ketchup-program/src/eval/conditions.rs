@@ -36,6 +36,7 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
         crate::declared_checks::record(checks, helper, &parts, message, condition);
         if !condition {
             model.declared_issues.push(crate::validate::Issue {
+                measured: None,
                 source_lines: Vec::new(),
                 subject: None,
                 severity,

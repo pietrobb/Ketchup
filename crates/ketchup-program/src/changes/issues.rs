@@ -9,6 +9,7 @@ use crate::clearance::{FREE_SPACE_OCCUPIED, FREE_SPACE_UNVERIFIED};
 use crate::connectivity::{DISCONNECTED_GROUP, GROUP_CONTACT_UNVERIFIED};
 use crate::expect::EXPECTATION_UNVERIFIED;
 use crate::loads::LOAD_TAG_UNUSED;
+use crate::measured::Measured as Number;
 use crate::motion::{MOTION_BLOCKED, MOTION_UNVERIFIED};
 use crate::near_gap::{NEAR_GAP, NEAR_GAP_UNVERIFIED};
 use crate::relations::{Relation, RelationKind};
@@ -373,6 +374,7 @@ pub(super) fn issue_changes(
             }
         };
         let mut said = sides.map(|side| side.map(|issue| issue.message.clone()));
+        let mut numbers = sides.map(|side| side.and_then(|issue| issue.measured.clone()));
         // The workshop's checks leave no issue when they are not made, or one of
         // the operations checked alone.
         let mut unmade = false;
@@ -402,6 +404,7 @@ pub(super) fn issue_changes(
             if let Some(accepted) = accepted {
                 unmade = true;
                 said[1] = Some(accepted.told());
+                numbers[1] = Some(accepted.measured());
             } else if let Some(why) = is.zip(was).and_then(|(is, was)| is.eased(issue.kind, was)) {
                 unmade = true;
                 not_checked(&mut said[1], why);
@@ -454,6 +457,7 @@ pub(super) fn issue_changes(
                 Looked::Settled(there) => {
                     unmade = true;
                     said[side] = Some(there.to_string());
+                    numbers[side] = there.measured();
                     None
                 }
                 Looked::Under(names) => found(&|other, parts| {
@@ -467,7 +471,10 @@ pub(super) fn issue_changes(
             };
             if let Some(found) = found {
                 unmade = true;
-                said[side].get_or_insert_with(|| found.message.clone());
+                if said[side].is_none() {
+                    said[side] = Some(found.message.clone());
+                    numbers[side].clone_from(&found.measured);
+                }
             }
         }
         let change = if not_comparable || unmade {
@@ -475,7 +482,7 @@ pub(super) fn issue_changes(
         } else {
             kind_of(row.sides[0].is_some(), row.sides[1].is_some())
         };
-        changes.push(told_as(change, issue, &row.about, said));
+        changes.push(told_as(change, issue, &row.about, said, numbers));
     }
     for (index, row) in open.iter().enumerate() {
         let Some(issue) = row.sides[1].or(row.sides[0]) else {
@@ -492,7 +499,8 @@ pub(super) fn issue_changes(
             ChangeKind::NotComparable
         };
         let said = (row.sides).map(|side| side.map(|issue| issue.message.clone()));
-        changes.push(told_as(change, issue, &row.about, said));
+        let numbers = (row.sides).map(|side| side.and_then(|issue| issue.measured.clone()));
+        changes.push(told_as(change, issue, &row.about, said, numbers));
     }
     // What is wrong now before what was put right, errors first; what the edit
     // may have nothing to do with last.
@@ -549,6 +557,7 @@ fn told_as(
     issue: &Issue,
     about: &About<'_>,
     [was, is]: [Option<String>; 2],
+    [measured_before, measured_after]: [Option<Number>; 2],
 ) -> Change {
     Change {
         change,
@@ -558,6 +567,8 @@ fn told_as(
         parts: about.parts.iter().map(|&part| part.to_owned()).collect(),
         before: was.map(|message| json!(message)),
         after: is.map(|message| json!(message)),
+        measured_before,
+        measured_after,
     }
 }
 

@@ -90,6 +90,7 @@ pub(crate) fn issues(
                 (note, miss.offer(&part.name))
             };
             issues.push(Issue {
+                measured: Some(miss.measured()),
                 source_lines: Vec::new(),
                 subject: Some(miss.subject()),
                 severity: if meeting { Severity::Error } else { Severity::Warning },

@@ -28,6 +28,7 @@ pub fn issues(plans: &[CuttingPlan]) -> Vec<crate::Issue> {
         .iter()
         .flat_map(|plan| {
             plan.unplaced.iter().map(|piece| crate::Issue {
+                measured: None,
                 severity: crate::Severity::Warning,
                 kind: CUTTING_UNPLACED,
                 parts: vec![piece.part.clone()],

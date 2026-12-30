@@ -8,6 +8,8 @@ use super::{
     CUTTER_TOO_WIDE, DRILL_MISSING, INNER_CORNER_TOO_TIGHT, TOOL_TOO_SHORT, WALL_TOO_THIN, shop_of,
     text,
 };
+use crate::expect::Comparison;
+use crate::measured::Measured;
 use crate::model::ProgramModel;
 use crate::opposing_holes::WALL_TOO_THIN as OPPOSING_WALL_TOO_THIN;
 use crate::validate::{HOLE_WALL_TOO_THIN, Issue, Severity};
@@ -65,6 +67,20 @@ pub struct AcceptedLimit {
     pub reason: String,
 }
 
+/// The value found against the limit of a finding of `kind`: how deep and how
+/// round it is at most, how thick or wide at least.
+fn against_limit(kind: &str, measured_mm: f64, limit_mm: Option<f64>) -> Measured {
+    let measured = Measured::of(measured_mm, "mm");
+    let comparison = match kind {
+        TOOL_TOO_SHORT | INNER_CORNER_TOO_TIGHT => Comparison::AtMost,
+        _ => Comparison::AtLeast,
+    };
+    match limit_mm {
+        Some(limit) => measured.required(comparison, limit),
+        None => measured,
+    }
+}
+
 /// An accepted deviation as it was found.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct LimitAccepted {
@@ -100,6 +116,10 @@ impl LimitAccepted {
                     // Like findings of several operations are one issue.
                     || subject.split(", ").any(|name| name == place)
             })
+    }
+
+    pub(crate) fn measured(&self) -> Measured {
+        against_limit(&self.accepted.kind, self.measured_mm, self.limit_mm)
     }
 
     /// What was accepted, in place of the issue it leaves out.
@@ -143,6 +163,10 @@ impl Miss {
     /// there.
     pub fn subject(&self) -> String {
         self.place() + &to_face(self.face.as_deref())
+    }
+
+    pub fn measured(&self) -> Measured {
+        against_limit(self.kind, self.measured_mm, self.limit_mm)
     }
 
     /// The operations and the side it is at.
@@ -315,6 +339,7 @@ impl<'a> Exceptions<'a> {
             let side = (one.side).map_or_else(String::new, |side| format!(" {} it", side.name()))
                 + &to_face(one.face.as_deref());
             issues.push(Issue {
+                measured: None,
                 source_lines: Vec::new(),
                 subject: None,
                 severity: Severity::Warning,

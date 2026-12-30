@@ -1,6 +1,9 @@
 //! Program poses use the canonical kinematics, separately from reference geometry.
 use crate::{
-    ProgramModel, frame,
+    ProgramModel,
+    expect::Comparison,
+    frame,
+    measured::Measured,
     model::{Joint, ProgramInstance},
 };
 use ketchup_model::{
@@ -125,6 +128,7 @@ impl CoveredMotion<'_> {
     #[must_use]
     pub fn unverified(&self, reason: &str, hint: String) -> crate::Issue {
         crate::Issue {
+            measured: None,
             source_lines: Vec::new(),
             subject: Some(self.subject()),
             severity: crate::Severity::Warning,
@@ -478,6 +482,14 @@ pub(crate) fn issues(model: &ProgramModel, issues: &mut Vec<crate::Issue>) {
     for motion in &model.motions {
         if !motion.limits.contains(motion.position) {
             issues.push(crate::Issue {
+                measured: Some({
+                    let measured = Measured::of(motion.position, motion.unit());
+                    if motion.position > motion.limits.max() {
+                        measured.required(Comparison::AtMost, motion.limits.max())
+                    } else {
+                        measured.required(Comparison::AtLeast, motion.limits.min())
+                    }
+                }),
                 source_lines: Vec::new(),
                 subject: Some(motion.name.clone()),
                 severity: crate::Severity::Error,
@@ -509,6 +521,7 @@ fn condition_issues(
     issues: &mut Vec<crate::Issue>,
 ) {
     let invalid = |subject: String, parts: Vec<String>, message: String, hint: &str| crate::Issue {
+        measured: None,
         source_lines: Vec::new(),
         subject: Some(subject),
         severity: crate::Severity::Error,
