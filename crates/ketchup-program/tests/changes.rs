@@ -426,6 +426,89 @@ group('set', g)
     says(&row.after, "[a, d]; [b, z]");
 }
 
+/// Review run 1995: the conditions on a part called otherwise were one row by
+/// their order, so one put right and another that fails now read as one changed.
+/// `continue_part()` stays in the program, so every later edit read so too.
+#[test]
+fn a_renamed_part_keeps_its_conditions_apart() {
+    let source = |b: &str, x: u32, conditions: &str| {
+        format!(
+            "a = box('a', (100, 100, 100), grounded=True)
+b = box('{b}', (100, 100, 100), at=({x}, 0, 0), grounded=True)
+{conditions}"
+        )
+    };
+    let between = |before: &str, after: &str| {
+        let (evaluated, is) = run("changes.star", after, &BTreeMap::new()).unwrap();
+        let renames = renamed_by(Renames::new(), &evaluated.model);
+        ReportChanges::between(&report(before), &renames, &is)
+    };
+    let line = "continue_part(b, was='old')\n";
+    let clearance = "expect_gap(a, b, 7, name='clearance')\n";
+    let reach = "expect_gap(a, b, 5, name='reach')\n";
+    let both = format!("{clearance}{reach}");
+    for (x, conditions, cleared) in [
+        (107, both.as_str(), ChangeKind::Removed),
+        (106, reach, ChangeKind::NotComparable),
+    ] {
+        let plain = between(&source("b", 105, &both), &source("b", x, conditions));
+        let told = |name: &str| {
+            let row = (plain.issues.iter())
+                .find(|row| {
+                    let first = row.before.as_ref().or(row.after.as_ref()).unwrap();
+                    first.as_str().unwrap().starts_with(name)
+                })
+                .unwrap_or_else(|| panic!("{name}: {plain:#?}"));
+            (row.about.as_str(), row.change)
+        };
+        assert_eq!(told("clearance"), ("expectation_failed", cleared));
+        assert_eq!(told("reach"), ("expectation_failed", ChangeKind::Added));
+        assert_eq!(plain.issues.len(), 2, "{plain:#?}");
+
+        let after = source("b", x, &format!("{conditions}{line}"));
+        let kept = between(&source("b", 105, &format!("{both}{line}")), &after);
+        assert_eq!(kept, plain, "the line of an earlier edit");
+        let renamed = between(&source("old", 105, &both), &after);
+        assert_eq!(renamed.issues, plain.issues, "renamed in this edit");
+    }
+
+    // Conditions called after the part are followed under its new name.
+    let named = "expect_gap(b, a, 7)\nexpect_gap(b, a, 9)\n";
+    let after = source("b", 107, &format!("{named}{line}"));
+    let changes = between(&source("old", 105, named), &after);
+    let rows: Vec<_> = (changes.issues.iter())
+        .map(|row| {
+            let text = |side: &Option<serde_json::Value>| {
+                (side.as_ref()).map(|text| {
+                    text.as_str()
+                        .unwrap()
+                        .split(", ")
+                        .next()
+                        .unwrap()
+                        .to_owned()
+                })
+            };
+            (row.change, text(&row.before), text(&row.after))
+        })
+        .collect();
+    let said = |text: &str| Some(text.to_owned());
+    assert_eq!(
+        rows,
+        [
+            (
+                ChangeKind::Changed,
+                said("old is 9 mm from a: measured 5 mm"),
+                said("b is 9 mm from a: measured 7 mm")
+            ),
+            (
+                ChangeKind::Removed,
+                said("old is 7 mm from a: measured 5 mm"),
+                None
+            ),
+        ]
+    );
+}
+
 /// A pair read off the boxes and then measured on the solids differs without
 /// any edit: it is told apart from what the edit did.
 #[test]
@@ -474,6 +557,45 @@ fn apart(mm: f64) -> ExactPair {
         distance_mm: Some(mm),
         ..ExactPair::default()
     }
+}
+
+/// A condition called after its part that failed on the solids, and whose check is
+/// open once the part has another name, is one row: it is not put right.
+#[test]
+fn an_open_condition_of_a_renamed_part_is_the_one_that_failed() {
+    let source = |c: &str| {
+        format!(
+            "t = extrude('t', profile=[(0, 0), (100, 0), (0, 100)], distance=20, grounded=True)
+c = {c}
+expect_gap(c, t, 5)
+"
+        )
+    };
+    let block = "(20, 20, 20), at=(70, 70, 0), grounded=True)";
+    let before = measured(
+        &source(&format!("box('old', {block}")),
+        &[("t", "old", apart(28.3))],
+    );
+    let renamed = source(&format!("continue_part(box('c', {block}, was='old')"));
+    let (evaluated, after) = run("changes.star", &renamed, &BTreeMap::new()).unwrap();
+    let renames = renamed_by(Renames::new(), &evaluated.model);
+    let changes = ReportChanges::between(&before, &renames, &after);
+    let rows: Vec<_> = (changes.issues.iter())
+        .filter(|row| row.about.starts_with("expectation"))
+        .map(|row| {
+            let sides = [&row.before, &row.after].map(|side| side.is_some());
+            (row.about.as_str(), row.change, sides)
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [(
+            "expectation_failed",
+            ChangeKind::NotComparable,
+            [true, true]
+        )],
+        "{changes:#?}"
+    );
 }
 
 /// Review run 1783: what only the measured solids tell was there before the edit

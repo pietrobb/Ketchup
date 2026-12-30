@@ -9,7 +9,6 @@ use crate::connectivity::{DISCONNECTED_GROUP, GROUP_CONTACT_UNVERIFIED};
 use crate::expect::EXPECTATION_UNVERIFIED;
 use crate::motion::{MOTION_BLOCKED, MOTION_UNVERIFIED};
 use crate::near_gap::{NEAR_GAP, NEAR_GAP_UNVERIFIED};
-use crate::opposing_holes::WALL_TOO_THIN as OPPOSING_WALL_TOO_THIN;
 use crate::relations::{Relation, RelationKind};
 use crate::snap_fit::{SNAP_FIT_FAILED, SNAP_FIT_NOT_EVALUATED};
 use crate::stated::{Looked, all_touch, looked};
@@ -21,7 +20,6 @@ use crate::validate::{
 };
 use crate::workshop::{
     CUTTER_TOO_WIDE, DRILL_MISSING, INNER_CORNER_TOO_TIGHT, TOOL_TOO_SHORT, Unchecked,
-    WALL_TOO_THIN,
 };
 use crate::{LOOP_OVERWRITES_VARIABLE, Report};
 use serde_json::json;
@@ -77,11 +75,15 @@ const OF_ONE_HOLE: [&str; 3] = [
     HOLE_WALL_TOO_THIN,
 ];
 
-/// Whether a subject tells issues of `kind` apart, where a part was `renamed`
-/// too: the name of a condition may hold the part's. Like holes are one issue,
+/// Whether an issue of one kind may be what the other was, its check open or not.
+fn of_one_check(a: &str, b: &str) -> bool {
+    a == b || open_kinds(a).contains(&b) || open_kinds(b).contains(&a)
+}
+
+/// Whether a subject tells issues of `kind` apart. Like holes are one issue,
 /// which stays that issue when one of them goes, and so are the joints of a pair,
 /// which are all as far apart.
-fn told_apart(kind: &str, renamed: bool) -> bool {
+fn told_apart(kind: &str) -> bool {
     const JOINED: [&str; 6] = [
         JOINT_WITHOUT_CONTACT,
         JOINT_UNVERIFIED,
@@ -90,15 +92,7 @@ fn told_apart(kind: &str, renamed: bool) -> bool {
         CUTTER_TOO_WIDE,
         INNER_CORNER_TOO_TIGHT,
     ];
-    let own = [
-        MOTION_BLOCKED,
-        MOTION_UNVERIFIED,
-        WALL_TOO_THIN,
-        OPPOSING_WALL_TOO_THIN,
-        SNAP_FIT_FAILED,
-        SNAP_FIT_NOT_EVALUATED,
-    ];
-    !JOINED.contains(&kind) && (!renamed || own.contains(&kind) || OF_ONE_HOLE.contains(&kind))
+    !JOINED.contains(&kind)
 }
 
 /// What an issue is about: its parts by the names they have now, and its
@@ -152,23 +146,21 @@ fn differing<'a>(
     messages: &Messages<'_>,
 ) -> Vec<Row<'a>> {
     type Listed<'a> = BTreeMap<(&'a str, About<'a>), [Vec<&'a Issue>; 2]>;
-    let renamed: BTreeSet<&str> = (renames.iter())
-        .filter(|(was, now)| was != now)
-        .map(|(_, now)| now.as_str())
-        .collect();
     let subjects: BTreeSet<(&str, &str)> = (after.issues.iter())
         .filter_map(|issue| Some((issue.kind, issue.subject.as_deref()?)))
         .collect();
     // A motion or a condition may be called after its part.
     let called_now = |kind: &'a str, was: &'a str| {
-        let same = |is: &&str| messages.same_but_names(was, is);
-        let mut others = (subjects.range((kind, "")..))
-            .take_while(|(other, _)| *other == kind)
+        if renames.is_empty() || subjects.contains(&(kind, was)) {
+            return was;
+        }
+        let mut others = (subjects.iter())
+            .filter(|(other, _)| of_one_check(kind, other))
             .map(|(_, is)| *is);
-        if subjects.contains(&(kind, was)) {
+        if others.clone().any(|is| is == was) {
             was
         } else {
-            others.find(same).unwrap_or(was)
+            (others.find(|is| messages.same_but_names(was, is))).unwrap_or(was)
         }
     };
     let mut listed = Listed::new();
@@ -178,9 +170,8 @@ fn differing<'a>(
                 .map(|part| if side == 0 { now(renames, part) } else { part })
                 .collect();
             parts.sort_unstable();
-            let renamed = parts.iter().any(|part| renamed.contains(part));
             let subject = (issue.subject.as_deref())
-                .filter(|_| told_apart(issue.kind, renamed))
+                .filter(|_| told_apart(issue.kind))
                 .map(|subject| match side {
                     0 => called_now(issue.kind, subject),
                     _ => subject,

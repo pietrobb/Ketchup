@@ -39,6 +39,9 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 - Nor does an edit that renames a part tell its joints as removed and new ones as added. A joint
   called after its parts, such as `hanger:beam+a` or the `hinge:door` of `hinge()`, is followed
   under its new name, and a door with hinges is not told as reshaped by its new name alone.
+- After a part was renamed, an edit that puts one of its conditions right while another one now
+  fails is told as just that: the first as removed and the second as added. They were told as one
+  condition that changed, also in every later edit, and one deleted in the edit went untold.
 
 ## 0.7.2 — 2026-12-29
 
