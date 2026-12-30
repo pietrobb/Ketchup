@@ -60,8 +60,8 @@ pub struct IgnoredBracing {
     pub reason: String,
     #[serde(default)]
     pub hint: String,
-    /// The other sheets that hold nothing of the same member for that reason,
-    /// which is told once, of the first of them.
+    /// The other sheets of the same diaphragm that hold nothing of the same
+    /// member for that reason, which is told once, of the first of them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub other_sheets: Vec<String>,
 }

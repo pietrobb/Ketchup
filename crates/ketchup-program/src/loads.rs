@@ -1945,15 +1945,17 @@ fn declared_bracing<'a>(
         }));
     };
     let refusal = |sheet: usize, held: usize| anchored.refusal(parts, frames, footing, sheet, held);
-    // Where each refusal is told.
-    let mut refused: BTreeMap<(usize, String), usize> = BTreeMap::new();
+    // Where each refusal is told, once for the sheets of the same diaphragms:
+    // another diaphragm refused in the same words is a problem of its own.
+    let mut refused: BTreeMap<(usize, String, Option<&BTreeSet<usize>>), usize> = BTreeMap::new();
     for (&sheet, &anchor) in sheet_anchor {
         for held in (0..parts.len()).filter(|held| member[*held] && fastened(sheet, *held)) {
             if let Some((why, hint)) = refusal(sheet, held) {
-                if let Some(&told) = refused.get(&(held, why.clone())) {
+                let problem = (held, why.clone(), anchored.chains.get(&sheet));
+                if let Some(&told) = refused.get(&problem) {
                     ignored[told].other_sheets.push(parts[sheet].name.clone());
                 } else {
-                    refused.insert((held, why.clone()), ignored.len());
+                    refused.insert(problem, ignored.len());
                     ignored.push(IgnoredBracing::new(
                         vec![parts[sheet].name.clone(), parts[held].name.clone()],
                         format!(

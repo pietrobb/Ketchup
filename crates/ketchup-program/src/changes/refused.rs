@@ -1,4 +1,4 @@
-//! What a diaphragm holds nothing of is told once, of the first of the sheets
+//! What a diaphragm holds nothing of is told once, of the first of its sheets
 //! that hold nothing of it for one reason. An edit that makes another sheet the
 //! first neither puts it right nor brings it (review run 2007).
 
