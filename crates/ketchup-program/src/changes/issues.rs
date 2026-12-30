@@ -365,7 +365,7 @@ pub(super) fn issue_changes(
                     not_checked(&mut said[side], why);
                     None
                 }
-                Looked::Meant(gap) => {
+                Looked::Settled(gap) => {
                     unmade = true;
                     said[side] = Some(gap.to_string());
                     None

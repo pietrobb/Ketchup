@@ -3295,7 +3295,7 @@ b = box('b', (100, 100, 100), at=({}, 0, 0), grounded=True)
             &slip,
             with(0.6, meant),
             NotComparable,
-            "a and b are 0.6 mm apart; the condition \"play\" states the gap",
+            "a and b are 0.6 mm apart; the condition \"play\" requires == 0.3 mm (tolerance 0.1 mm) and is not met",
         ),
         (
             "no longer stated",
@@ -3369,6 +3369,133 @@ c = box('c', (20, 20, 20), at=(70, 70, 0), grounded=True)
         assert_eq!(rows.len(), 1, "{mm}: {changes:#?}");
         assert_eq!(rows[0].0, change, "{mm}: {rows:#?}");
     }
+}
+
+/// Review run 1989: a condition or joint that forbids the gap read as one that
+/// states it as meant.
+#[test]
+fn a_small_gap_that_breaks_what_is_stated_is_not_told_as_meant() {
+    use ChangeKind::NotComparable;
+    let with = |gap: f64, stated: &str| {
+        format!(
+            "a = box('a', (100, 100, 100), grounded=True)
+b = box('b', (100, 100, 100), at=({}, 0, 0), grounded=True)
+{stated}",
+            100.0 + gap
+        )
+    };
+    let touch = "expect_contact(a, b, name='touch')\n";
+    let play = "expect_gap(a, b, 0.3, name='play')\n";
+    let glue = "joint(a, b, kind='glue', name='glue')\n";
+    let twice = "expect('twice', terms=[(2, ('distance', a, b))], value=4, tolerance=0.2)\n";
+    let no_touch = "the condition \"touch\" requires == 0 mm (tolerance 0.1 mm) and is not met";
+    let no_glue = "the joint \"glue\" allows a gap of 0 mm and is not met";
+    let (condition, joint) = ("expectation_failed", "joint_without_contact");
+    for (gap, stated, failed, says) in [
+        (0.3, touch.to_owned(), Some(condition), no_touch.to_owned()),
+        (
+            0.3,
+            "expect_gap(a, b, 2, name='wide')\n".to_owned(),
+            Some(condition),
+            "the condition \"wide\" requires == 2 mm (tolerance 0.1 mm) and is not met".to_owned(),
+        ),
+        (0.3, glue.to_owned(), Some(joint), no_glue.to_owned()),
+        // Of a sum, what is required of the gap itself.
+        (
+            0.3,
+            twice.to_owned(),
+            Some(condition),
+            "the condition \"twice\" requires == 2 mm (tolerance 0.1 mm) and is not met".to_owned(),
+        ),
+        // One that is met does not hide those that are not.
+        (
+            0.3,
+            format!("{play}{touch}"),
+            Some(condition),
+            no_touch.to_owned(),
+        ),
+        (
+            0.3,
+            format!("{play}{glue}"),
+            Some(joint),
+            no_glue.to_owned(),
+        ),
+        (
+            0.3,
+            format!("{glue}{play}{touch}"),
+            Some(condition),
+            format!("{no_touch}; {no_glue}"),
+        ),
+        (
+            0.3,
+            play.to_owned(),
+            None,
+            "the condition \"play\" states the gap".to_owned(),
+        ),
+        // At the end of the tolerance the answer says what the check says.
+        (
+            0.2,
+            play.to_owned(),
+            Some(condition),
+            "the condition \"play\" requires == 0.3 mm (tolerance 0.1 mm) and is not met"
+                .to_owned(),
+        ),
+    ] {
+        let (slip, stated) = (with(gap, ""), with(gap, &stated));
+        let issues = report(&stated).issues;
+        let fails = |kind| issues.iter().any(|issue| issue.kind == kind);
+        assert_eq!(
+            fails(condition) || fails(joint),
+            failed.is_some(),
+            "{stated}"
+        );
+        assert!(failed.is_none_or(fails), "{stated}: {issues:#?}");
+        let says = format!("a and b are {gap} mm apart; {says}");
+        for (before, after, stated_after) in [(&slip, &stated, true), (&stated, &slip, false)] {
+            let changes = between(before, after);
+            let rows = told(&changes, "near_gap");
+            assert_eq!(rows.len(), 1, "{stated}: {changes:#?}");
+            assert_eq!(rows[0].0, NotComparable, "{stated}: {rows:#?}");
+            let other = if stated_after { &rows[0].2 } else { &rows[0].1 };
+            assert_eq!(other, &says, "{stated}: {rows:#?}");
+        }
+    }
+
+    // What the members of a component break, every instance of it does.
+    let unit = |stated: &str| {
+        with(0.3, stated)
+            + "unit = component('unit', [a, b], grounded=True)\ninstance('two', unit, at=(0, 1000, 0))\n"
+    };
+    let changes = between(&unit(""), &unit(touch));
+    let rows = told(&changes, "near_gap");
+    assert_eq!(rows.len(), 2, "{changes:#?}");
+    assert!(
+        rows.iter().all(|(.., is)| is.ends_with(no_touch)),
+        "{rows:#?}"
+    );
+
+    // The condition is found under the name the parts had before the edit.
+    let renames = Renames::from([("b".to_owned(), "c".to_owned())]);
+    let renamed = with(0.3, "").replace("box('b'", "box('c'");
+    let changes = ReportChanges::between(&report(&with(0.3, touch)), &renames, &report(&renamed));
+    let rows = told(&changes, "near_gap");
+    assert_eq!(rows.len(), 1, "{changes:#?}");
+    assert!(rows[0].1.ends_with(no_touch), "{rows:#?}");
+
+    // Of solids nobody measured, neither is said.
+    let corner =
+        "t = extrude('t', profile=[(0, 0), (100, 0), (0, 100)], distance=20, grounded=True)
+c = box('c', (20, 20, 20), at=(70, 70, 0), grounded=True)
+";
+    let before = measured(corner, &[("t", "c", apart(0.3))]);
+    let after = report(&format!("{corner}expect_gap(t, c, 0.3, name='play')\n"));
+    let changes = ReportChanges::between(&before, &Renames::new(), &after);
+    let rows = told(&changes, "near_gap");
+    assert_eq!(rows.len(), 1, "{changes:#?}");
+    assert_eq!(
+        rows[0].2,
+        "how far apart c and t are was not measured; the condition \"play\" requires == 0.3 mm (tolerance 0.1 mm)"
+    );
 }
 
 /// Review run 1928: an edit that only took a failing condition away, or asked for

@@ -21,7 +21,7 @@ use crate::imported::same_assembly_placement;
 use crate::model::{Part, ProgramModel};
 use crate::near_pairs::near_pairs;
 use crate::relations::{Relation, RelationKind};
-use crate::validate::{Issue, Severity};
+use crate::validate::{Issue, JOINT_WITHOUT_CONTACT, Severity};
 use ketchup_geometry::linalg::dot;
 use ketchup_model::tolerance::{CONTACT_FIT_MM, NEAR_GAP_MM};
 use std::collections::{BTreeMap, BTreeSet};
@@ -57,8 +57,8 @@ impl Near<'_> {
 
 /// The pair whose near gap `expectation` settles: it pins the gap, or no near
 /// gap meets it, so one is an error of its own. A condition that a hair of a gap
-/// merely happens to meet settles nothing.
-fn states_gap(expectation: &Expectation) -> Option<(&str, &str)> {
+/// merely happens to meet settles nothing. With what it requires of the gap.
+fn states_gap(expectation: &Expectation) -> Option<([&str; 2], String)> {
     let [(coefficient, Measure::Distance { a, b })] = expectation.terms.as_slice() else {
         return None;
     };
@@ -74,7 +74,41 @@ fn states_gap(expectation: &Expectation) -> Option<(&str, &str)> {
         Comparison::AtLeast => value - tolerance >= NEAR_GAP_MM,
         Comparison::Above => value + tolerance >= NEAR_GAP_MM,
     };
-    settled.then_some((a, b))
+    settled.then(|| {
+        let of_the_gap = Expectation {
+            value,
+            tolerance,
+            ..expectation.clone()
+        };
+        let requires = format!("requires {}", of_the_gap.requirement());
+        ([a.as_str(), b.as_str()], requires)
+    })
+}
+
+/// A condition or joint that settles the near gap of its pair: the gap is meant
+/// where it is met, and an error of its own where it is not.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct GapStatement {
+    /// Such as `the condition "play"`.
+    pub(crate) what: String,
+    /// What it asks of the gap, after `what`.
+    pub(crate) requires: String,
+    /// The issue it has in its report when it is not met.
+    failure: &'static str,
+    subject: String,
+    parts: Vec<String>,
+}
+
+impl GapStatement {
+    /// Whether the report with these `issues`, the one it is stated in, found it
+    /// not met. The gap of a relation is rounded, so it is not judged again here.
+    pub(crate) fn failed(&self, issues: &[Issue]) -> bool {
+        issues.iter().any(|issue| {
+            issue.kind == self.failure
+                && issue.subject.as_ref() == Some(&self.subject)
+                && issue.parts == self.parts
+        })
+    }
 }
 
 /// The parts instances added, by name: the index of the instance and the name of
@@ -91,30 +125,47 @@ fn instance_members(model: &ProgramModel) -> BTreeMap<String, (usize, String)> {
     members
 }
 
-/// The pairs whose near gap the program states as meant.
+/// The pairs whose near gap a condition or joint of the program settles.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct StatedGaps {
-    /// What states it, by the two parts in name order.
-    by: BTreeMap<[String; 2], String>,
+    /// What settles it, by the two parts in name order.
+    by: BTreeMap<[String; 2], Vec<GapStatement>>,
     members: BTreeMap<String, (usize, String)>,
 }
 
 impl StatedGaps {
     pub(crate) fn of(model: &ProgramModel) -> Self {
         let conditions = (model.expectations.iter()).filter_map(|stated| {
-            let (a, b) = states_gap(stated)?;
-            Some(([a, b], format!("the condition {:?}", stated.name)))
+            let (pair, requires) = states_gap(stated)?;
+            let statement = GapStatement {
+                what: format!("the condition {:?}", stated.name),
+                requires,
+                failure: "expectation_failed",
+                subject: stated.name.clone(),
+                parts: stated.parts.clone(),
+            };
+            Some((pair, statement))
         });
         let joints = (model.joints.iter())
             .filter(|joint| joint.max_gap_mm <= NEAR_GAP_MM)
             .map(|joint| {
-                let parts = [joint.parts[0].as_str(), joint.parts[1].as_str()];
-                (parts, format!("the joint {:?}", joint.name))
+                let pair = [joint.parts[0].as_str(), joint.parts[1].as_str()];
+                let allowed = crate::eval::number_text(joint.max_gap_mm);
+                let statement = GapStatement {
+                    what: format!("the joint {:?}", joint.name),
+                    requires: format!("allows a gap of {allowed} mm"),
+                    failure: JOINT_WITHOUT_CONTACT,
+                    subject: joint.name.clone(),
+                    parts: joint.parts.to_vec(),
+                };
+                (pair, statement)
             });
-        let mut by = BTreeMap::new();
-        for (mut pair, what) in conditions.chain(joints) {
+        let mut by: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for (mut pair, statement) in conditions.chain(joints) {
             pair.sort_unstable();
-            by.entry(pair.map(ToOwned::to_owned)).or_insert(what);
+            by.entry(pair.map(ToOwned::to_owned))
+                .or_default()
+                .push(statement);
         }
         let members = if by.is_empty() {
             BTreeMap::new()
@@ -133,7 +184,7 @@ impl StatedGaps {
         };
         Self {
             by: (self.by.iter())
-                .map(|(parts, what)| (pair(parts), what.clone()))
+                .map(|(parts, statements)| (pair(parts), statements.clone()))
                 .collect(),
             members: (self.members.iter())
                 .map(|(name, (index, member))| (now(name), (*index, now(member))))
@@ -141,22 +192,21 @@ impl StatedGaps {
         }
     }
 
-    /// What states the gap of the two parts, of them or of the members of a
-    /// component they are copies of.
-    pub(crate) fn by(&self, a: &str, b: &str) -> Option<&str> {
+    /// What settles the gap of the two parts, stated of them or of the members of
+    /// a component they are copies of.
+    pub(crate) fn by(&self, a: &str, b: &str) -> Vec<&GapStatement> {
+        let mut found = Vec::new();
         let mut pair = Some([a, b]);
         // An instance may be of a component that itself holds instances.
         while let Some([a, b]) = pair {
             let mut parts = [a, b].map(ToOwned::to_owned);
             parts.sort_unstable();
-            if let Some(what) = self.by.get(&parts) {
-                return Some(what);
-            }
+            found.extend(self.by.get(&parts).into_iter().flatten());
             pair = (self.members.get(a).zip(self.members.get(b)))
                 .filter(|((in_a, _), (in_b, _))| in_a == in_b)
                 .map(|((_, a), (_, b))| [a.as_str(), b.as_str()]);
         }
-        None
+        found
     }
 }
 
@@ -218,7 +268,7 @@ fn unstated(model: &ProgramModel, meeting: bool) -> Vec<Near<'_>> {
             boxes_mm,
         })
         .filter(|Near { a, b, .. }| {
-            stated.by(&a.name, &b.name).is_none()
+            stated.by(&a.name, &b.name).is_empty()
                 && !model.are_alternatives(a, b)
                 && !same_assembly_placement(a, b)
         })

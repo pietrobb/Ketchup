@@ -83,28 +83,29 @@ pub(crate) enum Looked {
     /// It is looked for among all of any of these parts.
     Among(Vec<BTreeSet<String>>),
     No(Why),
-    /// It is there, but the program states it as meant.
-    Meant(MeantGap),
+    /// It is there, but told by the condition or joint that settles it.
+    Settled(SettledGap),
 }
 
-/// A near gap that is there and stated as meant.
+/// A near gap that is there and that a condition or joint settles: it is meant
+/// where that is met only (review run 1989).
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct MeantGap {
+pub(crate) struct SettledGap {
     parts: [String; 2],
     /// `None` where the solids were not measured.
     gap_mm: Option<f64>,
-    /// What states it.
+    /// What the conditions and joints say of it.
     by: String,
 }
 
-impl fmt::Display for MeantGap {
+impl fmt::Display for SettledGap {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let [a, b] = &self.parts;
         match self.gap_mm {
             Some(gap) => write!(f, "{a} and {b} are {} mm apart", number_text(gap))?,
             None => write!(f, "how far apart {a} and {b} are was not measured")?,
         }
-        write!(f, "; {} states the gap", self.by)
+        write!(f, "; {}", self.by)
     }
 }
 
@@ -461,18 +462,33 @@ impl Stated {
     }
 }
 
-/// Whether the near gap of `parts` is still there and only stated as meant.
-fn near_gap(here: &Stated, parts: &[&str], pair: Option<&Relation>) -> Looked {
+/// Whether the near gap of `parts` is still there, and not told in the report
+/// with these `issues` only as a condition or joint settles it.
+fn near_gap(here: &Stated, issues: &[Issue], parts: &[&str], pair: Option<&Relation>) -> Looked {
     let &[a, b] = parts else {
         return Looked::Yes;
     };
-    let Some((by, gap_mm)) = here.gaps.by(a, b).zip(pair.and_then(near_gap_mm)) else {
+    let statements = here.gaps.by(a, b);
+    let Some((first, gap_mm)) = statements.first().zip(pair.and_then(near_gap_mm)) else {
         return Looked::Yes;
     };
-    Looked::Meant(MeantGap {
+    let mut by: Vec<String> = (statements.iter())
+        .filter(|statement| statement.failed(issues))
+        .map(|failed| format!("{} {} and is not met", failed.what, failed.requires))
+        .collect();
+    if by.is_empty() {
+        by = if gap_mm.is_some() {
+            vec![format!("{} states the gap", first.what)]
+        } else {
+            (statements.iter())
+                .map(|open| format!("{} {}", open.what, open.requires))
+                .collect()
+        };
+    }
+    Looked::Settled(SettledGap {
         parts: [a, b].map(ToOwned::to_owned),
         gap_mm,
-        by: by.to_owned(),
+        by: by.join("; "),
     })
 }
 
@@ -574,7 +590,7 @@ pub(crate) fn looked(
             .map_or(Looked::Yes, |&part| {
                 Looked::No(Why::NoMember(part.to_owned()))
             }),
-        NEAR_GAP => near_gap(here, parts, pair[side]),
+        NEAR_GAP => near_gap(here, &reports[side].issues, parts, pair[side]),
         JOINT_WITHOUT_CONTACT => joint(pair[side], pair[1 - side], told, later),
         SNAP_FIT_FAILED => {
             let repeated = |side: usize| {

@@ -26,7 +26,8 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   also when one of its parts is deleted in the same edit.
 - An edit of a program that only states a small gap as meant, with `expect_gap()` or a `joint()`
   across it, is no longer told as one that closed the gap. The answer gives the gap that is still
-  there, such as 0.3 mm, and the condition or joint that states it.
+  there, such as 0.3 mm, and the condition or joint that states it. One that the gap breaks, such
+  as `expect_contact()` or a `joint()` without `max_gap`, is told as not met, with what it requires.
 - An edit of a program that renames a part of a component with `continue_part()` no longer tells
   the gaps, contacts and issues of its other instances as gone and new ones as come. They are told
   only where the edit changed them, as for the part itself.
