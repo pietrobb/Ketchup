@@ -1811,6 +1811,7 @@ impl KetchupApp {
         self.finish_live_image_frame(context);
         self.finish_file_activity_frame(context);
         self.show_close_guard(context);
+        self.checkpoint_typed_notes(context);
         self.refresh_work_recovery_checkpoint();
     }
 }

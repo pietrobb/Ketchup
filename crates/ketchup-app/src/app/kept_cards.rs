@@ -209,7 +209,11 @@ impl KetchupApp {
             }
         };
         match ketchup_model::persistence::ExtensionEntry::new(NAMESPACE, path, false, bytes) {
-            Ok(entry) => self.file.container_data.set_extension(entry),
+            Ok(entry) => {
+                self.file.container_data.set_extension(entry);
+                // The recovery copy written with the edit is without it: the next frame writes it.
+                self.file.work_recovery_digest = None;
+            }
             Err(error) => ketchup_rejection::log!("the part descriptions are not kept: {error}"),
         }
     }

@@ -783,6 +783,7 @@ impl KetchupApp {
             Ok(checkpoint_identity) => {
                 self.file.work_recovery_identity = Some(checkpoint_identity);
                 self.file.work_recovery_digest = Some(checkpoint_digest);
+                self.viewer_prep.recovery_behind = None;
             }
             Err(error) => {
                 if let Some(identity) =

@@ -5,6 +5,12 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 
 ## Unreleased
 
+- A note typed for every copy of a part stays with it after **Union**, **Subtract**, **Trim**,
+  **Intersect**, **Split** and **Make Unique**, and a click on a joined body tells the one typed
+  for that body. Until now the note was lost.
+- A part drawn after another was undone, deleted or used up no longer shows the note typed for
+  that one. Undo and Redo tell each its own note.
+
 ## 0.7.2 — 2026-12-29
 
 - A click on the shank of a library bolt, the bore of a nut or the shaft of a motor tells the
