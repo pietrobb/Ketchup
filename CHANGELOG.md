@@ -45,7 +45,17 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 - An edit that takes away the face a failing condition measures, such as `x+` of a `box()` made an
   `extrude()`, is no longer told as one that put the condition right: the answer says that it was
   not checked and why. Nor is a condition that could not be measured told as put right once it is
-  deleted.
+  deleted, or an `expect_motion()` that names no motion or asks for more than its travel.
+- Nor is a piece that fits no stock told as put right by an edit that deletes its `stock()`, takes
+  the part out of `production()` or lets it turn on the sheet, or parts counted more than once by
+  one that deletes their `alternatives()`. The answer says why nothing looks at them.
+- So it is with the problems of the loads and of the thermal check: an edit that only deletes a
+  `load_path()`, `self_weight()`, `area_load()`, `timber_design()` or `thermal_check()`, or a
+  `brace()` or `diaphragm()` that holds nothing, is told as one after which that was not checked.
+- An edit that makes another sheet of a `diaphragm()` the first to be named in the warning that it
+  holds nothing of a member is no longer told as one that put the warning right at one sheet and
+  brought it at another. Nor is the warning told as put right once the sheet is unscrewed from the
+  member, or the member taken out of `load_path()`.
 
 ## 0.7.2 — 2026-12-29
 
