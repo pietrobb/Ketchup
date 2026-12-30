@@ -56,6 +56,9 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   holds nothing of a member is no longer told as one that put the warning right at one sheet and
   brought it at another. Nor is the warning told as put right once the sheet is unscrewed from the
   member, or the member taken out of `load_path()`.
+- Of two `diaphragm()` calls that hold nothing of the same member for the same reason, each has a
+  warning of its own. Until now only the first was named, and an edit that broke the second or put
+  it right told nothing of it.
 
 ## 0.7.2 — 2026-12-29
 

@@ -2530,7 +2530,7 @@ fn a_diaphragm_that_holds_nothing_of_a_member_is_not_put_right_unless_it_holds_i
 /// new here.
 #[test]
 fn what_a_diaphragm_holds_nothing_of_is_one_problem_under_any_of_its_sheets() {
-    use ChangeKind::{Added, Changed, Removed};
+    use ChangeKind::{Added, Changed, NotComparable, Removed};
     const KIND: &str = "declared_bracing_ignored";
     const TURNS: &str = "so it turns about them; it holds nothing of beam 2.";
     let screwed = "joint('deck a', 'beam 2', kind='screw')\n";
@@ -2559,25 +2559,35 @@ diaphragm(['deck b'], anchored_to=['nub'])
         "{}{WALLS}",
         apart.replace("anchored_to=['nub a']", "anchored_to=['start wall']")
     );
+    let of_b = "diaphragm(['deck b'], anchored_to=['nub'])\n";
+    let b_held = format!(
+        "{}{WALLS}",
+        apart.replace(of_b, "diaphragm(['deck b'], anchored_to=['end wall'])\n")
+    );
     let refused = |source: &str| -> Vec<Vec<String>> {
         (report(source).issues.into_iter())
             .filter(|issue| issue.kind == KIND && issue.message.ends_with(TURNS))
             .map(|issue| issue.parts)
             .collect()
     };
-    for (source, sheet) in [
-        (&one, "deck b"),
-        (&both, "deck a"),
-        (&swapped, "deck b"),
-        (&wider, "deck a"),
-        (&apart, "deck a"),
-        (&a_held, "deck b"),
+    let mut wrong = Vec::new();
+    for (source, sheets) in [
+        (&one, &["deck b"][..]),
+        (&both, &["deck a"][..]),
+        (&swapped, &["deck b"][..]),
+        (&wider, &["deck a"][..]),
+        (&apart, &["deck a", "deck b"][..]),
+        (&a_held, &["deck b"][..]),
+        (&b_held, &["deck a"][..]),
     ] {
-        assert_eq!(refused(source), [[sheet, "beam 2"]], "{source}");
+        let expected: Vec<_> = sheets.iter().map(|sheet| [*sheet, "beam 2"]).collect();
+        let is = refused(source);
+        if is != expected {
+            wrong.push(format!("{is:?}, not {expected:?}: {source}"));
+        }
     }
 
     let none: &[(ChangeKind, &str)] = &[];
-    let mut wrong = Vec::new();
     for (what, before, after, there, back) in [
         ("the other sheet screwed", &one, &both, none, none),
         ("the sheets in another order", &both, &swapped, none, none),
@@ -2601,6 +2611,29 @@ diaphragm(['deck b'], anchored_to=['nub'])
             &a_held,
             &[(Removed, "deck a")][..],
             &[(Added, "deck a")][..],
+        ),
+        // Review run 2009: told of the first diaphragm alone, the second came
+        // and went unsaid.
+        (
+            "the second diaphragm of two anchored",
+            &apart,
+            &b_held,
+            &[(Removed, "deck b")][..],
+            &[(Added, "deck b")][..],
+        ),
+        (
+            "one anchored, the other let go of",
+            &a_held,
+            &b_held,
+            &[(Added, "deck a"), (Removed, "deck b")][..],
+            &[(Added, "deck b"), (Removed, "deck a")][..],
+        ),
+        (
+            "a second diaphragm declared",
+            &apart.replace(of_b, ""),
+            &apart,
+            &[(Added, "deck b")][..],
+            &[(NotComparable, "deck b")][..],
         ),
     ] {
         for (from, to, expected) in [(before, after, there), (after, before, back)] {
