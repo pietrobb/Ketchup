@@ -2366,3 +2366,156 @@ joint('deck tie', 'deck b', kind='screw')
         assert_eq!(rows[0].0, change, "{rows:#?}");
     }
 }
+
+/// Review run 2006: a diaphragm that holds nothing of a member read as put right
+/// by an edit that only left the member out of the load path, let go of it, or
+/// took the anchorage of all of the diaphragm. Leaving a member out of its own
+/// diaphragm, as the hint asks, is putting it right.
+#[test]
+fn a_diaphragm_that_holds_nothing_of_a_member_is_not_put_right_unless_it_holds_it() {
+    use ChangeKind::{Added, NotComparable, Removed};
+    const KIND: &str = "declared_bracing_ignored";
+    let deck = "load_path(only=['frame'], carriers=['pad'])
+area_load('point', kind='imposed', kn_m2=560, on=['pad'], source='test')
+timber_design({'GL24h': 'GL24h'})
+box('post a', (100, 80, 2000), material='GL24h', grounded=True)
+box('post b', (100, 80, 2000), at=(5800, 0, 0), material='GL24h', grounded=True)
+box('beam', (5900, 80, 400), at=(0, 0, 2000), material='GL24h', tags=['frame'])
+box('pad', (300, 80, 50), at=(2800, 0, 2400), material='GL24h', tags=['pad'])
+box('post c', (100, 80, 2000), at=(0, 1000, 0), material='GL24h', grounded=True)
+box('post d', (100, 80, 2000), at=(5800, 1000, 0), material='GL24h', grounded=True)
+box('beam 2', (5900, 80, 400), at=(0, 1000, 2000), material='GL24h', tags=['frame'])
+box('deck a', (2750, 1080, 22), at=(0, 0, 2400), material='GL24h', tags=['deck'])
+box('deck b', (2950, 1080, 22), at=(3150, 0, 2400), material='GL24h', tags=['deck'])
+box('deck tie', (700, 880, 22), at=(2600, 200, 2422), material='GL24h', tags=['deck'])
+joint('deck tie', 'deck a', kind='screw')
+joint('deck tie', 'deck b', kind='screw')
+joint('deck a', 'beam', kind='screw')
+joint('deck b', 'beam', kind='screw')
+joint('deck a', 'beam 2', kind='screw')
+joint('deck b', 'beam 2', kind='screw')
+";
+    let nub = "box('nub', (10, 10, 10), at=(4000, 35, 2422), material='GL24h', grounded=True)
+joint('deck b', 'nub', kind='screw')
+";
+    let walls =
+        "box('end wall', (100, 1080, 2400), at=(6000, 0, 0), material='GL24h', grounded=True)
+joint('deck b', 'end wall', kind='screw')
+box('start wall', (100, 840, 2400), at=(100, 120, 0), material='GL24h', grounded=True)
+joint('deck a', 'start wall', kind='screw')
+";
+    let to_walls = "diaphragm(['deck'], anchored_to=['end wall', 'start wall'])\n";
+    let own = format!(
+        "{deck}{walls}diaphragm(['deck', 'beam 2'], anchored_to=['end wall', 'start wall'])\n"
+    );
+    let pinned = format!("{deck}{nub}diaphragm(['deck'], anchored_to=['nub'])\n");
+    let anchored = format!("{deck}{walls}{to_walls}");
+    let beam = "at=(0, 1000, 2000), material='GL24h', tags=['frame']";
+    let unscrewed = |source: &str| {
+        source
+            .replace("joint('deck a', 'beam 2', kind='screw')\n", "")
+            .replace("joint('deck b', 'beam 2', kind='screw')\n", "")
+    };
+    let no_member = "not checked: beam 2 is in no load_path()";
+    let mut wrong = Vec::new();
+    for (what, before, after, says) in [
+        (
+            "out of the load path",
+            &pinned,
+            pinned.replace(beam, &beam.replace("frame", "spare")),
+            Some(no_member),
+        ),
+        ("anchored to walls", &pinned, anchored.clone(), None),
+        (
+            "let go of",
+            &pinned,
+            unscrewed(&pinned),
+            Some("not checked: no joint() fastens deck a to beam 2"),
+        ),
+        (
+            "anchor let go of",
+            &pinned,
+            pinned.replace("joint('deck b', 'nub', kind='screw')\n", ""),
+            Some(
+                "diaphragm(): its anchor nub is fastened to none of its sheets where they touch by a joint() that fastens; it holds nothing.",
+            ),
+        ),
+        (
+            "diaphragm deleted",
+            &pinned,
+            format!("{deck}{nub}"),
+            Some("not checked: no diaphragm() names deck a"),
+        ),
+        (
+            "deleted with the beam",
+            &pinned,
+            unscrewed(&pinned).replace(&format!("box('beam 2', (5900, 80, 400), {beam})\n"), ""),
+            None,
+        ),
+        (
+            "left out of its own diaphragm",
+            &own,
+            anchored.clone(),
+            None,
+        ),
+        (
+            "its own diaphragm, out of the load path",
+            &own,
+            own.replace(beam, &beam.replace("frame", "spare")),
+            Some(no_member),
+        ),
+    ] {
+        for (from, to, says, side) in [(before, &after, says, 1), (&after, before, None, 0)] {
+            let mut rows = told(&between(from, to), KIND);
+            rows.retain(|(_, was, is)| {
+                (if side == 1 { was } else { is }).contains("it holds nothing of beam 2")
+            });
+            let expected = match (says, side) {
+                (Some(_), _) => NotComparable,
+                (None, 1) => Removed,
+                (None, _) => Added,
+            };
+            let right = !rows.is_empty()
+                && rows.iter().all(|(change, was, is)| {
+                    *change == expected
+                        && if side == 1 { is } else { was } == says.unwrap_or_default()
+                });
+            if !right {
+                wrong.push((what, side, rows));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+
+    // The sheet and the member are called otherwise after the edit.
+    let renames = Renames::from([
+        ("deck a".to_owned(), "board".to_owned()),
+        ("beam 2".to_owned(), "a joist".to_owned()),
+    ]);
+    let called = |source: &str| {
+        report(
+            &source
+                .replace("'deck a'", "'board'")
+                .replace("'beam 2'", "'a joist'"),
+        )
+    };
+    for (after, change, says) in [
+        (
+            pinned.replace(beam, &beam.replace("frame", "spare")),
+            NotComparable,
+            "not checked: a joist is in no load_path()",
+        ),
+        (
+            unscrewed(&pinned),
+            NotComparable,
+            "not checked: no joint() fastens board to a joist",
+        ),
+        (anchored, Removed, ""),
+    ] {
+        let changes = ReportChanges::between(&report(&pinned), &renames, &called(&after));
+        let mut rows = told(&changes, KIND);
+        rows.retain(|(_, was, _)| was.contains("it holds nothing of beam 2"));
+        assert_eq!(rows.len(), 1, "{changes:#?}");
+        assert_eq!((rows[0].0, rows[0].2.as_str()), (change, says), "{rows:#?}");
+    }
+}

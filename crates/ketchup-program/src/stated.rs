@@ -804,7 +804,7 @@ pub(crate) fn looked(
                 told,
                 parts,
                 [reports[side], reports[1 - side]],
-                &there.members,
+                [&here.members, &there.members],
             ),
             looked => looked,
         },

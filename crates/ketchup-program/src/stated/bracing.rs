@@ -1,6 +1,7 @@
 //! The bracing a program declares. A brace or diaphragm that holds nothing, or a
 //! fastener away from where its parts touch, is not put right where nothing
-//! declares it any more (review run 2005).
+//! declares it any more (review run 2005), nor is what a diaphragm holds nothing
+//! of where nothing looks for that (review run 2006).
 
 use super::{Looked, Why};
 use crate::Report;
@@ -20,6 +21,7 @@ pub(crate) enum NotBraced {
     NoBrace,
     Sheet(String),
     NoDiaphragm,
+    Unfastened { sheet: String, held: String },
     Unplaced([String; 2]),
 }
 
@@ -32,6 +34,9 @@ impl fmt::Display for NotBraced {
             Self::NoBrace => write!(f, "no brace() is declared"),
             Self::Sheet(sheet) => write!(f, "no diaphragm() names {sheet}"),
             Self::NoDiaphragm => write!(f, "no diaphragm() is declared"),
+            Self::Unfastened { sheet, held } => {
+                write!(f, "no joint() fastens {sheet} to {held}")
+            }
             Self::Unplaced([a, b]) => {
                 write!(f, "no joint() of {a} and {b} says where its fasteners are")
             }
@@ -137,22 +142,42 @@ impl Bracing {
 
     /// Whether what `told` found in the bracing of the earlier report `was` was
     /// looked for in the later one `is`. `members`: the parts of the load path
-    /// of `was`.
+    /// of each.
     pub(super) fn looked(
         &self,
         there: &Self,
         told: &Issue,
         parts: &[&str],
         [is, was]: [&Report; 2],
-        members: &BTreeSet<String>,
+        members: [&BTreeSet<String>; 2],
     ) -> Looked {
+        if told.message.starts_with("diaphragm()")
+            && told.message.contains("; it holds nothing of ")
+            && let &[a, b] = parts
+        {
+            // The sheet is told first, which tells two members apart that are both
+            // sheets; either may be called otherwise now.
+            let turned = told.parts.first().is_some_and(|sheet| sheet == b)
+                || told.parts.last().is_some_and(|held| held == a);
+            let [first, second] = if turned { [b, a] } else { [a, b] };
+            let holds = |sheet: &str, held: &str| {
+                members[1].contains(held)
+                    && (there.diaphragms.iter()).any(|asked| asked.sheets.contains(sheet))
+            };
+            let [sheet, held] = if !holds(first, second) && holds(second, first) {
+                [second, first]
+            } else {
+                [first, second]
+            };
+            return self.held_by_sheet(sheet, held, is, members[0]);
+        }
         let gone = if told.kind == FASTENER_OFF_CONTACT {
             self.unplaced(parts)
         } else if told.message.starts_with("diaphragm()") {
             self.no_diaphragm(there, parts, is)
         } else if let &[a, b] = parts {
             let no_use = |held: &str| {
-                !members.contains(held)
+                !members[1].contains(held)
                     || (was.loads.members.iter()).any(|load| {
                         Some(&load.part) == told.parts.last()
                             && load.axis[0].hypot(load.axis[1]) < COLUMN_COS
@@ -231,7 +256,42 @@ impl Bracing {
             })
     }
 
-    /// `parts`: all a diaphragm names, or a sheet of it, with what it does not hold.
+    /// Whether it was looked for what the diaphragm of `sheet` holds of `held`, a
+    /// member of the load path before.
+    fn held_by_sheet(
+        &self,
+        sheet: &str,
+        held: &str,
+        is: &Report,
+        members: &BTreeSet<String>,
+    ) -> Looked {
+        let braced = (is.loads.members.iter())
+            .filter(|load| load.part == held)
+            .flat_map(|load| &load.braced_by)
+            .any(|brace| brace.part == sheet);
+        let [sheet, held] = [sheet, held].map(str::to_owned);
+        let of_sheet: Vec<&Diaphragm> = (self.diaphragms.iter())
+            .filter(|diaphragm| diaphragm.sheets.contains(&sheet))
+            .collect();
+        let not_braced = |why| Looked::No(Why::NotBraced(why));
+        if braced {
+            Looked::Yes
+        } else if !members.contains(&held) {
+            Looked::No(Why::NoMember(held))
+        } else if of_sheet.is_empty() {
+            not_braced(NotBraced::Sheet(sheet))
+        } else if !(self.placed).contains_key(&sorted([sheet.clone(), held.clone()])) {
+            not_braced(NotBraced::Unfastened { sheet, held })
+        } else {
+            // One that holds nothing at all is told of all it names, or of its sheet.
+            let whole = of_sheet
+                .into_iter()
+                .map(|diaphragm| diaphragm.names.clone());
+            Looked::Among(whole.chain([BTreeSet::from([sheet])]).collect())
+        }
+    }
+
+    /// `parts`: all a diaphragm names, or a sheet of it.
     fn no_diaphragm(&self, there: &Self, parts: &[&str], is: &Report) -> Option<NotBraced> {
         let names: BTreeSet<&str> = parts.iter().copied().collect();
         let whole = (there.diaphragms.iter()).find(|asked| {
