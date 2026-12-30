@@ -5,6 +5,28 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 
 ## Unreleased
 
+- A note typed for every copy of a part stays with it after **Union**, **Subtract**, **Trim**,
+  **Intersect**, **Split** and **Make Unique**, and a click on a joined body tells the one typed
+  for that body. Until now the note was lost.
+- A part drawn after another was undone, deleted or used up no longer shows the note typed for
+  that one. Undo and Redo tell each its own note.
+- A copy of a described part made with **Duplicate**, **Paste**, **Mirror**, a pattern or a
+  copying **Move** or **Rotate** tells what the part and its openings are for, as the original
+  does. Until now it said that nothing describes it.
+- A described part put into a component with **Make component**, or taken out of one with
+  **Ungroup**, still tells what the part and its openings are for, and keeps the note typed for it.
+  Until now it said that nothing describes it.
+- An edit of a program that deletes a failing `check()`, or `dowels()`, `arunda()` or
+  `connector()` that did not fit, is no longer told as one that put it right: the answer says that
+  it is not called for these parts any more. So it does for a `buildup()` whose plate is too short
+  for its anchors, or whose joists do not fit their hangers, once the anchors or the hangers are
+  deleted, and for one whose board is too narrow or whose board joint has nothing under it, once
+  the size of the boards (`"sheet"`) is deleted. Nor is a `group()` whose parts do not touch told
+  as put right once it is deleted, split or made `kind="logical"`: nothing looks at them then,
+  also when one of its parts is deleted in the same edit.
+
+## 0.7.2 — 2026-12-29
+
 - A click on the shank of a library bolt, the bore of a nut or the shaft of a motor tells the
   bought part. Until now the card added a feature nobody described, such as `screw/shank`. A
   bought part without a title is told by its designation, such as ISO 4017 M8x40, and the
@@ -25,17 +47,6 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   where it ends flush with the other part. Where nothing was said of it, the click says that a
   body was joined there. Until now the card told only the part it was joined to, and it still
   does for a joined loft, sweep, sheet metal part or imported body.
-- A note typed for every copy of a part stays with it after **Union**, **Subtract**, **Trim**,
-  **Intersect**, **Split** and **Make Unique**, and a click on a joined body tells the one typed
-  for that body. Until now the note was lost.
-- A part drawn after another was undone, deleted or used up no longer shows the note typed for
-  that one. Undo and Redo tell each its own note.
-- A copy of a described part made with **Duplicate**, **Paste**, **Mirror**, a pattern or a
-  copying **Move** or **Rotate** tells what the part and its openings are for, as the original
-  does. Until now it said that nothing describes it.
-- A described part put into a component with **Make component**, or taken out of one with
-  **Ungroup**, still tells what the part and its openings are for, and keeps the note typed for it.
-  Until now it said that nothing describes it.
 - The answer to an edit of a program tells when only a joint changed: one taken away or added
   beside another of the same two parts, or one of another kind, fastener or `max_gap`, such as a
   screw turned into `kind="none"`. Until now it said that nothing changed. In a report,
@@ -64,6 +75,9 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   the answer to an edit gives it before and after, such as 0.1 mm and 1.1 mm. Until now the
   answer said only that the fit may have changed. Where the walls cannot be followed, or lie
   more than 20 mm away, it says that the room was not measured.
+- The web version of Ketchup Viewer starts on phones whose graphics allow textures of at most
+  4096 px. It asked for more than they have and did not start. Thanks to
+  laci141 (#512).
 
 ## 0.7.1 — 2026-12-29
 

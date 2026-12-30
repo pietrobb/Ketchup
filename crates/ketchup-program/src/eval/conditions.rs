@@ -1,5 +1,6 @@
 //! Library conditions report repairable design problems without aborting evaluation.
 use super::*;
+use crate::declared_checks::FOUND;
 
 #[starlark_module]
 pub(super) fn builtins(builder: &mut GlobalsBuilder) {
@@ -26,6 +27,13 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
         for part in &parts {
             known_part(&model, part)?;
         }
+        crate::execution_budget::hold_outside(message.len(), "this check()")?;
+        let helper = library_helper(eval, &state.file_name);
+        let helper = helper
+            .as_ref()
+            .map(|(name, at)| (name.as_str(), at.clone()));
+        let checks = &mut model.checked.checks;
+        crate::declared_checks::record(checks, helper, &parts, message, condition);
         if !condition {
             model.declared_issues.push(crate::validate::Issue {
                 source_lines: Vec::new(),
@@ -39,6 +47,37 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
             });
         }
         Ok(condition)
+    }
+
+    /// What the library's `buildup()` says of a layer that is not framed: whether
+    /// it is laid from sheets, and what was `found` of them.
+    fn _sheet_layer<'v>(
+        #[starlark(require = pos)] name: &str,
+        #[starlark(require = named)] parts: Value<'v>,
+        #[starlark(require = named)] laid: bool,
+        #[starlark(require = named)] found: Value<'v>,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<NoneType> {
+        let heap = eval.heap();
+        let layer = crate::declared_checks::SheetLayer {
+            name: name.to_owned(),
+            parts: items(parts, heap, "sheet layer parts")?
+                .into_iter()
+                .map(|part| part_name(part, heap))
+                .collect::<anyhow::Result<_>>()?,
+            laid,
+            found: items(found, heap, "sheet layer found")?
+                .into_iter()
+                .filter_map(|message| message.unpack_str().map(ToOwned::to_owned))
+                .collect(),
+        };
+        state(eval)?
+            .model
+            .borrow_mut()
+            .checked
+            .sheet_layers
+            .push(layer);
+        Ok(NoneType)
     }
 
     /// Keeps the space of the tool body `zone` free: a part (with one of the
@@ -342,6 +381,24 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
         );
         Ok(NoneType)
     }
+}
+
+/// The library function the program called that makes this `check()`, and where
+/// in the library it does (`FOUND` for one made only where it fails); `None` for
+/// one the program makes itself.
+fn library_helper(eval: &Evaluator, file_name: &str) -> Option<(String, String)> {
+    let mut frames = eval.call_stack().frames;
+    let called = (frames.iter()).rposition(|frame| {
+        (frame.location.as_ref()).is_some_and(|location| location.filename() == file_name)
+    })?;
+    let check = frames.pop().filter(|_| called < frames.len())?;
+    let found = (frames.last()).is_some_and(|maker| maker.name == FOUND);
+    let place = if found {
+        FOUND.to_owned()
+    } else {
+        check.location.map_or_else(String::new, |at| at.to_string())
+    };
+    Some((frames.swap_remove(called).name, place))
 }
 
 /// Review 2026-11-01 PG-106: a TimberClass names a known product, whose kmod is given in its service class.

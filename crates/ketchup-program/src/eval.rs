@@ -2966,12 +2966,9 @@ mod tests {
     }
 
     fn builtin_names() -> Vec<String> {
-        GlobalsBuilder::new()
-            .with(documented_builtins)
-            .build()
-            .names()
-            .map(|name| name.as_str().to_owned())
-            .collect()
+        let documented = GlobalsBuilder::new().with(documented_builtins).build();
+        let names = documented.names().map(|name| name.as_str().to_owned());
+        names.filter(|name| !name.starts_with('_')).collect()
     }
 
     /// Review 2026-10-17 documentation: the language guide did not describe
