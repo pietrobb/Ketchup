@@ -5,6 +5,8 @@ use ketchup_program::{ExactPair, ExactShapes, Report, ReportChanges, refine};
 use serde_json::json;
 use std::collections::BTreeMap;
 
+mod not_put_right;
+
 fn report(source: &str) -> Report {
     run("changes.star", source, &BTreeMap::new()).unwrap().1
 }
@@ -426,6 +428,89 @@ group('set', g)
     says(&row.after, "[a, d]; [b, z]");
 }
 
+/// Review run 1995: the conditions on a part called otherwise were one row by
+/// their order, so one put right and another that fails now read as one changed.
+/// `continue_part()` stays in the program, so every later edit read so too.
+#[test]
+fn a_renamed_part_keeps_its_conditions_apart() {
+    let source = |b: &str, x: u32, conditions: &str| {
+        format!(
+            "a = box('a', (100, 100, 100), grounded=True)
+b = box('{b}', (100, 100, 100), at=({x}, 0, 0), grounded=True)
+{conditions}"
+        )
+    };
+    let between = |before: &str, after: &str| {
+        let (evaluated, is) = run("changes.star", after, &BTreeMap::new()).unwrap();
+        let renames = renamed_by(Renames::new(), &evaluated.model);
+        ReportChanges::between(&report(before), &renames, &is)
+    };
+    let line = "continue_part(b, was='old')\n";
+    let clearance = "expect_gap(a, b, 7, name='clearance')\n";
+    let reach = "expect_gap(a, b, 5, name='reach')\n";
+    let both = format!("{clearance}{reach}");
+    for (x, conditions, cleared) in [
+        (107, both.as_str(), ChangeKind::Removed),
+        (106, reach, ChangeKind::NotComparable),
+    ] {
+        let plain = between(&source("b", 105, &both), &source("b", x, conditions));
+        let told = |name: &str| {
+            let row = (plain.issues.iter())
+                .find(|row| {
+                    let first = row.before.as_ref().or(row.after.as_ref()).unwrap();
+                    first.as_str().unwrap().starts_with(name)
+                })
+                .unwrap_or_else(|| panic!("{name}: {plain:#?}"));
+            (row.about.as_str(), row.change)
+        };
+        assert_eq!(told("clearance"), ("expectation_failed", cleared));
+        assert_eq!(told("reach"), ("expectation_failed", ChangeKind::Added));
+        assert_eq!(plain.issues.len(), 2, "{plain:#?}");
+
+        let after = source("b", x, &format!("{conditions}{line}"));
+        let kept = between(&source("b", 105, &format!("{both}{line}")), &after);
+        assert_eq!(kept, plain, "the line of an earlier edit");
+        let renamed = between(&source("old", 105, &both), &after);
+        assert_eq!(renamed.issues, plain.issues, "renamed in this edit");
+    }
+
+    // Conditions called after the part are followed under its new name.
+    let named = "expect_gap(b, a, 7)\nexpect_gap(b, a, 9)\n";
+    let after = source("b", 107, &format!("{named}{line}"));
+    let changes = between(&source("old", 105, named), &after);
+    let rows: Vec<_> = (changes.issues.iter())
+        .map(|row| {
+            let text = |side: &Option<serde_json::Value>| {
+                (side.as_ref()).map(|text| {
+                    text.as_str()
+                        .unwrap()
+                        .split(", ")
+                        .next()
+                        .unwrap()
+                        .to_owned()
+                })
+            };
+            (row.change, text(&row.before), text(&row.after))
+        })
+        .collect();
+    let said = |text: &str| Some(text.to_owned());
+    assert_eq!(
+        rows,
+        [
+            (
+                ChangeKind::Changed,
+                said("old is 9 mm from a: measured 5 mm"),
+                said("b is 9 mm from a: measured 7 mm")
+            ),
+            (
+                ChangeKind::Removed,
+                said("old is 7 mm from a: measured 5 mm"),
+                None
+            ),
+        ]
+    );
+}
+
 /// A pair read off the boxes and then measured on the solids differs without
 /// any edit: it is told apart from what the edit did.
 #[test]
@@ -474,6 +559,45 @@ fn apart(mm: f64) -> ExactPair {
         distance_mm: Some(mm),
         ..ExactPair::default()
     }
+}
+
+/// A condition called after its part that failed on the solids, and whose check is
+/// open once the part has another name, is one row: it is not put right.
+#[test]
+fn an_open_condition_of_a_renamed_part_is_the_one_that_failed() {
+    let source = |c: &str| {
+        format!(
+            "t = extrude('t', profile=[(0, 0), (100, 0), (0, 100)], distance=20, grounded=True)
+c = {c}
+expect_gap(c, t, 5)
+"
+        )
+    };
+    let block = "(20, 20, 20), at=(70, 70, 0), grounded=True)";
+    let before = measured(
+        &source(&format!("box('old', {block}")),
+        &[("t", "old", apart(28.3))],
+    );
+    let renamed = source(&format!("continue_part(box('c', {block}, was='old')"));
+    let (evaluated, after) = run("changes.star", &renamed, &BTreeMap::new()).unwrap();
+    let renames = renamed_by(Renames::new(), &evaluated.model);
+    let changes = ReportChanges::between(&before, &renames, &after);
+    let rows: Vec<_> = (changes.issues.iter())
+        .filter(|row| row.about.starts_with("expectation"))
+        .map(|row| {
+            let sides = [&row.before, &row.after].map(|side| side.is_some());
+            (row.about.as_str(), row.change, sides)
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [(
+            "expectation_failed",
+            ChangeKind::NotComparable,
+            [true, true]
+        )],
+        "{changes:#?}"
+    );
 }
 
 /// Review run 1783: what only the measured solids tell was there before the edit
@@ -3349,1328 +3473,4 @@ fn a_build_up_is_told_as_repaired_or_spoiled_only_by_what_both_reports_checked()
             "{rows:#?}"
         );
     }
-}
-
-/// Review run 1956: a small gap that an edit only stated as meant read as closed.
-#[test]
-fn a_small_gap_only_stated_as_meant_is_not_told_as_closed() {
-    use ChangeKind::{Added, NotComparable, Removed};
-    let with = |gap: f64, stated: &str| {
-        format!(
-            "a = box('a', (100, 100, 100), grounded=True)
-b = box('b', (100, 100, 100), at=({}, 0, 0), grounded=True)
-{stated}",
-            100.0 + gap
-        )
-    };
-    let meant = "expect_gap(a, b, 0.3, name='play')\n";
-    let pin = "joint(a, b, kind='pin', max_gap=0.5, name='pin')\n";
-    let slip = with(0.3, "");
-    let by_play = "a and b are 0.3 mm apart; the condition \"play\" states the gap";
-    for (what, before, after, change, says) in [
-        ("stated", &slip, with(0.3, meant), NotComparable, by_play),
-        (
-            "joined across it",
-            &slip,
-            with(0.3, pin),
-            NotComparable,
-            "a and b are 0.3 mm apart; the joint \"pin\" states the gap",
-        ),
-        (
-            "joined across it with a gap of up to 1 mm",
-            &slip,
-            with(0.3, "joint(a, b, kind='glue', max_gap=1, name='glue')\n"),
-            NotComparable,
-            "a and b are 0.3 mm apart; the joint \"glue\" states the gap",
-        ),
-        (
-            "moved and stated",
-            &slip,
-            with(0.6, meant),
-            NotComparable,
-            "a and b are 0.6 mm apart; the condition \"play\" requires == 0.3 mm (tolerance 0.1 mm) and is not met",
-        ),
-        (
-            "no longer stated",
-            &with(0.3, meant),
-            slip.clone(),
-            NotComparable,
-            by_play,
-        ),
-        ("closed", &slip, with(0.0, ""), Removed, ""),
-        ("closed and stated", &slip, with(0.0, meant), Removed, ""),
-        ("widened and stated", &slip, with(5.0, meant), Removed, ""),
-        (
-            "made, no longer stated",
-            &with(5.0, meant),
-            slip.clone(),
-            Added,
-            "",
-        ),
-    ] {
-        let changes = between(before, &after);
-        let rows = told(&changes, "near_gap");
-        assert_eq!(rows.len(), 1, "{what}: {changes:#?}");
-        let (told, was, is) = &rows[0];
-        assert_eq!(*told, change, "{what}: {rows:#?}");
-        let other = if was.contains("almost touch") {
-            is
-        } else {
-            was
-        };
-        assert_eq!(other, says, "{what}: {rows:#?}");
-    }
-
-    // The part is called otherwise after the edit, or before it.
-    let renamed = |source: &str| source.replace("box('b'", "box('c'");
-    for (before, after) in [(&slip, with(0.3, meant)), (&with(0.3, meant), slip.clone())] {
-        let renames = Renames::from([("b".to_owned(), "c".to_owned())]);
-        let changes = ReportChanges::between(&report(before), &renames, &report(&renamed(&after)));
-        let rows = told(&changes, "near_gap");
-        assert_eq!(rows.len(), 1, "{changes:#?}");
-        assert_eq!(rows[0].0, NotComparable, "{rows:#?}");
-    }
-
-    // Stated of the members of a component, it is meant in every instance.
-    let unit = |stated: &str| {
-        with(0.3, stated)
-            + "unit = component('unit', [a, b], grounded=True)\ninstance('two', unit, at=(0, 1000, 0))\n"
-    };
-    let changes = between(&unit(""), &unit(meant));
-    let rows = told(&changes, "near_gap");
-    assert_eq!(rows.len(), 2, "{changes:#?}");
-    assert!(
-        rows.iter().all(|(change, ..)| *change == NotComparable),
-        "{rows:#?}"
-    );
-    assert!(
-        rows.iter()
-            .any(|(.., is)| is.contains("two/a and two/b are 0.3 mm"))
-    );
-
-    // Of solids that are not their boxes, the measured gap counts.
-    let corner =
-        "t = extrude('t', profile=[(0, 0), (100, 0), (0, 100)], distance=20, grounded=True)
-c = box('c', (20, 20, 20), at=(70, 70, 0), grounded=True)
-";
-    let stated = format!("{corner}expect_gap(t, c, 0.3, name='play')\n");
-    let before = measured(corner, &[("t", "c", apart(0.3))]);
-    for (mm, change) in [(0.3, NotComparable), (0.0, Removed), (7.0, Removed)] {
-        let after = measured(&stated, &[("t", "c", apart(mm))]);
-        let changes = ReportChanges::between(&before, &Renames::new(), &after);
-        let rows = told(&changes, "near_gap");
-        assert_eq!(rows.len(), 1, "{mm}: {changes:#?}");
-        assert_eq!(rows[0].0, change, "{mm}: {rows:#?}");
-    }
-}
-
-/// Review run 1989: a condition or joint that forbids the gap read as one that
-/// states it as meant.
-#[test]
-fn a_small_gap_that_breaks_what_is_stated_is_not_told_as_meant() {
-    use ChangeKind::NotComparable;
-    let with = |gap: f64, stated: &str| {
-        format!(
-            "a = box('a', (100, 100, 100), grounded=True)
-b = box('b', (100, 100, 100), at=({}, 0, 0), grounded=True)
-{stated}",
-            100.0 + gap
-        )
-    };
-    let touch = "expect_contact(a, b, name='touch')\n";
-    let play = "expect_gap(a, b, 0.3, name='play')\n";
-    let glue = "joint(a, b, kind='glue', name='glue')\n";
-    let twice = "expect('twice', terms=[(2, ('distance', a, b))], value=4, tolerance=0.2)\n";
-    let no_touch = "the condition \"touch\" requires == 0 mm (tolerance 0.1 mm) and is not met";
-    let no_glue = "the joint \"glue\" allows a gap of 0 mm and is not met";
-    let (condition, joint) = ("expectation_failed", "joint_without_contact");
-    for (gap, stated, failed, says) in [
-        (0.3, touch.to_owned(), Some(condition), no_touch.to_owned()),
-        (
-            0.3,
-            "expect_gap(a, b, 2, name='wide')\n".to_owned(),
-            Some(condition),
-            "the condition \"wide\" requires == 2 mm (tolerance 0.1 mm) and is not met".to_owned(),
-        ),
-        (0.3, glue.to_owned(), Some(joint), no_glue.to_owned()),
-        // Of a sum, what is required of the gap itself.
-        (
-            0.3,
-            twice.to_owned(),
-            Some(condition),
-            "the condition \"twice\" requires == 2 mm (tolerance 0.1 mm) and is not met".to_owned(),
-        ),
-        // One that is met does not hide those that are not.
-        (
-            0.3,
-            format!("{play}{touch}"),
-            Some(condition),
-            no_touch.to_owned(),
-        ),
-        (
-            0.3,
-            format!("{play}{glue}"),
-            Some(joint),
-            no_glue.to_owned(),
-        ),
-        (
-            0.3,
-            format!("{glue}{play}{touch}"),
-            Some(condition),
-            format!("{no_touch}; {no_glue}"),
-        ),
-        (
-            0.3,
-            play.to_owned(),
-            None,
-            "the condition \"play\" states the gap".to_owned(),
-        ),
-        // At the end of the tolerance the answer says what the check says.
-        (
-            0.2,
-            play.to_owned(),
-            Some(condition),
-            "the condition \"play\" requires == 0.3 mm (tolerance 0.1 mm) and is not met"
-                .to_owned(),
-        ),
-    ] {
-        let (slip, stated) = (with(gap, ""), with(gap, &stated));
-        let issues = report(&stated).issues;
-        let fails = |kind| issues.iter().any(|issue| issue.kind == kind);
-        assert_eq!(
-            fails(condition) || fails(joint),
-            failed.is_some(),
-            "{stated}"
-        );
-        assert!(failed.is_none_or(fails), "{stated}: {issues:#?}");
-        let says = format!("a and b are {gap} mm apart; {says}");
-        for (before, after, stated_after) in [(&slip, &stated, true), (&stated, &slip, false)] {
-            let changes = between(before, after);
-            let rows = told(&changes, "near_gap");
-            assert_eq!(rows.len(), 1, "{stated}: {changes:#?}");
-            assert_eq!(rows[0].0, NotComparable, "{stated}: {rows:#?}");
-            let other = if stated_after { &rows[0].2 } else { &rows[0].1 };
-            assert_eq!(other, &says, "{stated}: {rows:#?}");
-        }
-    }
-
-    // What the members of a component break, every instance of it does.
-    let unit = |stated: &str| {
-        with(0.3, stated)
-            + "unit = component('unit', [a, b], grounded=True)\ninstance('two', unit, at=(0, 1000, 0))\n"
-    };
-    let changes = between(&unit(""), &unit(touch));
-    let rows = told(&changes, "near_gap");
-    assert_eq!(rows.len(), 2, "{changes:#?}");
-    assert!(
-        rows.iter().all(|(.., is)| is.ends_with(no_touch)),
-        "{rows:#?}"
-    );
-
-    // The condition is found under the name the parts had before the edit.
-    let renames = Renames::from([("b".to_owned(), "c".to_owned())]);
-    let renamed = with(0.3, "").replace("box('b'", "box('c'");
-    let changes = ReportChanges::between(&report(&with(0.3, touch)), &renames, &report(&renamed));
-    let rows = told(&changes, "near_gap");
-    assert_eq!(rows.len(), 1, "{changes:#?}");
-    assert!(rows[0].1.ends_with(no_touch), "{rows:#?}");
-
-    // Of solids nobody measured, neither is said.
-    let corner =
-        "t = extrude('t', profile=[(0, 0), (100, 0), (0, 100)], distance=20, grounded=True)
-c = box('c', (20, 20, 20), at=(70, 70, 0), grounded=True)
-";
-    let before = measured(corner, &[("t", "c", apart(0.3))]);
-    let after = report(&format!("{corner}expect_gap(t, c, 0.3, name='play')\n"));
-    let changes = ReportChanges::between(&before, &Renames::new(), &after);
-    let rows = told(&changes, "near_gap");
-    assert_eq!(rows.len(), 1, "{changes:#?}");
-    assert_eq!(
-        rows[0].2,
-        "how far apart c and t are was not measured; the condition \"play\" requires == 0.3 mm (tolerance 0.1 mm)"
-    );
-}
-
-/// Review run 1928: an edit that only took a failing condition away, or asked for
-/// less, read as one that put it right.
-#[test]
-fn a_failing_condition_no_longer_stated_is_not_told_as_put_right() {
-    use ChangeKind::{Added, Changed, NotComparable, Removed};
-    const PARTS: &str = "a = box('a', (100, 100, 100), grounded=True)
-b = box('b', (100, 100, 100), at=(102, 0, 0), grounded=True, tags=['shelf'])
-";
-    let clip = "clip = extrude('clip', profile=[(-20, -10), (20, -10), (20, 0), (1, 0), (1, 10.6), (0, 10.6), (0, 0), (-20, 0)], distance=8, material='PC-FR', grounded=True)\n";
-    let with = |condition: &str| format!("{PARTS}{condition}");
-    let gap = with("expect_gap(a, b, 5)\n");
-    let least = "expect('apart', terms=[(1, ('distance', a, b))], op='>=', value=5, tolerance=0)\n";
-    let space = "free_space('way', (50, 100, 100), (150, 0, 0)";
-    let tongue = format!(
-        "{clip}snap_fit('lid', clip, root=(0, 0, 4), tip=(0, 9.6, 4), bend=(1, 0, 0), deflection=0.7, layers=(0, 1, 0))\n"
-    );
-    let joint = |rest: &str| format!("joint(a, b, kind='glue'{rest})\n");
-    let glued = with(&joint(""));
-    let failed = "expectation_failed";
-    let occupied = "free_space_occupied";
-    let apart = "joint_without_contact";
-    let carried = with("load_path(only='shelf')\n")
-        .replace("at=(102, 0, 0), grounded=True", "at=(102, 0, 50)");
-    let loose = "member_not_carried";
-    for (what, kind, before, after, change, says) in [
-        (
-            "gap deleted",
-            failed,
-            gap.clone(),
-            with(""),
-            NotComparable,
-            "is not stated",
-        ),
-        (
-            "gap stated",
-            failed,
-            with(""),
-            gap.clone(),
-            NotComparable,
-            "is not stated",
-        ),
-        (
-            "gap set to what is there",
-            failed,
-            gap.clone(),
-            with("expect_gap(a, b, 2)\n"),
-            NotComparable,
-            "== 2 mm",
-        ),
-        (
-            "less asked for",
-            failed,
-            with(least),
-            with(&least.replace("value=5", "value=1")),
-            NotComparable,
-            ">= 1 mm",
-        ),
-        (
-            "more asked for",
-            failed,
-            with(&least.replace("value=5", "value=1")),
-            with(least),
-            Added,
-            "",
-        ),
-        (
-            "gap made",
-            failed,
-            gap.clone(),
-            gap.replace("(102,", "(105,"),
-            Removed,
-            "",
-        ),
-        (
-            "gap made, more asked for",
-            failed,
-            with(least),
-            with(&least.replace("value=5", "value=6")).replace("(102,", "(107,"),
-            Removed,
-            "",
-        ),
-        (
-            "gap lost",
-            failed,
-            gap.replace("(102,", "(105,"),
-            gap.clone(),
-            Added,
-            "",
-        ),
-        (
-            "named otherwise, still failing",
-            failed,
-            with(least),
-            with(&least.replace("apart", "room")),
-            NotComparable,
-            "room: measured 2 mm",
-        ),
-        (
-            "part and condition gone",
-            failed,
-            gap.clone(),
-            PARTS.lines().next().unwrap().to_owned(),
-            Removed,
-            "",
-        ),
-        (
-            "space deleted",
-            occupied,
-            with(&format!("{space})\n")),
-            with(""),
-            NotComparable,
-            "is not stated",
-        ),
-        (
-            "part ignored",
-            occupied,
-            with(&format!("{space})\n")),
-            with(&format!("{space}, ignore=[b])\n")),
-            NotComparable,
-            "ignore=",
-        ),
-        (
-            "part of no counted tag",
-            occupied,
-            with(&format!("{space})\n")),
-            with(&format!("{space}, only=['door'])\n")),
-            NotComparable,
-            "door",
-        ),
-        (
-            "space cleared",
-            occupied,
-            with(&format!("{space}, only=['shelf'])\n")),
-            with(&format!("{space}, only=['shelf'])\n")).replace("(102,", "(300,"),
-            Removed,
-            "",
-        ),
-        (
-            "tongue not marked",
-            "snap_fit_failed",
-            tongue.clone(),
-            clip.to_owned(),
-            NotComparable,
-            "is not stated",
-        ),
-        (
-            "joint deleted",
-            apart,
-            glued.clone(),
-            with(""),
-            NotComparable,
-            "is not stated",
-        ),
-        (
-            "joint stated",
-            apart,
-            with(""),
-            glued.clone(),
-            NotComparable,
-            "is not stated",
-        ),
-        (
-            "joint of a wider gap",
-            apart,
-            glued.clone(),
-            with(&joint(", max_gap=2")),
-            NotComparable,
-            "allows a gap of 2 mm, not 0 mm",
-        ),
-        (
-            "joint of a narrower gap",
-            apart,
-            with(&joint(", max_gap=2")),
-            glued.clone(),
-            Added,
-            "",
-        ),
-        (
-            "parts put together",
-            apart,
-            glued.clone(),
-            glued.replace("(102,", "(100,"),
-            Removed,
-            "",
-        ),
-        (
-            "parts put together, a wider gap",
-            apart,
-            glued.clone(),
-            with(&joint(", max_gap=2")).replace("(102,", "(100,"),
-            Removed,
-            "",
-        ),
-        (
-            "parts closer, but not as close as was asked",
-            apart,
-            glued.clone(),
-            with(&joint(", max_gap=2")).replace("(102,", "(101,"),
-            NotComparable,
-            "allows a gap of 2 mm, not 0 mm",
-        ),
-        (
-            "joint named otherwise, still failing",
-            apart,
-            glued.clone(),
-            with(&joint(", name='edge'")),
-            Changed,
-            "joint edge connects",
-        ),
-        (
-            "joint named otherwise, parts put together",
-            apart,
-            glued.clone(),
-            with(&joint(", name='edge'")).replace("(102,", "(100,"),
-            Removed,
-            "",
-        ),
-        (
-            "one of two failing joints deleted",
-            apart,
-            with(&format!(
-                "{}{}",
-                joint(", name='edge'"),
-                joint(", name='face'")
-            )),
-            with(&joint(", name='face'")),
-            NotComparable,
-            "joint face connects",
-        ),
-        (
-            "load path deleted",
-            loose,
-            carried.clone(),
-            carried.replace("load_path(only='shelf')\n", ""),
-            NotComparable,
-            "b is in no load_path()",
-        ),
-        (
-            "member ignored",
-            loose,
-            carried.clone(),
-            carried.replace("only='shelf'", "only='shelf', ignore=[b]"),
-            NotComparable,
-            "b is in no load_path()",
-        ),
-        (
-            "member put on the floor",
-            loose,
-            carried.clone(),
-            carried.replace("0, 50)", "0, 0)"),
-            Removed,
-            "",
-        ),
-        (
-            "part and joint gone",
-            apart,
-            glued.clone(),
-            PARTS.lines().next().unwrap().to_owned(),
-            Removed,
-            "",
-        ),
-    ] {
-        let changes = between(&before, &after);
-        let rows = told(&changes, kind);
-        assert!(!rows.is_empty(), "{what}: {changes:#?}");
-        for (told, was, is) in rows {
-            assert_eq!(told, change, "{what}: {was:?} {is:?}");
-            assert!(
-                was.contains(says) || is.contains(says),
-                "{what}: {was:?} {is:?}"
-            );
-        }
-    }
-
-    // The name a joint is given holds those of its parts, which the edit changed.
-    let renames = Renames::from([("b".to_owned(), "c".to_owned())]);
-    let renamed = |source: &str| source.replace("box('b'", "box('c'");
-    assert_eq!(
-        ReportChanges::between(&report(&glued), &renames, &report(&renamed(&glued))),
-        ReportChanges::default()
-    );
-    let wider = with(&joint(", max_gap=2"));
-    for (after, change) in [
-        (glued.replace("(102,", "(103,"), Changed),
-        (glued.replace("(102,", "(100,"), Removed),
-        (wider.clone(), NotComparable),
-        (wider.replace("(102,", "(100,"), Removed),
-        (with(""), NotComparable),
-    ] {
-        let after = renamed(&after);
-        let changes = ReportChanges::between(&report(&glued), &renames, &report(&after));
-        let rows = told(&changes, apart);
-        assert_eq!(rows.len(), 1, "{after}: {changes:#?}");
-        assert_eq!(rows[0].0, change, "{after}: {rows:#?}");
-    }
-}
-
-/// Review run 1964: an edit that only deleted a failing `check()`, or the
-/// `dowels()` that made it, read as one that put it right.
-#[test]
-fn a_failing_check_no_longer_made_is_not_told_as_put_right() {
-    use ChangeKind::{Added, NotComparable, Removed};
-    const PARTS: &str = "a = box('a', (100, 100, 100), grounded=True)
-b = box('b', (100, 100, 100), at=(102, 0, 0), grounded=True)
-";
-    const HUNG: &str = "header = box('header', (120, 2000, 240), grounded=True)
-joist = box('joist', (3000, 120, 200), at=(120, 500, 40))
-";
-    let with = |lines: &str| format!("{PARTS}{lines}");
-    let near = |source: &str| source.replace("(102,", "(100,");
-    let dowels = with("dowels(a, b, margin=20)\n");
-    let shifted = near(&with("dowels(a, b, margin=20, offset=30)\n"));
-    let gap = "check(reach(b, (-1, 0, 0)) <= -100 and reach(b, (-1, 0, 0)) > -101, 'b stands %s mm off' % -reach(b, (-1, 0, 0)), parts=[a, b], hint='move b')\n";
-    let own = with(gap);
-    let high = "check(reach(b, (0, 0, 1)) <= 100, 'b is too high', parts=[b, a], hint='lower b')\n";
-    let hung = format!("{HUNG}connector(joist, header, 'SAE380')\n");
-    let b_at = |x: &str| PARTS.replace("(102,", &format!("({x},"));
-    let clearance = |x: &str| {
-        format!(
-            "{}c = -reach(b, (-1, 0, 0)) - 100\ncheck(c >= 1, 'clearance %s mm is too small' % c, parts=[a, b], hint='move b')\n",
-            b_at(x)
-        )
-    };
-    let wall = |header: &str| {
-        format!(
-            "buildup('wall', (0, 0, 0), (1, 0, 0), (0, 0, 1), 3800, [{{'name': 'frame', 'thickness': 140, 'material': 'C24', 'spacing': 625{header}}}], height=2600, openings=[(1000, 900, 1500, 1250)])\n"
-        )
-    };
-    let anchored = |door: &str, anchor: &str| {
-        format!(
-            "box('slab', (5000, 400, 200), at=(-500, -100, -200), grounded=True)\nbuildup('wall', (0, 0, 0), (1, 0, 0), (0, 0, 1), 4000, [{{'name': 'frame', 'thickness': 140, 'material': 'C24', 'spacing': 625, 'header': 200}}], height=2600, openings=[({door}, 0, 900, 2100)]{anchor})\n"
-        )
-    };
-    let anchor = ", anchor={'to': 'slab', 'fastener': 'M12'}";
-    let hanger = ", 'hanger': 'SAE380'";
-    let floor = |stud: &str, hanger: &str| {
-        format!(
-            "buildup('floor', (0, 0, 0), (1, 0, 0), (0, 1, 0), 3000, [{{'name': 'joists', 'thickness': 200, 'material': 'C24', 'spacing': 625, 'stud': {stud}{hanger}}}], height=3000, openings=[(1000, 1000, 900, 900)])\n"
-        )
-    };
-    for (what, before, after, expected) in [
-        (
-            "dowels deleted",
-            dowels.clone(),
-            with(""),
-            vec![(NotComparable, "dowels() is not called for these parts")],
-        ),
-        (
-            "dowels, parts put together",
-            dowels.clone(),
-            near(&dowels),
-            vec![(Removed, "")],
-        ),
-        (
-            "dowels of other parts instead",
-            dowels.clone(),
-            with(
-                "c = box('c', (100, 100, 100), at=(0, 100, 0), grounded=True)\ndowels(a, c, margin=20)\n",
-            ),
-            vec![(NotComparable, "dowels() is not called for these parts")],
-        ),
-        (
-            "one of two dowels deleted",
-            with("dowels(a, b, margin=20)\ndowels(a, b, margin=20)\n"),
-            dowels.clone(),
-            vec![(NotComparable, "called 1x for these parts, not 2x")],
-        ),
-        // The call makes one check less once the row fits.
-        (
-            "row put back",
-            shifted.clone(),
-            shifted.replace("offset=30", "offset=0"),
-            vec![(Removed, "")],
-        ),
-        (
-            "row deleted",
-            shifted.clone(),
-            near(PARTS),
-            vec![(NotComparable, "dowels() is not called for these parts")],
-        ),
-        ("dowels added", with(""), dowels.clone(), vec![(Added, "")]),
-        (
-            "part and dowels gone",
-            dowels.clone(),
-            PARTS.lines().next().unwrap().to_owned(),
-            vec![(Removed, "")],
-        ),
-        (
-            "check deleted",
-            own.clone(),
-            with(""),
-            vec![(NotComparable, "this check() is not made for these parts")],
-        ),
-        ("check held", own.clone(), near(&own), vec![(Removed, "")]),
-        (
-            "check deleted, another one of the parts holds",
-            with(&format!("{gap}{high}")),
-            with(high),
-            vec![(NotComparable, "this check() is not made for these parts")],
-        ),
-        (
-            "another check deleted, this one holds",
-            with(&format!("{gap}{high}")),
-            near(&own),
-            vec![(Removed, "")],
-        ),
-        // The number in the message loses its sign once the check holds (review run 1965).
-        (
-            "clearance made larger",
-            clearance("100.5"),
-            clearance("103"),
-            vec![(Removed, "")],
-        ),
-        (
-            "overlap made a clearance",
-            clearance("98"),
-            clearance("103"),
-            vec![(Removed, "")],
-        ),
-        (
-            "overlap put right, its check deleted",
-            clearance("98"),
-            b_at("103"),
-            vec![(NotComparable, "this check() is not made for these parts")],
-        ),
-        ("check added", with(""), own.clone(), vec![(Added, "")]),
-        (
-            "connector deleted",
-            hung.clone(),
-            HUNG.to_owned(),
-            vec![(
-                NotComparable,
-                "connector() does not make this check for these parts",
-            )],
-        ),
-        (
-            "joist made to fit the connector",
-            hung.clone(),
-            hung.replace("3000, 120,", "3000, 60,"),
-            vec![(Removed, "")],
-        ),
-        (
-            "header given its depth",
-            wall(""),
-            wall(", 'header': 200"),
-            vec![(Removed, "")],
-        ),
-        // The plate stays, only nothing looks at its anchors (review run 1966).
-        (
-            "anchor of a short plate deleted",
-            anchored("200", anchor),
-            anchored("200", ""),
-            vec![(
-                NotComparable,
-                "buildup() does not make this check for these parts",
-            )],
-        ),
-        (
-            "plate made long enough for its anchors",
-            anchored("200", anchor),
-            anchored("600", anchor),
-            vec![(Removed, "")],
-        ),
-        (
-            "hangers of joists too wide for them deleted",
-            floor("120", hanger),
-            floor("120", ""),
-            vec![
-                (
-                    NotComparable,
-                    "buildup() does not make this check for these parts"
-                );
-                6
-            ],
-        ),
-        // Nothing is known of what these fit, so nothing compares it (review run 1972).
-        (
-            "hangers of joists too wide for them called an unknown name",
-            floor("120", hanger),
-            floor("120", ", 'hanger': 'XYZ100'"),
-            vec![
-                (
-                    NotComparable,
-                    "buildup() does not make this check for these parts"
-                );
-                6
-            ],
-        ),
-        (
-            "connector of a joist too wide for it called an unknown name",
-            hung.clone(),
-            format!(
-                "{HUNG}connector(joist, header, 'XYZ100', ratings=connector_ratings({{'XYZ100': connector_rating(load_n=5000, basis='characteristic', source='own')}}))\n"
-            ),
-            vec![(
-                NotComparable,
-                "connector() does not make this check for these parts",
-            )],
-        ),
-        (
-            "joists made to fit their hangers",
-            floor("120", hanger),
-            floor("60", hanger),
-            vec![(Removed, ""); 6],
-        ),
-    ] {
-        let changes = between(&before, &after);
-        let rows = told(&changes, "program_condition_failed");
-        assert_eq!(rows.len(), expected.len(), "{what}: {changes:#?}");
-        for ((told, _, is), (change, says)) in rows.iter().zip(expected) {
-            assert_eq!(*told, change, "{what}: {rows:?}");
-            assert!(is.contains(says), "{what}: {rows:?}");
-        }
-    }
-
-    // Called otherwise, the parts are the same ones.
-    let renames = Renames::from([("b".to_owned(), "c".to_owned())]);
-    for (after, change) in [(near(&dowels), Removed), (with(""), NotComparable)] {
-        let after = report(&after.replace("box('b'", "box('c'"));
-        let changes = ReportChanges::between(&report(&dowels), &renames, &after);
-        let rows = told(&changes, "program_condition_failed");
-        assert_eq!(rows.len(), 1, "{changes:#?}");
-        assert_eq!(rows[0].0, change, "{rows:?}");
-    }
-}
-
-/// Review run 1968: `buildup()` looks for a board too narrow, or a joint with
-/// nothing under it, only in a layer with "sheet": deleting that read as one that
-/// put it right.
-#[test]
-fn a_board_no_longer_looked_at_is_not_told_as_put_right() {
-    use ChangeKind::{Added, NotComparable, Removed};
-    const NARROW: &str = "narrower than 200 mm beside an opening";
-    const END: &str = "ends in a board narrower than 200 mm";
-    const JOINTS: &str = "nothing under the joints";
-    let buildup = |name: &str, up: &str, length: &str, layers: &[&str], rest: &str| {
-        let layers = layers.join(", ");
-        format!("buildup('{name}', (0, 0, 0), (1, 0, 0), {up}, {length}, [{layers}]{rest})\n")
-    };
-    let osb =
-        |sheet: &str| format!("{{'name': 'osb', 'thickness': 18, 'material': 'OSB 3'{sheet}}}");
-    let framed = |spacing: &str| {
-        format!("{{'name': 'frame', 'thickness': 200, 'material': 'C24', 'spacing': {spacing}}}")
-    };
-    let sheet = ", 'sheet': (1250, 2600)";
-    let named = |name: &str, length: &str, sheet: &str, opening: &str| {
-        let rest = format!(", height=2600, openings=[{opening}]");
-        buildup(name, "(0, 0, 1)", length, &[&osb(sheet)], &rest)
-    };
-    let wall = |length: &str, sheet: &str, opening: &str| named("wall", length, sheet, opening);
-    let left = "(100, 900, 900, 1000)";
-    let right = "(1600, 900, 900, 1000)";
-    let end = |length: &str, sheet: &str| {
-        let layers = [framed("1250"), osb(sheet)];
-        let layers = layers.each_ref().map(String::as_str);
-        buildup("wall", "(0, 0, 1)", length, &layers, ", height=2600")
-    };
-    let floor = |layers: &[String]| {
-        let layers: Vec<&str> = layers.iter().map(String::as_str).collect();
-        buildup("floor", "(0, 1, 0)", "2500", &layers, ", height=3000")
-    };
-    let laid = |sheet: &str| floor(&[framed("625"), osb(sheet)]);
-    let not_laid = "gives no \"sheet\", so buildup() lays no sheets there";
-    for (what, before, after, says, change) in [
-        (
-            "the narrow board stays",
-            wall("1200", sheet, left),
-            wall("1200", "", left),
-            NARROW,
-            NotComparable,
-        ),
-        (
-            "the opening moved",
-            wall("1200", sheet, left),
-            wall("1200", sheet, "(300, 900, 700, 1000)"),
-            NARROW,
-            Removed,
-        ),
-        (
-            "the narrow board stays under another number",
-            wall("2600", sheet, right),
-            wall("2600", "", right),
-            NARROW,
-            NotComparable,
-        ),
-        (
-            "\"sheet\" given",
-            wall("1200", "", left),
-            wall("1200", sheet, left),
-            NARROW,
-            Added,
-        ),
-        (
-            "no boards laid at the end",
-            end("1300", sheet),
-            end("1300", ""),
-            END,
-            NotComparable,
-        ),
-        (
-            "a longer wall",
-            end("1300", sheet),
-            end("1500", sheet),
-            END,
-            Removed,
-        ),
-        (
-            "no joints laid on the joists",
-            laid(", 'sheet': (1250, 2500)"),
-            laid(""),
-            JOINTS,
-            NotComparable,
-        ),
-        (
-            "boards as long as the floor is wide",
-            laid(", 'sheet': (1250, 2500)"),
-            laid(", 'sheet': (1250, 3000)"),
-            JOINTS,
-            Removed,
-        ),
-        (
-            "nothing on the joists",
-            laid(", 'sheet': (1250, 2500)"),
-            floor(&[framed("625")]),
-            JOINTS,
-            Removed,
-        ),
-    ] {
-        let changes = between(&before, &after);
-        let rows: Vec<_> = told(&changes, "program_condition_failed")
-            .into_iter()
-            .filter(|(_, was, is)| was.contains(says) || is.contains(says))
-            .collect();
-        assert_eq!(rows.len(), 1, "{what}: {changes:#?}");
-        assert_eq!(rows[0].0, change, "{what}: {rows:?}");
-        let unlooked = rows[0].2.contains(not_laid);
-        assert_eq!(unlooked, change == NotComparable, "{what}: {rows:?}");
-    }
-
-    // The build-up called otherwise, its boards are the same ones.
-    let renames: Renames = (1..=4)
-        .map(|k| (format!("wall/osb {k}"), format!("panel/osb {k}")))
-        .collect();
-    let before = report(&wall("1200", sheet, left));
-    for (sheet, opening, change) in [
-        ("", left, NotComparable),
-        (sheet, "(300, 900, 700, 1000)", Removed),
-    ] {
-        let after = report(&named("panel", "1200", sheet, opening));
-        let changes = ReportChanges::between(&before, &renames, &after);
-        let rows = told(&changes, "program_condition_failed");
-        assert_eq!(rows.len(), 1, "{changes:#?}");
-        assert_eq!(rows[0].0, change, "{rows:?}");
-    }
-}
-
-/// Review run 1978: only the parts of an assembly are looked at for contact, so
-/// a group made logical, or deleted, read as one whose parts were put together.
-#[test]
-fn a_group_no_longer_checked_for_contact_is_not_told_as_put_together() {
-    use ChangeKind::{Changed, NotComparable, Removed};
-    const PARTS: &str = "a = box('a', (10, 10, 10), grounded=True)
-b = box('b', (10, 10, 10), at=(210, 0, 0), grounded=True)
-c = box('c', (10, 10, 10), at=(0, 10, 0), grounded=True)
-";
-    const NO_GROUP: &str = "not checked: no group() of kind=\"assembly\" holds all these parts";
-    const LOGICAL: &str = "not checked: group \"g\" is kind=\"logical\"";
-    let with = |lines: &str| format!("{PARTS}{lines}\n");
-    let near = |source: &str| source.replace("(210,", "(10,");
-    let without_c = |source: &str| source.replace(PARTS.lines().nth(2).unwrap(), "");
-    let pair = with("group('g', [a, b])");
-    let logical = with("group('g', [a, b], kind='logical')");
-    let three = with("group('g', [a, b, c])");
-    let nested = with("g = group('g', [a, b])\ngroup('all', [g, c])");
-    let (ab, abc) = (&["a", "b"][..], &["a", "b", "c"][..]);
-    for (what, before, after, parts, change, says) in [
-        (
-            "made logical",
-            &pair,
-            logical.clone(),
-            ab,
-            NotComparable,
-            LOGICAL,
-        ),
-        ("deleted", &pair, with(""), ab, NotComparable, NO_GROUP),
-        ("put together", &pair, near(&pair), ab, Removed, ""),
-        (
-            "put together, no longer checked",
-            &pair,
-            near(&logical),
-            ab,
-            NotComparable,
-            LOGICAL,
-        ),
-        (
-            "put in separate groups",
-            &pair,
-            with("group('g', [a])\ngroup('h', [b])"),
-            ab,
-            NotComparable,
-            NO_GROUP,
-        ),
-        (
-            "the part apart left out",
-            &three,
-            with("group('g', [a, c])"),
-            abc,
-            NotComparable,
-            NO_GROUP,
-        ),
-        (
-            "called otherwise",
-            &pair,
-            pair.replace("'g'", "'h'"),
-            ab,
-            Changed,
-            "group h has",
-        ),
-        (
-            "called otherwise, put together",
-            &pair,
-            near(&pair.replace("'g'", "'h'")),
-            ab,
-            Removed,
-            "",
-        ),
-        (
-            "joined by a part between them",
-            &pair,
-            with("d = box('d', (200, 10, 10), at=(10, 0, 0))\ngroup('g', [a, b, d])"),
-            ab,
-            Removed,
-            "",
-        ),
-        (
-            "given a part, still apart",
-            &pair,
-            three.clone(),
-            ab,
-            NotComparable,
-            "group g has 2 disconnected",
-        ),
-        (
-            "made logical in an assembly that is apart",
-            &nested,
-            nested.replace("[a, b]", "[a, b], kind='logical'"),
-            ab,
-            NotComparable,
-            "group all has 2 disconnected",
-        ),
-        (
-            "a part gone",
-            &pair,
-            PARTS.lines().next().unwrap().to_owned(),
-            ab,
-            Removed,
-            "",
-        ),
-        // Review run 1979: the parts left are as far apart as they were.
-        (
-            "a part gone, made logical",
-            &three,
-            without_c(&logical),
-            abc,
-            NotComparable,
-            LOGICAL,
-        ),
-        (
-            "a part gone, deleted",
-            &three,
-            without_c(&with("")),
-            abc,
-            NotComparable,
-            NO_GROUP,
-        ),
-        (
-            "a part gone, still apart",
-            &three,
-            without_c(&pair),
-            abc,
-            NotComparable,
-            "group g has 2 disconnected",
-        ),
-        (
-            "a part gone, put together",
-            &three,
-            near(&without_c(&pair)),
-            abc,
-            Removed,
-            "",
-        ),
-        (
-            "the part apart gone, deleted",
-            &three,
-            with("").replace(PARTS.lines().nth(1).unwrap(), ""),
-            abc,
-            Removed,
-            "",
-        ),
-    ] {
-        let changes = between(before, &after);
-        let rows: Vec<_> = (changes.issues.iter())
-            .filter(|row| row.about == "disconnected_group" && row.parts == parts)
-            .collect();
-        assert_eq!(rows.len(), 1, "{what}: {changes:#?}");
-        assert_eq!(rows[0].change, change, "{what}: {rows:#?}");
-        let after = rows[0].after.as_ref().map(|after| after.as_str().unwrap());
-        assert_eq!(after.is_none(), says.is_empty(), "{what}: {rows:#?}");
-        assert!(after.unwrap_or("").contains(says), "{what}: {rows:#?}");
-    }
-
-    // Whether the parts left touch was not known, and is not looked at any more.
-    let solids = "a = extrude('a', profile=[(0, 0), (100, 0), (0, 100)], distance=20)
-b = box('b', (20, 20, 20), at=(70, 70, 0))
-";
-    let changes = between(
-        &format!("{solids}c = box('c', (10, 10, 10), at=(0, 0, 20))\ngroup('g', [a, b, c])"),
-        solids,
-    );
-    let rows = told(&changes, "group_contact_unverified");
-    assert_eq!(rows.len(), 1, "{changes:#?}");
-    assert_eq!(rows[0].0, NotComparable, "{rows:?}");
-
-    // The gap was there before the edit had it looked at.
-    for (before, says) in [(&logical, LOGICAL), (&with(""), NO_GROUP)] {
-        let changes = between(before, &pair);
-        let rows = told(&changes, "disconnected_group");
-        assert_eq!(rows.len(), 1, "{changes:#?}");
-        assert_eq!(rows[0].0, NotComparable, "{rows:?}");
-        assert!(rows[0].1.contains(says), "{rows:?}");
-    }
-
-    // Called otherwise, the parts are the same ones.
-    let renames = Renames::from([("b".to_owned(), "e".to_owned())]);
-    for (after, change) in [(near(&pair), Removed), (logical.clone(), NotComparable)] {
-        let after = report(&after.replace("box('b'", "box('e'"));
-        let changes = ReportChanges::between(&report(&pair), &renames, &after);
-        let rows = told(&changes, "disconnected_group");
-        assert_eq!(rows.len(), 1, "{changes:#?}");
-        assert_eq!(rows[0].0, change, "{rows:?}");
-    }
-}
-
-/// Review run 1993: a part an edit only declared grounded, or an overlap it only
-/// allowed, read as put right.
-#[test]
-fn a_problem_only_declared_as_meant_is_not_told_as_put_right() {
-    use ChangeKind::{Added, NotComparable, Removed};
-    let one = "a = box('a', (100, 100, 100), grounded=True)\n";
-    let hung =
-        |at: &str, more: &str| format!("{one}b = box('b', (100, 100, 100), at=({at}){more})\n");
-    let hang = hung("500, 0, 500", "");
-    let on_b = "c = box('c', (100, 100, 100), at=(500, 0, 600))\n";
-    let low = hang.replace("grounded=True", "at=(0, 0, 50), grounded=True");
-    let clash = |x: f64, more: &str| {
-        format!(
-            "{one}b = box('b', (100, 100, 100), at=({x}, 0, 0), grounded=True)
-alternatives(['x', 'y'])
-production(tags=['x'])
-{more}"
-        )
-    };
-    let glue = |from: f64| {
-        format!("joint(a, b, kind='glue', name='glue', volume=(({from}, 0, 0), (100, 100, 100)))\n")
-    };
-    let tagged = |source: &str| {
-        source
-            .replace("100), grounded", "100), tags=['x'], grounded")
-            .replace("0, 0), grounded", "0, 0), tags=['y'], grounded")
-    };
-    let (floating, collision) = ("floating_part", "collision");
-    let held = "b touches no other part and is held only because it is declared grounded";
-    let by_glue = "a and b overlap by 10 mm; the volume of the joint \"glue\" allows it";
-    for (kind, what, bad, silent, says) in [
-        (
-            floating,
-            "declared grounded",
-            hang.clone(),
-            hung("500, 0, 500", ", grounded=True"),
-            Some(held),
-        ),
-        (
-            floating,
-            "moved in the air and declared grounded",
-            hang.clone(),
-            hung("700, 0, 500", ", grounded=True"),
-            Some(held),
-        ),
-        (
-            floating,
-            "in a group declared grounded",
-            format!("{hang}group('g', [b])\n"),
-            format!("{hang}group('g', [b], grounded=True)\n"),
-            Some(held),
-        ),
-        (
-            floating,
-            "over a floor declared under it",
-            hang.clone(),
-            format!("{hang}floor(500)\n"),
-            Some(
-                "b touches no other part and is held only because the floor is declared at z = 500 mm, where it stands",
-            ),
-        ),
-        (
-            floating,
-            "nothing stands",
-            low.clone(),
-            low.replace(", grounded=True", ""),
-            Some(
-                "not checked: no part is grounded or stands on z = 0, so nothing looks for parts that float",
-            ),
-        ),
-        (
-            floating,
-            "set on a",
-            hang.clone(),
-            hung("0, 0, 100", ""),
-            None,
-        ),
-        (
-            floating,
-            "set on a and declared grounded",
-            hang.clone(),
-            hung("0, 0, 100", ", grounded=True"),
-            None,
-        ),
-        (
-            floating,
-            "set on the floor and declared grounded",
-            hang.clone(),
-            hung("500, 0, 0", ", grounded=True"),
-            None,
-        ),
-        (
-            floating,
-            "on a new part that is grounded",
-            hang.clone(),
-            format!("{hang}box('d', (100, 100, 100), at=(500, 0, 400), grounded=True)\n"),
-            None,
-        ),
-        (
-            collision,
-            "in the volume of a joint",
-            clash(90.0, ""),
-            clash(90.0, &glue(90.0)),
-            Some(by_glue),
-        ),
-        (
-            collision,
-            "in the wider volume of the joint",
-            clash(90.0, &glue(95.0)),
-            clash(90.0, &glue(90.0)),
-            Some(by_glue),
-        ),
-        (
-            collision,
-            "alternatives",
-            clash(90.0, ""),
-            tagged(&clash(90.0, "")),
-            Some("a and b overlap by 10 mm; alternatives() allows it: only one of them is made"),
-        ),
-        (
-            collision,
-            "moved into the volume of the joint",
-            clash(80.0, &glue(90.0)),
-            clash(90.0, &glue(90.0)),
-            None,
-        ),
-        (
-            collision,
-            "moved apart, with a joint",
-            clash(90.0, ""),
-            clash(100.0, &glue(90.0)),
-            None,
-        ),
-        (
-            "param_out_of_range",
-            "a wider range",
-            format!("{one}param('x', 5, min=10)\nparam('y', 5, min=10)\n"),
-            format!("{one}param('x', 5, min=1)\nparam('y', 5, min=10)\n"),
-            Some("param x is 5; its range is [1, inf]"),
-        ),
-        (
-            "param_out_of_range",
-            "another value",
-            format!("{one}param('x', 5, min=10)\n"),
-            format!("{one}param('x', 12, min=1)\n"),
-            None,
-        ),
-    ] {
-        for (before, after, side) in [(&bad, &silent, 1), (&silent, &bad, 0)] {
-            let changes = between(before, after);
-            let rows = told(&changes, kind);
-            assert_eq!(rows.len(), 1, "{what}: {changes:#?}");
-            let (change, was, is) = &rows[0];
-            let expected = match (says, side) {
-                (Some(_), _) => NotComparable,
-                (None, 1) => Removed,
-                (None, _) => Added,
-            };
-            assert_eq!(*change, expected, "{what}: {rows:#?}");
-            let other = if side == 1 { is } else { was };
-            assert_eq!(other, says.unwrap_or_default(), "{what}: {rows:#?}");
-        }
-    }
-
-    // What stands on a part only declared grounded is held by that alone.
-    let changes = between(
-        &format!("{hang}{on_b}"),
-        &(hung("500, 0, 500", ", grounded=True") + on_b),
-    );
-    assert_eq!(
-        of(&changes.issues, &["c"]).after,
-        Some(json!("c is held only because b is declared grounded"))
-    );
-
-    // The part is called otherwise after the edit, or before it.
-    let renames = Renames::from([("b".to_owned(), "z".to_owned())]);
-    let renamed = |source: &str| source.replace("box('b'", "box('z'");
-    let grounded = hung("500, 0, 500", ", grounded=True");
-    let (crossing, glued) = (clash(90.0, ""), clash(90.0, &glue(90.0)));
-    for (kind, before, after) in [
-        (floating, &hang, &grounded),
-        (floating, &grounded, &hang),
-        (collision, &crossing, &glued),
-        (collision, &glued, &crossing),
-    ] {
-        let changes = ReportChanges::between(&report(before), &renames, &report(&renamed(after)));
-        let rows = told(&changes, kind);
-        assert_eq!(rows.len(), 1, "{changes:#?}");
-        assert_eq!(rows[0].0, NotComparable, "{rows:#?}");
-    }
-
-    // Of solids that are not their boxes nothing measures an overlap allowed.
-    let corner =
-        "t = extrude('t', profile=[(0, 0), (100, 0), (0, 100)], distance=20, grounded=True)
-c = box('c', (20, 20, 20), at=(20, 20, 0), grounded=True)
-";
-    let through = ExactPair {
-        common_volume_mm3: 8000.0,
-        common_thickness_mm: 20.0,
-        distance_mm: Some(0.0),
-        ..ExactPair::default()
-    };
-    let glued = format!(
-        "{corner}joint(t, c, kind='glue', name='glue', volume=((20, 20, 0), (40, 40, 20)))\n"
-    );
-    let [before, after] = [corner, &glued].map(|source| measured(source, &[("t", "c", through)]));
-    let rows = told(
-        &ReportChanges::between(&before, &Renames::new(), &after),
-        collision,
-    );
-    assert_eq!(rows.len(), 1, "{rows:#?}");
-    assert_eq!(rows[0].0, NotComparable, "{rows:#?}");
-    assert_eq!(
-        rows[0].2,
-        "not checked: whether c and t still overlap; the volume of the joint \"glue\" allows it"
-    );
-}
-
-/// The travel of a motion widened over its position does not put that right.
-#[test]
-fn a_position_only_its_wider_travel_takes_is_not_told_as_put_right() {
-    let side = |position: f64, to: f64| {
-        format!(
-            "a = box('a', (100, 100, 100), grounded=True)
-b = box('b', (100, 100, 100), at=(100, 0, 0))
-joint(a, b, kind='motion', name='slide', motion=slide((1, 0, 0), 0, {to}), position={position})
-"
-        )
-    };
-    let rows = |before: &str, after: &str| told(&between(before, after), "joint_out_of_range");
-    let widened = rows(&side(80.0, 50.0), &side(80.0, 90.0));
-    assert_eq!(widened.len(), 1);
-    assert_eq!(widened[0].0, ChangeKind::NotComparable, "{widened:#?}");
-    assert_eq!(
-        widened[0].2,
-        "joint slide position is 80; its range is [0, 90]"
-    );
-    let moved = rows(&side(80.0, 50.0), &side(40.0, 90.0));
-    assert_eq!(moved[0].0, ChangeKind::Removed, "{moved:#?}");
 }

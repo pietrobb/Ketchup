@@ -41,7 +41,7 @@ impl Uncalculated {
             declared.push(SELF_WEIGHT.to_owned());
         }
         if !model.strength_classes.is_empty() {
-            declared.push("timber_design()".to_owned());
+            declared.push(STRENGTH_CLASSES.to_owned());
         }
         if declared.is_empty() {
             return Vec::new();
@@ -98,7 +98,7 @@ impl Uncalculated {
         open
     }
 
-    pub(super) fn issue(&self) -> Issue {
+    pub(crate) fn issue(&self) -> Issue {
         warning(
             LOADS_UNVERIFIED,
             format!(
@@ -111,9 +111,10 @@ impl Uncalculated {
     }
 }
 
-const SELF_WEIGHT: &str = "self_weight()";
+pub(crate) const SELF_WEIGHT: &str = "self_weight()";
+pub(crate) const STRENGTH_CLASSES: &str = "timber_design()";
 
-fn area_load(name: &str) -> String {
+pub(crate) fn area_load(name: &str) -> String {
     format!("area_load({name:?})")
 }
 
@@ -141,7 +142,7 @@ pub(crate) fn unused_tags(model: &ProgramModel, issues: &mut Vec<Issue>) {
         let (used, unused): (Vec<&str>, Vec<&str>) =
             (tags.iter().map(String::as_str)).partition(|tag| carried.contains(tag));
         if !used.is_empty() && !unused.is_empty() {
-            issues.push(warning(
+            let mut issue = warning(
                 LOAD_TAG_UNUSED,
                 format!(
                     "{call}: no part carries {}, so it loads only the parts with {}.",
@@ -149,7 +150,9 @@ pub(crate) fn unused_tags(model: &ProgramModel, issues: &mut Vec<Issue>) {
                     quoted(&mut used.into_iter())
                 ),
                 format!("{} {LEFT_OUT}", carried_tags_hint(&carried)),
-            ));
+            );
+            issue.subject = Some(call);
+            issues.push(issue);
         }
     }
 }

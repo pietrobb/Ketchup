@@ -3,7 +3,11 @@
 //! not put right: nothing looked (review run 1928: an edit that only deleted a
 //! failing `expect_motion()` read as one that cleared the way).
 
+mod alternatives;
+mod bracing;
+mod cut;
 mod held;
+mod load;
 mod overlaps;
 mod settled;
 
@@ -11,18 +15,26 @@ use crate::Report;
 use crate::changes::unmeasured;
 use crate::clearance::{FREE_SPACE_OCCUPIED, FreeSpace};
 use crate::connectivity::{DISCONNECTED_GROUP, grouped, join, root};
+use crate::cutting::CUTTING_UNPLACED;
 use crate::declared_checks::{DeclaredChecks, NotMade, SheetLayer, no_longer_laid, not_made};
 use crate::eval::{is_whole_override, number_text};
-use crate::expect::{Expectation, Measure};
+use crate::expect::{EXPECTATION_UNMEASURABLE, Expectation, Measure};
+use crate::loads::{
+    ANCHORAGE_SMALL, AREA_LOAD_EDGE_ON, DECLARED_BRACING_IGNORED, FASTENER_OFF_CONTACT,
+    JOINT_KIND_DOUBTFUL, JOINT_KIND_UNKNOWN, LOAD_TAG_UNUSED, LOAD_UNASSIGNED, LOADS_UNVERIFIED,
+    OWN_WEIGHT_UNCOUNTED,
+};
 use crate::model::ProgramModel;
-use crate::motion::{JOINT_OUT_OF_RANGE, MOTION_BLOCKED, covers};
+use crate::motion::{
+    CoveredMotion, JOINT_OUT_OF_RANGE, MOTION_BLOCKED, MOTION_CONDITION_INVALID, covers,
+};
 use crate::near_gap::{NEAR_GAP, StatedGaps, near_gap_mm};
 use crate::relations::{OverlapStatus, Relation, RelationJoint, RelationKind};
 use crate::snap_fit::SNAP_FIT_FAILED;
-use crate::thermal::THERMAL_FAILED;
+use crate::thermal::{THERMAL_FAILED, THERMAL_NOT_VERIFIED};
 use crate::validate::{
-    COLLISION, FLOATING_PART, Issue, JOINT_WITHOUT_CONTACT, MEMBER_NOT_CARRIED, PARAM_OUT_OF_RANGE,
-    PROGRAM_CONDITION_FAILED, PURCHASED_ASSEMBLY_CONTACT,
+    ALTERNATIVES_COUNTED, COLLISION, FLOATING_PART, Issue, JOINT_WITHOUT_CONTACT,
+    MEMBER_NOT_CARRIED, PARAM_OUT_OF_RANGE, PROGRAM_CONDITION_FAILED, PURCHASED_ASSEMBLY_CONTACT,
 };
 use ketchup_model::tolerance::CONTACT_FIT_MM;
 use settled::{Allowed, Settled};
@@ -38,6 +50,8 @@ struct Motion {
     travel: [f64; 2],
     position: f64,
     held: Vec<Held>,
+    /// What conditions ask that leave its limits, so nothing checks them.
+    beyond: Vec<Held>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -50,6 +64,16 @@ struct Held {
 }
 
 impl Held {
+    fn of(covered: &CoveredMotion<'_>) -> Self {
+        Self {
+            subject: covered.subject(),
+            span: [covered.from.min(covered.to), covered.from.max(covered.to)],
+            clearance_mm: covered.condition.clearance_mm,
+            ignored: covered.ignored.clone(),
+            unchecked: covered.unchecked.clone(),
+        }
+    }
+
     /// The clearance kept between `parts`; one that may touch keeps none.
     fn clearance_mm(&self, parts: &[&str]) -> f64 {
         if parts.iter().any(|&part| self.ignored.contains(part)) {
@@ -71,6 +95,8 @@ struct Grouped {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Stated {
     motions: Vec<Motion>,
+    /// The name of every motion condition, and whether the program has its motion.
+    motion_conditions: Vec<(String, bool)>,
     expectations: Vec<Expectation>,
     spaces: Vec<FreeSpace>,
     /// The tags of every part, when a free space counts only some parts.
@@ -83,6 +109,10 @@ pub(crate) struct Stated {
     gaps: StatedGaps,
     holds: held::Held,
     overlaps: overlaps::Overlaps,
+    cuts: cut::Cuts,
+    loads: load::Declared,
+    bracing: bracing::Bracing,
+    alternatives: alternatives::Alternatives,
 }
 
 /// Whether a report without an issue looked for it.
@@ -116,6 +146,8 @@ pub(crate) enum Why {
     },
     /// What is required now.
     AsksLess(String),
+    /// What the report says of the condition it could not measure.
+    Unmeasurable(String),
     NotStated {
         what: &'static str,
         name: String,
@@ -146,6 +178,13 @@ pub(crate) enum Why {
         parts: String,
         by: Allowed,
     },
+    NotCut(cut::NotCut),
+    NotLoaded(load::NotLoaded),
+    NotBraced(bracing::NotBraced),
+    /// The part a sheet may be laid out with either way round.
+    Turns(String),
+    /// The tags of the representations that are all made.
+    NoAlternatives(String),
 }
 
 impl fmt::Display for Why {
@@ -176,6 +215,7 @@ impl fmt::Display for Why {
                 number_text(*to)
             ),
             Self::AsksLess(required) => write!(f, "what is required is {required}"),
+            Self::Unmeasurable(told) => f.write_str(told),
             Self::NotStated { what, name } => write!(f, "{what} {name:?} is not stated"),
             Self::Ignored { part, space } => {
                 write!(f, "{part} is in ignore= of the free space {space:?}")
@@ -223,13 +263,32 @@ impl fmt::Display for Why {
             Self::OverlapAllowed { parts, by } => {
                 write!(f, "whether {parts} still overlap; {by}")
             }
+            Self::NotLoaded(why) => why.fmt(f),
+            Self::NotBraced(why) => why.fmt(f),
+            Self::NotCut(why) => write!(f, "{why}, so no cutting plan lays it out"),
+            Self::Turns(part) => write!(
+                f,
+                "whether {part} fits without being turned on the sheet; nothing holds it one way round"
+            ),
+            Self::NoAlternatives(tags) => write!(
+                f,
+                "no alternatives() names {tags}, so nothing looks whether they are counted more than once"
+            ),
         }
     }
 }
 
 impl Stated {
     pub(crate) fn of(model: &ProgramModel) -> Self {
-        let covered = model.covered_motions();
+        let (covered, beyond): (Vec<_>, Vec<_>) = (model.motion_conditions.iter())
+            .flat_map(|condition| model.motions_of(condition))
+            .partition(CoveredMotion::within_limits);
+        let held = |covered: &[CoveredMotion<'_>], motion: &str| -> Vec<Held> {
+            (covered.iter())
+                .filter(|covered| covered.motion.name == motion)
+                .map(Held::of)
+                .collect()
+        };
         let motions = (model.motions.iter())
             .map(|motion| Motion {
                 name: motion.name.clone(),
@@ -237,21 +296,19 @@ impl Stated {
                 unit: motion.unit(),
                 travel: [motion.limits.min(), motion.limits.max()],
                 position: motion.position,
-                held: (covered.iter())
-                    .filter(|covered| covered.motion.name == motion.name)
-                    .map(|covered| Held {
-                        subject: covered.subject(),
-                        span: [covered.from.min(covered.to), covered.from.max(covered.to)],
-                        clearance_mm: covered.condition.clearance_mm,
-                        ignored: covered.ignored.clone(),
-                        unchecked: covered.unchecked.clone(),
-                    })
-                    .collect(),
+                held: held(&covered, &motion.name),
+                beyond: held(&beyond, &motion.name),
             })
             .collect();
         let tagged = (model.free_spaces.iter()).any(|space| !space.only_tags.is_empty());
         Self {
             motions,
+            motion_conditions: (model.motion_conditions.iter())
+                .map(|condition| {
+                    let named = model.motions_of(condition).next().is_some();
+                    (condition.name.clone(), named)
+                })
+                .collect(),
             expectations: model.expectations.clone(),
             spaces: model.free_spaces.clone(),
             tags: (model.parts.iter())
@@ -274,6 +331,10 @@ impl Stated {
             gaps: StatedGaps::of(model),
             holds: held::Held::of(model),
             overlaps: overlaps::Overlaps::of(model),
+            cuts: cut::Cuts::of(model),
+            loads: load::Declared::of(model),
+            bracing: bracing::Bracing::of(model),
+            alternatives: alternatives::Alternatives::of(model),
         }
     }
 
@@ -286,10 +347,14 @@ impl Stated {
         stated.gaps = self.gaps.called(&now);
         stated.holds = self.holds.called(&now);
         stated.overlaps = self.overlaps.called(&now);
+        stated.cuts = self.cuts.called(&now);
+        stated.loads = self.loads.called(&now);
+        stated.bracing = self.bracing.called(&now);
+        stated.alternatives = self.alternatives.called(&now);
         names(&mut stated.members);
         for motion in &mut stated.motions {
             names(&mut motion.moving);
-            for held in &mut motion.held {
+            for held in motion.held.iter_mut().chain(&mut motion.beyond) {
                 names(&mut held.ignored);
                 names(&mut held.unchecked);
             }
@@ -326,7 +391,8 @@ impl Stated {
     fn motion(&self, there: &Self, told: &Issue, parts: &[&str], later: bool) -> Looked {
         let found = there.motions.iter().find_map(|motion| {
             let subject = |held: &&Held| Some(&held.subject) == told.subject.as_ref();
-            Some((motion, motion.held.iter().find(subject)?))
+            let mut asked = motion.held.iter().chain(&motion.beyond);
+            Some((motion, asked.find(subject)?))
         });
         let Some((was, asked)) = found else {
             return Looked::Yes;
@@ -350,14 +416,22 @@ impl Stated {
         } else {
             here.travel
         };
-        if need[0] > need[1] {
+        let beyond = told.kind == MOTION_CONDITION_INVALID;
+        if need[0] > need[1] && !beyond {
             return Looked::Yes;
         }
         if here.held.is_empty() {
             return Looked::No(Why::NoMotionCondition(here.name.clone()));
         }
+        // None of what it asked for was travel of the motion.
+        if need[0] > need[1] {
+            return Looked::Yes;
+        }
         let reach = |held: &[&Held]| covers(held.iter().map(|held| held.span), need);
-        let out = |held: &Held| parts.iter().find(|&&part| held.unchecked.contains(part));
+        let out = |held: &Held| {
+            (parts.iter())
+                .find(|&&part| held.unchecked.contains(part) && !asked.unchecked.contains(part))
+        };
         let looking: Vec<&Held> = (here.held.iter())
             .filter(|held| out(held).is_none())
             .collect();
@@ -401,7 +475,30 @@ impl Stated {
         }
     }
 
-    fn expectation(&self, there: &Self, told: &Issue, later: bool) -> Looked {
+    /// Whether one `diaphragm()` names both sheets.
+    pub(crate) fn one_diaphragm(&self, a: &str, b: &str) -> bool {
+        self.bracing.one_diaphragm(a, b)
+    }
+
+    /// Whether the condition `told` names no motion names one now, perhaps under
+    /// another name.
+    fn names_its_motion(&self, there: &Self, told: &Issue) -> bool {
+        let named = |stated: &Self| {
+            (stated.motion_conditions.iter())
+                .filter(|(_, named)| *named)
+                .count()
+        };
+        let own = |stated: &Self| {
+            (stated.motion_conditions.iter())
+                .any(|(name, named)| *named && Some(name) == told.subject.as_ref())
+        };
+        (own(self) && !own(there))
+            || (self.motion_conditions.len() >= there.motion_conditions.len()
+                && named(self) > named(there))
+    }
+
+    /// `issues`: those of this report.
+    fn expectation(&self, there: &Self, told: &Issue, issues: &[Issue], later: bool) -> Looked {
         let Some(asked) =
             (there.expectations.iter()).find(|stated| Some(&stated.name) == told.subject.as_ref())
         else {
@@ -414,6 +511,15 @@ impl Stated {
         let enough: Vec<&Expectation> = (alike.iter().copied())
             .filter(|stated| !later || stated.asks_no_less_than(asked))
             .collect();
+        let unmeasurable = issues.iter().find(|issue| {
+            issue.kind == EXPECTATION_UNMEASURABLE
+                && (enough.iter()).any(|stated| {
+                    Some(&stated.name) == issue.subject.as_ref() && stated.parts == issue.parts
+                })
+        });
+        if let Some(issue) = unmeasurable {
+            return Looked::No(Why::Unmeasurable(issue.message.clone()));
+        }
         if enough.iter().any(|stated| stated.name == asked.name) {
             Looked::Yes
         } else if !enough.is_empty() {
@@ -426,6 +532,24 @@ impl Stated {
                 name: asked.name.clone(),
             })
         }
+    }
+
+    /// Whether the condition `told` could not be measured is still stated of
+    /// `parts`, perhaps of another face and so under another name.
+    fn states_as_many(&self, there: &Self, told: &Issue, parts: &[&str]) -> bool {
+        let named = |stated: &Expectation| Some(&stated.name) == told.subject.as_ref();
+        let of = |stated: &Self, parts: &[&str]| {
+            (stated.expectations.iter())
+                .filter(|stated| {
+                    stated.parts.len() == parts.len()
+                        && parts
+                            .iter()
+                            .all(|&part| stated.parts.iter().any(|p| p == part))
+                })
+                .count()
+        };
+        let was: Vec<&str> = told.parts.iter().map(String::as_str).collect();
+        self.expectations.iter().any(named) || of(self, parts) >= of(there, &was)
     }
 
     /// Whether the position of the motion is one `there` allows too.
@@ -641,9 +765,30 @@ pub(crate) fn looked(
             })
         })
     };
+    let loads = || {
+        here.loads.looked(
+            &there.loads,
+            told,
+            parts,
+            [reports[side], reports[1 - side]],
+            [&here.members, &there.members],
+            later,
+        )
+    };
     match told.kind {
         MOTION_BLOCKED => here.motion(there, told, parts, later),
-        "expectation_failed" => here.expectation(there, told, later),
+        // One the edit states came with it. One that names no motion is of no part.
+        MOTION_CONDITION_INVALID if later && !told.parts.is_empty() => {
+            here.motion(there, told, parts, later)
+        }
+        MOTION_CONDITION_INVALID if later && !here.names_its_motion(there, told) => {
+            not_stated("the motion condition")
+        }
+        "expectation_failed" => here.expectation(there, told, &reports[side].issues, later),
+        // One the edit states came with it.
+        EXPECTATION_UNMEASURABLE if later && !here.states_as_many(there, told, parts) => {
+            not_stated("the condition")
+        }
         FREE_SPACE_OCCUPIED => here.space(told, parts),
         DISCONNECTED_GROUP => here.group(parts),
         MEMBER_NOT_CARRIED => (parts.iter())
@@ -655,6 +800,27 @@ pub(crate) fn looked(
             (here.holds).looked(&there.holds, part, &relations[side])
         }),
         COLLISION | PURCHASED_ASSEMBLY_CONTACT => here.overlaps.looked(&there.overlaps, pair[side]),
+        LOAD_UNASSIGNED | OWN_WEIGHT_UNCOUNTED | AREA_LOAD_EDGE_ON | ANCHORAGE_SMALL
+        | JOINT_KIND_DOUBTFUL | JOINT_KIND_UNKNOWN => loads(),
+        // One the edit declares came with it.
+        DECLARED_BRACING_IGNORED | FASTENER_OFF_CONTACT => match loads() {
+            Looked::Yes if later => here.bracing.looked(
+                &there.bracing,
+                told,
+                parts,
+                [reports[side], reports[1 - side]],
+                [&here.members, &there.members],
+            ),
+            looked => looked,
+        },
+        // One the edit declares came with it.
+        LOADS_UNVERIFIED | LOAD_TAG_UNUSED if later => {
+            (here.loads).declares(&there.loads, told, [reports[side], reports[1 - side]])
+        }
+        ALTERNATIVES_COUNTED => here.alternatives.looked(&there.alternatives, parts),
+        CUTTING_UNPLACED => (parts.first()).map_or(Looked::Yes, |part| {
+            here.cuts.looked(&there.cuts, part, later)
+        }),
         PARAM_OUT_OF_RANGE => param(reports[side], reports[1 - side], told),
         JOINT_OUT_OF_RANGE => here.position(there, told),
         NEAR_GAP => near_gap(here, &reports[side].issues, parts, pair[side]),
@@ -675,7 +841,7 @@ pub(crate) fn looked(
         PROGRAM_CONDITION_FAILED if later => not_made(&here.checks, &there.checks, told, parts)
             .map_or(Looked::Yes, |check| Looked::No(Why::NotMade(check))),
         // A build-up names no part, so one that is new came with the edit.
-        THERMAL_FAILED if later => {
+        THERMAL_FAILED | THERMAL_NOT_VERIFIED if later => {
             let mut buildups = reports[side].thermal.buildups.iter();
             if buildups.any(|check| Some(&check.name) == told.subject.as_ref()) {
                 Looked::Yes

@@ -39,6 +39,23 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 - Nor does an edit that renames a part tell its joints as removed and new ones as added. A joint
   called after its parts, such as `hanger:beam+a` or the `hinge:door` of `hinge()`, is followed
   under its new name, and a door with hinges is not told as reshaped by its new name alone.
+- After a part was renamed, an edit that puts one of its conditions right while another one now
+  fails is told as just that: the first as removed and the second as added. They were told as one
+  condition that changed, also in every later edit, and one deleted in the edit went untold.
+- An edit that takes away the face a failing condition measures, such as `x+` of a `box()` made an
+  `extrude()`, is no longer told as one that put the condition right: the answer says that it was
+  not checked and why. Nor is a condition that could not be measured told as put right once it is
+  deleted, or an `expect_motion()` that names no motion or asks for more than its travel.
+- Nor is a piece that fits no stock told as put right by an edit that deletes its `stock()`, takes
+  the part out of `production()` or lets it turn on the sheet, or parts counted more than once by
+  one that deletes their `alternatives()`. The answer says why nothing looks at them.
+- So it is with the problems of the loads and of the thermal check: an edit that only deletes a
+  `load_path()`, `self_weight()`, `area_load()`, `timber_design()` or `thermal_check()`, or a
+  `brace()` or `diaphragm()` that holds nothing, is told as one after which that was not checked.
+- An edit that makes another sheet of a `diaphragm()` the first to be named in the warning that it
+  holds nothing of a member is no longer told as one that put the warning right at one sheet and
+  brought it at another. Nor is the warning told as put right once the sheet is unscrewed from the
+  member, or the member taken out of `load_path()`.
 
 ## 0.7.2 — 2026-12-29
 
