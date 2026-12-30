@@ -33,6 +33,7 @@ pub enum ReportSection {
     Loads,
     Members,
     SnapFit,
+    Thermal,
 }
 
 pub(super) fn invalid(target: &str, reason: impl Into<String>, hint: &str) -> &'static str {
@@ -705,6 +706,12 @@ fn report_rows(report: &ketchup_program::Report, section: ReportSection) -> Vec<
             .iter()
             .map(|row| json!(row))
             .collect(),
+        ReportSection::Thermal => report
+            .thermal
+            .buildups
+            .iter()
+            .map(|row| json!(row))
+            .collect(),
     }
 }
 
@@ -783,6 +790,9 @@ fn report_page(
     }
     if let ReportSection::SnapFit = section {
         extra["snap_fit_basis"] = json!(report.snap_fit.basis);
+    }
+    if let ReportSection::Thermal = section {
+        extra["thermal_basis"] = json!(report.thermal.basis);
     }
     page(section, &report_rows(report, section), offset, limit, extra)
 }

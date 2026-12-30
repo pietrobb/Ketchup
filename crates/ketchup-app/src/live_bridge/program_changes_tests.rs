@@ -151,6 +151,64 @@ pocket(p, \"z+\", rect=(50, 30, 110, 70), depth=17.5, id=\"seat\")
     }
 }
 
+/// Review run 2014: U and its limit stood only in sentences, and the summary sent
+/// the reader to a report no answer held. They are read by key here.
+#[test]
+fn an_edit_of_a_cold_wall_is_answered_with_u_and_its_limit() {
+    let numbers = |u: f64| {
+        json!({"value": u, "unit": "W/(m²K)",
+            "required": {"comparison": "<=", "value": 0.22}})
+    };
+    let (mut app, mut bridge) = setup();
+    let source = "site('SK')
+box('block', (100, 100, 100), grounded=True)
+thermal_check('wall S', element='wall', layers=[
+    {'name': 'plaster', 'thickness': 15, 'lambda': 0.75, 'mu': 10},
+    {'name': 'masonry', 'thickness': 240, 'lambda': 0.30, 'mu': 10},
+    {'name': 'wool', 'thickness': 20, 'lambda': 0.04, 'mu': 1},
+], theta_i=20, phi_i=50, phi_e=84, theta_e=-15)
+";
+    bridge
+        .execute(&mut app, apply(source, true), false)
+        .unwrap();
+    let edit = Request::PatchProgram {
+        expected: app.live_bridge_stamp(),
+        edits: vec![SourceEdit {
+            old: "'thickness': 20,".into(),
+            new: "'thickness': 40,".into(),
+        }],
+    };
+    let edited = bridge.execute(&mut app, edit, false).unwrap();
+    let row = &edited["changes"]["issues"][0];
+    assert_eq!(row["about"], "thermal_requirement_failed", "{edited:#}");
+    assert_eq!(row["measured_before"], numbers(0.671), "{row:#}");
+    assert_eq!(row["measured_after"], numbers(0.503), "{row:#}");
+    let thermal = &edited["validation"]["thermal"];
+    assert_eq!(thermal["state"], "failed", "{edited:#}");
+    let details = thermal["details"].as_str().unwrap();
+    assert!(details.contains("section=thermal"), "{details}");
+
+    // Asked for by the name the summary gives.
+    let request = Request::ProgramReport {
+        expected: app.live_bridge_stamp(),
+        section: serde_json::from_value(json!("thermal")).unwrap(),
+        offset: 0,
+        limit: 7,
+    };
+    let paged = bridge.execute(&mut app, request, false).unwrap();
+    assert_eq!(paged["total"], 1, "{paged:#}");
+    let wall = &paged["rows"][0];
+    assert_eq!(wall["name"], "wall S");
+    assert!((wall["u_w_m2k"].as_f64().unwrap() - 1.0 / 1.99).abs() < 1e-9);
+    assert_eq!(
+        wall["limit"],
+        json!({"quantity": "U", "comparison": "<=", "value": 0.22, "unit": "W/(m²K)"})
+    );
+    assert_eq!(wall["transmittance"], "fail");
+    assert_eq!(wall["surface"], "pass");
+    assert!(paged["thermal_basis"].to_string().contains("EN ISO 6946"));
+}
+
 /// Review run 1924: a screw turned into kind="none" was answered as no change.
 #[test]
 fn an_edit_of_a_joint_alone_is_answered_with_what_it_was() {

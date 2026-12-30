@@ -184,7 +184,7 @@ fn thermal_summary(report: &Report, model: &ProgramModel) -> Value {
         "failed": failed.iter().take(8).collect::<Vec<_>>(),
         "not_verified_count": open.len(),
         "not_verified": open.iter().take(8).collect::<Vec<_>>(),
-        "details": "report.thermal: U, inner surface and condensation of each build-up",
+        "details": "program action=report section=thermal: each build-up with U or R and its limit, inner surface and condensation",
     })
 }
 

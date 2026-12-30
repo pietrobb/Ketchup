@@ -9,6 +9,8 @@
 mod open;
 mod section;
 
+use crate::expect::Comparison;
+use crate::measured::Measured;
 use crate::model::{Part, ProgramModel};
 use crate::validate::{Issue, Severity};
 use ketchup_geometry::linalg::{dot, normalize, scale, sub};
@@ -271,6 +273,7 @@ impl SnapCheck {
 
     fn issue(&self) -> Option<Issue> {
         let subject = format!("snap_fit({:?})", self.name);
+        let mut measured = None;
         let (severity, kind, message, hint) = match self.status {
             SnapStatus::Pass => return None,
             SnapStatus::NotEvaluated => (
@@ -282,25 +285,34 @@ impl SnapCheck {
             SnapStatus::Fail | SnapStatus::Breaks => {
                 let own = self.own()?;
                 let plastic = &own.plastic;
-                let what = [
+                let failed = [
                     ("snapping in", &own.joining, self.joining_strain_percent?),
                     ("opening", &own.opening, self.opening_strain_percent?),
                 ]
                 .into_iter()
                 .filter(|(_, bend, _)| bend.status != SnapStatus::Pass)
-                .map(|(what, bend, strain)| {
-                    let verb = if bend.status == SnapStatus::Breaks {
-                        "breaks it"
-                    } else {
-                        "strains it too far"
-                    };
-                    format!(
-                        "{what} {verb} ({strain:.2} %, allowed {:.2} %)",
-                        bend.allowed_percent
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
+                .collect::<Vec<_>>();
+                // Bent too far both ways, it has two strains; the table has both.
+                if let [(_, bend, strain)] = failed.as_slice() {
+                    measured = Some(
+                        Measured::of(*strain, "%")
+                            .required(Comparison::AtMost, bend.allowed_percent),
+                    );
+                }
+                let what = (failed.iter())
+                    .map(|(what, bend, strain)| {
+                        let verb = if bend.status == SnapStatus::Breaks {
+                            "breaks it"
+                        } else {
+                            "strains it too far"
+                        };
+                        format!(
+                            "{what} {verb} ({strain:.2} %, allowed {:.2} %)",
+                            bend.allowed_percent
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 (
                     Severity::Error,
                     SNAP_FIT_FAILED,
@@ -311,7 +323,7 @@ impl SnapCheck {
             }
         };
         Some(Issue {
-            measured: None,
+            measured,
             source_lines: Vec::new(),
             subject: Some(self.name.clone()),
             severity,

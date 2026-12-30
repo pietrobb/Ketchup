@@ -5,6 +5,8 @@
 //! condensation inside the build-up in the design winter state (Glaser). A value
 //! the program does not give leaves its criterion not verified, never guessed.
 
+use crate::expect::Comparison;
+use crate::measured::Measured;
 use crate::validate::{Issue, Severity};
 use serde::{Deserialize, Serialize};
 
@@ -15,6 +17,8 @@ pub(crate) const CZ_U_MISSING_TEMPERATURE: &str =
     "no theta_i: ČSN 73 0540-2 U_N,20 requires an indoor temperature of 18-22 °C";
 pub(crate) const CZ_U_OUTSIDE_RANGE: &str =
     "ČSN 73 0540-2 U_N,20 holds for θ_im 18-22 °C, theta_i is ";
+const U_UNIT: &str = "W/(m²K)";
+const R_UNIT: &str = "m²K/W";
 const GROUND_NOT_MODELLED: &str = "the inner surface and condensation of a floor on the ground are not computed (the ground's temperature is not modelled)";
 pub(crate) const WINTER_GRADIENT: &str =
     "the winter inner surface and condensation checks require theta_i > theta_e";
@@ -157,6 +161,21 @@ impl AnnualBalance {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum Quantity {
+    U,
+    R,
+}
+
+/// The requirement as numbers, beside its text.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ThermalLimit {
+    pub quantity: Quantity,
+    pub comparison: Comparison,
+    pub value: f64,
+    pub unit: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ThermalCheck {
     pub name: String,
@@ -168,6 +187,8 @@ pub struct ThermalCheck {
     pub r_m2k_w: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requirement: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<ThermalLimit>,
     /// "pass", "fail" or "not_verified" of U (or R) against the requirement.
     pub transmittance: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -242,14 +263,26 @@ impl ThermalCheck {
     }
 
     pub(crate) fn heat_transfer_measurement(&self) -> (&'static str, Option<f64>, &'static str) {
-        if self
-            .requirement
-            .as_deref()
-            .is_some_and(|r| r.starts_with("R "))
-        {
-            ("R", self.r_m2k_w.map(thousandths), "m²K/W")
-        } else {
-            ("U", self.u_w_m2k.map(thousandths), "W/(m²K)")
+        match self.limit.as_ref().map(|limit| limit.quantity) {
+            Some(Quantity::R) => ("R", self.r_m2k_w.map(thousandths), R_UNIT),
+            _ => ("U", self.u_w_m2k.map(thousandths), U_UNIT),
+        }
+    }
+
+    /// The number of the one criterion that fails; none where both do, as
+    /// neither stands for the other.
+    fn judged(&self) -> Option<Measured> {
+        match (self.transmittance == "fail", self.surface == "fail") {
+            (true, false) => {
+                let limit = self.limit.as_ref()?;
+                let (_, value, unit) = self.heat_transfer_measurement();
+                Some(Measured::of(value?, unit).required(limit.comparison, limit.value))
+            }
+            (false, true) => {
+                let (factor, critical) = self.surface_factors();
+                Some(Measured::of(factor?, "1").required(Comparison::AtLeast, critical?))
+            }
+            _ => None,
         }
     }
 }
@@ -288,7 +321,7 @@ impl ThermalReport {
                 .collect::<Vec<_>>()
                 .join(", ");
                 Issue {
-                    measured: None,
+                    measured: check.judged(),
                     source_lines: Vec::new(),
                     subject: Some(check.name.clone()),
                     severity: if failed {
@@ -944,7 +977,8 @@ fn check(buildup: &Buildup, country: Option<&str>) -> ThermalCheck {
         ));
     }
     let bounded = result.as_ref().filter(|t| t.error <= 0.2);
-    let (mut requirement_text, mut transmittance_status) = (None, "not_verified");
+    let (mut requirement_text, mut limit) = (None, None);
+    let mut transmittance_status = "not_verified";
     match (country, buildup.theta_i) {
         (None, _) => missing.push("no site(country): the requirement depends on it".to_owned()),
         (Some("CZ"), None) => missing.push(CZ_U_MISSING_TEMPERATURE.to_owned()),
@@ -954,8 +988,18 @@ fn check(buildup: &Buildup, country: Option<&str>) -> ThermalCheck {
         (Some(country), _) => {
             let (required, standard) = requirement(country, &buildup.element);
             requirement_text = Some(match required {
-                Requirement::U(u) => format!("U <= {u:.2} W/(m²K), {standard}"),
-                Requirement::R(r) => format!("R >= {r:.2} m²K/W, {standard}"),
+                Requirement::U(u) => format!("U <= {u:.2} {U_UNIT}, {standard}"),
+                Requirement::R(r) => format!("R >= {r:.2} {R_UNIT}, {standard}"),
+            });
+            let (quantity, comparison, value, unit) = match required {
+                Requirement::U(u) => (Quantity::U, Comparison::AtMost, u, U_UNIT),
+                Requirement::R(r) => (Quantity::R, Comparison::AtLeast, r, R_UNIT),
+            };
+            limit = Some(ThermalLimit {
+                quantity,
+                comparison,
+                value,
+                unit: unit.to_owned(),
             });
             if let Some(t) = bounded {
                 // Compared as the standards state them, to three decimals.
@@ -1047,6 +1091,7 @@ fn check(buildup: &Buildup, country: Option<&str>) -> ThermalCheck {
         u_w_m2k: result.as_ref().map(|t| t.u),
         r_m2k_w: result.as_ref().map(|t| t.r),
         requirement: requirement_text,
+        limit,
         transmittance: transmittance_status.to_owned(),
         f_rsi,
         theta_si_c,
