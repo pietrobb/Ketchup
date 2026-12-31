@@ -68,6 +68,9 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   0.22 W/(m²K) is allowed, and for a `snap_fit()` tongue bent too far. An AI can also list the
   thermal checks of all build-ups with their limits. Until now it was told to look for them in a
   place that did not exist.
+- So it is for a part that stands in a space kept free, such as a stair landing or the room in
+  front of a stove door: how far it has to move to be out of it, such as 50 mm before an edit and
+  20 mm after it.
 
 ## 0.7.2 — 2026-12-29
 

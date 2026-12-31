@@ -5,6 +5,8 @@
 
 use crate::certain_overlap::certain_overlap_mm3;
 use crate::contact::polygon::{area, boolean};
+use crate::expect::Comparison;
+use crate::measured::{Bound, Measured};
 use crate::model::{
     Part, ProgramBooleanKind, ProgramModel, ProgramPartBody, ProgramProfileSegment,
 };
@@ -106,6 +108,17 @@ fn round(value: f64) -> f64 {
     (value * 1000.0).round() / 1000.0 + 0.0
 }
 
+/// The shortest way `part` has to move to be out of `zone`, which it has to be
+/// (review run 2016). Read off their boxes: solids that do not fill them may be
+/// out sooner.
+fn way_out(zone: &Part, part: &Part) -> Measured {
+    let fills_its_box = |part: &Part| is_box(part) && part.operations.is_empty();
+    let exact = fills_its_box(zone) && fills_its_box(part);
+    Measured::of(-zone.obb().separation(&part.obb()), "mm")
+        .bounded((!exact).then_some(Bound::AtMost))
+        .required(Comparison::AtMost, 0.0)
+}
+
 /// Issue kind of a part that reaches into a free space.
 pub(crate) const FREE_SPACE_OCCUPIED: &str = "free_space_occupied";
 /// Issue kind of a part of which only the box is known to.
@@ -134,7 +147,7 @@ pub(crate) fn issues(model: &ProgramModel, issues: &mut Vec<Issue>) {
                 round(max[1] - min[1]),
                 round(max[2] - min[2])
             );
-            let (severity, kind, message) = match reaches_in(zone, part) {
+            let (severity, kind, message, measured) = match reaches_in(zone, part) {
                 Some(false) => continue,
                 Some(true) => (
                     Severity::Error,
@@ -143,6 +156,7 @@ pub(crate) fn issues(model: &ProgramModel, issues: &mut Vec<Issue>) {
                         "{} reaches into the free space {} ({size})",
                         part.name, space.name
                     ),
+                    Some(way_out(zone, part)),
                 ),
                 None => (
                     Severity::Warning,
@@ -153,10 +167,11 @@ pub(crate) fn issues(model: &ProgramModel, issues: &mut Vec<Issue>) {
                          move the part, or name it in ignore= if it belongs there",
                         part.name, space.name
                     ),
+                    None,
                 ),
             };
             issues.push(Issue {
-                measured: None,
+                measured,
                 source_lines: Vec::new(),
                 subject: Some(space.name.clone()),
                 severity,

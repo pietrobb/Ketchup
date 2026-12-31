@@ -188,7 +188,9 @@ Full report fields:
   the wall behind a blind hole (negative: how far the hole goes past the material), the depth of a
   through hole, every limit of `workshop()` (a missing drill has the hole's diameter and nothing
   required), `near_gap` (closed, the parts need not keep the 1 mm), `joint_without_contact`,
-  `expectation_failed`, `motion_blocked` and a joint position out of its range. Solids that overlap
+  `expectation_failed`, `motion_blocked`, a joint position out of its range and
+  `free_space_occupied` (the shortest way the part has to move to be out of the space, at most 0
+  allowed). Solids that overlap
   have the volume they share in mm³ and nothing required. Without `measured` nothing was measured
   or no one number tells it: an open check never has one, how deep two boxes overlap is in
   `relations`, and loads have their numbers in their own list. `thermal_requirement_failed` gives
@@ -834,7 +836,7 @@ outside it.
 | `accepted_limit_unused` | warning | an `accept_limit()` matches no finding: the part keeps the limit now, or the operations, kind, side or face are not those of the warning |
 | `joint_without_contact` | error | a joint connects parts whose finished solids are further apart than its `max_gap`, with the measured gap; `at least` marks the gap of their boxes, given while cut or shaped solids are not measured: they may be further apart |
 | `joint_unverified` | warning | the boxes of the joined parts are within its `max_gap`, but a cut, boolean or shape may leave their solids further apart and they were not measured; never a pass (exit code 3), and no reason to move the parts: apply or validate in the window measures them |
-| `free_space_occupied` | error | a part reaches into a space of `keep_clear()`, `free_space()` or a helper built on them; the message gives the overlap of their boxes. Holes, pockets and cuts too small to empty that overlap do not excuse the part |
+| `free_space_occupied` | error | a part reaches into a space of `keep_clear()`, `free_space()` or a helper built on them; the message gives the overlap of their boxes, `measured` the shortest way out. Holes, pockets and cuts too small to empty that overlap do not excuse the part |
 | `free_space_unverified` | warning | the box of a part reaches into such a space, but its shape, holes or cuts may leave the space free; never a pass (exit code 3). No check measures it, also not in the window: move the part, or name it in `ignore=` if it belongs there |
 | `param_out_of_range` | error | a parameter's default is outside its `min`/`max` (an override outside them stops the program at `param()`) |
 | `program_condition_failed` | error | `check(condition, message, parts=[...], hint=...)` found a library design problem; evaluation continues and the condition is returned |

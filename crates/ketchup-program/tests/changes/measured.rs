@@ -67,6 +67,11 @@ fn an_issue_and_its_change_give_the_measured_value_and_the_limit_as_numbers() {
     };
     let stated = "expect_gap(post, shelf, 3)";
     let joined = "joint(post, shelf, kind='glue', max_gap=0.5)";
+    let landing = |x: f64| {
+        format!(
+            "post = box('post', (100, 100, 800), at=({x}, 100, 0), grounded=True)\nfree_space('landing', (900, 900, 2000), at=(0, 0, 0))\n"
+        )
+    };
     let gap = |value: f64| {
         let mut gap = mm(value, "==", 3.0);
         gap["required"]["tolerance"] = json!(0.1);
@@ -135,6 +140,13 @@ fn an_issue_and_its_change_give_the_measured_value_and_the_limit_as_numbers() {
             apart(2.0, stated),
             gap(5.0),
             gap(2.0),
+        ),
+        (
+            "free_space_occupied",
+            landing(850.0),
+            landing(880.0),
+            mm(50.0, "<=", 0.0),
+            mm(20.0, "<=", 0.0),
         ),
     ] {
         assert_eq!(issue(&report(&before), kind)["measured"], was, "{kind}");
@@ -317,4 +329,42 @@ fn a_tongue_bent_too_far_one_way_gives_its_strain_and_the_allowed_one() {
     }
     let both = issue(&clip(3.0, 3.0), "snap_fit_failed");
     assert!(both.get("measured").is_none(), "{both:#}");
+}
+
+/// Review run 2016: how far a part reaches into a free space is the shortest way
+/// out of it, also for one that stands wholly inside; read off the box of a part
+/// that is cut it is at most that, and one not decided has no number.
+#[test]
+fn a_part_in_a_free_space_gives_the_shortest_way_out_of_it() {
+    let occupied = "free_space_occupied";
+    let post = "post = box('post', (60, 60, 800), at=(100, 300, 0), grounded=True)\n";
+    let landing = "free_space('landing', (900, 900, 2000), at=(0, 0, 0))\n";
+    let inside = report(&format!("{post}{landing}"));
+    assert_eq!(issue(&inside, occupied)["measured"], mm(160.0, "<=", 0.0));
+
+    let turned = report(&format!(
+        "post = box('post', (100, 100, 800), at=(900, 300, 0), grounded=True)\nrotate(post, axis=(0, 0, 1), angle=45)\n{landing}"
+    ));
+    let told = issue(&turned, occupied);
+    let depth = told["measured"]["value"].as_f64().unwrap();
+    let region = told["where_mm"].as_array().unwrap();
+    let across = region[1][0].as_f64().unwrap() - region[0][0].as_f64().unwrap();
+    assert!((depth - across).abs() <= 0.002, "{told:#}");
+    assert!(told["measured"].get("bound").is_none(), "{told:#}");
+
+    let mut at_most = mm(160.0, "<=", 0.0);
+    at_most["bound"] = json!("at_most");
+    for cut in [
+        "hole(post, 'z+', at=(30, 30), diameter=8, depth=20)\n",
+        "trim(post, (0, 0, 700), (0, 0, 1))\n",
+    ] {
+        let told = issue(&report(&format!("{post}{cut}{landing}")), occupied);
+        assert_eq!(told["measured"], at_most, "{cut}");
+    }
+
+    let open = report(&format!(
+        "{post}hole(post, 'z+', at=(30, 30), diameter=8, depth=20)\nfree_space('landing', (4, 4, 10), at=(128, 328, 785))\n"
+    ));
+    let open = issue(&open, "free_space_unverified");
+    assert!(open.get("measured").is_none(), "{open:#}");
 }
