@@ -939,6 +939,12 @@ fn the_cutting_section_lists_every_piece_on_its_bar_and_what_fits_no_stock() {
     assert_eq!(rows[0]["offcut_mm"], 492.0);
     assert_eq!(rows[0]["kind"], "lengths");
     assert_eq!(rows[2]["unplaced"]["part"], "c");
+    let measured = json!({"value": 6500.0, "unit": "mm",
+        "required": {"comparison": "<=", "value": 6000.0}});
+    assert_eq!(rows[2]["unplaced"]["measured"], measured);
+    let issues = all_rows(&mut app, &mut bridge, ReportSection::Issues);
+    let long = (issues.iter()).find(|issue| issue["kind"] == "cutting_unplaced");
+    assert_eq!(long.unwrap()["measured"], measured, "{issues:?}");
 }
 
 /// The machining section says whether the parts' tools were checked; without

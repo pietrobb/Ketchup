@@ -188,12 +188,16 @@ Full report fields:
   the wall behind a blind hole (negative: how far the hole goes past the material), the depth of a
   through hole, every limit of `workshop()` (a missing drill has the hole's diameter and nothing
   required), `near_gap` (closed, the parts need not keep the 1 mm), `joint_without_contact`,
-  `expectation_failed`, `motion_blocked`, a joint position out of its range and
+  `expectation_failed`, `motion_blocked`, a joint position out of its range,
   `free_space_occupied` (the shortest way the part has to move to be out of the space, at most 0
-  allowed). Solids that overlap
+  allowed), `cutting_unplaced` of a bar (its length, at most the longest stock length; also in
+  `unplaced` of the cutting plan) and `param_out_of_range` (the value and the end of the range it
+  passes, not rounded; `unit` is empty for a `param(unit="")`). Solids that overlap
   have the volume they share in mm³ and nothing required. Without `measured` nothing was measured
   or no one number tells it: an open check never has one, how deep two boxes overlap is in
-  `relations`, and loads have their numbers in their own list. `thermal_requirement_failed` gives
+  `relations`, loads have their numbers in their own list, a piece that fits no sheet has two
+  sizes, which its `message` gives beside those of the stock, and a count refused for its
+  fraction has its reason there. `thermal_requirement_failed` gives
   U (or R), or f_Rsi with the unit `1`, and `snap_fit_failed` the strain in %, when only that one
   fails; with two failed at once each is in the report section `thermal` or `snap_fit`;
 - `relations`: how parts sit against each other, one entry per pair that
@@ -838,7 +842,8 @@ outside it.
 | `joint_unverified` | warning | the boxes of the joined parts are within its `max_gap`, but a cut, boolean or shape may leave their solids further apart and they were not measured; never a pass (exit code 3), and no reason to move the parts: apply or validate in the window measures them |
 | `free_space_occupied` | error | a part reaches into a space of `keep_clear()`, `free_space()` or a helper built on them; the message gives the overlap of their boxes, `measured` the shortest way out. Holes, pockets and cuts too small to empty that overlap do not excuse the part |
 | `free_space_unverified` | warning | the box of a part reaches into such a space, but its shape, holes or cuts may leave the space free; never a pass (exit code 3). No check measures it, also not in the window: move the part, or name it in `ignore=` if it belongs there |
-| `param_out_of_range` | error | a parameter's default is outside its `min`/`max` (an override outside them stops the program at `param()`) |
+| `param_out_of_range` | error | a parameter's default is outside its `min`/`max`, or an override is, or has a fraction for a `whole=True` count: that override is not used, the default is |
+| `cutting_unplaced` | warning | a made part fits none of the `bar_stock()` or `sheet_stock()` of its material, its grain runs through its thickness, or it is past the first 5000 pieces of one stock: no cutting plan lays it out |
 | `program_condition_failed` | error | `check(condition, message, parts=[...], hint=...)` found a library design problem; evaluation continues and the condition is returned |
 | `loop_overwrites_variable` | warning | a `for` outside the functions gives a variable set before it another value, and a later line, or a function called there, uses what the loop left in it; the message names the variable and the lines. A sum or another value the loop carries on, a variable nothing used before that it sets only in some passes or in a loop left by `break` (a search), and one that starts as `None` are meant and not told; nor is one set again before it is used |
 | `floating_part` | warning | a part touches nothing that rests on z = 0; a foot that was cut away does not rest there, and the message says so where that is not known |

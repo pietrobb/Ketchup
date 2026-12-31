@@ -49,24 +49,27 @@ pub(crate) enum Settled {
     Position {
         joint: String,
         position: f64,
+        unit: &'static str,
         range: [f64; 2],
     },
     Param {
         name: String,
-        value: f64,
+        value: Measured,
         min: Option<f64>,
         max: Option<f64>,
     },
 }
 
 impl Settled {
-    /// The number of what is there: how far apart the two are, or how deep they
-    /// overlap.
+    /// The number of what is there: how far apart the two are, how deep they overlap,
+    /// or the position or value itself.
     pub fn measured(&self) -> Option<Measured> {
         match self {
             Self::Gap { gap_mm, .. } => gap_mm.map(|gap| Measured::of(gap, "mm")),
             Self::Overlap { depth_mm, .. } => Some(Measured::of(*depth_mm, "mm")),
-            Self::Held { .. } | Self::Position { .. } | Self::Param { .. } => None,
+            Self::Position { position, unit, .. } => Some(Measured::of(*position, unit)),
+            Self::Param { value, .. } => Some(value.clone()),
+            Self::Held { .. } => None,
         }
     }
 }
@@ -118,6 +121,7 @@ impl fmt::Display for Settled {
                 joint,
                 position,
                 range: [from, to],
+                ..
             } => write!(
                 f,
                 "joint {joint} position is {}; its range is {}",
@@ -132,7 +136,7 @@ impl fmt::Display for Settled {
             } => write!(
                 f,
                 "param {name} is {}; its range is {}",
-                number_text(*value),
+                number_text(value.value),
                 range_text(*min, *max)
             ),
         }

@@ -9,9 +9,9 @@ use crate::expect::{Comparison, MEASURE_THE_SOLIDS};
 use crate::faces::FaceKind;
 use crate::frame::{self, Obb};
 use crate::load_path::{doubted_floor, on_floor};
-use crate::measured::{Bound, Measured};
+use crate::measured::{Bound, Measured, Required};
 use crate::model::{
-    Part, ProgramBooleanKind, ProgramModel, ProgramOperation, ProgramPartBody,
+    Param, Part, ProgramBooleanKind, ProgramModel, ProgramOperation, ProgramPartBody,
     ProgramProfileSegment,
 };
 use crate::near_pairs::near_pairs;
@@ -1116,6 +1116,24 @@ pub(crate) fn meet_without_face(a: &Part, b: &Part) -> bool {
         < 2
 }
 
+/// `value` against the end of the range of `param` it passes, both as given: rounded,
+/// a factor of a few ten-thousandths would read as its limit (review run 2018).
+fn past_its_range(param: &Param, value: f64) -> Option<Measured> {
+    let (comparison, end) = match (param.min, param.max) {
+        (Some(min), _) if value < min => (Comparison::AtLeast, min),
+        (_, Some(max)) if value > max => (Comparison::AtMost, max),
+        _ => return None,
+    };
+    Some(Measured {
+        required: Some(Required {
+            comparison,
+            value: end,
+            tolerance: None,
+        }),
+        ..param.measured(value)
+    })
+}
+
 fn params(model: &ProgramModel, issues: &mut Vec<Issue>) {
     for param in &model.params {
         if let Some(value) = param.refused_override {
@@ -1154,7 +1172,8 @@ fn params(model: &ProgramModel, issues: &mut Vec<Issue>) {
                 ),
             };
             issues.push(Issue {
-                measured: None,
+                // Refused for its fraction too, it has no one number.
+                measured: past_its_range(param, value).filter(|_| whole),
                 source_lines: Vec::new(),
                 subject: Some(param.name.clone()),
                 severity: Severity::Error,
@@ -1173,7 +1192,7 @@ fn params(model: &ProgramModel, issues: &mut Vec<Issue>) {
         let high = param.max.is_some_and(|max| param.value > max);
         if low || high {
             issues.push(Issue {
-                measured: None,
+                measured: past_its_range(param, param.value),
                 source_lines: Vec::new(),
                 subject: Some(param.name.clone()),
                 severity: Severity::Error,
