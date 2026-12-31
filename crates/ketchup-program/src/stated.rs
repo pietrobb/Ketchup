@@ -570,6 +570,7 @@ impl Stated {
         Looked::Settled(Settled::Position {
             joint: here.name,
             position: here.position,
+            unit: here.unit,
             range: [from, to],
         })
     }
@@ -668,8 +669,8 @@ fn param(here: &Report, there: &Report, told: &Issue) -> Looked {
         return Looked::Yes;
     }
     Looked::Settled(Settled::Param {
+        value: here.measured(here.value),
         name: here.name,
-        value: here.value,
         min: here.min,
         max: here.max,
     })

@@ -1,7 +1,7 @@
 //! What a check measured and what it asks for, read by key alone: no sentence
 //! of an issue or of a change is taken apart (review run 2012).
 use super::{between, measured, report};
-use ketchup_program::{ExactPair, Report, ReportChanges, changes::Renames};
+use ketchup_program::{ExactPair, Report, ReportChanges, changes::Renames, run};
 use serde_json::{Value, json};
 
 const SHOP: &str = "workshop(drills=[(5, 40)], cutters=[(8, 20)], corner_radius=4, min_wall=4)\n";
@@ -71,6 +71,14 @@ fn an_issue_and_its_change_give_the_measured_value_and_the_limit_as_numbers() {
         format!(
             "post = box('post', (100, 100, 800), at=({x}, 100, 0), grounded=True)\nfree_space('landing', (900, 900, 2000), at=(0, 0, 0))\n"
         )
+    };
+    let stud = |length: f64| {
+        format!(
+            "bar_stock('KVH', [4000, 6000], kerf=4, trim=10)\nbox('stud', ({length}, 60, 120), material='KVH', grounded=True)\n"
+        )
+    };
+    let width = |declared: &str| {
+        format!("param('width', {declared})\nbox('block', (10, 10, 10), grounded=True)\n")
     };
     let gap = |value: f64| {
         let mut gap = mm(value, "==", 3.0);
@@ -147,6 +155,20 @@ fn an_issue_and_its_change_give_the_measured_value_and_the_limit_as_numbers() {
             landing(880.0),
             mm(50.0, "<=", 0.0),
             mm(20.0, "<=", 0.0),
+        ),
+        (
+            "cutting_unplaced",
+            stud(6500.0),
+            stud(6200.0),
+            mm(6500.0, "<=", 6000.0),
+            mm(6200.0, "<=", 6000.0),
+        ),
+        (
+            "param_out_of_range",
+            width("5, min=10"),
+            width("7, min=10, max=20"),
+            mm(5.0, ">=", 10.0),
+            mm(7.0, ">=", 10.0),
         ),
     ] {
         assert_eq!(issue(&report(&before), kind)["measured"], was, "{kind}");
@@ -367,4 +389,81 @@ fn a_part_in_a_free_space_gives_the_shortest_way_out_of_it() {
     ));
     let open = issue(&open, "free_space_unverified");
     assert!(open.get("measured").is_none(), "{open:#}");
+}
+
+/// Review run 2018: a bar has one length against the longest stock, whole, as a piece
+/// up to it keeps the bar's ends. A sheet has two sizes, and grain through the
+/// thickness none.
+#[test]
+fn a_piece_no_stock_holds_gives_its_length_where_that_alone_decides() {
+    let unplaced = "cutting_unplaced";
+    let stud = |length: f64| {
+        report(&format!(
+            "bar_stock('KVH', [6000], kerf=4, trim=10)\nbox('stud', ({length}, 60, 120), material='KVH', grounded=True)\n"
+        ))
+    };
+    let whole = stud(6000.0);
+    assert!(whole.issues.iter().all(|issue| issue.kind != unplaced));
+    let long = stud(6001.0);
+    assert_eq!(issue(&long, unplaced)["measured"], mm(6001.0, "<=", 6000.0));
+    let sheet = |size: &str, grain: &str| {
+        report(&format!(
+            "sheet_stock('OSB', [(2500, 1250)], grain=True)\nbox('panel', {size}, material='OSB', grounded=True{grain})\n"
+        ))
+    };
+    for told in [
+        sheet("(2600, 1300, 15)", ""),
+        sheet("(600, 300, 15)", ", attributes={'grain': 'z'}"),
+    ] {
+        let told = issue(&told, unplaced);
+        assert!(told.get("measured").is_none(), "{told:#}");
+    }
+}
+
+/// Review run 2018: the value and the end of the range it passes, as given and not
+/// rounded; a param of `unit=""` has no unit to tell. A refused fraction of a count
+/// passes no limit, and one refused for both reasons has no one number.
+#[test]
+fn a_param_out_of_its_range_gives_its_value_and_the_end_it_passes() {
+    let kind = "param_out_of_range";
+    let block = "box('block', (10, 10, 10), grounded=True)\n";
+    let slack = report(&format!(
+        "param('slack', 0.0004, max=0.0001, unit='')\n{block}"
+    ));
+    assert_eq!(
+        issue(&slack, kind)["measured"],
+        json!({"value": 0.0004, "unit": "", "required": {"comparison": "<=", "value": 0.0001}})
+    );
+    let count = format!("param('count', 4, min=1, max=8, unit='', whole=True)\n{block}");
+    let given = |value: f64| {
+        let overrides = [("count".to_owned(), value)].into();
+        let told = run("changes.star", &count, &overrides).unwrap().1;
+        issue(&told, kind)
+    };
+    assert_eq!(
+        given(9.0)["measured"],
+        json!({"value": 9.0, "unit": "", "required": {"comparison": "<=", "value": 8.0}})
+    );
+    for value in [2.5, 9.5] {
+        let told = given(value);
+        assert!(told.get("measured").is_none(), "{told:#}");
+    }
+
+    // Only the range is widened: the value is still there, with its number.
+    let narrow = format!("param('width', 5, min=10)\n{block}");
+    let row = change(&between(&narrow, &narrow.replace("10)\n", "1)\n")), kind);
+    assert_eq!(row["change"], "not_comparable", "{row:#}");
+    assert_eq!(row["measured_before"], mm(5.0, ">=", 10.0));
+    assert_eq!(row["measured_after"], json!({"value": 5.0, "unit": "mm"}));
+
+    // So it is for a motion standing past its travel.
+    let slid = |to: f64| {
+        format!(
+            "a = box('a', (100, 100, 100), grounded=True)\nb = box('b', (100, 100, 100), at=(100, 0, 0))\njoint(a, b, kind='motion', name='slide', motion=slide((1, 0, 0), 0, {to}), position=80)\n"
+        )
+    };
+    let row = change(&between(&slid(50.0), &slid(90.0)), "joint_out_of_range");
+    assert_eq!(row["change"], "not_comparable", "{row:#}");
+    assert_eq!(row["measured_before"], mm(80.0, "<=", 50.0));
+    assert_eq!(row["measured_after"], json!({"value": 80.0, "unit": "mm"}));
 }

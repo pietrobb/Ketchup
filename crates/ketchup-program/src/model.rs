@@ -9,6 +9,7 @@
 use crate::frame::{self, Mat3, Obb};
 use crate::joint_kind::normalized;
 pub use crate::joint_kind::{JointFastening, UNFASTENED_JOINT_KINDS};
+use crate::measured::Measured;
 use ketchup_geometry::linalg::{CubicBezier, dot};
 use ketchup_model::tolerance::ROUNDING;
 use serde::{Deserialize, Serialize};
@@ -78,6 +79,19 @@ pub struct Param {
     /// `value` is the default (review 2026-11-06 P3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused_override: Option<f64>,
+}
+
+impl Param {
+    /// `value` of this param as given, not rounded, in its unit: none where it is
+    /// declared with `unit=""`.
+    pub(crate) fn measured(&self, value: f64) -> Measured {
+        Measured {
+            value,
+            unit: if self.plain { "" } else { "mm" }.to_owned(),
+            bound: None,
+            required: None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]

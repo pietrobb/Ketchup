@@ -6,6 +6,8 @@
 //! the least stock length), not a proven optimum.
 
 use crate::bom::key;
+use crate::expect::Comparison;
+use crate::measured::Measured;
 use crate::model::{Part, ProgramModel};
 use crate::table::{Cell, Table};
 use serde::{Deserialize, Serialize};
@@ -28,7 +30,7 @@ pub fn issues(plans: &[CuttingPlan]) -> Vec<crate::Issue> {
         .iter()
         .flat_map(|plan| {
             plan.unplaced.iter().map(|piece| crate::Issue {
-                measured: None,
+                measured: piece.measured.clone(),
                 severity: crate::Severity::Warning,
                 kind: CUTTING_UNPLACED,
                 parts: vec![piece.part.clone()],
@@ -109,6 +111,10 @@ pub struct Layout {
 pub struct Unplaced {
     pub part: String,
     pub reason: String,
+    /// The length of a bar against the longest stock (review run 2018); `None` where
+    /// no one number decides: a sheet has two sizes, a direction or the count none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measured: Option<Measured>,
 }
 
 /// The parts of one material and cross-section (lengths) or thickness
@@ -360,6 +366,7 @@ pub fn plans<'a>(
                         reason: format!(
                             "its {attribute} runs through its thickness, not along the sheet"
                         ),
+                        measured: None,
                     });
                     continue;
                 }
@@ -387,6 +394,7 @@ pub fn plans<'a>(
                 unplaced.push(Unplaced {
                     part: extra.part,
                     reason: format!("more than {MAX_PIECES} pieces of one stock are not planned"),
+                    measured: None,
                 });
             }
             let layouts = match stock.kind {
@@ -456,9 +464,9 @@ fn cut_lengths(stock: &Stock, pieces: Vec<Piece>, unplaced: &mut Vec<Unplaced>) 
         if !lengths.iter().any(|stock| room(length, *stock).is_some()) {
             unplaced.push(Unplaced {
                 part: piece.part,
-                reason: format!(
-                    "{length} mm is longer than the longest stock length {longest} mm less its trim"
-                ),
+                reason: format!("{length} mm is longer than the longest stock length {longest} mm"),
+                // Whole: a piece up to it keeps the bar's factory ends.
+                measured: Some(Measured::of(length, "mm").required(Comparison::AtMost, longest)),
             });
         } else {
             left.push(piece);
@@ -872,6 +880,7 @@ fn cut_sheets(stock: &Stock, pieces: Vec<Piece>, unplaced: &mut Vec<Unplaced>) -
                         String::new()
                     }
                 ),
+                measured: None,
             });
             continue;
         };

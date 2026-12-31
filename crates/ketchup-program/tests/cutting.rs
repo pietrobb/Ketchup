@@ -569,7 +569,7 @@ fn the_cutting_table_lists_every_piece_on_its_stock_then_what_did_not_fit() {
         [
             "\u{feff}material;kind;section_mm;stock_no;stock_mm;part;at_mm;size_mm;turned;used_percent;offcut_mm;note",
             "KVH;lengths;120 x 60;1;6000;a;0;2500;;41,7;3496;",
-            "KVH;lengths;120 x 60;;;b;;;;;;not planned: 6500 mm is longer than the longest stock length 6000 mm less its trim",
+            "KVH;lengths;120 x 60;;;b;;;;;;not planned: 6500 mm is longer than the longest stock length 6000 mm",
         ]
     );
 }
