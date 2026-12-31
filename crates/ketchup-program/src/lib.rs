@@ -120,8 +120,9 @@ pub use relations::{
     OverlapStatus, RELATIONS_TRUNCATED, Relation, RelationKind, relations, relations_with,
 };
 pub use validate::{
-    CHECKS_UNVERIFIED, COLLISION_UNVERIFIED, HOLE_UNVERIFIED, Issue, JOINT_UNVERIFIED,
-    REPORT_TRUNCATED, Severity, validate, validate_with,
+    ALTERNATIVES_COUNTED, CHECKS_UNVERIFIED, COLLISION_UNVERIFIED, HOLE_UNVERIFIED, Issue,
+    JOINT_UNVERIFIED, PRODUCTION_TAG_UNUSED, REPORT_TRUNCATED, Severity, production_issues,
+    validate, validate_with,
 };
 
 use serde::{Deserialize, Serialize};
@@ -292,7 +293,8 @@ impl Report {
     /// near gaps, holes) stays a warning.
     /// Machining that misses a limit of `workshop()` exits 1, machining not
     /// checked against it 3; so do a piece no declared `stock()` holds and one
-    /// not tried on it (review run 2040).
+    /// not tried on it (review run 2040) or cut more than once for one thing
+    /// (`alternatives()`, review run 2049).
     #[must_use]
     pub fn exit_code(&self) -> u8 {
         let (workshop, stock) = (self.workshop(), self.stock());
@@ -308,7 +310,7 @@ impl Report {
     /// The verdict of the cutting plans `stock()` asks for.
     #[must_use]
     pub fn stock(&self) -> StockVerdict {
-        cutting::verdict(&self.bom.cutting)
+        cutting::verdict(&self.bom.cutting, &self.bom.cutting_counted_twice)
     }
 
     /// [`Self::exit_code`] of everything but the machining and stock checks.

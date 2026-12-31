@@ -85,7 +85,8 @@ def sheet_feature_control_frame(name, sheet, view, line, characteristic, toleran
 #   alternatives(["concept", "construction"]) declares tags that represent the same thing
 #     in different detail: parts carrying different ones of them may overlap without a
 #     collision and do not block each other's motion. Show one at a time with saved
-#     views; see buildup() in topic buildup.
+#     views; see buildup() in topic buildup. Name the one that is made in production(),
+#     or the lists count both and validation.production leaves the summary incomplete.
 #   production(tags=["construction", "windows"]) names the parts that are made: the cut
 #     list, hardware, machining, material takeoff (window, CSV/XLSX, report) and the
 #     machine files (BTLx, woodWOP, fabrication CSV) count only parts carrying one of

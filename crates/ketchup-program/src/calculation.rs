@@ -395,6 +395,13 @@ fn verdict(out: &mut String, report: &Report, l: Language) {
                 "nic není nevyhovující, ale obrábění některého dílu není ověřeno podle dílny (workshop()); díly vyjmenuje ketchup-program check --summary.",
             ),
         ),
+        3 if by_production && !report.bom.cutting_counted_twice.is_empty() => (
+            l.says("NEOVERENÉ", "NEOVĚŘENO"),
+            l.says(
+                "nič nie je nevyhovujúce, ale rezný plán počíta niektoré diely viackrát, lebo sa vyrába viac podôb tej istej veci (alternatives()); pozri Upozornenia.",
+                "nic není nevyhovující, ale řezný plán počítá některé díly vícekrát, protože se vyrábí více podob téže věci (alternatives()); viz Upozornění.",
+            ),
+        ),
         3 if by_production => (
             l.says("NEOVERENÉ", "NEOVĚŘENO"),
             l.says(

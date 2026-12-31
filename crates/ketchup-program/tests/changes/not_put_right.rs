@@ -2104,6 +2104,15 @@ fn an_open_thermal_check_or_alternatives_no_longer_stated_are_not_told_as_put_ri
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 
+    // A part of both is made once beside the one that is left.
+    let shared = beam("shared").replace("['shared']", "['simple', 'detailed']");
+    let rows = told(
+        &between(&(stated.clone() + &shared), &(beam("detailed") + &shared)),
+        KIND,
+    );
+    assert_eq!(rows.len(), 1, "{rows:#?}");
+    assert_eq!(rows[0].0, Removed, "{rows:#?}");
+
     let renames = Renames::from([("simple".to_owned(), "plain".to_owned())]);
     let called = |source: &str| report(&source.replace("box('simple'", "box('plain'"));
     let changes = ReportChanges::between(&report(&stated), &renames, &called(&both));

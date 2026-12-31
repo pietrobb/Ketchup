@@ -856,6 +856,7 @@ outside it.
 | `program_condition_failed` | error | `check(condition, message, parts=[...], hint=...)` found a library design problem; evaluation continues and the condition is returned |
 | `loop_overwrites_variable` | warning | a `for` outside the functions gives a variable set before it another value, and a later line, or a function called there, uses what the loop left in it; the message names the variable and the lines. A sum or another value the loop carries on, a variable nothing used before that it sets only in some passes or in a loop left by `break` (a search), and one that starts as `None` are meant and not told; nor is one set again before it is used |
 | `floating_part` | warning | a part touches nothing that rests on z = 0; a foot that was cut away does not rest there, and the message says so where that is not known |
+| `production_counts_alternatives` | warning | parts of more than one representation of `alternatives()` are made, so the cut list, cutting plan, hardware and quote count the same thing more than once; make one of them with `production(tags=…)`. A part that carries the tags of both is made once |
 | `production_tag_unused` | error / warning | no part carries a tag of `production(tags=…)`; an error when therefore nothing is made, a warning when another tag still makes parts |
 | `production_leaves_out_ordered_parts` | warning | bought parts (`designation`) or bars (`cut_length_mm`) carry none of the `production()` tags, so they reach no hardware list or bar schedule; `tag()` them to order them |
 | `expectation_failed` | error | a stated condition (`expect*`) does not hold; the message gives the measured and the required value, for shaped solids that overlap the volume they share |
@@ -927,9 +928,17 @@ So does a wall under 3 mm at a hole (`hole_wall_too_thin`, `opposing_holes_wall_
 part no `workshop(min_wall=…)` is declared for, until it is thicker, a `min_wall` it keeps is
 declared, or `accept_limit()` states it as meant: `validation.thin_walls` counts them and gives
 the first with the measured value, the limit and the place.
+So do parts of `alternatives()` made more than once (`production_counts_alternatives`), until
+`production(tags=…)` names the one that is made, and a tag of `production()` no part carries
+(`production_tag_unused`): `validation.production` gives them as `counted_twice` and
+`unused_tags`, with the parts and what to write. Bought parts and bars `production()` leaves out
+may be meant, so its `not_ordered` names them and they leave the summary as it is.
+So does a `loop_overwrites_variable`, until the loop uses a name of its own or the variable is
+set again after it: `validation.overwritten_variables` counts them and gives the first.
 In a program with `stock()`, `validation.cutting` says `passed`, `failed` or `incomplete`
 and gives the first pieces that fit no declared stock (`unplaced`), each with the reason and,
-for a bar, the measured length and the longest stock.
+for a bar, the measured length and the longest stock. A plan that cuts one thing more than once
+is `incomplete` (exit code 3), and `counted_twice` names the parts.
 In a program with `snap_fit()`, `validation.snap_fit` says `passed`, `failed` or
 `incomplete`, names the tongues that fail with the plastics they would hold in,
 and those not evaluated with what each misses; report section `snap_fit` has the

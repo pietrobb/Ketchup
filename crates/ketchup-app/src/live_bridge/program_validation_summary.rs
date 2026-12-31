@@ -341,9 +341,59 @@ fn thin_walls(report: &Report, model: &ProgramModel) -> Value {
     })
 }
 
-/// Whether the stock the program declares holds every piece, and the pieces it
-/// does not; null when no made part is of a material with `stock()`. Taken from
-/// the plans, so a report that lists only part of its issues hides none.
+/// What the program itself says is wrong or open in what it makes; null without
+/// it. Parts of `alternatives()` made more than once and a tag of `production()`
+/// no part carries are open until they are put right; ordered parts it leaves out
+/// may be meant and nothing can state so, so they are named without a verdict.
+/// Taken from the model, so a report that lists only part of its issues hides none.
+fn production(model: &ProgramModel) -> Value {
+    let issues = ketchup_program::production_issues(model);
+    if issues.is_empty() {
+        return Value::Null;
+    }
+    let (twice, rest): (Vec<_>, Vec<_>) =
+        (issues.iter()).partition(|issue| issue.kind == ketchup_program::ALTERNATIVES_COUNTED);
+    let (unused, left_out): (Vec<_>, Vec<_>) =
+        (rest.into_iter()).partition(|issue| issue.kind == ketchup_program::PRODUCTION_TAG_UNUSED);
+    let open = !twice.is_empty() || !unused.is_empty();
+    let named = |issues: &[&Issue]| {
+        (issues.iter().take(8))
+            .map(|issue| {
+                json!({"found": issue.message, "part_count": issue.parts.len(),
+                    "parts": issue.parts.iter().take(8).collect::<Vec<_>>(), "hint": issue.hint})
+            })
+            .collect::<Vec<_>>()
+    };
+    json!({
+        "state": if open { "incomplete" } else { "not_assessed" },
+        "counted_twice": named(&twice),
+        "unused_tags": named(&unused),
+        "not_ordered": named(&left_out),
+        "details": "program action=report section=issues: production_counts_alternatives, production_tag_unused and production_leaves_out_ordered_parts",
+    })
+}
+
+/// The variables a loop gives another value than the program set, which a later
+/// line then uses; null without one. Whether that is meant is open.
+fn overwritten_variables(report: &Report) -> Value {
+    let found = (report.issues.iter())
+        .filter(|issue| issue.kind == ketchup_program::LOOP_OVERWRITES_VARIABLE)
+        .collect::<Vec<_>>();
+    if found.is_empty() {
+        return Value::Null;
+    }
+    json!({
+        "state": "incomplete",
+        "count": found.len(),
+        "variables": found.iter().take(8)
+            .map(|issue| json!({"found": issue.message, "hint": issue.hint})).collect::<Vec<_>>(),
+    })
+}
+
+/// Whether the stock the program declares holds every piece, the pieces it does
+/// not and those cut more than once for one thing; null when no made part is of a
+/// material with `stock()`. Taken from the plans, so a report that lists only part
+/// of its issues hides none.
 fn cutting_summary(report: &Report) -> Value {
     let state = match report.stock() {
         StockVerdict::None => return Value::Null,
@@ -362,6 +412,8 @@ fn cutting_summary(report: &Report) -> Value {
             "reason": piece.reason, "measured": piece.measured,
         })).collect::<Vec<_>>(),
         "not_tried_count": untried.len(),
+        "counted_twice_count": report.bom.cutting_counted_twice.len(),
+        "counted_twice": report.bom.cutting_counted_twice.iter().take(8).collect::<Vec<_>>(),
         "details": "program action=report section=cutting: every piece on its bar or sheet, and as unplaced each that no stock() of its material holds",
     })
 }
@@ -384,6 +436,8 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
     let floating_parts = floating_parts(report, model);
     let disconnected_groups = disconnected_groups(report, model);
     let thin_walls = thin_walls(report, model);
+    let production = production(model);
+    let overwritten_variables = overwritten_variables(report);
     let cutting = cutting_summary(report);
     let distances = exact.map(|value| &value["distance_measurements_state"]);
     let distance_incomplete = distances.is_some_and(|value| value == "incomplete");
@@ -504,6 +558,8 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
         || floating_parts["state"] == "incomplete"
         || !disconnected_groups.is_null()
         || !thin_walls.is_null()
+        || production["state"] == "incomplete"
+        || !overwritten_variables.is_null()
         || distance_incomplete
         || tools_open
         || cutting["state"] == "incomplete"
@@ -551,6 +607,8 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
         "floating_parts": floating_parts,
         "disconnected_groups": disconnected_groups,
         "thin_walls": thin_walls,
+        "production": production,
+        "overwritten_variables": overwritten_variables,
         "not_assessed": not_assessed
     });
     name_unchecked_travel(&mut summary, model, None);
@@ -1672,6 +1730,142 @@ group('g', [a, b])",
         }
     }
 
+    /// Review run 2049: a beam shown in two ways was laid out twice in the cutting
+    /// plan and told, and both the cutting and the summary passed, unnamed.
+    #[test]
+    fn a_thing_made_in_two_representations_is_no_pass() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let summarized = |source: &str| {
+            let (evaluated, report) =
+                ketchup_program::run("twice.star", source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.issues);
+            let said = summary(&report, &evaluated.model, Some(&exact));
+            // A list cut short does not hide it.
+            let short = summary(&report.first(0, 0), &evaluated.model, Some(&exact));
+            assert_eq!(short["production"], said["production"]);
+            assert_eq!(short["cutting"], said["cutting"]);
+            let planned = (report.bom.cutting.iter())
+                .flat_map(|plan| &plan.layouts)
+                .map(|layout| layout.pieces.len())
+                .sum::<usize>();
+            (said, report.exit_code(), planned)
+        };
+        let beam = |tags: &str, material: &str| {
+            let y = if tags == "detailed" { 500 } else { 0 };
+            format!(
+                "box('beam {tags}', (2000, 100, 200), at = (0, {y}, 0), material = '{material}', tags = '{tags}'.split(' '))\n"
+            )
+        };
+        let stock = "bar_stock('KVH', [6000], kerf = 4)\n";
+        let alternatives = "alternatives(['simple', 'detailed'])\n";
+        let both = beam("simple", "KVH") + &beam("detailed", "KVH") + alternatives;
+        let detailed = "production(tags = ['detailed'])\n";
+        let names = json!(["beam detailed", "beam simple"]);
+
+        let (open, code, planned) = summarized(&format!("{stock}{both}"));
+        assert_eq!((code, planned), (3, 2), "{open:#}");
+        assert_eq!(open["state"], "incomplete", "{open:#}");
+        assert_eq!(open["cutting"]["state"], "incomplete", "{open:#}");
+        assert_eq!(open["cutting"]["counted_twice"], names);
+        assert_eq!(open["cutting"]["unplaced_count"], 0);
+        let twice = &open["production"]["counted_twice"][0];
+        assert_eq!(open["production"]["state"], "incomplete");
+        assert_eq!(twice["parts"], json!(["beam simple", "beam detailed"]));
+        let hint = twice["hint"].as_str().unwrap();
+        assert!(hint.contains("production(tags = [\"detailed\"])"), "{hint}");
+
+        // One of them made, or a part both have.
+        let shared = beam("simple detailed", "KVH") + &beam("detailed", "KVH") + alternatives;
+        for (source, pieces) in [
+            (format!("{stock}{both}{detailed}"), 1),
+            (stock.to_owned() + &shared, 2),
+        ] {
+            let (passed, code, planned) = summarized(&source);
+            assert_eq!((code, planned), (0, pieces), "{source}{passed:#}");
+            assert_eq!(passed["state"], "passed", "{source}{passed:#}");
+            assert_eq!(passed["cutting"]["state"], "passed");
+            assert_eq!(passed["production"], Value::Null);
+        }
+        // Without stock, or with stock for one of them alone, no plan counts it twice.
+        let sketched = beam("simple", "sketch") + &beam("detailed", "KVH") + alternatives;
+        for (source, cutting) in [
+            (both.clone(), Value::Null),
+            (format!("{stock}{sketched}"), json!("passed")),
+        ] {
+            let (open, code, _) = summarized(&source);
+            assert_eq!(open["state"], "incomplete", "{source}{open:#}");
+            assert_eq!(open["production"]["state"], "incomplete");
+            assert_eq!((&open["cutting"]["state"], code), (&cutting, 0), "{open:#}");
+        }
+        // A piece that fits no stock fails it all the same.
+        let long = both.replace("2000", "6500");
+        let (failed, code, _) = summarized(&format!("{stock}{long}"));
+        assert_eq!((&failed["cutting"]["state"], code), (&json!("failed"), 1));
+        assert_eq!(failed["cutting"]["counted_twice_count"], 2);
+    }
+
+    /// A tag of `production()` no part carries leaves unknown whether something is
+    /// missing from what is made; ordered parts left out may be meant.
+    #[test]
+    fn a_production_tag_no_part_carries_is_no_pass() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let summarized = |tags: &str| {
+            let source = format!(
+                "box('post', (100, 100, 2000), tags = ['frame'])
+box('handle', (20, 20, 100), at = (0, 500, 0), attributes = {{'designation': 'H1'}}, tags = ['hardware'])
+production(tags = [{tags}])"
+            );
+            let (evaluated, report) =
+                ketchup_program::run("made.star", &source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.issues);
+            summary(&report, &evaluated.model, Some(&exact))
+        };
+        let open = summarized("'frame', 'hardwear'");
+        assert_eq!(open["state"], "incomplete", "{open:#}");
+        assert_eq!(open["production"]["state"], "incomplete");
+        let found = open["production"]["unused_tags"][0]["found"].as_str();
+        assert!(found.unwrap().contains("hardwear"), "{open:#}");
+
+        let named = summarized("'frame'");
+        assert_eq!(named["state"], "passed", "{named:#}");
+        assert_eq!(named["production"]["state"], "not_assessed");
+        assert_eq!(
+            named["production"]["not_ordered"][0]["parts"],
+            json!(["handle"])
+        );
+
+        let passed = summarized("'frame', 'hardware'");
+        assert_eq!(passed["state"], "passed", "{passed:#}");
+        assert_eq!(passed["production"], Value::Null);
+    }
+
+    /// The README says that a loop that overwrites a variable is reported instead
+    /// of passed; the summary passed it.
+    #[test]
+    fn a_variable_a_loop_overwrites_is_no_pass() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let summarized = |name: &str| {
+            let source = format!(
+                "y = 60
+for x in (0, 30):
+    {name} = 81
+    box('led%d' % x, (2, 2, 5), at = (x, {name}, 0))
+box('rail', (200, 10, 5), at = (0, y - 30, 0))"
+            );
+            let (evaluated, report) =
+                ketchup_program::run("loop.star", &source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.issues);
+            summary(&report, &evaluated.model, Some(&exact))
+        };
+        let open = summarized("y");
+        assert_eq!(open["overwritten_variables"]["count"], 1, "{open:#}");
+        assert_eq!(open["overwritten_variables"]["state"], "incomplete");
+        assert_eq!(open["state"], "incomplete", "{open:#}");
+        let passed = summarized("led_y");
+        assert_eq!(passed["overwritten_variables"], Value::Null);
+        assert_eq!(passed["state"], "passed", "{passed:#}");
+    }
+
     #[test]
     fn an_overloaded_member_fails_the_whole_summary() {
         let source = "load_path(only = ['frame'], carriers = ['deck'])
@@ -1893,6 +2087,7 @@ box('board', (500, 300, 18), at = (1000, {y}, {z}), material = 'OSB 3')"
         assert_eq!((&loads["state"], code), (&json!("passed"), 0), "{loads:#}");
         // The deck shown a second time in other detail weighs nothing more.
         let twice = "alternatives(['sketch', 'frame'])
+production(tags = ['frame', 'deck'])
 self_weight(['frame', 'deck'])
 box('sketch', (500, 300, 18), at = (1000, -100, 2220), material = 'OSB 3', tags = ['sketch'])";
         let (loads, code, _) = summarized_by(bare, 3.0, twice);

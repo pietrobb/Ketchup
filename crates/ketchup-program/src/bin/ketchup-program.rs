@@ -418,6 +418,11 @@ fn summary(model: &ketchup_program::ProgramModel, report: &ketchup_program::Repo
             let parts = &unplaced[..unplaced.len().min(NAMED_PARTS)];
             value["cutting"]["unplaced"] = json!({"count": unplaced.len(), "parts": parts});
         }
+        let twice = &report.bom.cutting_counted_twice;
+        if !twice.is_empty() {
+            let parts = &twice[..twice.len().min(NAMED_PARTS)];
+            value["cutting"]["counted_twice"] = json!({"count": twice.len(), "parts": parts});
+        }
     }
     if !report.unused_overrides.is_empty() {
         value["unused_overrides"] = json!(report.unused_overrides);

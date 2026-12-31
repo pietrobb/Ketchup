@@ -16,11 +16,22 @@ pub(super) struct Alternatives {
     made: BTreeSet<String>,
 }
 
-/// The representations of the set that `parts` are of.
-fn counted<'a>(set: &'a Set, parts: &BTreeSet<&str>) -> Vec<&'a str> {
-    (set.iter())
-        .filter(|(_, of)| of.iter().any(|part| parts.contains(part.as_str())))
-        .map(|(tag, _)| tag.as_str())
+/// The representations of the set that `parts` show one thing more than once in,
+/// as [`crate::validate::shown_twice`] tells it of the model.
+fn counted<'a>(set: &'a Set, parts: &BTreeSet<&str>) -> BTreeSet<&'a str> {
+    let shown: BTreeSet<BTreeSet<&str>> = (parts.iter())
+        .map(|&part| {
+            (set.iter())
+                .filter(|(_, of)| of.contains(part))
+                .map(|(tag, _)| tag.as_str())
+                .collect::<BTreeSet<_>>()
+        })
+        .filter(|of| !of.is_empty())
+        .collect();
+    (shown.iter())
+        .filter(|of| shown.iter().any(|other| other.is_disjoint(of)))
+        .flatten()
+        .copied()
         .collect()
 }
 
@@ -60,7 +71,7 @@ impl Alternatives {
         let twice = |stated: &'_ Self| {
             (stated.sets.iter())
                 .map(|set| counted(set, &still))
-                .find(|tags| tags.len() > 1)
+                .find(|tags| !tags.is_empty())
                 .map(|tags| quoted(&mut tags.into_iter()))
         };
         match twice(there) {

@@ -713,6 +713,49 @@ fn the_command_line_tells_a_piece_no_stock_holds_from_a_pass() {
     }
 }
 
+/// Review run 2049: a beam laid out twice, once for each of its representations,
+/// exited 0 with the verdict "pass".
+#[test]
+fn the_command_line_tells_a_piece_cut_twice_for_one_thing_from_a_pass() {
+    let beam =
+        |tag: &str| format!("box('{tag}', (2000, 100, 200), material = 'KVH', tags = ['{tag}'])\n");
+    let both = format!(
+        "bar_stock('KVH', [6000])\n{}{}alternatives(['simple', 'detailed'])\n",
+        beam("simple"),
+        beam("detailed")
+    );
+    let one = format!("{both}production(tags = ['detailed'])\n");
+    for (source, code, verdict) in [(both, 3, "not_verified"), (one, 0, "pass")] {
+        let file = std::env::temp_dir().join(format!(
+            "ketchup-twice-exit-{}-{code}.star",
+            std::process::id()
+        ));
+        std::fs::write(&file, &source).unwrap();
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_ketchup-program"))
+            .arg("check")
+            .arg(&file)
+            .arg("--summary")
+            .output()
+            .unwrap();
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(output.status.code(), Some(code), "{source}{output:?}");
+        let summary: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(summary["cutting"]["verdict"], verdict, "{summary:#}");
+        let twice = match code {
+            3 => serde_json::json!({"count": 2, "parts": ["detailed", "simple"]}),
+            _ => serde_json::Value::Null,
+        };
+        assert_eq!(summary["cutting"]["counted_twice"], twice, "{summary:#}");
+        let (_, report) = ketchup_program::run("twice.star", &source, &BTreeMap::new()).unwrap();
+        let page = ketchup_program::calculation::document(
+            "twice.star",
+            &report,
+            ketchup_program::calculation::Language::from_code("sk").unwrap(),
+        );
+        assert_eq!(page.contains("(alternatives())"), code == 3, "{source}");
+    }
+}
+
 /// A wall framed at 625 with OSB boards 1250 x 2500, grain up, on the
 /// documented stock with its default kerf 4 and trim 10.
 fn sheathed_wall(length: f64, height: f64, openings: &str) -> String {

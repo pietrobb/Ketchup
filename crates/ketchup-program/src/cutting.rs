@@ -11,7 +11,7 @@ use crate::measured::Measured;
 use crate::model::{Part, ProgramModel};
 use crate::table::{Cell, Table};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Pieces of one stock group beyond this are listed as not planned.
 pub const MAX_PIECES: usize = 5000;
@@ -59,17 +59,43 @@ pub enum StockVerdict {
     Pass,
     /// Some piece fits no declared stock.
     Fail,
-    /// None is known not to fit, but some were past [`MAX_PIECES`].
+    /// None is known not to fit, but some were past [`MAX_PIECES`] or are
+    /// counted more than once ([`counted_twice`]).
     NotVerified,
 }
 
-/// The verdict of the cutting plans `stock()` asks for.
+/// The parts `plans` lay out more than one representation of (`alternatives()`),
+/// so that more is cut than the program makes (review run 2049).
 #[must_use]
-pub fn verdict(plans: &[CuttingPlan]) -> StockVerdict {
+pub fn counted_twice(model: &ProgramModel, plans: &[CuttingPlan]) -> Vec<String> {
+    let planned: BTreeSet<&str> = (plans.iter())
+        .flat_map(|plan| {
+            let placed = plan.layouts.iter().flat_map(|layout| &layout.pieces);
+            (placed.map(|piece| piece.part.as_str()))
+                .chain(plan.unplaced.iter().map(|piece| piece.part.as_str()))
+        })
+        .collect();
+    let twice: BTreeSet<&str> = (model.alternative_tags.iter())
+        .flat_map(|set| {
+            let parts = model.parts.iter();
+            crate::validate::shown_twice(
+                set,
+                parts.filter(|part| planned.contains(part.name.as_str())),
+            )
+        })
+        .map(|part| part.name.as_str())
+        .collect();
+    twice.into_iter().map(str::to_owned).collect()
+}
+
+/// The verdict of the cutting plans `stock()` asks for, of which `twice` are
+/// counted more than once.
+#[must_use]
+pub fn verdict(plans: &[CuttingPlan], twice: &[String]) -> StockVerdict {
     let mut unplaced = plans.iter().flat_map(|plan| &plan.unplaced).peekable();
     if plans.is_empty() {
         StockVerdict::None
-    } else if unplaced.peek().is_none() {
+    } else if unplaced.peek().is_none() && twice.is_empty() {
         StockVerdict::Pass
     } else if unplaced.all(|piece| piece.past_limit) {
         StockVerdict::NotVerified

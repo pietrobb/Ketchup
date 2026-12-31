@@ -25,6 +25,13 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   is `incomplete` and names the part, the wall that is left and its place. Until now it was only a
   warning in the list of issues. A wall that is meant is stated with `accept_limit()`, or with the
   `min_wall` the workshop keeps. It still blocks no edit.
+- A program that makes the same thing in two representations of `alternatives()` no longer passes
+  the validation: the summary is `incomplete`, names the parts and gives the `production()` to
+  write. Where a cutting plan lays out both, `cutting` is `incomplete` too and `ketchup-program
+  check` exits 3. Until now it was only a warning in the list of issues. A part that belongs to
+  both representations is no longer told as counted twice.
+- A tag of `production()` that no part carries, and a loop that overwrites a variable a later line
+  uses, leave the summary `incomplete` too, named there. None of these blocks an edit.
 - A part standing in a free space is no longer told as put right by an edit that only moves or turns
   the space off it. The answer gives where the space was and is, and that no part moved with it.
   Moved together with the stair or the stove it serves, it still tells the part as put right.
