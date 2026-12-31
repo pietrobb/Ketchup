@@ -38,7 +38,14 @@ The musician designed the desk around their own equipment. After assembly, we ad
 > [!NOTE]
 > Ketchup is young and changes quickly. It is usable for the jobs described below, but expect rough edges, and keep copies of important work: the file format can still change between versions. What it does not do yet is listed [near the end](#what-ketchup-does-not-do-yet).
 
-## What's new in 0.7.2
+## What's new in 0.7.3
+
+- **Edits of a program:** the answer to an edit no longer says that a problem was put right when the edit only deleted its check, stated the problem as meant or left nothing to measure. A renamed part keeps its joints, gaps and conditions instead of showing them as removed and added.
+- **Numbers for your AI assistant:** most measured problems, such as a thin wall, a small gap or a blocked motion, give the measured value, its unit and what is required as numbers, before and after an edit.
+- **Notes and descriptions:** copies of a described part, and parts put into a component, still say what they are for. A note you typed stays with its part through Union, Subtract, Trim, Split and the other hand tools.
+- **Free space:** a round or otherwise shaped part is measured on its exact shape, and the answer says how far it has to move to be out of the space.
+
+### Highlights from 0.7.2
 
 - **What you clicked:** a click through a slot, window or large hole says what the opening is. Bought parts, cut ends and parts joined by hand with Union say what they are, and with the side panel folded the answer shows over the model.
 - **Edits of a program:** the answer to an edit no longer says that a problem was put right when its check was only deleted, eased or could not be made. It also tells a changed joint and how much room a part has in its pocket.
@@ -163,7 +170,7 @@ From the same model you get a numbered drawing set (**File → Drawings (PDF, DX
 
 Export a `.ketchup-view` package and send it. **Ketchup Viewer** opens it read-only: your customer can orbit the model, switch your saved scenes, pick a part to see its name, material, size and notes, show your dimensions, measure between points, and add comments with arrows and the camera position, then save them in a small file to send back to you, all without being able to change the geometry. The package carries geometry, materials and notes, not your design history or programs.
 
-On Windows the Viewer is installed with Ketchup and is also available as `Ketchup-Viewer-<version>-Portable.zip`; on a Mac it is a separate `Ketchup-Viewer-<version>-macOS.dmg` download. An Android app and a static web version share its code in `viewer/`. To build and host the web version, follow the [hosting guide](viewer/web/HOSTING.md); it is not included in the 0.7.2 downloads.
+On Windows the Viewer is installed with Ketchup and is also available as `Ketchup-Viewer-<version>-Portable.zip`; on a Mac it is a separate `Ketchup-Viewer-<version>-macOS.dmg` download. An Android app and a static web version share its code in `viewer/`. To build and host the web version, follow the [hosting guide](viewer/web/HOSTING.md); it is not included in the 0.7.3 downloads.
 
 ### Let your AI assistant model it
 
