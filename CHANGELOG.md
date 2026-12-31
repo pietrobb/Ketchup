@@ -5,6 +5,8 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 
 ## Unreleased
 
+## 0.7.3 — 2026-12-31
+
 - A note typed for every copy of a part stays with it after **Union**, **Subtract**, **Trim**,
   **Intersect**, **Split** and **Make Unique**, and a click on a joined body tells the one typed
   for that body. Until now the note was lost.
