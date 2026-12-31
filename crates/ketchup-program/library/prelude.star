@@ -2852,7 +2852,7 @@ def chain_dim(name, points, offset_mm = 0, height_mm = None, tags = None):
 #     only= tag name(s): only parts carrying one of them count (windows over a bed).
 #     ignore= parts that belong in the space. A part whose solid boxes and plain
 #     profiles cannot decide is a free_space_unverified warning, never a pass
-#     (exit code 3); no check measures it: move the part or name it in ignore=.
+#     (exit code 3), until apply or validate measures its exact solid.
 #   free_space(name, size, at, only=None, ignore=[], hint=None)  -> the zone
 #   service_space(part, side, depth, height=None, name=None, hint=None)  -> zone
 #     room in front of a world side ("x-", "x+", "y-", "y+") of the part's box to

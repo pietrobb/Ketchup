@@ -71,6 +71,9 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 - So it is for a part that stands in a space kept free, such as a stair landing or the room in
   front of a stove door: how far it has to move to be out of it, such as 50 mm before an edit and
   20 mm after it.
+- A round or otherwise shaped part in a space kept free is measured on its exact shape, like
+  collisions: one that stands in the space is an error that says how far to move it, and one that
+  stays out of it is no longer a warning. Until now both were told as not decided.
 - So it is for a bar longer than any stock length, such as 6500 mm where the longest is 6000 mm,
   and for a `param()` outside its range. The reason a bar is not in the cutting plan no longer
   says that the trim comes off the stock length: a bar as long as the stock fits.

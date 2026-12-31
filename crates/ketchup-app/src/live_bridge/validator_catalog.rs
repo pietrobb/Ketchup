@@ -22,7 +22,7 @@ pub(super) fn catalog() -> Value {
     validators.extend([
         json!({
             "id":"program_geometry", "kind":"program_default",
-            "checks":"Native geometry, collisions, near gaps and declared expectations including minimum distances of every program part, shown or hidden (exact_collisions.hidden_parts names the hidden ones), motions stated by expect_motion() over their whole travel, and declared joint/machining rules.",
+            "checks":"Native geometry, collisions, near gaps and declared expectations including minimum distances of every program part, shown or hidden (exact_collisions.hidden_parts names the hidden ones), motions stated by expect_motion() over their whole travel, parts that reach into a space kept free by keep_clear() or free_space(), and declared joint/machining rules.",
             "required_inputs":["A document owned by a program; declare expectations for intended dimensions/distances."],
             "run":{"tool":"program", "arguments":{"action":"validate"}},
             "result_path":"result.validation", "requires_program":true,

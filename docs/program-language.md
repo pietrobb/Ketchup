@@ -37,8 +37,8 @@ the declared `workshop()` (`workshop_tools` in the summary names the parts, also
 `workshop()` gives no `min_wall`), a load reaches no
 member (`statics_verdict` in the summary), a bought part's STEP file is not read
 (`import_unread`) or a condition the program states is still open (`motion_unverified`,
-`expectation_unverified`, `joint_unverified`: this command measures no exact solids, the window and
-`program_check` do; `free_space_unverified`, which no check measures), while `ok` only says that no error was found; 2 when the program cannot be evaluated, when evaluating it and its
+`expectation_unverified`, `joint_unverified`, `free_space_unverified`: this command measures no
+exact solids, the window and `program_check` do), while `ok` only says that no error was found; 2 when the program cannot be evaluated, when evaluating it and its
 checks take longer than 60 s together (`time_limit`; the error names the usual causes,
 loops and many parts close together, and what to change), or
 not as asked: a `--set` name the program has no `param()` of is listed in
@@ -844,8 +844,8 @@ outside it.
 | `accepted_limit_unused` | warning | an `accept_limit()` matches no finding: the part keeps the limit now, or the operations, kind, side or face are not those of the warning |
 | `joint_without_contact` | error | a joint connects parts whose finished solids are further apart than its `max_gap`, with the measured gap; `at least` marks the gap of their boxes, given while cut or shaped solids are not measured: they may be further apart |
 | `joint_unverified` | warning | the boxes of the joined parts are within its `max_gap`, but a cut, boolean or shape may leave their solids further apart and they were not measured; never a pass (exit code 3), and no reason to move the parts: apply or validate in the window measures them |
-| `free_space_occupied` | error | a part reaches into a space of `keep_clear()`, `free_space()` or a helper built on them; the message gives the overlap of their boxes, `measured` the shortest way out. Holes, pockets and cuts too small to empty that overlap do not excuse the part |
-| `free_space_unverified` | warning | the box of a part reaches into such a space, but its shape, holes or cuts may leave the space free; never a pass (exit code 3). No check measures it, also not in the window: move the part, or name it in `ignore=` if it belongs there |
+| `free_space_occupied` | error | a part reaches into a space of `keep_clear()`, `free_space()` or a helper built on them; the message gives the overlap of their boxes, `measured` the shortest way out, `at_most` for a part that does not fill its box. Holes, pockets and cuts too small to empty that overlap do not excuse the part. A round or shaped part is measured on its exact solid; the message then gives the volume it has in the space |
+| `free_space_unverified` | warning | the box of a part reaches into such a space, but its shape, holes or cuts may leave the space free; never a pass (exit code 3), and no reason to move the part: apply or validate in the window and `program_check` measure its solid, which makes it `free_space_occupied` or no issue. It stays open where that check did not finish (the hint says why) or the part's STEP file is not read |
 | `param_out_of_range` | error | a parameter's default is outside its `min`/`max`, or an override is, or has a fraction for a `whole=True` count: that override is not used, the default is |
 | `cutting_unplaced` | warning | a made part fits none of the `bar_stock()` or `sheet_stock()` of its material, its grain runs through its thickness, or it is past the first 5000 pieces of one stock: no cutting plan lays it out |
 | `program_condition_failed` | error | `check(condition, message, parts=[...], hint=...)` found a library design problem; evaluation continues and the condition is returned |

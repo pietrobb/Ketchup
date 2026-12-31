@@ -101,6 +101,7 @@ pub fn apply_exact_pairs(
                 && [
                     ketchup_program::expect::EXPECTATION_UNVERIFIED,
                     ketchup_program::JOINT_UNVERIFIED,
+                    ketchup_program::clearance::FREE_SPACE_UNVERIFIED,
                 ]
                 .contains(&issue.kind)
                 && issue.hint == ketchup_program::expect::MEASURE_THE_SOLIDS)
@@ -152,8 +153,8 @@ pub fn exact_check_past_deadline(
     .0
 }
 
-/// Automatic exact checks for non-box contacts, declared distances and stated
-/// motion conditions.
+/// Automatic exact checks for non-box contacts, declared distances, stated
+/// motion conditions and parts near a free space.
 pub fn verify_rule_program_exact(
     snapshot: &Snapshot,
     model: &ProgramModel,
@@ -291,7 +292,7 @@ fn verify_candidates(
     candidates: BTreeSet<String>,
     baseline: Option<&ExactBaseline>,
 ) -> (Option<Value>, Option<ExactBaseline>) {
-    if candidates.is_empty() && model.motion_conditions.is_empty() {
+    if candidates.is_empty() && !ketchup_program::needs_exact_check(model) {
         return (None, None);
     }
     let cancel = CancelToken::from(Arc::clone(&cancelled));
@@ -412,6 +413,17 @@ fn verify_candidates(
     summary["measured_part_count"] = json!(checked.len());
     summary["kept_part_count"] = json!(kept.len());
     name_hidden(&mut summary, &hidden);
+    if let Some(spaces) = crate::collision::settle_free_spaces(
+        snapshot,
+        model,
+        report,
+        container,
+        worker_path.clone(),
+        deadline,
+        &cancelled,
+    ) {
+        summary["free_spaces"] = spaces;
+    }
     if let Some(motions) = crate::collision::settle_motion_conditions(
         snapshot,
         model,

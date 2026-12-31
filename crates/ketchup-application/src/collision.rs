@@ -52,6 +52,9 @@ pub use motion_program::{ProgramMotionCheck, verify_rule_program_motion};
 #[path = "collision_motion_conditions.rs"]
 mod motion_conditions;
 pub(crate) use motion_conditions::settle_motion_conditions;
+#[path = "collision_free_spaces.rs"]
+mod free_spaces;
+pub(crate) use free_spaces::settle_free_spaces;
 #[path = "collision_assembly.rs"]
 mod assembly;
 pub use assembly::verify_rule_program_assembly;
