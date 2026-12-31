@@ -2783,6 +2783,8 @@ fn a_part_a_moved_free_space_leaves_is_not_told_as_moved_out_of_it() {
         let wide = 4000 - x;
         format!("box('floor', ({wide}, 5000, {thick}), at=({x}, -1000, -{thick}), grounded=True)\n")
     };
+    // Its middle is that of a landing of 900 x 700 at (0, 0).
+    let mat = |at: &str| format!("box('mat', (2900, 2700, 100), at=({at}, -100), grounded=True)\n");
     let (stair, whole) = (("900, 3000", 0), ("900, 900", 0));
     let before = program(850, stair, whole, "");
     let with_floor = program(850, stair, whole, &floor(-1000, 100));
@@ -2914,6 +2916,56 @@ fn a_part_a_moved_free_space_leaves_is_not_told_as_moved_out_of_it() {
                 &floor(-1000, 100).replace("(5000,", "(4800,"),
             ),
             turned.clone(),
+        ),
+        // Review run 2037: a part moved by as much as one corner of a space that
+        // did not move as one.
+        (
+            "only the space turned, a part elsewhere moved as one corner of it",
+            &program(850, stair, ("900, 700", 0), &chair(0)),
+            program(850, stair, ("700, 900", 0), &chair(-200)),
+            turned.clone(),
+        ),
+        (
+            "only the space turned, the floor under it moved as one corner of it",
+            &program(850, stair, ("900, 700", 0), &floor(-1000, 100)),
+            program(
+                850,
+                stair,
+                ("700, 900", 0),
+                &floor(-1000, 100).replace("at=(-1000,", "at=(-1200,"),
+            ),
+            turned.clone(),
+        ),
+        (
+            "only the space turned, the floor under it moved as the middle of it",
+            &program(850, stair, ("900, 700", 0), &mat("-1000, -1000")),
+            program(850, stair, ("700, 900", 0), &mat("-1100, -900")),
+            turned.clone(),
+        ),
+        (
+            "only the space turned, the stair moved back by as much",
+            &program(850, stair, ("900, 700", 0), "").replace("at=(0, 900, 0)", "at=(0, 700, 0)"),
+            program(850, stair, ("700, 900", 0), ""),
+            turned.clone(),
+        ),
+        (
+            "only the space moved, and is bigger, a part elsewhere moved as one corner of it",
+            &with_chair,
+            program(850, stair, ("1000, 900", -200), &chair(-200)),
+            left("from (-200, 0, 0) to (800, 900, 2000)"),
+        ),
+        (
+            "the stair moved back with it, and both are narrower",
+            &program(850, stair, ("900, 700", 0), "").replace("at=(0, 900, 0)", "at=(0, 700, 0)"),
+            program(850, ("700, 3000", 0), ("700, 900", 0), ""),
+            None,
+        ),
+        (
+            "the stair turned with a space that is not square",
+            &program(850, stair, ("900, 700", 0), "").replace("at=(0, 900, 0)", "at=(0, 700, 0)"),
+            program(850, ("3000, 900", -3000), ("700, 900", 0), "")
+                .replace("at=(-3000, 900, 0)", "at=(-3000, 0, 0)"),
+            None,
         ),
         (
             "the stair turned with it",

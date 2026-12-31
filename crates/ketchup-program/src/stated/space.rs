@@ -33,16 +33,8 @@ impl Kept {
 
     /// Whether it holds the space as it was, where it was.
     fn covers(&self, was: &Self) -> bool {
-        let zone = self.zone.obb();
         self.stands_as(was)
-            || (fills_its_box(&self.zone)
-                && was.zone.obb().corners().iter().all(|corner| {
-                    (zone.axes.iter().zip(zone.half)).all(|(axis, half)| {
-                        let along: f64 =
-                            (0..3).map(|i| (corner[i] - zone.centre[i]) * axis[i]).sum();
-                        along.abs() <= half + CONTACT_FIT_MM
-                    })
-                }))
+            || (fills_its_box(&self.zone) && holds(&self.zone.obb(), was.zone.obb().corners()))
     }
 
     /// Whether both count the same parts.
@@ -307,9 +299,10 @@ impl Spaces {
     }
 }
 
-/// Whether all of a part, or the side of it against the space, moved as a corner
-/// of the space did. Such a side may also have been made wider or narrower with
-/// the space: each corner of it then goes with one of the space in line with it.
+/// Whether all of a part moved as all of the space did, or the side of it against
+/// the space as a corner of one that holds its old size. Such a side may also have
+/// been made wider or narrower with the space: each corner of it then goes with
+/// one of the space in line with it.
 fn carried(zone_was: &Obb, zone_is: &Obb, part_was: &Obb, part_is: &Obb) -> bool {
     let turn = turn_between(&zone_was.axes, &zone_is.axes);
     let anchors = zone_was.corners().into_iter().zip(zone_is.corners());
@@ -334,14 +327,26 @@ fn carried(zone_was: &Obb, zone_is: &Obb, part_was: &Obb, part_is: &Obb) -> bool
             (anchors.clone()).any(|(from, to)| in_line(corner, from) && goes(corner, from, to))
         })
     };
+    // One corner does not tell where a space went that did not move as one
+    // (review run 2037).
+    let space_as_one = (anchors.clone()).all(|(from, to)| {
+        (anchors.clone()).all(|(was, is)| same_point(put(was, from, to, &turn), is))
+    });
+    let as_wide =
+        (zone_is.half.iter().zip(zone_was.half)).all(|(is, was)| *is >= was - CONTACT_FIT_MM);
     let side_went = |axis: usize, side: usize| {
         let corners: Vec<_> = (0..8).filter(|corner| corner >> axis & 1 == side).collect();
         (corners.iter()).any(|&corner| !same_point(was[corner], is[corner]))
-            && (as_one(&corners) || resized(&corners))
+            && (if as_one(&corners) {
+                as_wide
+            } else {
+                resized(&corners)
+            })
             && lies_against(part_was, axis, side, zone_was)
             && lies_against(part_is, axis, side, zone_is)
     };
-    as_one(&[0, 1, 2, 3, 4, 5, 6, 7]) || (0..3).any(|axis| (0..2).any(|side| side_went(axis, side)))
+    (space_as_one && as_one(&[0, 1, 2, 3, 4, 5, 6, 7]))
+        || (0..3).any(|axis| (0..2).any(|side| side_went(axis, side)))
 }
 
 /// Whether all of a part made a quarter or a half turn with the space, written
@@ -353,11 +358,25 @@ fn turned(zone_was: &Obb, zone_is: &Obb, part_was: &Obb, part_is: &Obb) -> bool 
         .iter()
         .any(|axes| {
             let turn = turn_between(&zone_was.axes, axes);
-            part_was.corners().into_iter().all(|corner| {
-                let to = put(corner, zone_was.centre, zone_is.centre, &turn);
-                part_is.corners().into_iter().any(|is| same_point(to, is))
-            })
+            let to = |corner| put(corner, zone_was.centre, zone_is.centre, &turn);
+            holds(zone_is, zone_was.corners().map(to))
+                && (part_was.corners().into_iter()).all(|corner| {
+                    part_is
+                        .corners()
+                        .iter()
+                        .any(|is| same_point(to(corner), *is))
+                })
         })
+}
+
+/// Whether all of `points` are in the box.
+fn holds(zone: &Obb, points: [[f64; 3]; 8]) -> bool {
+    points.iter().all(|point| {
+        (zone.axes.iter().zip(zone.half)).all(|(axis, half)| {
+            let along: f64 = (0..3).map(|i| (point[i] - zone.centre[i]) * axis[i]).sum();
+            along.abs() <= half + CONTACT_FIT_MM
+        })
+    })
 }
 
 /// Whether the side of a box, and not only an edge of it, touches the space.
