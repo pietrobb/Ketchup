@@ -250,6 +250,48 @@ fn near_gaps(report: &Report) -> Value {
     })
 }
 
+/// The parts that touch nothing held or standing on the floor, each with the
+/// nearest part within 20 mm that does; null without one. Whether each is a slip
+/// or meant is open until it is held or stated to be.
+fn floating_parts(report: &Report) -> Value {
+    let floating = (report.issues.iter())
+        .filter(|issue| issue.kind == "floating_part")
+        .collect::<Vec<_>>();
+    if floating.is_empty() {
+        return Value::Null;
+    }
+    let names = (floating.iter())
+        .flat_map(|issue| issue.parts.iter().map(String::as_str))
+        .collect::<BTreeSet<_>>();
+    let nearest = |part: &str| {
+        (report.relations.iter())
+            .filter_map(|relation| {
+                let [a, b] = relation.parts.each_ref().map(String::as_str);
+                let other = if a == part {
+                    b
+                } else if b == part {
+                    a
+                } else {
+                    return None;
+                };
+                let gap = relation.gap_mm.filter(|_| !names.contains(other))?;
+                Some((gap, other, relation.approx))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(gap, other, approx)| json!({"part": other, "gap_mm": gap, "approx": approx}))
+    };
+    json!({
+        "state": "incomplete",
+        "count": names.len(),
+        "parts": floating.iter().take(8).map(|issue| json!({
+            "part": issue.parts.first(), "found": issue.message, "where_mm": issue.where_mm,
+            "nearest": issue.parts.first().and_then(|part| nearest(part)),
+        })).collect::<Vec<_>>(),
+        "missing": "What holds these parts: move each onto a part that is held, connect it with a joint(), or state with grounded=True that something outside the program holds it.",
+        "details": "program action=report section=issues: every floating_part with its place; section=relations: how far it is from its neighbours",
+    })
+}
+
 /// Whether the stock the program declares holds every piece, and the pieces it
 /// does not; null when no made part is of a material with `stock()`. Taken from
 /// the plans, so a report that lists only part of its issues hides none.
@@ -290,6 +332,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
     let thermal = thermal_summary(report, model);
     let snap_fit = snap_fit_summary(report, model);
     let near_gaps = near_gaps(report);
+    let floating_parts = floating_parts(report);
     let cutting = cutting_summary(report);
     let distances = exact.map(|value| &value["distance_measurements_state"]);
     let distance_incomplete = distances.is_some_and(|value| value == "incomplete");
@@ -404,6 +447,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
         || partial
         || unverified
         || !near_gaps.is_null()
+        || !floating_parts.is_null()
         || distance_incomplete
         || tools_open
         || cutting["state"] == "incomplete"
@@ -448,6 +492,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
         "thermal": thermal,
         "snap_fit": snap_fit,
         "near_gaps": near_gaps,
+        "floating_parts": floating_parts,
         "not_assessed": not_assessed
     });
     name_unchecked_travel(&mut summary, model, None);
@@ -523,8 +568,7 @@ mod tests {
     /// or whose checks stopped, neither passes nor passes the declared intent.
     #[test]
     fn a_shortened_or_unchecked_report_never_passes() {
-        let source =
-            "a=box('a',(10,10,10))\nb=box('b',(10,10,10),at=(0,0,660))\nexpect_gap(a,b,650)";
+        let source = "a=box('a',(10,10,10))\nb=box('b',(10,10,10),at=(0,0,660),grounded=True)\nexpect_gap(a,b,650)";
         let (evaluated, report) =
             ketchup_program::run("apart.star", source, &BTreeMap::new()).unwrap();
         let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
@@ -1216,7 +1260,7 @@ snap_fit('lid', clip, root = (0, 0, 4), tip = (0, 9.6, 4), bend = (1, 0, 0), def
         assert_eq!(state("import_unread", Warning), "incomplete");
         assert_eq!(state("member_not_carried", Warning), "incomplete");
         assert_eq!(state("member_not_carried", Error), "failed");
-        assert_eq!(state("floating_part", Warning), "passed");
+        assert_eq!(state("floating_part", Warning), "incomplete");
     }
 
     /// Review run 1869: a gap of 0.4 mm left the summary incomplete while it was
@@ -1283,6 +1327,53 @@ shelf = box('shelf', (100, 50, 20), at = ({x}, 0, 100), grounded = True)
         assert_eq!(many["near_gaps"]["count"], 100);
         assert_eq!(many["near_gaps"]["more_left_out"], true);
         assert_eq!(many["near_gaps"]["pairs"].as_array().unwrap().len(), 8);
+    }
+
+    /// Review run 2042: a shelf 0.5 mm off its only support left the summary
+    /// incomplete, and one 5 mm off passed it, unnamed.
+    #[test]
+    fn a_part_that_hangs_in_the_air_is_no_pass_however_far_its_support_is() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let summarized = |x: f64, rest: &str| {
+            let source = format!(
+                "post = box('post', (50, 50, 500), grounded = True)
+shelf = box('shelf', (100, 50, 20), at = ({x}, 0, 100){rest}"
+            );
+            let (evaluated, report) =
+                ketchup_program::run("shelf.star", &source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.issues);
+            let kinds = (report.issues.iter())
+                .map(|issue| issue.kind)
+                .collect::<Vec<_>>();
+            (summary(&report, &evaluated.model, Some(&exact)), kinds)
+        };
+        let states = [50.5, 55.0, 500.0].map(|x| summarized(x, ")").0["state"].clone());
+        assert_eq!(states, ["incomplete"; 3]);
+        for (x, near, gap) in [
+            (50.5, true, json!(0.5)),
+            (55.0, false, json!(5.0)),
+            (500.0, false, Value::Null),
+        ] {
+            let (open, kinds) = summarized(x, ")");
+            assert!(kinds.contains(&"floating_part"), "{x}: {kinds:?}");
+            assert_eq!(kinds.contains(&"near_gap"), near, "{x}: {kinds:?}");
+            assert_eq!(open["state"], "incomplete", "{x}: {open:#}");
+            let floating = &open["floating_parts"];
+            assert_eq!(floating["count"], 1, "{x}: {open:#}");
+            assert_eq!(floating["parts"][0]["part"], "shelf");
+            assert_eq!(floating["parts"][0]["nearest"]["gap_mm"], gap, "{open:#}");
+        }
+        // Resting against it, joined to it or stated as held.
+        for (x, rest) in [
+            (50.0, ")"),
+            (55.0, ")\njoint(post, shelf, kind = 'screw', max_gap = 5)"),
+            (55.0, ", grounded = True)"),
+        ] {
+            let (passed, kinds) = summarized(x, rest);
+            assert_eq!(kinds, Vec::<&str>::new(), "{rest}");
+            assert_eq!(passed["state"], "passed", "{rest}{passed:#}");
+            assert_eq!(passed["floating_parts"], Value::Null);
+        }
     }
 
     #[test]

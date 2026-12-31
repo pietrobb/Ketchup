@@ -912,6 +912,9 @@ and the ranges of it that were checked.
 A measured `near_gap` leaves the summary `incomplete` until the gap is closed or
 stated as meant; `validation.near_gaps` counts them and gives the first pairs
 with the gap, the limit and the place. The issue stays a warning and blocks no edit.
+So does a `floating_part`, until the part touches or is joined to one that is held, or
+`grounded=True` states that it is: `validation.floating_parts` counts them and gives the
+first with the place and, where one is within 20 mm, the nearest held part and the gap to it.
 In a program with `stock()`, `validation.cutting` says `passed`, `failed` or `incomplete`
 and gives the first pieces that fit no declared stock (`unplaced`), each with the reason and,
 for a bar, the measured length and the longest stock.

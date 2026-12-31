@@ -9,6 +9,10 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   `bar_stock("KVH", [6000])`, no longer passes the validation: the summary is `failed` and names the
   part, its length and the longest stock, and `ketchup-program check` exits 1. Until now it was only
   a warning in the list of issues. It still blocks no edit.
+- A program with a part that hangs in the air no longer passes the validation: the summary is
+  `incomplete` and names the part, its place and the nearest held part within 20 mm. Until now a
+  shelf 0.5 mm off its post was named there and one 5 mm off passed. A part held by something
+  outside the program is stated with `grounded=True`. It still blocks no edit.
 - A note typed for every copy of a part stays with it after **Union**, **Subtract**, **Trim**,
   **Intersect**, **Split** and **Make Unique**, and a click on a joined body tells the one typed
   for that body. Until now the note was lost.

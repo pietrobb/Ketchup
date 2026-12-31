@@ -5,7 +5,7 @@ use super::*;
 fn queued_validation_returns_native_distance_without_changing_the_document() {
     let (mut app, mut bridge) = setup();
     app.new_document();
-    let source = RuleProgramSource { variants: Default::default(), file_name: "readonly.star".into(), source: "a=box('a',(100,100,18))\nhole(a,'z+',at=(50,50),diameter=8,depth=12)\nb=box('b',(100,100,18),at=(0,0,668))\nexpect_gap(a,b,650)".into(), overrides: BTreeMap::new() };
+    let source = RuleProgramSource { variants: Default::default(), file_name: "readonly.star".into(), source: "a=box('a',(100,100,18))\nhole(a,'z+',at=(50,50),diameter=8,depth=12)\nb=box('b',(100,100,18),at=(0,0,668),grounded=True)\nexpect_gap(a,b,650)".into(), overrides: BTreeMap::new() };
     app.apply_program_source(source.clone(), false).unwrap();
     let before = app.document.current();
     let history = (app.undo_step_count(), app.redo_step_count());
