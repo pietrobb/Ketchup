@@ -2368,7 +2368,7 @@ joint('deck tie', 'deck b', kind='screw')
 }
 
 /// A deck of two sheets tied into one, screwed to two beams.
-const DECK: &str = "load_path(only=['frame'], carriers=['pad'])
+pub(super) const DECK: &str = "load_path(only=['frame'], carriers=['pad'])
 area_load('point', kind='imposed', kn_m2=560, on=['pad'], source='test')
 timber_design({'GL24h': 'GL24h'})
 box('post a', (100, 80, 2000), material='GL24h', grounded=True)
@@ -2389,7 +2389,8 @@ joint('deck a', 'beam 2', kind='screw')
 joint('deck b', 'beam 2', kind='screw')
 ";
 /// A pin the deck turns about.
-const NUB: &str = "box('nub', (10, 10, 10), at=(4000, 35, 2422), material='GL24h', grounded=True)
+pub(super) const NUB: &str =
+    "box('nub', (10, 10, 10), at=(4000, 35, 2422), material='GL24h', grounded=True)
 joint('deck b', 'nub', kind='screw')
 ";
 /// Walls that hold the deck at both ends.

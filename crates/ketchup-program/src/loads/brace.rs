@@ -1,5 +1,6 @@
 //! The parts holding a member sideways and how their paths to the ground hold it.
 
+use crate::measured::Measured;
 use crate::model::ProgramModel;
 use serde::{Deserialize, Serialize};
 
@@ -89,6 +90,10 @@ pub struct IgnoredBracing {
     /// member for that reason, which is told once, of the first of them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub other_sheets: Vec<String>,
+    /// How far apart the anchors of a diaphragm hold it, against the depth of the
+    /// member; `None` for a reason no one number decides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measured: Option<Measured>,
 }
 
 impl IgnoredBracing {
@@ -98,6 +103,7 @@ impl IgnoredBracing {
             reason,
             hint,
             other_sheets: Vec::new(),
+            measured: None,
         }
     }
 }

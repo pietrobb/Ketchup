@@ -1,5 +1,6 @@
 //! What a check measured and what it asks for, read by key alone: no sentence
 //! of an issue or of a change is taken apart (review run 2012).
+use super::not_put_right::{DECK, NUB};
 use super::{between, measured, report};
 use ketchup_program::{ExactPair, Report, ReportChanges, changes::Renames, run};
 use serde_json::{Value, json};
@@ -24,6 +25,28 @@ fn change(changes: &ReportChanges, kind: &str) -> Value {
 
 fn mm(value: f64, comparison: &str, limit: f64) -> Value {
     json!({"value": value, "unit": "mm", "required": {"comparison": comparison, "value": limit}})
+}
+
+/// A beam 400 mm deep braced by a batten to a grounded block `height` mm tall, which
+/// stands on a grounded stand.
+fn anchored(height: f64) -> String {
+    let under = 2400.0 - height;
+    format!(
+        "load_path(only=['frame'], carriers=['pad'])
+area_load('point', kind='imposed', kn_m2=560, on=['pad'], source='test')
+timber_design({{'GL24h': 'GL24h'}})
+box('post a', (100, 80, 2000), material='GL24h', grounded=True)
+box('post b', (100, 80, 2000), at=(5800, 0, 0), material='GL24h', grounded=True)
+box('beam', (5900, 80, 400), at=(0, 0, 2000), material='GL24h', tags=['frame'])
+box('pad', (300, 80, 50), at=(2800, 0, 2400), material='GL24h', tags=['pad'])
+block = box('block', (50, 10, {height}), at=(500, 1000, {under}), material='GL24h', grounded=True)
+box('batten', (50, 1100, 50), at=(500, 0, 2400), material='GL24h')
+joint('batten', 'block', kind='screw')
+joint('batten', 'beam', kind='screw')
+box('stand', (5900, 600, {under}), at=(0, 800, 0), material='GL24h', grounded=True)
+joint('block', 'stand', kind='screw')
+"
+    )
 }
 
 /// Each: the kind, the program before and after an edit that leaves the issue
@@ -79,6 +102,19 @@ fn an_issue_and_its_change_give_the_measured_value_and_the_limit_as_numbers() {
     };
     let width = |declared: &str| {
         format!("param('width', {declared})\nbox('block', (10, 10, 10), grounded=True)\n")
+    };
+    let rim = |x: f64| {
+        format!(
+            "p = box('plate', (200, 100, 18), grounded=True)\nhole(p, 'z+', at=({x}, 50), diameter=8, depth=5, id='bore')\n"
+        )
+    };
+    let pinned = |width: f64| {
+        let nub = NUB.replace("(10, 10, 10)", &format!("({width}, 10, 10)"));
+        // Of beam 2 alone: the nub lies within the width of the other beam.
+        let deck: String = (DECK.split_inclusive('\n'))
+            .filter(|line| !line.ends_with("'beam', kind='screw')\n"))
+            .collect();
+        format!("{deck}{nub}diaphragm(['deck'], anchored_to=['nub'])\n")
     };
     let gap = |value: f64| {
         let mut gap = mm(value, "==", 3.0);
@@ -169,6 +205,27 @@ fn an_issue_and_its_change_give_the_measured_value_and_the_limit_as_numbers() {
             width("7, min=10, max=20"),
             mm(5.0, ">=", 10.0),
             mm(7.0, ">=", 10.0),
+        ),
+        (
+            "hole_outside_face",
+            rim(2.0),
+            rim(3.5),
+            mm(2.0, "<=", 0.0),
+            mm(0.5, "<=", 0.0),
+        ),
+        (
+            "anchorage_small",
+            anchored(10.0),
+            anchored(100.0),
+            mm(10.0, ">=", 400.0),
+            mm(100.0, ">=", 400.0),
+        ),
+        (
+            "declared_bracing_ignored",
+            pinned(10.0),
+            pinned(20.0),
+            mm(14.142, ">=", 400.0),
+            mm(22.361, ">=", 400.0),
         ),
     ] {
         assert_eq!(issue(&report(&before), kind)["measured"], was, "{kind}");
@@ -466,4 +523,100 @@ fn a_param_out_of_its_range_gives_its_value_and_the_end_it_passes() {
     assert_eq!(row["change"], "not_comparable", "{row:#}");
     assert_eq!(row["measured_before"], mm(80.0, "<=", 50.0));
     assert_eq!(row["measured_after"], json!({"value": 80.0, "unit": "mm"}));
+}
+
+/// Review run 2020: the size of an anchorage across the member and the depth it has to
+/// reach. As deep as the member as told, it is not small; cut, it is at most its box.
+#[test]
+fn an_anchorage_gives_its_size_across_the_member_and_the_depth_it_has_to_reach() {
+    let kind = "anchorage_small";
+    let told = issue(&report(&anchored(399.99)), kind);
+    assert_eq!(told["measured"], mm(399.99, ">=", 400.0));
+    let message = told["message"].as_str().unwrap();
+    assert!(
+        message.contains("is 399.99 mm") && message.contains("(400 mm)"),
+        "{message}"
+    );
+    assert!(
+        told["hint"].as_str().unwrap().contains("at least 400 mm"),
+        "{told:#}"
+    );
+    for height in [399.9998, 400.0] {
+        let whole = report(&anchored(height));
+        assert!(whole.issues.iter().all(|issue| issue.kind != kind));
+    }
+    let bored = report(&format!(
+        "{}hole(block, 'x+', at=(5, 50), diameter=4, depth=10)\n",
+        anchored(100.0)
+    ));
+    let mut at_most = mm(100.0, ">=", 400.0);
+    at_most["bound"] = json!("at_most");
+    assert_eq!(issue(&bored, kind)["measured"], at_most);
+}
+
+/// A diaphragm that turns about its anchors gives how far apart they hold it, to a
+/// `brace()` by one of its sheets too; no number tells why another holds nothing.
+#[test]
+fn a_diaphragm_gives_how_far_apart_its_anchors_hold_it_only_where_that_decides() {
+    let numbers = |source: &str, reason: &str| -> Vec<Value> {
+        let told = serde_json::to_value(report(source)).unwrap();
+        (told["issues"].as_array().unwrap().iter())
+            .filter(|issue| issue["kind"] == "declared_bracing_ignored")
+            .filter(|issue| issue["message"].as_str().unwrap().contains(reason))
+            .map(|issue| issue["measured"].clone())
+            .collect()
+    };
+    let pinned = format!(
+        "{DECK}{NUB}diaphragm(['deck'], anchored_to=['nub'])\nbrace(['beam 2'], by=['deck a'], edge='top')\n"
+    );
+    let spread = mm(14.142, ">=", 400.0);
+    let braced = numbers(&pinned, "is a sheet of a diaphragm()");
+    assert!(matches!(&braced[..], [one] if *one == spread), "{braced:?}");
+    let all = numbers(&pinned, "so it turns about them");
+    assert!(
+        all.len() >= 2 && all.iter().all(|one| *one == spread),
+        "{all:?}"
+    );
+    let loose = pinned.replace("2422), material='GL24h', grounded=True)", "2422))");
+    let all = numbers(&loose, "is not declared grounded");
+    assert!(!all.is_empty() && all.iter().all(Value::is_null), "{all:?}");
+}
+
+/// How far the rim goes past the end of the face it goes past most, along the round of
+/// a round face; a rim that keeps to the face is no issue, also across its seam.
+#[test]
+fn a_hole_off_its_face_gives_how_far_its_rim_goes_past_the_edge() {
+    let kind = "hole_outside_face";
+    let bored = |at: &str| {
+        report(&format!(
+            "p = box('plate', (200, 100, 18), grounded=True)\nhole(p, 'z+', at={at}, diameter=8, depth=5)\n"
+        ))
+    };
+    assert_eq!(
+        issue(&bored("(199, 97)"), kind)["measured"],
+        mm(3.0, "<=", 0.0)
+    );
+    assert!(bored("(196, 96)").issues.iter().all(|one| one.kind != kind));
+
+    let round = |angle: f64, at: &str| {
+        report(&format!(
+            "p = revolve('p', profile=[(0, 0), (50, 0), (50, 100), (0, 100)], axis=[(0, 0), (0, 1)], angle={angle}, grounded=True)\nside = [f for f in faces(p) if f.kind == 'cylindrical'][0]\nhole(p, side, at={at}, diameter=8, depth=5)\n"
+        ))
+    };
+    for (at, angle) in [("(2, 50)", 2.0_f64), ("(358, 50)", -2.0), ("(88, 50)", 2.0)] {
+        let past = issue(&round(90.0, at), kind);
+        let along = 4.0 - angle.to_radians() * 50.0;
+        let told = past["measured"]["value"].as_f64().unwrap();
+        assert!((told - along).abs() <= 0.001, "{at} {past:#}");
+    }
+    assert_eq!(
+        issue(&round(360.0, "(180, 98)"), kind)["measured"],
+        mm(2.0, "<=", 0.0)
+    );
+    let seam = round(360.0, "(0, 50)");
+    assert!(
+        seam.issues.iter().all(|one| one.kind != kind),
+        "{:?}",
+        seam.issues
+    );
 }
