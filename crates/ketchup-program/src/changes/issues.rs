@@ -105,6 +105,8 @@ fn told_apart(kind: &str) -> bool {
 struct About<'a> {
     parts: Vec<&'a str>,
     subject: Option<&'a str>,
+    /// Which of several free spaces of one name.
+    space: Option<usize>,
 }
 
 /// Issues of one kind about the same that are not the same in both reports.
@@ -147,6 +149,7 @@ fn differing<'a>(
     before: &'a Report,
     renames: &'a Renames,
     after: &'a Report,
+    stated: &[Stated; 2],
     messages: &Messages<'_>,
 ) -> Vec<Row<'a>> {
     type Listed<'a> = BTreeMap<(&'a str, About<'a>), [Vec<&'a Issue>; 2]>;
@@ -168,6 +171,7 @@ fn differing<'a>(
         }
     };
     let mut listed = Listed::new();
+    let mut taken = BTreeSet::new();
     for (side, report) in [before, after].into_iter().enumerate() {
         for issue in &report.issues {
             let mut parts: Vec<&str> = (issue.parts.iter())
@@ -180,7 +184,22 @@ fn differing<'a>(
                     0 => called_now(issue.kind, subject),
                     _ => subject,
                 });
-            let about = About { parts, subject };
+            let mut space = None;
+            if [FREE_SPACE_OCCUPIED, FREE_SPACE_UNVERIFIED].contains(&issue.kind)
+                && let (Some(name), Some(&part)) = (subject, parts.first())
+            {
+                let near = &stated[1].free_spaces(&stated[0], name, part)[side];
+                // Two spaces of one tool body have the part in the same place.
+                space = (near.iter())
+                    .filter(|(_, where_mm)| Some(where_mm) == issue.where_mm.as_ref())
+                    .map(|(number, _)| *number)
+                    .find(|number| taken.insert((side, name, part, *number)));
+            }
+            let about = About {
+                parts,
+                subject,
+                space,
+            };
             listed.entry((issue.kind, about)).or_default()[side].push(issue);
         }
     }
@@ -261,6 +280,7 @@ fn told_of_other_sheets<'a>(
 /// for all of a part.
 fn same_check(kind: &str, a: &About<'_>, b: &About<'_>) -> bool {
     (a.subject == b.subject || OF_ONE_HOLE.contains(&kind))
+        && a.space == b.space
         && (kind == MOTION_BLOCKED || a.parts == b.parts)
 }
 
@@ -289,7 +309,7 @@ pub(super) fn issue_changes(
             .collect(),
         after.part_prints.keys().map(String::as_str).collect(),
     ];
-    let mut rows = differing(before, renames, after, &messages);
+    let mut rows = differing(before, renames, after, &stated, &messages);
     told_of_other_sheets(
         &mut rows,
         [before, after],

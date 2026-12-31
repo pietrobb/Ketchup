@@ -483,6 +483,16 @@ impl Stated {
         self.bracing.one_diaphragm(a, b)
     }
 
+    /// The free spaces called `name` that `part` is near, in `there` and here.
+    pub(crate) fn free_spaces(
+        &self,
+        there: &Self,
+        name: &str,
+        part: &str,
+    ) -> [Vec<space::Numbered>; 2] {
+        self.spaces.numbered(&there.spaces, name, part)
+    }
+
     /// Whether the condition `told` names no motion names one now, perhaps under
     /// another name.
     fn names_its_motion(&self, there: &Self, told: &Issue) -> bool {

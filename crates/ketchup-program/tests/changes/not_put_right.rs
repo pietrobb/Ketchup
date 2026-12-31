@@ -2905,3 +2905,78 @@ fn a_free_space_does_not_stand_in_for_another_of_its_name() {
         "{rows:#?}"
     );
 }
+
+/// Review run 2027: of a part in two free spaces of one name, what was found in
+/// the one was told as what became of the other.
+#[test]
+fn a_part_in_two_free_spaces_of_one_name_is_told_of_each() {
+    use ChangeKind::{Changed, NotComparable, Removed};
+    const KIND: &str = "free_space_occupied";
+    let program = |post: i32, z2: (i32, i32), keeps: &[&str]| {
+        let (long, at) = z2;
+        let keeps: String = (keeps.iter())
+            .map(|name| format!("keep_clear({name}, name='landing')\n"))
+            .collect();
+        format!(
+            "post = box('post', (100, 100, 800), at=({post}, 100, 0), grounded=True)\n\
+             z1 = box('z1', (900, 900, 2000), tool=True)\n\
+             z2 = box('z2', ({long}, 900, 2000), at=({at}, 0, 0), tool=True)\n{keeps}"
+        )
+    };
+    let gone = "not checked: the free space \"landing\" of the tool body \"z1\" is not stated";
+    let whole = (900, 940);
+    let mut wrong = Vec::new();
+    for keeps in [["z1", "z2"], ["z2", "z1"]] {
+        let before = report(&program(850, whole, &keeps));
+        let mut found: Vec<_> = (before.issues.iter())
+            .filter(|issue| issue.kind == KIND)
+            .filter_map(|issue| issue.measured.as_ref().map(|m| m.value))
+            .collect();
+        found.sort_by(f64::total_cmp);
+        assert_eq!(found, [10.0, 50.0], "{:#?}", before.issues);
+        let deleted = (NotComparable, Some(50.0), None, Some(gone));
+        for (what, after, expected) in [
+            (
+                "one deleted, the other deeper",
+                program(850, (910, 930), &["z2"]),
+                vec![(Changed, Some(10.0), Some(20.0), None), deleted],
+            ),
+            (
+                "one deleted, the other as deep as it was",
+                program(850, (940, 900), &["z2"]),
+                vec![(Changed, Some(10.0), Some(50.0), None), deleted],
+            ),
+            (
+                "one deleted, the other kept",
+                program(850, whole, &["z2"]),
+                vec![deleted],
+            ),
+            (
+                "post moved out of one, deeper into the other",
+                program(900, whole, &keeps),
+                vec![
+                    (Changed, Some(10.0), Some(60.0), None),
+                    (Removed, Some(50.0), None, None),
+                ],
+            ),
+        ] {
+            let changes = ReportChanges::between(&before, &Renames::new(), &report(&after));
+            let rows: Vec<_> = (changes.issues.iter())
+                .filter(|row| row.about == KIND)
+                .collect();
+            let number =
+                |m: &Option<ketchup_program::measured::Measured>| m.as_ref().map(|m| m.value);
+            let right = rows.len() == expected.len()
+                && (rows.iter().zip(&expected)).all(|(row, (change, was, is, says))| {
+                    row.change == *change
+                        && number(&row.measured_before) == *was
+                        && number(&row.measured_after) == *is
+                        && (row.change == Changed || row.after == says.map(|says| json!(says)))
+                });
+            if !right {
+                wrong.push(format!("{keeps:?}, {what}: {rows:#?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

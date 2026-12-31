@@ -12,6 +12,9 @@ use ketchup_model::tolerance::CONTACT_FIT_MM;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+/// The number of a free space, and where a part is in it.
+pub(crate) type Numbered = (usize, ([f64; 3], [f64; 3]));
+
 #[derive(Clone, Debug, PartialEq)]
 struct Kept {
     space: FreeSpace,
@@ -145,6 +148,35 @@ impl Spaces {
         }
         pairs.extend(was.into_iter().map(|was| (was, None)));
         pairs
+    }
+
+    /// Which of the spaces called `name` have `part` near them, and where, in
+    /// `there` and here. A space has one number in both; none are told where the
+    /// name says it all (review run 2027).
+    pub(super) fn numbered(&self, there: &Self, name: &str, part: &str) -> [Vec<Numbered>; 2] {
+        let count = [there, self].map(|spaces| spaces.named(name).count());
+        if count.contains(&0) || count == [1, 1] {
+            return [Vec::new(), Vec::new()];
+        }
+        let pairs = self.pairs(there, name);
+        let new = (self.named(name))
+            .filter(|new| {
+                !(pairs.iter()).any(|(_, is)| is.is_some_and(|is| std::ptr::eq(is, *new)))
+            })
+            .map(|new| (None, Some(new)));
+        let all: Vec<_> = (pairs.iter())
+            .map(|&(was, is)| (Some(was), is))
+            .chain(new)
+            .collect();
+        let near = |of: Option<&Kept>| of.and_then(|kept| kept.near.get(part).copied());
+        [
+            (all.iter().enumerate())
+                .filter_map(|(number, (was, _))| Some((number, near(*was)?)))
+                .collect(),
+            (all.iter().enumerate())
+                .filter_map(|(number, (_, is))| Some((number, near(*is)?)))
+                .collect(),
+        ]
     }
 
     /// `told`: the issue of `there` that a part is in a free space.
