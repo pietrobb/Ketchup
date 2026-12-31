@@ -112,7 +112,7 @@ pub struct Unplaced {
     pub part: String,
     pub reason: String,
     /// The length of a bar against the longest stock (review run 2018); `None` where
-    /// no one number decides: a sheet has two sizes, the grain or the count none.
+    /// no one number decides: a sheet has two sizes, a direction or the count none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub measured: Option<Measured>,
 }
