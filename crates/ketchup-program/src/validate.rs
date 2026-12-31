@@ -1233,6 +1233,9 @@ fn support<'a>(
     issues: &mut Vec<Issue>,
     faces: &mut ContactFaces<'a>,
 ) {
+    if !model.looks_for_floating_parts() {
+        return;
+    }
     let count = model.parts.len();
     let floor = model.floor_z_mm.unwrap_or(0.0);
     let grounded = model.grounded_parts();
@@ -1248,9 +1251,6 @@ fn support<'a>(
             }
         })
         .collect();
-    if model.floor_z_mm.is_none() && supported.iter().all(|stands| *stands == Some(false)) {
-        return;
-    }
     // Which parts touch or are joined, through each other, as groups; a part
     // is supported where its group holds one that stands. A pair already in
     // one group is not measured (review 2026-11-22 R1122ac-PG-1102: 1 000

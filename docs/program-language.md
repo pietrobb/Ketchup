@@ -915,6 +915,8 @@ with the gap, the limit and the place. The issue stays a warning and blocks no e
 So does a `floating_part`, until the part touches or is joined to one that is held, or
 `grounded=True` states that it is: `validation.floating_parts` counts them and gives the
 first with the place and, where one is within 20 mm, the nearest held part and the gap to it.
+Without `floor()` and with no part grounded or standing on z = 0 nothing looks for floating
+parts: `not_assessed` then lists `floating_parts`, which says what turns the check on.
 In a program with `stock()`, `validation.cutting` says `passed`, `failed` or `incomplete`
 and gives the first pieces that fit no declared stock (`unplaced`), each with the reason and,
 for a bar, the measured length and the longest stock.

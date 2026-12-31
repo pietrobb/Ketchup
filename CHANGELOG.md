@@ -12,7 +12,9 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 - A program with a part that hangs in the air no longer passes the validation: the summary is
   `incomplete` and names the part, its place and the nearest held part within 20 mm. Until now a
   shelf 0.5 mm off its post was named there and one 5 mm off passed. A part held by something
-  outside the program is stated with `grounded=True`. It still blocks no edit.
+  outside the program is stated with `grounded=True`. It still blocks no edit. Where no part is
+  grounded or stands on z = 0 and there is no `floor()`, nothing looks for such parts, and the
+  summary now says so under `not_assessed`.
 - A note typed for every copy of a part stays with it after **Union**, **Subtract**, **Trim**,
   **Intersect**, **Split** and **Make Unique**, and a click on a joined body tells the one typed
   for that body. Until now the note was lost.

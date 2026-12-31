@@ -252,8 +252,15 @@ fn near_gaps(report: &Report) -> Value {
 
 /// The parts that touch nothing held or standing on the floor, each with the
 /// nearest part within 20 mm that does; null without one. Whether each is a slip
-/// or meant is open until it is held or stated to be.
-fn floating_parts(report: &Report) -> Value {
+/// or meant is open until it is held or stated to be. Where nothing looked for
+/// them, that is said without a verdict.
+fn floating_parts(report: &Report, model: &ProgramModel) -> Value {
+    if !model.looks_for_floating_parts() && model.parts.iter().any(|part| part.is_solid()) {
+        return json!({
+            "state": "not_assessed",
+            "missing": "Nothing looked for parts that hang in the air: there is no floor(), and no part is grounded or stands on z = 0. State floor(z) for the height the parts stand on, or grounded=True on a part that something outside the program holds.",
+        });
+    }
     let floating = (report.issues.iter())
         .filter(|issue| issue.kind == "floating_part")
         .collect::<Vec<_>>();
@@ -332,7 +339,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
     let thermal = thermal_summary(report, model);
     let snap_fit = snap_fit_summary(report, model);
     let near_gaps = near_gaps(report);
-    let floating_parts = floating_parts(report);
+    let floating_parts = floating_parts(report, model);
     let cutting = cutting_summary(report);
     let distances = exact.map(|value| &value["distance_measurements_state"]);
     let distance_incomplete = distances.is_some_and(|value| value == "incomplete");
@@ -371,6 +378,9 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
         .map(|part| part.finished_holes().count())
         .sum::<usize>();
     let mut not_assessed = vec!["assembly_access", "machine_specific_export"];
+    if floating_parts["state"] == "not_assessed" {
+        not_assessed.push("floating_parts");
+    }
     // workshop() asks for the tool check: a part it does not cover is no pass.
     let tools = if model.workshops.is_empty() {
         not_assessed.push("workshop_tools");
@@ -447,7 +457,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
         || partial
         || unverified
         || !near_gaps.is_null()
-        || !floating_parts.is_null()
+        || floating_parts["state"] == "incomplete"
         || distance_incomplete
         || tools_open
         || cutting["state"] == "incomplete"
@@ -1373,6 +1383,62 @@ shelf = box('shelf', (100, 50, 20), at = ({x}, 0, 100){rest}"
             assert_eq!(kinds, Vec::<&str>::new(), "{rest}");
             assert_eq!(passed["state"], "passed", "{rest}{passed:#}");
             assert_eq!(passed["floating_parts"], Value::Null);
+        }
+    }
+
+    /// Review run 2043: raised 1 mm off the floor, the post held nothing any more,
+    /// and the summary passed without a word that nothing looked for what floats.
+    #[test]
+    fn a_program_where_nothing_stands_says_that_floating_parts_were_not_looked_for() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let summarized = |source: &str| {
+            let (evaluated, report) =
+                ketchup_program::run("shelf.star", source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.issues);
+            let floating = (report.issues.iter())
+                .filter(|issue| issue.kind == "floating_part")
+                .count();
+            let said = summary(&report, &evaluated.model, Some(&exact));
+            let left = said["not_assessed"].as_array().unwrap();
+            let named = left.iter().any(|name| name == "floating_parts");
+            (said, floating, named)
+        };
+        let shelf = |z: f64, rest: &str| {
+            format!(
+                "post = box('post', (50, 50, 500), at = (0, 0, {z}))
+shelf = box('shelf', (100, 50, 20), at = (55, 0, 100))
+{rest}"
+            )
+        };
+        for (source, floating) in [(shelf(0.0, ""), 1), (shelf(1.0, "floor(0)"), 2)] {
+            let (open, found, named) = summarized(&source);
+            assert_eq!((found, named), (floating, false), "{open:#}");
+            assert_eq!(open["state"], "incomplete", "{open:#}");
+            assert_eq!(open["floating_parts"]["count"], floating, "{open:#}");
+        }
+        // Nothing to look from: said, and no verdict of its own.
+        for source in [
+            shelf(1.0, ""),
+            "box('lone', (50, 50, 50), at = (0, 0, 120))".to_owned(),
+        ] {
+            let (unlooked, found, named) = summarized(&source);
+            assert_eq!((found, named), (0, true), "{unlooked:#}");
+            assert_eq!(unlooked["state"], "passed", "{unlooked:#}");
+            let floating = &unlooked["floating_parts"];
+            assert_eq!(floating["state"], "not_assessed", "{unlooked:#}");
+            let missing = floating["missing"].as_str().unwrap();
+            assert!(missing.contains("floor(z)") && missing.contains("grounded=True"));
+        }
+        // Looked for, and all held.
+        for source in [
+            "box('lone', (50, 50, 50))",
+            "box('lone', (50, 50, 50), at = (0, 0, 120), grounded = True)",
+            "box('lone', (50, 50, 50), at = (0, 0, 120))\nfloor(120)",
+        ] {
+            let (held, found, named) = summarized(source);
+            assert_eq!((found, named), (0, false), "{held:#}");
+            assert_eq!(held["state"], "passed", "{held:#}");
+            assert_eq!(held["floating_parts"], Value::Null);
         }
     }
 
