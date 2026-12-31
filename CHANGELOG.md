@@ -5,6 +5,12 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 
 ## Unreleased
 
+- A part standing in a free space is no longer told as put right by an edit that only moves or turns
+  the space off it. The answer gives where the space was and is, and that no part moved with it.
+  Moved together with the stair or the stove it serves, it still tells the part as put right.
+
+## 0.7.3 — 2026-12-31
+
 - A note typed for every copy of a part stays with it after **Union**, **Subtract**, **Trim**,
   **Intersect**, **Split** and **Make Unique**, and a click on a joined body tells the one typed
   for that body. Until now the note was lost.
@@ -80,6 +86,12 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 - So it is for a grounded part too small to brace a member, such as 100 mm where the beam is 400 mm
   deep, for a `diaphragm()` held at places too close together, and for a hole that goes past the
   edge of its face.
+- A part standing in a free space is no longer told as put right by an edit that only makes the
+  space smaller. The answer gives how far the part would have to move to be out of the space as it
+  was, and both sizes. Of several free spaces with one name, another one no longer hides that the
+  space the part stands in was deleted or made smaller.
+- A part that stands where a `subtract()` took a corner off a free space is no longer told as
+  standing in it.
 - A hole drilled into a round part where its round face begins is no longer told as one that does
   not fit on the face.
 
@@ -129,15 +141,6 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   `expect` functions, free spaces, `snap_fit()` and `thermal_check()`, for a `joint()` between parts
   too far apart that is deleted or gets a larger `max_gap`, for `load_path()`, and for a condition
   that covers less of the travel, leaves the part out or asks for a smaller clearance.
-- Nor is a part standing in a free space told as put right by an edit that only makes the space
-  smaller. The answer gives how far the part would have to move to be out of the space as it was,
-  and both sizes. Of several free spaces with one name, another one no longer hides that the space
-  the part stands in was deleted or made smaller.
-- So it is with a free space that is only moved or turned off the part. The answer gives where the
-  space was and is, and that no part moved with it. Moved together with the stair or the stove it
-  serves, it still tells the part as put right.
-- A part that stands where a `subtract()` took a corner off a free space is no longer told as
-  standing in it.
 - A report gives how much room a part has in its pocket, groove or cut, on each side in mm, and
   the answer to an edit gives it before and after, such as 0.1 mm and 1.1 mm. Until now the
   answer said only that the fit may have changed. Where the walls cannot be followed, or lie
