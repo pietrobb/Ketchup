@@ -15,6 +15,11 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   outside the program is stated with `grounded=True`. It still blocks no edit. Where no part is
   grounded or stands on z = 0 and there is no `floor()`, nothing looks for such parts, and the
   summary now says so under `not_assessed`.
+- A program with a `group()` or `component()` in pieces that do not touch no longer passes the
+  validation: the summary is `incomplete` and names the separate sets of parts and their place.
+  Until now it was so only while the contact was not measured, and passed once the parts were known
+  to be apart. A gap that is meant is stated with a `joint()` across it, `expect_gap()` or, for parts
+  grouped only to be found together, `kind="logical"`. It still blocks no edit.
 - A note typed for every copy of a part stays with it after **Union**, **Subtract**, **Trim**,
   **Intersect**, **Split** and **Make Unique**, and a click on a joined body tells the one typed
   for that body. Until now the note was lost.

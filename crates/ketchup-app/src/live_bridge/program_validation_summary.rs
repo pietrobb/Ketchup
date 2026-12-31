@@ -299,6 +299,28 @@ fn floating_parts(report: &Report, model: &ProgramModel) -> Value {
     })
 }
 
+/// The assembly groups whose parts do not all touch and that nothing in the
+/// program states as meant; null without one. Whether each is a slip or meant is
+/// open until the parts touch or it is stated.
+fn disconnected_groups(report: &Report, model: &ProgramModel) -> Value {
+    let apart = ketchup_program::unstated_separations(report, model);
+    if apart.is_empty() {
+        return Value::Null;
+    }
+    json!({
+        "state": "incomplete",
+        "count": apart.len(),
+        "groups": apart.iter().take(8).map(|group| json!({
+            "found": group.issue.message, "where_mm": group.issue.where_mm,
+            "set_count": group.sets.len(),
+            "sets": group.sets.iter().take(8)
+                .map(|set| set.iter().take(8).collect::<Vec<_>>()).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
+        "missing": "Whether these sets are meant to be apart: move them into contact, connect them with a joint() whose max_gap covers the gap, state the gap with expect_gap(a, b, mm), or, where the parts are grouped only to be found together, use group(..., kind=\"logical\").",
+        "details": "program action=report section=issues: every disconnected_group with its place and hint",
+    })
+}
+
 /// Whether the stock the program declares holds every piece, and the pieces it
 /// does not; null when no made part is of a material with `stock()`. Taken from
 /// the plans, so a report that lists only part of its issues hides none.
@@ -340,6 +362,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
     let snap_fit = snap_fit_summary(report, model);
     let near_gaps = near_gaps(report);
     let floating_parts = floating_parts(report, model);
+    let disconnected_groups = disconnected_groups(report, model);
     let cutting = cutting_summary(report);
     let distances = exact.map(|value| &value["distance_measurements_state"]);
     let distance_incomplete = distances.is_some_and(|value| value == "incomplete");
@@ -458,6 +481,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
         || unverified
         || !near_gaps.is_null()
         || floating_parts["state"] == "incomplete"
+        || !disconnected_groups.is_null()
         || distance_incomplete
         || tools_open
         || cutting["state"] == "incomplete"
@@ -503,6 +527,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
         "snap_fit": snap_fit,
         "near_gaps": near_gaps,
         "floating_parts": floating_parts,
+        "disconnected_groups": disconnected_groups,
         "not_assessed": not_assessed
     });
     name_unchecked_travel(&mut summary, model, None);
@@ -1439,6 +1464,106 @@ shelf = box('shelf', (100, 50, 20), at = (55, 0, 100))
             assert_eq!((found, named), (0, false), "{held:#}");
             assert_eq!(held["state"], "passed", "{held:#}");
             assert_eq!(held["floating_parts"], Value::Null);
+        }
+    }
+
+    /// Review run 2045: a group whose contact was not measured left the summary
+    /// incomplete, and one measured to be in two pieces passed it, unnamed.
+    #[test]
+    fn a_group_in_separate_pieces_is_no_pass_unless_that_is_stated() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let evaluate = |source: &str| {
+            let (evaluated, report) =
+                ketchup_program::run("group.star", source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{source}\n{:?}", report.issues);
+            (evaluated, report)
+        };
+        let told = |report: &Report| {
+            (report.issues.iter()).any(|issue| issue.kind == "disconnected_group")
+        };
+        let summarized = |source: &str| {
+            let (evaluated, report) = evaluate(source);
+            let said = summary(&report, &evaluated.model, Some(&exact));
+            (said, told(&report))
+        };
+        let pair = |x: f64, rest: &str| {
+            format!(
+                "a = box('a', (50, 50, 500))\nb = box('b', (50, 50, 500), at = ({x}, 0, 0))\n{rest}"
+            )
+        };
+        let states = [50.5, 52.0, 55.0, 500.0]
+            .map(|x| summarized(&pair(x, "group('g', [a, b])")).0["state"].clone());
+        assert_eq!(states, ["incomplete"; 4]);
+        for rest in ["group('g', [a, b])", "component('g', [a, b])"] {
+            let (open, _) = summarized(&pair(55.0, rest));
+            let groups = &open["disconnected_groups"];
+            assert_eq!(groups["count"], 1, "{open:#}");
+            let group = &groups["groups"][0];
+            assert_eq!(group["sets"], json!([["a"], ["b"]]), "{open:#}");
+            assert_eq!(
+                group["where_mm"],
+                json!([[0.0, 0.0, 0.0], [105.0, 50.0, 500.0]])
+            );
+            assert!(group["found"].as_str().unwrap().contains("group g has 2"));
+        }
+
+        // In contact, held across the gap, stated, or grouped only to be found.
+        let copied = "expect_gap(a, b, 5)\nk = component('k', [a, b])\ninstance('copy', k, at = (0, 500, 0))";
+        for (x, rest, apart) in [
+            (50.0, "group('g', [a, b])", false),
+            (55.0, "group('g', [a, b], kind = 'logical')", false),
+            (
+                55.0,
+                "joint(a, b, kind = 'screw', max_gap = 5)\ngroup('g', [a, b])",
+                true,
+            ),
+            (55.0, "expect_gap(a, b, 5)\ngroup('g', [a, b])", true),
+            (55.0, copied, true),
+        ] {
+            let (passed, found) = summarized(&pair(x, rest));
+            assert_eq!(found, apart, "{rest}");
+            assert_eq!(passed["state"], "passed", "{rest}{passed:#}");
+            assert_eq!(passed["disconnected_groups"], Value::Null, "{rest}");
+        }
+        // Stated of two parts, it says nothing of a third.
+        let third = "c = box('c', (50, 50, 500), at = (200, 0, 0))\nexpect_gap(a, b, 5)\ngroup('g', [a, b, c])";
+        let (open, _) = summarized(&pair(55.0, third));
+        assert_eq!(open["state"], "incomplete", "{open:#}");
+        assert_eq!(
+            open["disconnected_groups"]["groups"][0]["sets"],
+            json!([["a", "b"], ["c"]])
+        );
+        // The lines of a drawing are no assembly.
+        let lines = "component('sketch', [profile_part('l%d' % i, points = [(i * 1000, 0), (i * 1000, 500)], closed = False) for i in range(3)])\nbox('a', (50, 50, 500))";
+        let (passed, found) = summarized(lines);
+        assert!(found);
+        assert_eq!(passed["state"], "passed", "{passed:#}");
+
+        // Open while it is not measured, and no pass once it is.
+        let (evaluated, mut report) = evaluate(
+            "a = extrude('triangle', profile = [(0, 0), (100, 0), (0, 100)], distance = 20)
+b = box('corner', (20, 20, 20), at = (70, 70, 0))
+group('g', [a, b])",
+        );
+        for (distance_mm, contact_area_mm2, state, apart) in [
+            (None, 0.0, "incomplete", false),
+            (Some(28.284), 0.0, "incomplete", true),
+            (Some(0.0), 400.0, "passed", false),
+        ] {
+            if distance_mm.is_some() {
+                let mut shapes = ketchup_program::ExactShapes::default();
+                let measured = ketchup_program::ExactPair {
+                    distance_mm,
+                    contact_area_mm2,
+                    ..Default::default()
+                };
+                shapes.insert("triangle", "corner", measured);
+                report.apply_refined(ketchup_program::refine(&evaluated.model, &shapes));
+            }
+            let said = summary(&report, &evaluated.model, Some(&exact));
+            assert_eq!(said["state"], state, "{distance_mm:?} {said:#}");
+            assert_eq!(told(&report), apart, "{distance_mm:?}");
+            assert_eq!(said["disconnected_groups"].is_null(), !apart, "{said:#}");
         }
     }
 

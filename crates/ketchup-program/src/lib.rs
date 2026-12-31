@@ -71,6 +71,7 @@ pub mod workshop;
 
 pub use bom::{Bom, bom};
 pub use changes::ReportChanges;
+pub use connectivity::{UnstatedSeparation, unstated_separations};
 pub use cutting::StockVerdict;
 pub use eval::{
     CallFrame, CancelToken, ERROR_CODES, ErrorLocation, Evaluated, MetricThread, NumberedLine,
