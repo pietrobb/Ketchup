@@ -170,8 +170,8 @@ fn touches(relation: &Relation) -> bool {
 }
 
 /// The groups `report` tells as disconnected whose sets nothing in the program
-/// holds or states apart: neither a `joint()` across the gap, as a door on its
-/// hinges, nor a condition such as `expect_gap()`. Lines of a drawing do not
+/// holds or states apart: neither a `joint()` across the gap that allows
+/// for it, nor a condition such as `expect_gap()`. Lines of a drawing do not
 /// touch and are no parts of an assembly.
 #[must_use]
 pub fn unstated_separations<'a>(
