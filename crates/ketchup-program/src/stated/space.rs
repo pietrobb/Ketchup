@@ -5,7 +5,7 @@
 use super::{Looked, Settled, Why};
 use crate::clearance::{FreeSpace, fills_its_box, near_space};
 use crate::eval::number_text;
-use crate::frame::Obb;
+use crate::frame::{Mat3, Obb, apply};
 use crate::measured::Measured;
 use crate::model::{Part, ProgramModel};
 use crate::validate::Issue;
@@ -288,33 +288,98 @@ impl Spaces {
         })
     }
 
-    /// Whether a part other than `part` went with the space: one the edit
-    /// changed that is beside it before and after, as a step is beside its
-    /// landing, or one a corner of which moved as that of the space did.
+    /// Whether a part other than `part` went with the space: the side of it that
+    /// lies against the space, as that of a stair against its landing, or all of
+    /// one that stands apart. One only changed beside it did not (review run 2030).
     fn went_with(&self, there: &Self, (was, is): (&Kept, &Kept), part: &str) -> bool {
         let (zone_was, zone_is) = (was.zone.obb(), is.zone.obb());
-        let beside = |zone: &Obb, part: &Obb| zone.separation(part).abs() <= CONTACT_FIT_MM;
-        let zone_moves = moves(&zone_was, &zone_is);
         (self.parts.iter())
             .filter(|(name, _)| *name != part)
             .filter_map(|(name, now)| Some((&there.parts.get(name)?.bounds, &now.bounds)))
+            .filter(|(part_was, part_is)| {
+                (part_was.corners().into_iter().zip(part_is.corners()))
+                    .any(|(was, is)| !same_point(was, is))
+            })
             .any(|(part_was, part_is)| {
-                let part_moves = moves(part_was, part_is);
-                (part_moves.iter().any(|by| length(*by) > CONTACT_FIT_MM)
-                    && beside(&zone_was, part_was)
-                    && beside(&zone_is, part_is))
-                    || (zone_moves.iter().zip(part_moves)).any(|(zone, part)| {
-                        length(*zone) > CONTACT_FIT_MM
-                            && length(std::array::from_fn(|i| zone[i] - part[i])) <= CONTACT_FIT_MM
-                    })
+                carried(&zone_was, &zone_is, part_was, part_is)
+                    || turned(&zone_was, &zone_is, part_was, part_is)
             })
     }
 }
 
-/// How far each corner of a box moved.
-fn moves(was: &Obb, is: &Obb) -> [[f64; 3]; 8] {
-    let (was, is) = (was.corners(), is.corners());
-    std::array::from_fn(|corner| std::array::from_fn(|i| is[corner][i] - was[corner][i]))
+/// Whether the side of a part against the space, or all of the part, moved as
+/// the corners of the space did.
+fn carried(zone_was: &Obb, zone_is: &Obb, part_was: &Obb, part_is: &Obb) -> bool {
+    let turn = turn_between(&zone_was.axes, &zone_is.axes);
+    let anchors = (zone_was.corners(), zone_is.corners());
+    let (was, is) = (part_was.corners(), part_is.corners());
+    let went: [bool; 8] = std::array::from_fn(|corner| {
+        (anchors.0.iter().zip(anchors.1))
+            .any(|(from, to)| same_point(put(was[corner], *from, to, &turn), is[corner]))
+    });
+    let moved: [bool; 8] = std::array::from_fn(|corner| !same_point(was[corner], is[corner]));
+    let side_went = |axis: usize, side: usize| {
+        let mut corners = (0..8).filter(|corner| corner >> axis & 1 == side);
+        corners.clone().all(|corner| went[corner])
+            && corners.any(|corner| moved[corner])
+            && lies_against(part_was, axis, side, zone_was)
+            && lies_against(part_is, axis, side, zone_is)
+    };
+    went.iter().all(|went| *went) || (0..3).any(|axis| (0..2).any(|side| side_went(axis, side)))
+}
+
+/// Whether all of a part made a quarter or a half turn with the space, written
+/// as boxes of other sizes and not as turned ones.
+fn turned(zone_was: &Obb, zone_is: &Obb, part_was: &Obb, part_is: &Obb) -> bool {
+    let [x, y, z] = zone_is.axes;
+    let back = |axis: [f64; 3]| axis.map(|along| -along);
+    [[y, back(x), z], [back(x), back(y), z], [back(y), x, z]]
+        .iter()
+        .any(|axes| {
+            let turn = turn_between(&zone_was.axes, axes);
+            part_was.corners().into_iter().all(|corner| {
+                let to = put(corner, zone_was.centre, zone_is.centre, &turn);
+                part_is.corners().into_iter().any(|is| same_point(to, is))
+            })
+        })
+}
+
+/// Whether the side of a box, and not only an edge of it, touches the space.
+fn lies_against(part: &Obb, axis: usize, side: usize, zone: &Obb) -> bool {
+    let out = if side == 1 {
+        part.half[axis]
+    } else {
+        -part.half[axis]
+    };
+    let face = Obb {
+        centre: std::array::from_fn(|i| part.centre[i] + out * part.axes[axis][i]),
+        axes: part.axes,
+        half: std::array::from_fn(|i| {
+            if i == axis {
+                0.0
+            } else {
+                (part.half[i] - 2.0 * CONTACT_FIT_MM).max(0.0)
+            }
+        }),
+    };
+    zone.separation(&face).abs() <= CONTACT_FIT_MM
+}
+
+/// The rotation that takes the axes `was` to `is`.
+fn turn_between(was: &[[f64; 3]; 3], is: &[[f64; 3]; 3]) -> Mat3 {
+    std::array::from_fn(|row| {
+        std::array::from_fn(|column| (0..3).map(|i| is[i][row] * was[i][column]).sum())
+    })
+}
+
+/// Where `point` is when what was at `from` is at `to`, turned by `turn`.
+fn put(point: [f64; 3], from: [f64; 3], to: [f64; 3], turn: &Mat3) -> [f64; 3] {
+    let by = apply(turn, std::array::from_fn(|i| point[i] - from[i]));
+    std::array::from_fn(|i| to[i] + by[i])
+}
+
+fn same_point(a: [f64; 3], b: [f64; 3]) -> bool {
+    length(std::array::from_fn(|i| a[i] - b[i])) <= CONTACT_FIT_MM
 }
 
 fn length(by: [f64; 3]) -> f64 {

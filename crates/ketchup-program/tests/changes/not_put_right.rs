@@ -2779,8 +2779,13 @@ fn a_part_a_moved_free_space_leaves_is_not_told_as_moved_out_of_it() {
     };
     let chair =
         |x: i32| format!("box('chair', (400, 400, 400), at=({x}, 5000, 0), grounded=True)\n");
+    let floor = |x: i32, thick: i32| {
+        let wide = 4000 - x;
+        format!("box('floor', ({wide}, 5000, {thick}), at=({x}, -1000, -{thick}), grounded=True)\n")
+    };
     let (stair, whole) = (("900, 3000", 0), ("900, 900", 0));
     let before = program(850, stair, whole, "");
+    let with_floor = program(850, stair, whole, &floor(-1000, 100));
     let with_chair = program(850, stair, whole, &chair(0));
     let left = |to: &str| {
         Some(format!(
@@ -2803,6 +2808,37 @@ fn a_part_a_moved_free_space_leaves_is_not_told_as_moved_out_of_it() {
             program(850, stair, ("1000, 900", -200), ""),
             left("from (-200, 0, 0) to (800, 900, 2000)"),
         ),
+        // Review run 2030: a part beside it that changed did not go with it by that.
+        (
+            "only the space moved, the stair is longer at its far end",
+            &before,
+            program(850, ("900, 3100", 0), ("900, 900", -100), ""),
+            shifted.clone(),
+        ),
+        (
+            "only the space moved, the floor under it is thicker downwards",
+            &with_floor,
+            program(850, stair, ("900, 900", -100), &floor(-1000, 120)),
+            shifted.clone(),
+        ),
+        (
+            "only the space moved, the floor under it is wider by as much",
+            &with_floor,
+            program(850, stair, ("900, 900", -100), &floor(-1100, 100)),
+            shifted.clone(),
+        ),
+        (
+            "only the space moved, the stair is narrower by as much",
+            &before,
+            program(850, ("800, 3000", 0), ("900, 900", -100), ""),
+            shifted.clone(),
+        ),
+        (
+            "only the space moved, a part elsewhere is narrower by as much",
+            &with_chair,
+            program(850, stair, ("900, 900", -100), &chair(0).replace("(400,", "(300,")),
+            shifted.clone(),
+        ),
         ("the stair moved with it", &before, program(850, ("900, 3000", -100), ("900, 900", -100), ""), None),
         (
             "the stair moved with it, and it is bigger",
@@ -2811,6 +2847,12 @@ fn a_part_a_moved_free_space_leaves_is_not_told_as_moved_out_of_it() {
             None,
         ),
         ("what stands apart moved with it", &with_chair, program(850, stair, ("900, 900", -100), &chair(-100)), None),
+        (
+            "the stair moved with it, and both are wider",
+            &before,
+            program(850, ("1000, 3000", -200), ("1000, 900", -200), ""),
+            None,
+        ),
         ("the post moved", &before, program(900, stair, whole, ""), None),
         ("both moved apart", &before, program(900, stair, ("900, 900", -100), ""), None),
         (
@@ -2822,7 +2864,8 @@ fn a_part_a_moved_free_space_leaves_is_not_told_as_moved_out_of_it() {
         (
             "the stair turned with it",
             &program(850, stair, ("900, 900", 0), ""),
-            program(850, ("3000, 900", -3000), ("900, 900", -900), ""),
+            program(850, ("3000, 900", -3900), ("900, 900", -900), "")
+                .replace("at=(-3900, 900, 0)", "at=(-3900, 0, 0)"),
             None,
         ),
     ] {
