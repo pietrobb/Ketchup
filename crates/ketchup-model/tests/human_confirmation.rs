@@ -273,6 +273,48 @@ fn side_effect_receipt_is_payload_bound_one_use_and_non_canonical() {
     );
 }
 
+/// Two approvals of one overwrite in the same millisecond had one signature,
+/// so the second was refused as already consumed.
+#[test]
+fn two_approvals_of_one_overwrite_at_the_same_time_each_hold_once() {
+    let mut store = seed();
+    let authority = TrustedConfirmationSurface::new([23; 32], 1).unwrap();
+    store
+        .configure_human_confirmation_policy(authority.verifying_key(), 1)
+        .unwrap();
+    let scope = HighRiskScope::new(
+        HighRiskClass::Overwrite,
+        None,
+        None,
+        Some("C:/models/part.ketchup".to_owned()),
+    )
+    .unwrap();
+    let proposal = store
+        .prepare_high_risk_side_effect(
+            "overwrite-native-document",
+            ProposalPrincipal::LocalAssistant,
+            scope,
+            b"the same bytes",
+        )
+        .unwrap();
+    let approvals = [(); 2].map(|()| {
+        authority
+            .issue_side_effect(&proposal, AuthenticatedApprover::Human(7), 40_000, 41_000)
+            .unwrap()
+    });
+    for approval in &approvals {
+        store
+            .authorize_high_risk_side_effect(&proposal, approval, 40_000)
+            .unwrap();
+    }
+    for approval in &approvals {
+        assert_eq!(
+            store.authorize_high_risk_side_effect(&proposal, approval, 40_000),
+            Err(ketchup_model::document::SideEffectAuthorizationError::Replayed)
+        );
+    }
+}
+
 #[test]
 fn side_effect_authorization_rejects_payload_substitution_and_stale_snapshot() {
     let mut store = seed();
