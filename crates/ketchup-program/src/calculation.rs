@@ -11,7 +11,7 @@
 use crate::loads::{Brace, LOAD_KINDS, Loads, MAINTENANCE_LOAD, MemberLoad};
 use crate::member_check::{Check, MemberCheck};
 use crate::site::{Site, SnowRule, snow_rule};
-use crate::{Report, Severity, Statics};
+use crate::{Report, Severity, Statics, WorkshopVerdict};
 
 /// The language of the calculation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -367,7 +367,12 @@ fn signatures(out: &mut String, l: Language) {
 /// report (og:R1110-PG-402: a lost load exited 3 while the page read as passing).
 fn verdict(out: &mut String, report: &Report, l: Language) {
     let code = report.exit_code();
-    let by_workshop = code != report.exit_code_without_workshop();
+    let by_production = code != report.exit_code_without_production();
+    let by_workshop = by_production
+        && match code {
+            1 => report.workshop() == WorkshopVerdict::Fail,
+            _ => report.workshop() == WorkshopVerdict::NotVerified,
+        };
     let (word, why) = match code {
         1 if by_workshop => (
             l.says("NEVYHOVUJE", "NEVYHOVUJE"),
@@ -376,11 +381,25 @@ fn verdict(out: &mut String, report: &Report, l: Language) {
                 "obrábění některého dílu nedodržuje limity dílny (workshop()); nevyhovující prvek ani spoj kontrola nenašla; viz Upozornění.",
             ),
         ),
+        1 if by_production => (
+            l.says("NEVYHOVUJE", "NEVYHOVUJE"),
+            l.says(
+                "niektorý diel sa nedá vyrezať zo skladových rozmerov, ktoré uvádza program (stock()); nevyhovujúci prvok ani spoj kontrola nenašla; pozri Upozornenia.",
+                "některý díl nelze vyřezat ze skladových rozměrů, které uvádí program (stock()); nevyhovující prvek ani spoj kontrola nenašla; viz Upozornění.",
+            ),
+        ),
         3 if by_workshop => (
             l.says("NEOVERENÉ", "NEOVĚŘENO"),
             l.says(
                 "nič nie je nevyhovujúce, ale obrábanie niektorého dielu nie je overené podľa dielne (workshop()); diely vymenuje ketchup-program check --summary.",
                 "nic není nevyhovující, ale obrábění některého dílu není ověřeno podle dílny (workshop()); díly vyjmenuje ketchup-program check --summary.",
+            ),
+        ),
+        3 if by_production => (
+            l.says("NEOVERENÉ", "NEOVĚŘENO"),
+            l.says(
+                "nič nie je nevyhovujúce, ale niektoré diely sa pre ich počet neskúšali na skladové rozmery (stock()); pozri Upozornenia.",
+                "nic není nevyhovující, ale některé díly se pro jejich počet nezkoušely na skladové rozměry (stock()); viz Upozornění.",
             ),
         ),
         0 if report.statics() == Statics::None => (

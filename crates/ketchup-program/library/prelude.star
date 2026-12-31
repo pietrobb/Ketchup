@@ -3916,6 +3916,8 @@ IMPOSED_LOADS = {
 #   first, each into the bar or sheet it fits best (guillotine cuts on sheets); every bar
 #   or sheet then shrinks to the smallest stock size that holds its pieces. A heuristic,
 #   not a proven optimum. Parts of a material without stock are only in the cut list.
+#   A piece that fits no stock blocks no edit, but the validation is then failed and
+#   validation.cutting names it: give stock() the size it is bought in, or change the piece.
 #   The drawing set draws each plan after the shop drawings (every bar or sheet with its
 #   pieces labelled) and the material takeoff window exports it as CSV or XLSX.
 #   Example:

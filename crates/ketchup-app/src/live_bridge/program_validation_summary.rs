@@ -1,7 +1,7 @@
 //! Separate accepted edits, declared intent and exact evidence; absence is not a pass.
 use ketchup_program::near_gap::NEAR_GAP;
 use ketchup_program::snap_fit::SnapStatus;
-use ketchup_program::{Issue, ProgramModel, Report, Severity};
+use ketchup_program::{Issue, ProgramModel, Report, Severity, StockVerdict};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -250,6 +250,31 @@ fn near_gaps(report: &Report) -> Value {
     })
 }
 
+/// Whether the stock the program declares holds every piece, and the pieces it
+/// does not; null when no made part is of a material with `stock()`. Taken from
+/// the plans, so a report that lists only part of its issues hides none.
+fn cutting_summary(report: &Report) -> Value {
+    let state = match report.stock() {
+        StockVerdict::None => return Value::Null,
+        StockVerdict::Pass => "passed",
+        StockVerdict::Fail => "failed",
+        StockVerdict::NotVerified => "incomplete",
+    };
+    let (untried, unfit): (Vec<_>, Vec<_>) = (report.bom.cutting.iter())
+        .flat_map(|plan| plan.unplaced.iter().map(move |piece| (plan, piece)))
+        .partition(|(_, piece)| piece.past_limit);
+    json!({
+        "state": state,
+        "unplaced_count": unfit.len(),
+        "unplaced": unfit.iter().take(8).map(|(plan, piece)| json!({
+            "part": piece.part, "material": plan.material,
+            "reason": piece.reason, "measured": piece.measured,
+        })).collect::<Vec<_>>(),
+        "not_tried_count": untried.len(),
+        "details": "program action=report section=cutting: every piece on its bar or sheet, and as unplaced each that no stock() of its material holds",
+    })
+}
+
 /// Whether the issue says that a check is open, not that it found something. A
 /// member that only may not be carried is a warning.
 fn leaves_open(issue: &Issue) -> bool {
@@ -265,6 +290,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
     let thermal = thermal_summary(report, model);
     let snap_fit = snap_fit_summary(report, model);
     let near_gaps = near_gaps(report);
+    let cutting = cutting_summary(report);
     let distances = exact.map(|value| &value["distance_measurements_state"]);
     let distance_incomplete = distances.is_some_and(|value| value == "incomplete");
     let required_exact_distances = !ketchup_program::exact::measured_pairs(model).is_empty();
@@ -364,11 +390,12 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
             "own_weight_left_out": &report.loads.own_weight.left_out
         })
     };
-    // A requested load, tool, thermal or snap-fit check is part of the verdict:
-    // an overloaded member or a missed workshop limit fails it.
+    // A requested load, tool, stock, thermal or snap-fit check is part of the
+    // verdict: an overloaded member or a missed workshop limit fails it.
     let state = if report.errors > 0
         || load_state == Some("failed")
         || tools["state"] == "failed"
+        || cutting["state"] == "failed"
         || thermal["state"] == "failed"
         || snap_fit["state"] == "failed"
     {
@@ -379,6 +406,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
         || !near_gaps.is_null()
         || distance_incomplete
         || tools_open
+        || cutting["state"] == "incomplete"
         || thermal["state"] == "incomplete"
         || snap_fit["state"] == "incomplete"
         || load_state == Some("incomplete")
@@ -416,6 +444,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
             "exact_manufacturing_verification": "not_evaluated"
         },
         "workshop_tools": tools,
+        "cutting": cutting,
         "thermal": thermal,
         "snap_fit": snap_fit,
         "near_gaps": near_gaps,
@@ -839,6 +868,67 @@ p = extrude('plate', profile = [['a', (0, 0), (200, 0)], ['b', (200, 0), (200, 4
             mixed["workshop_tools"]["limits_missed"]["issues"],
             json!({"drill_missing": 1})
         );
+    }
+
+    /// Review run 2040: a bar longer than every declared stock was measured and
+    /// reported, and the summary passed without a word of it.
+    #[test]
+    fn a_piece_no_declared_stock_holds_fails_the_summary() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let evaluate = |source: &str| {
+            let (evaluated, report) =
+                ketchup_program::run("stock.star", source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.issues);
+            (evaluated, report)
+        };
+        let bar = |length: u32| {
+            format!(
+                "bar_stock('KVH', [6000], kerf = 4)\nbox('stud', ({length}, 60, 120), material = 'KVH', grounded = True)"
+            )
+        };
+        let board = |width: u32| {
+            format!(
+                "sheet_stock('OSB', [(2500, 1250)])\nbox('panel', (2000, {width}, 18), material = 'OSB', grounded = True)"
+            )
+        };
+        let longest = json!({"value": 6500.0, "unit": "mm", "required": {"comparison": "<=", "value": 6000.0}});
+        for (source, part, measured) in [
+            (bar(6500), "stud", longest),
+            (board(1300), "panel", Value::Null),
+        ] {
+            let (evaluated, mut report) = evaluate(&source);
+            let failed = summary(&report, &evaluated.model, Some(&exact));
+            assert_eq!(failed["state"], "failed", "{failed:#}");
+            assert_eq!(report.exit_code(), 1, "{source}");
+            let cutting = &failed["cutting"];
+            assert_eq!(cutting["state"], "failed", "{failed:#}");
+            assert_eq!(cutting["unplaced_count"], 1);
+            assert_eq!(cutting["unplaced"][0]["part"], part);
+            assert_eq!(cutting["unplaced"][0]["measured"], measured);
+            // A list cut short does not hide it.
+            let short = summary(&report.first(0, 0), &evaluated.model, Some(&exact));
+            assert_eq!(short["state"], "failed", "{short:#}");
+            assert_eq!(short["cutting"], *cutting);
+            // Left out for the number of pieces alone, it is not known to miss.
+            report.bom.cutting[0].unplaced[0].past_limit = true;
+            let open = summary(&report, &evaluated.model, Some(&exact));
+            assert_eq!(open["state"], "incomplete", "{open:#}");
+            assert_eq!(report.exit_code(), 3);
+            assert_eq!(open["cutting"]["unplaced_count"], 0);
+            assert_eq!(open["cutting"]["not_tried_count"], 1);
+        }
+        let unstocked = "box('stud', (6500, 60, 120), material = 'KVH', grounded = True)";
+        for (source, state) in [
+            (bar(6000), json!("passed")),
+            (board(1250), json!("passed")),
+            (unstocked.to_owned(), Value::Null),
+        ] {
+            let (evaluated, report) = evaluate(&source);
+            let passed = summary(&report, &evaluated.model, Some(&exact));
+            assert_eq!(passed["state"], "passed", "{passed:#}");
+            assert_eq!(passed["cutting"]["state"], state, "{passed:#}");
+            assert_eq!(report.exit_code(), 0);
+        }
     }
 
     /// Review run 1730: a thin wall that is meant kept the program failed for

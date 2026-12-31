@@ -5,6 +5,10 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 
 ## Unreleased
 
+- A program with a part that fits none of the stock it declares, such as a 6500 mm bar on
+  `bar_stock("KVH", [6000])`, no longer passes the validation: the summary is `failed` and names the
+  part, its length and the longest stock, and `ketchup-program check` exits 1. Until now it was only
+  a warning in the list of issues. It still blocks no edit.
 - A note typed for every copy of a part stays with it after **Union**, **Subtract**, **Trim**,
   **Intersect**, **Split** and **Make Unique**, and a click on a joined body tells the one typed
   for that body. Until now the note was lost.

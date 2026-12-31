@@ -667,6 +667,52 @@ fn a_piece_no_stock_holds_is_an_issue_of_the_report() {
     assert!(issue.message.contains("6500 mm is longer"), "{issue:?}");
 }
 
+/// Review run 2040: a bar no stock holds exited 0, and neither the summary of the
+/// command line nor the calculation said that anything was wrong.
+#[test]
+fn the_command_line_tells_a_piece_no_stock_holds_from_a_pass() {
+    for (stock, length, code, verdict) in [
+        ("bar_stock('KVH', [6000])\n", 6500.0, 1, Some("fail")),
+        ("bar_stock('KVH', [6000])\n", 6000.0, 0, Some("pass")),
+        ("", 6500.0, 0, None),
+    ] {
+        let source = format!("{stock}{}", bar("stud", length, (60.0, 120.0), 0.0));
+        let file = std::env::temp_dir().join(format!(
+            "ketchup-stock-exit-{}-{length}-{code}.star",
+            std::process::id()
+        ));
+        std::fs::write(&file, &source).unwrap();
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_ketchup-program"))
+            .arg("check")
+            .arg(&file)
+            .arg("--summary")
+            .output()
+            .unwrap();
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(output.status.code(), Some(code), "{source}{output:?}");
+        let summary: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let cutting = &summary["cutting"];
+        assert_eq!(cutting["verdict"].as_str(), verdict, "{summary:#}");
+        if code == 1 {
+            let named = serde_json::json!({"count": 1, "parts": ["stud"]});
+            assert_eq!(cutting["unplaced"], named, "{summary:#}");
+        }
+        // The calculation gives the same code and does not blame the statics.
+        let (_, report) = ketchup_program::run("stock.star", &source, &BTreeMap::new()).unwrap();
+        let page = ketchup_program::calculation::document(
+            "stock.star",
+            &report,
+            ketchup_program::calculation::Language::from_code("sk").unwrap(),
+        );
+        assert!(
+            page.contains(&format!("(návratový kód {code})")),
+            "{source}"
+        );
+        assert_eq!(page.contains("(stock())"), code == 1, "{source}");
+        assert!(!page.contains("niektorý prvok alebo spoj nevyhovuje"));
+    }
+}
+
 /// A wall framed at 625 with OSB boards 1250 x 2500, grain up, on the
 /// documented stock with its default kerf 4 and trim 10.
 fn sheathed_wall(length: f64, height: f64, openings: &str) -> String {

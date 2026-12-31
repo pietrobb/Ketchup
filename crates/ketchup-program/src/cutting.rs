@@ -48,6 +48,36 @@ pub fn issues(plans: &[CuttingPlan]) -> Vec<crate::Issue> {
         .collect()
 }
 
+/// Whether the declared stock holds every piece of the made parts, apart from
+/// `ok`: a piece it does not hold is a warning (review run 2040: a bar longer
+/// than every stock length left the summary passed and the exit code 0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StockVerdict {
+    /// No made part is of a material with `stock()`.
+    None,
+    Pass,
+    /// Some piece fits no declared stock.
+    Fail,
+    /// None is known not to fit, but some were past [`MAX_PIECES`].
+    NotVerified,
+}
+
+/// The verdict of the cutting plans `stock()` asks for.
+#[must_use]
+pub fn verdict(plans: &[CuttingPlan]) -> StockVerdict {
+    let mut unplaced = plans.iter().flat_map(|plan| &plan.unplaced).peekable();
+    if plans.is_empty() {
+        StockVerdict::None
+    } else if unplaced.peek().is_none() {
+        StockVerdict::Pass
+    } else if unplaced.all(|piece| piece.past_limit) {
+        StockVerdict::NotVerified
+    } else {
+        StockVerdict::Fail
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StockKind {
@@ -115,6 +145,9 @@ pub struct Unplaced {
     /// no one number decides: a sheet has two sizes, a direction or the count none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub measured: Option<Measured>,
+    /// Left out for the number of pieces alone: whether it fits is not known.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub past_limit: bool,
 }
 
 /// The parts of one material and cross-section (lengths) or thickness
@@ -367,6 +400,7 @@ pub fn plans<'a>(
                             "its {attribute} runs through its thickness, not along the sheet"
                         ),
                         measured: None,
+                        past_limit: false,
                     });
                     continue;
                 }
@@ -395,6 +429,7 @@ pub fn plans<'a>(
                     part: extra.part,
                     reason: format!("more than {MAX_PIECES} pieces of one stock are not planned"),
                     measured: None,
+                    past_limit: true,
                 });
             }
             let layouts = match stock.kind {
@@ -467,6 +502,7 @@ fn cut_lengths(stock: &Stock, pieces: Vec<Piece>, unplaced: &mut Vec<Unplaced>) 
                 reason: format!("{length} mm is longer than the longest stock length {longest} mm"),
                 // Whole: a piece up to it keeps the bar's factory ends.
                 measured: Some(Measured::of(length, "mm").required(Comparison::AtMost, longest)),
+                past_limit: false,
             });
         } else {
             left.push(piece);
@@ -881,6 +917,7 @@ fn cut_sheets(stock: &Stock, pieces: Vec<Piece>, unplaced: &mut Vec<Unplaced>) -
                     }
                 ),
                 measured: None,
+                past_limit: false,
             });
             continue;
         };

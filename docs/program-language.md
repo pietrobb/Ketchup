@@ -852,7 +852,7 @@ outside it.
 | `free_space_occupied` | error | a part reaches into a space of `keep_clear()`, `free_space()` or a helper built on them; the message gives the overlap of their boxes, `measured` the shortest way out, `at_most` for a part that does not fill its box. Holes, pockets and cuts too small to empty that overlap do not excuse the part. A round or shaped part is measured on its exact solid; the message then gives the volume it has in the space |
 | `free_space_unverified` | warning | the box of a part reaches into such a space, but its shape, holes or cuts may leave the space free; never a pass (exit code 3), and no reason to move the part: apply or validate in the window and `program_check` measure its solid, which makes it `free_space_occupied` or no issue. It stays open where that check did not finish (the hint says why) or the part's STEP file is not read |
 | `param_out_of_range` | error | a parameter's default is outside its `min`/`max`, or an override is, or has a fraction for a `whole=True` count: that override is not used, the default is |
-| `cutting_unplaced` | warning | a made part fits none of the `bar_stock()` or `sheet_stock()` of its material, its grain runs through its thickness, or it is past the first 5000 pieces of one stock: no cutting plan lays it out |
+| `cutting_unplaced` | warning | a made part fits none of the `bar_stock()` or `sheet_stock()` of its material, its grain runs through its thickness, or it is past the first 5000 pieces of one stock: no cutting plan lays it out; the summary is then `failed` (exit code 1), or `incomplete` (exit code 3) for pieces past the first 5000 alone |
 | `program_condition_failed` | error | `check(condition, message, parts=[...], hint=...)` found a library design problem; evaluation continues and the condition is returned |
 | `loop_overwrites_variable` | warning | a `for` outside the functions gives a variable set before it another value, and a later line, or a function called there, uses what the loop left in it; the message names the variable and the lines. A sum or another value the loop carries on, a variable nothing used before that it sets only in some passes or in a loop left by `break` (a search), and one that starts as `None` are meant and not told; nor is one set again before it is used |
 | `floating_part` | warning | a part touches nothing that rests on z = 0; a foot that was cut away does not rest there, and the message says so where that is not known |
@@ -912,6 +912,9 @@ and the ranges of it that were checked.
 A measured `near_gap` leaves the summary `incomplete` until the gap is closed or
 stated as meant; `validation.near_gaps` counts them and gives the first pairs
 with the gap, the limit and the place. The issue stays a warning and blocks no edit.
+In a program with `stock()`, `validation.cutting` says `passed`, `failed` or `incomplete`
+and gives the first pieces that fit no declared stock (`unplaced`), each with the reason and,
+for a bar, the measured length and the longest stock.
 In a program with `snap_fit()`, `validation.snap_fit` says `passed`, `failed` or
 `incomplete`, names the tongues that fail with the plastics they would hold in,
 and those not evaluated with what each misses; report section `snap_fit` has the

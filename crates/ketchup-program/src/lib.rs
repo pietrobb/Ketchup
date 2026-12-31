@@ -71,6 +71,7 @@ pub mod workshop;
 
 pub use bom::{Bom, bom};
 pub use changes::ReportChanges;
+pub use cutting::StockVerdict;
 pub use eval::{
     CallFrame, CancelToken, ERROR_CODES, ErrorLocation, Evaluated, MetricThread, NumberedLine,
     PRELUDE, Position, ProgramError, SourceLines, evaluate, evaluate_cancellable,
@@ -289,18 +290,28 @@ impl Report {
     /// the program does not state but every program is checked for (collisions,
     /// near gaps, holes) stays a warning.
     /// Machining that misses a limit of `workshop()` exits 1, machining not
-    /// checked against it 3.
+    /// checked against it 3; so do a piece no declared `stock()` holds and one
+    /// not tried on it (review run 2040).
     #[must_use]
     pub fn exit_code(&self) -> u8 {
-        match (self.exit_code_without_workshop(), self.workshop()) {
-            (0 | 3, WorkshopVerdict::Fail) => 1,
-            (0, WorkshopVerdict::NotVerified) => 3,
-            (code, _) => code,
+        let (workshop, stock) = (self.workshop(), self.stock());
+        match self.exit_code_without_production() {
+            0 | 3 if workshop == WorkshopVerdict::Fail || stock == StockVerdict::Fail => 1,
+            0 if workshop == WorkshopVerdict::NotVerified || stock == StockVerdict::NotVerified => {
+                3
+            }
+            code => code,
         }
     }
 
-    /// [`Self::exit_code`] of everything but the machining checks.
-    pub(crate) fn exit_code_without_workshop(&self) -> u8 {
+    /// The verdict of the cutting plans `stock()` asks for.
+    #[must_use]
+    pub fn stock(&self) -> StockVerdict {
+        cutting::verdict(&self.bom.cutting)
+    }
+
+    /// [`Self::exit_code`] of everything but the machining and stock checks.
+    pub(crate) fn exit_code_without_production(&self) -> u8 {
         let thermal_unverified = self
             .thermal
             .buildups

@@ -408,6 +408,17 @@ fn summary(model: &ketchup_program::ProgramModel, report: &ketchup_program::Repo
             }
         }
     }
+    let stock = report.stock();
+    if stock != ketchup_program::StockVerdict::None {
+        value["cutting"] = json!({"verdict": stock});
+        let unplaced: Vec<_> = (report.bom.cutting.iter())
+            .flat_map(|plan| plan.unplaced.iter().map(|piece| piece.part.as_str()))
+            .collect();
+        if !unplaced.is_empty() {
+            let parts = &unplaced[..unplaced.len().min(NAMED_PARTS)];
+            value["cutting"]["unplaced"] = json!({"count": unplaced.len(), "parts": parts});
+        }
+    }
     if !report.unused_overrides.is_empty() {
         value["unused_overrides"] = json!(report.unused_overrides);
     }
