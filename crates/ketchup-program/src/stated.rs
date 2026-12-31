@@ -159,6 +159,11 @@ pub(crate) enum Why {
         space: String,
         tags: BTreeSet<String>,
     },
+    /// Of several free spaces of one name, the one of this tool body.
+    ZoneNotStated {
+        space: String,
+        zone: String,
+    },
     /// Whether the part is in the space as it was.
     SmallerSpace(space::Smaller),
     NoMember(String),
@@ -229,6 +234,10 @@ impl fmt::Display for Why {
                     tags.join(", ")
                 )
             }
+            Self::ZoneNotStated { space, zone } => write!(
+                f,
+                "the free space {space:?} of the tool body {zone:?} is not stated"
+            ),
             Self::SmallerSpace(smaller) => {
                 write!(f, "whether {} reaches into {smaller}", smaller.part)
             }
@@ -755,9 +764,7 @@ pub(crate) fn looked(
         EXPECTATION_UNMEASURABLE if later && !here.states_as_many(there, told, parts) => {
             not_stated("the condition")
         }
-        FREE_SPACE_OCCUPIED => {
-            (here.spaces).looked(&there.spaces, told.subject.as_deref(), parts, later)
-        }
+        FREE_SPACE_OCCUPIED => here.spaces.looked(&there.spaces, told, parts, later),
         DISCONNECTED_GROUP => here.group(parts),
         MEMBER_NOT_CARRIED => (parts.iter())
             .find(|&&part| !here.members.contains(part))

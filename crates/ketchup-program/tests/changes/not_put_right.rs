@@ -2772,3 +2772,136 @@ fn a_part_a_smaller_free_space_leaves_out_is_not_told_as_moved_out_of_it() {
         assert_eq!(rows[0].0, change, "{rows:#?}");
     }
 }
+
+/// Review run 2026: another free space of the same name hid that the one the
+/// part stands in was deleted or made smaller.
+#[test]
+fn a_free_space_does_not_stand_in_for_another_of_its_name() {
+    use ChangeKind::{NotComparable, Removed};
+    const KIND: &str = "free_space_occupied";
+    let zone = |name: &str, x_mm: i32, at: i32| {
+        format!("{name} = box('{name}', ({x_mm}, 900, 2000), at=({at}, 0, 0), tool=True)\n")
+    };
+    let post = |x: i32| {
+        format!(
+            "post = box('post', (100, 100, 800), at=({x}, 100, 0), grounded=True, tags=['post'])\n"
+        )
+    };
+    let keep = |name: &str, more: &str| format!("keep_clear({name}, name='landing'{more})\n");
+    let both = keep("z1", "") + &keep("z2", "");
+    let (z1, z2) = (zone("z1", 900, 0), zone("z2", 900, 5000));
+    let before = format!("{}{z1}{z2}{both}", post(850));
+    let tagged = keep("z1", ", only='post'") + &keep("z1", ", only='window'");
+    let two_tags = format!("{}{z1}{tagged}", post(850));
+    let gone = "not checked: the free space \"landing\" of the tool body \"z1\" is not stated";
+    let smaller = "post would have to move 50 mm to be out of the free space \"landing\" as it was, 900 x 900 x 2000 mm; it is 800 x 900 x 2000 mm now";
+    let ignored = "not checked: post is in ignore= of the free space \"landing\"";
+    let mut wrong = Vec::new();
+    for (what, before, after, says) in [
+        (
+            "deleted",
+            &before,
+            format!("{}{z1}{z2}{}", post(850), keep("z2", "")),
+            Some(gone),
+        ),
+        (
+            "deleted, the other called as it was",
+            &before,
+            format!("{}{}{}", post(850), zone("z1", 900, 5000), keep("z1", "")),
+            Some(gone),
+        ),
+        (
+            "smaller",
+            &before,
+            format!("{}{}{z2}{both}", post(850), zone("z1", 800, 0)),
+            Some(smaller),
+        ),
+        (
+            "smaller, called otherwise and stated last",
+            &before,
+            format!(
+                "{}{z2}{}{}{}",
+                post(850),
+                zone("z3", 800, 0),
+                keep("z2", ""),
+                keep("z3", "")
+            ),
+            Some(smaller),
+        ),
+        (
+            "ignored in the one it stands in",
+            &before,
+            format!(
+                "{}{z1}{z2}{}{}",
+                post(850),
+                keep("z2", ""),
+                keep("z1", ", ignore=[post]")
+            ),
+            Some(ignored),
+        ),
+        (
+            "ignored in the other",
+            &before,
+            format!(
+                "{}{z1}{z2}{}{}",
+                post(900),
+                keep("z2", ", ignore=[post]"),
+                keep("z1", "")
+            ),
+            None,
+        ),
+        (
+            "one of two on a tool body deleted",
+            &two_tags,
+            format!("{}{z1}{}", post(850), keep("z1", ", only='window'")),
+            Some(gone),
+        ),
+        (
+            "post moved",
+            &before,
+            format!("{}{z1}{z2}{both}", post(900)),
+            None,
+        ),
+        (
+            "both spaces moved",
+            &before,
+            format!(
+                "{}{}{}{both}",
+                post(850),
+                zone("z1", 900, -100),
+                zone("z2", 900, 4900)
+            ),
+            None,
+        ),
+    ] {
+        let changes = between(before, &after);
+        let rows: Vec<_> = changes
+            .issues
+            .iter()
+            .filter(|row| row.about == KIND)
+            .collect();
+        let change = if says.is_some() {
+            NotComparable
+        } else {
+            Removed
+        };
+        let told = says.map(|says| json!(says));
+        if !matches!(&rows[..], [row] if row.change == change && row.after == told) {
+            wrong.push(format!("{what}: {rows:#?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+
+    // The post is called otherwise after the edit.
+    let renames = Renames::from([("post".to_owned(), "column".to_owned())]);
+    let after = format!("{}{z1}{z2}{}", post(850), keep("z2", ""));
+    let after = report(&after.replace("box('post'", "box('column'"));
+    let rows = told(
+        &ReportChanges::between(&report(&before), &renames, &after),
+        KIND,
+    );
+    assert!(
+        matches!(&rows[..], [row] if row.0 == NotComparable),
+        "{rows:#?}"
+    );
+}
