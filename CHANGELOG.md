@@ -20,6 +20,11 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   Until now it was so only while the contact was not measured, and passed once the parts were known
   to be apart. A gap that is meant is stated with a `joint()` across it, `expect_gap()` or, for parts
   grouped only to be found together, `kind="logical"`. It still blocks no edit.
+- A program without `workshop(min_wall=…)` where a hole leaves less than 3 mm behind it, or two
+  holes from opposite sides leave less between them, no longer passes the validation: the summary
+  is `incomplete` and names the part, the wall that is left and its place. Until now it was only a
+  warning in the list of issues. A wall that is meant is stated with `accept_limit()`, or with the
+  `min_wall` the workshop keeps. It still blocks no edit.
 - A part standing in a free space is no longer told as put right by an edit that only moves or turns
   the space off it. The answer gives where the space was and is, and that no part moved with it.
   Moved together with the stair or the stove it serves, it still tells the part as put right.

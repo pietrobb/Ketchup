@@ -839,7 +839,7 @@ outside it.
 | `hole_outside_face` | error | a hole does not fit on its face; one that is round all the way has no end along its round |
 | `hole_breaks_through` | error | a blind hole is as deep as the finished part is thick there, on the drill's axis and rim, after its cuts, pockets, trims and other booleans; one may end in a recess of its own part, but not where that took off the whole end; `through=True` explicitly declares intentional penetration |
 | `through_hole_too_shallow` | error | the requested through depth ends before the last material of the finished part on the hole's line; numeric geometry is retained, never silently deepened |
-| `hole_wall_too_thin` | warning | a blind hole leaves less than 3 mm of the finished part behind it, or less than a larger `workshop(min_wall=…)` |
+| `hole_wall_too_thin` | warning | a blind hole leaves less than 3 mm of the finished part behind it, or less than a larger `workshop(min_wall=…)`; the summary is then no pass, unless the `min_wall` declared for the part is kept |
 | `hole_unverified` | warning | how thick the part is at the named holes is not known, so none of the three checks above could judge them: a `shell()`, a `push_pull()` of a curved or already cut face, or a swept, lofted, partly revolved or imported body or tool is on their line; never a pass, and no reason to move a hole |
 | `drill_missing` | warning | `workshop()` has no drill of the hole's diameter and no cutter narrow enough to mill it |
 | `tool_too_short` | warning | the declared tools that fit a hole, pocket or cut do not reach its depth; the message gives both |
@@ -923,6 +923,10 @@ So does a `disconnected_group`, until its parts touch, a `joint()` whose `max_ga
 or a condition such as `expect_gap()` states that they are apart, or the group is
 `kind="logical"`: `validation.disconnected_groups` counts them and gives the first with the
 separate sets of parts and the place. Lines of a drawing in a group are not asked.
+So does a wall under 3 mm at a hole (`hole_wall_too_thin`, `opposing_holes_wall_too_thin`) of a
+part no `workshop(min_wall=…)` is declared for, until it is thicker, a `min_wall` it keeps is
+declared, or `accept_limit()` states it as meant: `validation.thin_walls` counts them and gives
+the first with the measured value, the limit and the place.
 In a program with `stock()`, `validation.cutting` says `passed`, `failed` or `incomplete`
 and gives the first pieces that fit no declared stock (`unplaced`), each with the reason and,
 for a bar, the measured length and the longest stock.

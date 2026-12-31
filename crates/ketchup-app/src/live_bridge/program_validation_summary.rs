@@ -321,6 +321,26 @@ fn disconnected_groups(report: &Report, model: &ProgramModel) -> Value {
     })
 }
 
+/// The walls at holes under the 3 mm kept where no `min_wall` is declared; null
+/// without one. Whether each is a slip or meant is open until it is thicker or
+/// stated. One under a declared `min_wall` is in `workshop_tools`.
+fn thin_walls(report: &Report, model: &ProgramModel) -> Value {
+    let walls = ketchup_program::workshop::undeclared_thin_walls(report, model);
+    if walls.is_empty() {
+        return Value::Null;
+    }
+    json!({
+        "state": "incomplete",
+        "count": walls.len(),
+        "walls": walls.iter().take(8).map(|issue| json!({
+            "part": issue.parts.first(), "found": issue.message, "measured": issue.measured,
+            "where_mm": issue.where_mm,
+        })).collect::<Vec<_>>(),
+        "missing": "Whether walls this thin at holes are meant: drill shallower, use a thicker part, declare the least wall the workshop keeps with workshop(min_wall=...), or state a single one with accept_limit().",
+        "details": "program action=report section=issues: every hole_wall_too_thin and opposing_holes_wall_too_thin with its place and hint",
+    })
+}
+
 /// Whether the stock the program declares holds every piece, and the pieces it
 /// does not; null when no made part is of a material with `stock()`. Taken from
 /// the plans, so a report that lists only part of its issues hides none.
@@ -363,6 +383,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
     let near_gaps = near_gaps(report);
     let floating_parts = floating_parts(report, model);
     let disconnected_groups = disconnected_groups(report, model);
+    let thin_walls = thin_walls(report, model);
     let cutting = cutting_summary(report);
     let distances = exact.map(|value| &value["distance_measurements_state"]);
     let distance_incomplete = distances.is_some_and(|value| value == "incomplete");
@@ -482,6 +503,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
         || !near_gaps.is_null()
         || floating_parts["state"] == "incomplete"
         || !disconnected_groups.is_null()
+        || !thin_walls.is_null()
         || distance_incomplete
         || tools_open
         || cutting["state"] == "incomplete"
@@ -528,6 +550,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
         "near_gaps": near_gaps,
         "floating_parts": floating_parts,
         "disconnected_groups": disconnected_groups,
+        "thin_walls": thin_walls,
         "not_assessed": not_assessed
     });
     name_unchecked_travel(&mut summary, model, None);
@@ -1564,6 +1587,88 @@ group('g', [a, b])",
             assert_eq!(said["state"], state, "{distance_mm:?} {said:#}");
             assert_eq!(told(&report), apart, "{distance_mm:?}");
             assert_eq!(said["disconnected_groups"].is_null(), !apart, "{said:#}");
+        }
+    }
+
+    /// Review run 2047: 0.5 mm left behind a hole was measured against the 3 mm
+    /// kept without a workshop and told, and the summary passed, unnamed.
+    #[test]
+    fn a_thin_wall_at_a_hole_is_no_pass_without_a_workshop() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let summarized = |shop: &str, machining: &str| {
+            let source = format!(
+                "{shop}\np = box('plate', (200, 100, 18), material = 'MDF', grounded = True)\n{machining}"
+            );
+            let (evaluated, report) =
+                ketchup_program::run("thin.star", &source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.issues);
+            let kinds = (report.issues.iter())
+                .map(|issue| issue.kind)
+                .collect::<Vec<_>>();
+            let short = summary(&report.first(0, 0), &evaluated.model, Some(&exact));
+            assert!(
+                kinds.is_empty() || short["state"] != "passed",
+                "{kinds:?} {short:#}"
+            );
+            (summary(&report, &evaluated.model, Some(&exact)), kinds)
+        };
+        let bore = |depth: f64| {
+            format!("hole(p, 'z+', at = (50, 50), diameter = 5, depth = {depth}, id = 'a')\n")
+        };
+        let facing = format!(
+            "{}hole(p, 'z-', at = (50, 50), diameter = 5, depth = 8.5, id = 'b')\n",
+            bore(8.5)
+        );
+        let behind = "hole_wall_too_thin";
+        let between = "opposing_holes_wall_too_thin";
+        for (machining, kind, left) in [(bore(17.5), behind, 0.5), (facing.clone(), between, 1.0)] {
+            let (open, kinds) = summarized("", &machining);
+            assert_eq!(kinds, [kind]);
+            assert_eq!(open["state"], "incomplete", "{open:#}");
+            let walls = &open["thin_walls"];
+            assert_eq!(walls["count"], 1, "{open:#}");
+            let wall = &walls["walls"][0];
+            assert_eq!(wall["part"], "plate");
+            assert_eq!(
+                wall["measured"],
+                json!({"value": left, "unit": "mm", "required": {"comparison": ">=", "value": 3.0}})
+            );
+            assert!(wall["where_mm"].is_array(), "{open:#}");
+        }
+
+        // Thick enough, or stated as meant.
+        let accept = |holes: &str, kind: &str, value: f64| {
+            format!(
+                "accept_limit(p, {holes}, kind = '{kind}', value = {value}, reason = 'covered')\n"
+            )
+        };
+        for machining in [
+            bore(12.0),
+            bore(15.0),
+            bore(17.5) + &accept("'a'", behind, 0.5),
+            facing + &accept("['a', 'b']", between, 1.0),
+        ] {
+            let (passed, kinds) = summarized("", &machining);
+            assert_eq!(kinds, Vec::<&str>::new(), "{machining}");
+            assert_eq!(passed["state"], "passed", "{machining}{passed:#}");
+            assert_eq!(passed["thin_walls"], Value::Null);
+        }
+        // Accepted down to 1 mm, half of one is not.
+        let (open, kinds) = summarized("", &(bore(17.5) + &accept("'a'", behind, 1.0)));
+        assert_eq!(kinds, [behind]);
+        assert_eq!(open["state"], "incomplete", "{open:#}");
+
+        // A declared limit of the part decides, one for another material does not.
+        let shop = |rest: &str| format!("workshop(drills = [(5, 40)], min_wall = {rest})");
+        for (shop, state, count) in [
+            (shop("2"), "passed", Value::Null),
+            (shop("4"), "failed", Value::Null),
+            (shop("2, materials = 'steel'"), "incomplete", json!(1)),
+        ] {
+            let (said, kinds) = summarized(&shop, &bore(15.5));
+            assert_eq!(kinds, [behind], "{shop}");
+            assert_eq!(said["state"], state, "{shop}{said:#}");
+            assert_eq!(said["thin_walls"]["count"], count, "{shop}{said:#}");
         }
     }
 
