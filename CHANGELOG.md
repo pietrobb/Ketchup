@@ -64,6 +64,10 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   and after it. Until now an AI had to read them out of a sentence. So it is for thin walls, holes,
   tools that do not reach, small gaps, joints, `expect_gap()` and the other `expect` conditions,
   blocked motions and overlapping solids.
+- So it is for a wall, roof or floor that fails `thermal_check()`, such as U 0.671 where at most
+  0.22 W/(m²K) is allowed, and for a `snap_fit()` tongue bent too far. An AI can also list the
+  thermal checks of all build-ups with their limits. Until now it was told to look for them in a
+  place that did not exist.
 
 ## 0.7.2 — 2026-12-29
 

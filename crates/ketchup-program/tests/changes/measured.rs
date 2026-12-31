@@ -240,3 +240,81 @@ subtract(p, t)
     assert_eq!(row["measured_before"], at_most, "{row:#}");
     assert_eq!(row["measured_after"], at_most, "{row:#}");
 }
+
+/// Review run 2014: U of a build-up and its limit stood only in the sentence. One
+/// number stands for one criterion: where two fail, each is in the thermal report.
+#[test]
+fn a_build_up_that_fails_one_criterion_gives_its_number_and_the_limit() {
+    let wall = |wool: f64, phi_i: f64| {
+        format!(
+            "site('SK')\nbox('block', (100, 100, 100), grounded=True)\nthermal_check('S', element='wall', layers=[{{'name': 'plaster', 'thickness': 15, 'lambda': 0.75, 'mu': 10}}, {{'name': 'masonry', 'thickness': 240, 'lambda': 0.30, 'mu': 10}}, {{'name': 'wool', 'thickness': {wool}, 'lambda': 0.04, 'mu': 1}}], theta_i=20, phi_i={phi_i}, phi_e=84, theta_e=-15)\n"
+        )
+    };
+    let failed = "thermal_requirement_failed";
+    let numbers = |value: f64, unit: &str, comparison: &str, limit: f64| {
+        json!({"value": value, "unit": unit,
+            "required": {"comparison": comparison, "value": limit}})
+    };
+    let u = |value: f64| numbers(value, "W/(m²K)", "<=", 0.22);
+    let (thin, thicker) = (wall(20.0, 50.0), wall(40.0, 50.0));
+    assert_eq!(issue(&report(&thin), failed)["measured"], u(0.671));
+    let row = change(&between(&thin, &thicker), failed);
+    assert_eq!(row["change"], "changed", "{row:#}");
+    assert_eq!(row["measured_before"], u(0.671), "{row:#}");
+    assert_eq!(row["measured_after"], u(0.503), "{row:#}");
+
+    // Air at 80 % reaches it on any surface colder than itself.
+    let damp = report(&wall(200.0, 80.0));
+    assert_eq!(
+        issue(&damp, failed)["measured"],
+        numbers(0.959, "1", ">=", 1.0)
+    );
+    let both = report(&wall(20.0, 80.0));
+    assert!(issue(&both, failed).get("measured").is_none());
+    let told = serde_json::to_value(&both).unwrap();
+    let check = &told["thermal"]["buildups"][0];
+    assert_eq!(
+        check["limit"],
+        json!({"quantity": "U", "comparison": "<=", "value": 0.22, "unit": "W/(m²K)"}),
+        "{check:#}"
+    );
+    assert!(check["u_w_m2k"].is_f64() && check["f_rsi"].is_f64() && check["f_rsi_cr"].is_f64());
+}
+
+/// A tongue bent too far one way gives that strain; bent too far both ways it has
+/// two, which the snap-fit report tells.
+#[test]
+fn a_tongue_bent_too_far_one_way_gives_its_strain_and_the_allowed_one() {
+    let clip = |joining: f64, opening: f64| {
+        report(&format!(
+            "clip = extrude('clip', profile=[(-20, -10), (20, -10), (20, 0), (1, 0), (1, 10.6), (0, 10.6), (0, 0), (-20, 0)], distance=8, material='PETG HF', grounded=True)\nsnap_fit('lid', clip, root=(0, 0, 4), tip=(0, 9.6, 4), bend=(1, 0, 0), deflection={joining}, opening_deflection={opening}, layers=(0, 0, 1))\n"
+        ))
+    };
+    for (joining, opening, strain, bend) in [
+        (3.0, 0.1, "joining_strain_percent", "joining"),
+        (0.1, 3.0, "opening_strain_percent", "opening"),
+    ] {
+        let told = clip(joining, opening);
+        let measured = &issue(&told, "snap_fit_failed")["measured"];
+        let whole = serde_json::to_value(&told).unwrap();
+        let tongue = &whole["snap_fit"]["tongues"][0];
+        let plastics = tongue["plastics"].as_array().unwrap();
+        let own = (plastics.iter())
+            .find(|row| row["plastic"] == "PETG HF")
+            .unwrap();
+        assert_eq!(measured["unit"], "%", "{tongue:#}");
+        assert_eq!(measured["required"]["comparison"], "<=");
+        for (said, listed) in [
+            (&measured["value"], &tongue[strain]),
+            (
+                &measured["required"]["value"],
+                &own[bend]["allowed_percent"],
+            ),
+        ] {
+            let apart = said.as_f64().unwrap() - listed.as_f64().unwrap();
+            assert!(apart.abs() <= 0.0005, "{said} {listed}");
+        }
+    }
+    let both = issue(&clip(3.0, 3.0), "snap_fit_failed");
+    assert!(both.get("measured").is_none(), "{both:#}");
+}
