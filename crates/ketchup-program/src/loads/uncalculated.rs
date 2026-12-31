@@ -120,6 +120,7 @@ pub(crate) fn area_load(name: &str) -> String {
 
 fn warning(kind: &'static str, message: String, hint: String) -> Issue {
     Issue {
+        measured: None,
         severity: Severity::Warning,
         kind,
         parts: Vec::new(),

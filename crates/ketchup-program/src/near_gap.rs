@@ -18,6 +18,7 @@ use crate::exact::{ExactShapes, box_is_solid};
 use crate::expect::{Comparison, Expectation, Measure};
 use crate::frame::{self, Obb};
 use crate::imported::same_assembly_placement;
+use crate::measured::Measured;
 use crate::model::{Part, ProgramModel};
 use crate::near_pairs::near_pairs;
 use crate::relations::{Relation, RelationKind};
@@ -423,6 +424,7 @@ pub(crate) fn issues(model: &ProgramModel, exact: &ExactShapes, issues: &mut Vec
         }
         if listed == MAX_NEAR_GAPS {
             issues.push(Issue {
+                measured: None,
                 source_lines: Vec::new(),
                 subject: None,
                 severity: Severity::Warning,
@@ -506,6 +508,7 @@ fn issue(near: &Near, gap: Option<f64>) -> Issue {
         }
     };
     Issue {
+        measured: gap.map(|gap| Measured::of(gap, "mm").required(Comparison::AtLeast, NEAR_GAP_MM)),
         source_lines: Vec::new(),
         subject: None,
         severity: Severity::Warning,

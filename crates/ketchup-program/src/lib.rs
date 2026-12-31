@@ -42,6 +42,7 @@ pub mod load_path;
 pub mod loads;
 mod loop_overwrites;
 mod material;
+pub mod measured;
 pub mod member_check;
 pub mod model;
 pub mod motion;
@@ -108,6 +109,7 @@ pub fn check_time_limit(total: std::time::Duration) -> ProgramError {
 }
 
 pub use loop_overwrites::{LOOP_OVERWRITES_VARIABLE, LoopOverwrite};
+pub use measured::Measured;
 pub use model::{
     ProgramFeature, ProgramFeatureKind, ProgramFeatureParameter, ProgramModel,
     ProgramParameterValueType, ProgramPartBody, ProgramProfileSegment,
@@ -389,6 +391,7 @@ impl Report {
             checks_pending: false,
         };
         let mut issues = vec![Issue {
+            measured: None,
             severity: Severity::Warning,
             kind: CHECKS_UNVERIFIED,
             parts: Vec::new(),
@@ -459,6 +462,7 @@ impl Report {
         self.checks_pending = false;
         let mut issues = std::mem::take(&mut self.issues);
         issues.push(Issue {
+            measured: None,
             severity: Severity::Warning,
             kind: CHECKS_UNVERIFIED,
             parts: Vec::new(),
@@ -528,6 +532,7 @@ fn first_listed(
         .filter(|issue| issue.severity == Severity::Error)
         .count();
     listed.push(Issue {
+        measured: None,
         severity: if left_out.iter().any(|issue| issue.severity == Severity::Error) {
             Severity::Error
         } else {

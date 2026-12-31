@@ -42,6 +42,7 @@ pub(crate) fn issues(overwrites: &[LoopOverwrite]) -> impl Iterator<Item = Issue
         lines.sort_unstable();
         lines.dedup();
         Issue {
+            measured: None,
             severity: Severity::Warning,
             kind: LOOP_OVERWRITES_VARIABLE,
             parts: Vec::new(),

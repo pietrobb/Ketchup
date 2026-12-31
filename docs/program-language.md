@@ -60,7 +60,9 @@ program evaluation, not a native geometry check. Unverified is neither wrong nor
 `issues`, `relations` (contact, gap, overlap or joints of a pair) and `statics` (`carries`:
 the first part rests on the second; the checks of `joint` and `member`). Each row says
 `added`, `removed` or `changed` and holds what differs in `before` and `after`; `null` means
-no such entry (parts over 20 mm apart have no relation). `gap_mm` and `depth_mm` are given
+no such entry (parts over 20 mm apart have no relation). In a row of `issues` these are the sentences of the
+issue; `measured_before` and `measured_after` are its numbers, as `measured` of the issue below, on each
+side where one was measured. `gap_mm` and `depth_mm` are given
 and compared to 0.001 mm, `area_mm2` of a contact, or of a part in its pocket, to 1 mm². A gap is that of the exact solids
 once their check ended; `approx: true` marks a number read off the boxes of parts that are
 not their boxes (a trim, a profile), and such a gap is the least one. `not_comparable` marks
@@ -177,6 +179,19 @@ Full report fields:
 - `issues`: severity, kind, parts, message, location in mm, a hint, and
   `source_lines` (`first`/`last`) of the program lines that define the parts; `subject`
   names the condition, motion or free space, the same for its open and its settled issue;
+  `measured` gives the number the check judged, so that no sentence has to be taken apart:
+  `value` and `unit`, `required` with the `comparison` (`>=`, `<=`, `==`, `>`), the `value` and,
+  of an `expect*` condition, the `tolerance` it has to keep to, and `bound` (`at_least`,
+  `at_most`) where the value was read off the boxes or the thickness of the body and the solids
+  may be off that way. 0.5 mm left where the workshop keeps 4 mm is
+  `{"value": 0.5, "unit": "mm", "required": {"comparison": ">=", "value": 4.0}}`. It is given for
+  the wall behind a blind hole (negative: how far the hole goes past the material), the depth of a
+  through hole, every limit of `workshop()` (a missing drill has the hole's diameter and nothing
+  required), `near_gap` (closed, the parts need not keep the 1 mm), `joint_without_contact`,
+  `expectation_failed`, `motion_blocked` and a joint position out of its range. Solids that overlap
+  have the volume they share in mm³ and nothing required. Without `measured` nothing was measured
+  or no one number tells it: an open check never has one, how deep two boxes overlap is in
+  `relations`, and loads, `snap_fit()` and `thermal_check()` have their numbers in their own lists;
 - `relations`: how parts sit against each other, one entry per pair that
   touches, overlaps, is jointed, or is within 20 mm: `kind` `contact` (the
   touching `faces` of each part in its own frame and `area_mm2`), `touch`
@@ -869,7 +884,7 @@ each leaves the summary `incomplete`. Machining that does not keep to what
 a hole under `min_wall`) makes `workshop_tools` and the summary `failed`; its
 `limits_missed` counts the issues by kind and names the parts. The issues stay
 warnings and block no edit. One stated as meant with `accept_limit()` is no
-issue; `limits_accepted` lists it with the measured value, the limit and the reason, as `wall_to` the face the wall ends at when the call names none, and as `assumes` the tool taken
+issue; `limits_accepted` lists it with the measured value (with `bound` as in `measured`), the limit and the reason, as `wall_to` the face the wall ends at when the call names none, and as `assumes` the tool taken
 for the one the workshop lacks; inner corners that one leaves too round are a
 miss of their own. Without `workshop()` it lists `workshop_tools` in `not_assessed`.
 A declared motion whose travel neither `expect_motion()` nor the `motion` of the

@@ -108,6 +108,49 @@ fn moving_one_part_answers_with_the_changed_relations_and_both_numbers() {
     assert_eq!(again["changes"]["since"], json!(undone));
 }
 
+/// Review run 2012: the wall left and the limit stood only in sentences. They are
+/// read by key here.
+#[test]
+fn an_edit_of_a_thin_wall_is_answered_with_its_numbers_and_the_limit() {
+    let numbers = |wall: f64| {
+        json!({"value": wall, "unit": "mm",
+            "required": {"comparison": ">=", "value": 4.0}})
+    };
+    let (mut app, mut bridge) = setup();
+    let source = "workshop(drills=[(5, 40)], cutters=[(8, 20)], corner_radius=4, min_wall=4)
+p = box(\"plate\", (200, 100, 18), grounded=True)
+pocket(p, \"z+\", rect=(50, 30, 110, 70), depth=17.5, id=\"seat\")
+";
+    bridge
+        .execute(&mut app, apply(source, true), false)
+        .unwrap();
+    let edit = Request::PatchProgram {
+        expected: app.live_bridge_stamp(),
+        edits: vec![SourceEdit {
+            old: "depth=17.5".into(),
+            new: "depth=16".into(),
+        }],
+    };
+    let edited = bridge.execute(&mut app, edit, false).unwrap();
+    let row = &edited["changes"]["issues"][0];
+    assert_eq!(row["about"], "wall_too_thin", "{edited:#}");
+    assert_eq!(row["measured_before"], numbers(0.5), "{row:#}");
+    assert_eq!(row["measured_after"], numbers(2.0), "{row:#}");
+    for (section, field) in [
+        (ReportSection::Issues, "measured"),
+        (ReportSection::Changes, "measured_after"),
+    ] {
+        let request = Request::ProgramReport {
+            expected: app.live_bridge_stamp(),
+            section,
+            offset: 0,
+            limit: 7,
+        };
+        let paged = bridge.execute(&mut app, request, false).unwrap();
+        assert_eq!(paged["rows"][0][field], numbers(2.0), "{paged:#}");
+    }
+}
+
 /// Review run 1924: a screw turned into kind="none" was answered as no change.
 #[test]
 fn an_edit_of_a_joint_alone_is_answered_with_what_it_was() {

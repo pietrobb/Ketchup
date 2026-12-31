@@ -311,6 +311,7 @@ impl SnapCheck {
             }
         };
         Some(Issue {
+            measured: None,
             source_lines: Vec::new(),
             subject: Some(self.name.clone()),
             severity,

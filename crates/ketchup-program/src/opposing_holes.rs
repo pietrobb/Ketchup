@@ -78,6 +78,7 @@ pub(crate) fn issues(
                 side: None,
                 face: None,
                 measured_mm: clearance,
+                bound: None,
                 limit_mm: Some(least),
                 assumes: None,
             };
@@ -90,6 +91,7 @@ pub(crate) fn issues(
                 (note, miss.offer(&part.name))
             };
             issues.push(Issue {
+                measured: Some(miss.measured()),
                 source_lines: Vec::new(),
                 subject: Some(miss.subject()),
                 severity: if meeting { Severity::Error } else { Severity::Warning },

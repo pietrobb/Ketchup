@@ -124,6 +124,7 @@ pub(crate) fn issues(model: &ProgramModel, exact: &ExactShapes, issues: &mut Vec
             },
         );
         issues.push(Issue {
+            measured: None,
             source_lines: Vec::new(),
             subject: None,
             severity: Severity::Warning,

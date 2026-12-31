@@ -8,6 +8,8 @@ use super::{
     CUTTER_TOO_WIDE, DRILL_MISSING, INNER_CORNER_TOO_TIGHT, TOOL_TOO_SHORT, WALL_TOO_THIN, shop_of,
     text,
 };
+use crate::expect::Comparison;
+use crate::measured::{Bound, Measured};
 use crate::model::ProgramModel;
 use crate::opposing_holes::WALL_TOO_THIN as OPPOSING_WALL_TOO_THIN;
 use crate::validate::{HOLE_WALL_TOO_THIN, Issue, Severity};
@@ -65,6 +67,24 @@ pub struct AcceptedLimit {
     pub reason: String,
 }
 
+/// The value found against the limit of a finding of `kind`: how deep and how
+/// round it is at most, how thick or wide at least.
+fn against_limit(
+    kind: &str,
+    (measured_mm, bound): (f64, Option<Bound>),
+    limit_mm: Option<f64>,
+) -> Measured {
+    let measured = Measured::of(measured_mm, "mm").bounded(bound);
+    let comparison = match kind {
+        TOOL_TOO_SHORT | INNER_CORNER_TOO_TIGHT => Comparison::AtMost,
+        _ => Comparison::AtLeast,
+    };
+    match limit_mm {
+        Some(limit) => measured.required(comparison, limit),
+        None => measured,
+    }
+}
+
 /// An accepted deviation as it was found.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct LimitAccepted {
@@ -74,6 +94,9 @@ pub struct LimitAccepted {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub also_in: BTreeSet<String>,
     pub measured_mm: f64,
+    /// Which way the true value may be off, where it was not measured whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bound: Option<Bound>,
     /// The face the accepted wall ends at or the sides it stands between, where the declaration names none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wall_to: Option<String>,
@@ -102,6 +125,14 @@ impl LimitAccepted {
             })
     }
 
+    pub(crate) fn measured(&self) -> Measured {
+        against_limit(
+            &self.accepted.kind,
+            (self.measured_mm, self.bound),
+            self.limit_mm,
+        )
+    }
+
     /// What was accepted, in place of the issue it leaves out.
     pub(crate) fn told(&self) -> String {
         let limit = (self.limit_mm).map_or_else(String::new, |limit| {
@@ -124,6 +155,7 @@ pub(crate) struct Miss {
     /// What a wall ends at or stands between; none between two holes.
     pub face: Option<String>,
     pub measured_mm: f64,
+    pub bound: Option<Bound>,
     pub limit_mm: Option<f64>,
     pub assumes: Option<String>,
 }
@@ -143,6 +175,10 @@ impl Miss {
     /// there.
     pub fn subject(&self) -> String {
         self.place() + &to_face(self.face.as_deref())
+    }
+
+    pub fn measured(&self) -> Measured {
+        against_limit(self.kind, (self.measured_mm, self.bound), self.limit_mm)
     }
 
     /// The operations and the side it is at.
@@ -286,6 +322,7 @@ impl<'a> Exceptions<'a> {
                     also_in: seen.also_in,
                     wall_to: worst.face.filter(|_| one.face.is_none()),
                     measured_mm: round(worst.measured_mm),
+                    bound: worst.bound,
                     limit_mm: worst.limit_mm.map(round),
                     assumes: worst.assumes,
                 })
@@ -315,6 +352,7 @@ impl<'a> Exceptions<'a> {
             let side = (one.side).map_or_else(String::new, |side| format!(" {} it", side.name()))
                 + &to_face(one.face.as_deref());
             issues.push(Issue {
+                measured: None,
                 source_lines: Vec::new(),
                 subject: None,
                 severity: Severity::Warning,

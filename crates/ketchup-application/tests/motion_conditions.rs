@@ -124,6 +124,11 @@ fn a_gap_under_the_limit_is_an_error_with_the_measured_and_required_distance() {
             .contains("at least 2 mm from -110 to 0 degrees"),
         "{issue:?}"
     );
+    assert_eq!(
+        serde_json::json!(issue.measured),
+        serde_json::json!({"value": 1.5, "unit": "mm",
+            "required": {"comparison": ">=", "value": 2.0}})
+    );
     let (min, max) = issue.where_mm.expect("the place is named");
     assert!(
         (min[1] + 1.5).abs() < 1e-6 && max[1].abs() < 1e-6,

@@ -1,0 +1,242 @@
+//! What a check measured and what it asks for, read by key alone: no sentence
+//! of an issue or of a change is taken apart (review run 2012).
+use super::{between, measured, report};
+use ketchup_program::{ExactPair, Report, ReportChanges, changes::Renames};
+use serde_json::{Value, json};
+
+const SHOP: &str = "workshop(drills=[(5, 40)], cutters=[(8, 20)], corner_radius=4, min_wall=4)\n";
+
+fn issue(report: &Report, kind: &str) -> Value {
+    let told = serde_json::to_value(report).unwrap();
+    let mut of_kind = told["issues"].as_array().unwrap().iter();
+    (of_kind.find(|issue| issue["kind"] == kind))
+        .unwrap_or_else(|| panic!("no {kind} in {:#}", told["issues"]))
+        .clone()
+}
+
+fn change(changes: &ReportChanges, kind: &str) -> Value {
+    let told = serde_json::to_value(changes).unwrap();
+    let mut of_kind = told["issues"].as_array().unwrap().iter();
+    (of_kind.find(|change| change["about"] == kind))
+        .unwrap_or_else(|| panic!("no {kind} in {:#}", told["issues"]))
+        .clone()
+}
+
+fn mm(value: f64, comparison: &str, limit: f64) -> Value {
+    json!({"value": value, "unit": "mm", "required": {"comparison": comparison, "value": limit}})
+}
+
+/// Each: the kind, the program before and after an edit that leaves the issue
+/// there, and the numbers of both sides.
+#[test]
+fn an_issue_and_its_change_give_the_measured_value_and_the_limit_as_numbers() {
+    let plate = |machining: &str| {
+        format!("{SHOP}p = box('plate', (200, 100, 18), grounded=True)\n{machining}\n")
+    };
+    let pocket = |depth: f64| {
+        plate(&format!(
+            "pocket(p, 'z+', rect=(50, 30, 110, 70), depth={depth}, id='seat')"
+        ))
+    };
+    let bore = |depth: f64| {
+        plate(&format!(
+            "hole(p, 'z+', at=(50, 50), diameter=5, depth={depth}, id='bore')"
+        ))
+    };
+    let slot = |width: f64| {
+        plate(&format!(
+            "pocket(p, 'z+', rect=(50, 30, 110, {}), depth=5, id='slot')",
+            30.0 + width
+        ))
+    };
+    let deep = |depth: f64| {
+        format!(
+            "workshop(drills=[(5, 12)])\np = box('plate', (200, 100, 60), grounded=True)\nhole(p, 'z+', at=(50, 50), diameter=5, depth={depth}, id='bore')\n"
+        )
+    };
+    let opposite = |depth: f64| {
+        plate(&format!(
+            "hole(p, 'z+', at=(50, 50), diameter=5, depth=8, id='a')\nhole(p, 'z-', at=(50, 50), diameter=5, depth={depth}, id='b')"
+        ))
+    };
+    let apart = |gap: f64, stated: &str| {
+        format!(
+            "post = box('post', (50, 50, 500), grounded=True)\nshelf = box('shelf', (100, 50, 20), at=({}, 0, 100), grounded=True)\n{stated}\n",
+            50.0 + gap
+        )
+    };
+    let stated = "expect_gap(post, shelf, 3)";
+    let joined = "joint(post, shelf, kind='glue', max_gap=0.5)";
+    let gap = |value: f64| {
+        let mut gap = mm(value, "==", 3.0);
+        gap["required"]["tolerance"] = json!(0.1);
+        gap
+    };
+    for (kind, before, after, was, is) in [
+        (
+            "wall_too_thin",
+            pocket(17.5),
+            pocket(16.0),
+            mm(0.5, ">=", 4.0),
+            mm(2.0, ">=", 4.0),
+        ),
+        (
+            "hole_wall_too_thin",
+            bore(17.0),
+            bore(15.5),
+            mm(1.0, ">=", 4.0),
+            mm(2.5, ">=", 4.0),
+        ),
+        (
+            "hole_breaks_through",
+            bore(18.0),
+            bore(20.0),
+            mm(0.0, ">=", 4.0),
+            mm(-2.0, ">=", 4.0),
+        ),
+        (
+            "opposing_holes_wall_too_thin",
+            opposite(9.0),
+            opposite(7.0),
+            mm(1.0, ">=", 4.0),
+            mm(3.0, ">=", 4.0),
+        ),
+        (
+            "cutter_too_wide",
+            slot(5.0),
+            slot(6.0),
+            mm(5.0, ">=", 8.0),
+            mm(6.0, ">=", 8.0),
+        ),
+        (
+            "tool_too_short",
+            deep(30.0),
+            deep(20.0),
+            mm(30.0, "<=", 12.0),
+            mm(20.0, "<=", 12.0),
+        ),
+        (
+            "near_gap",
+            apart(0.3, ""),
+            apart(0.5, ""),
+            mm(0.3, ">=", 1.0),
+            mm(0.5, ">=", 1.0),
+        ),
+        (
+            "joint_without_contact",
+            apart(5.0, joined),
+            apart(2.0, joined),
+            mm(5.0, "<=", 0.5),
+            mm(2.0, "<=", 0.5),
+        ),
+        (
+            "expectation_failed",
+            apart(5.0, stated),
+            apart(2.0, stated),
+            gap(5.0),
+            gap(2.0),
+        ),
+    ] {
+        assert_eq!(issue(&report(&before), kind)["measured"], was, "{kind}");
+        assert_eq!(issue(&report(&after), kind)["measured"], is, "{kind}");
+        let row = change(&between(&before, &after), kind);
+        assert_eq!(row["change"], "changed", "{row:#}");
+        assert_eq!(row["measured_before"], was, "{row:#}");
+        assert_eq!(row["measured_after"], is, "{row:#}");
+        // The program worker sends its report as text.
+        let whole = report(&before);
+        let sent = serde_json::to_string(&whole).unwrap();
+        let read: Report = serde_json::from_str(&sent).unwrap();
+        assert_eq!(read.issues, whole.issues, "{kind}");
+    }
+}
+
+/// An open check never looks like a number, and one put right has none.
+#[test]
+fn what_was_not_measured_has_no_number() {
+    let shelf = "post = box('post', (50, 50, 500), grounded=True)\nshelf = box('shelf', (100, 50, 20), at=(50.5, 0, 100), grounded=True)\n";
+    let bored = format!("{shelf}hole(shelf, 'z+', at=(50, 25), diameter=8, depth=10)\n");
+    let open = issue(&report(&bored), "near_gap_unverified");
+    assert!(open.get("measured").is_none(), "{open:#}");
+    let closed = change(&between(shelf, &shelf.replace("50.5", "50")), "near_gap");
+    assert_eq!(closed["change"], "removed");
+    assert_eq!(closed["measured_before"], mm(0.5, ">=", 1.0));
+    assert!(closed.get("measured_after").is_none(), "{closed:#}");
+}
+
+/// What a declaration takes as meant is still there, with its number.
+#[test]
+fn what_an_edit_only_states_as_meant_keeps_its_number() {
+    let shelf = "post = box('post', (50, 50, 500), grounded=True)\nshelf = box('shelf', (100, 50, 20), at=(50.5, 0, 100), grounded=True)\n";
+    let row = change(
+        &between(shelf, &format!("{shelf}expect_gap(post, shelf, 0.5)\n")),
+        "near_gap",
+    );
+    assert_eq!(row["change"], "not_comparable", "{row:#}");
+    assert_eq!(row["measured_before"], mm(0.5, ">=", 1.0));
+    assert_eq!(row["measured_after"], json!({"value": 0.5, "unit": "mm"}));
+
+    let thin = format!(
+        "{SHOP}p = box('plate', (200, 100, 18), grounded=True)\npocket(p, 'z+', rect=(50, 30, 110, 70), depth=16, id='seat')\n"
+    );
+    let accepted = format!(
+        "{thin}accept_limit(p, 'seat', kind='wall_too_thin', side='under', value=2, reason='light')\n"
+    );
+    let row = change(&between(&thin, &accepted), "wall_too_thin");
+    assert_eq!(row["change"], "not_comparable", "{row:#}");
+    assert_eq!(row["measured_before"], mm(2.0, ">=", 4.0));
+    assert_eq!(row["measured_after"], mm(2.0, ">=", 4.0));
+}
+
+/// The solids lie within their boxes: until they are measured the gap is a least
+/// one. Those that overlap have a volume, which no limit in mm goes with.
+#[test]
+fn a_number_read_off_the_boxes_says_which_way_it_may_be_off() {
+    let plate = "post = box('post', (50, 50, 500))\nplate = extrude('plate', profile=[(60, 0), (150, 0), (150, 100)], distance=20)\nexpect_gap(post, plate, 3)\n";
+    let boxes = report(plate);
+    assert_eq!(
+        issue(&boxes, "expectation_failed")["measured"],
+        json!({"value": 10.0, "unit": "mm", "bound": "at_least",
+            "required": {"comparison": "==", "value": 3.0, "tolerance": 0.1}})
+    );
+    let near = "post = box('post', (50, 50, 500))\nplate = extrude('plate', profile=[(30, 0), (150, 0), (150, 100)], distance=20)\n";
+    let solids = |volume: f64| {
+        let pair = ExactPair {
+            common_volume_mm3: volume,
+            ..ExactPair::default()
+        };
+        measured(near, &[("post", "plate", pair)])
+    };
+    let (was, is) = (solids(500.0), solids(200.0));
+    let told = issue(&was, "collision");
+    assert_eq!(told["measured"], json!({"value": 500.0, "unit": "mm³"}));
+    let changes = ReportChanges::between(&was, &Renames::new(), &is);
+    let row = change(&changes, "collision");
+    assert_eq!(row["measured_before"]["value"], 500.0, "{row:#}");
+    assert_eq!(row["measured_after"]["value"], 200.0, "{row:#}");
+}
+
+/// Of a tool that is not followed only the body's thickness is known: the wall is
+/// at most that, also once it is accepted (review run 2013).
+#[test]
+fn a_wall_known_from_the_body_alone_is_at_most_that_also_accepted() {
+    let thin = format!(
+        "{SHOP}p = box('plate', (200, 100, 18), grounded=True)
+hole(p, 'z+', at=(50, 50), diameter=5, depth=16, id='bore')
+t = loft('t', sections=[([(40, 40), (60, 40), (60, 60), (40, 60)], 0), ([(45, 45), (55, 45), (55, 55), (45, 55)], 1)], tool=True)
+subtract(p, t)
+"
+    );
+    let accepted = format!(
+        "{thin}accept_limit(p, 'bore', kind='hole_wall_too_thin', value=2, reason='hidden')\n"
+    );
+    let mut at_most = mm(2.0, ">=", 4.0);
+    at_most["bound"] = json!("at_most");
+    assert_eq!(
+        issue(&report(&thin), "hole_wall_too_thin")["measured"],
+        at_most
+    );
+    let row = change(&between(&thin, &accepted), "hole_wall_too_thin");
+    assert_eq!(row["measured_before"], at_most, "{row:#}");
+    assert_eq!(row["measured_after"], at_most, "{row:#}");
+}

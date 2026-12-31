@@ -6,8 +6,9 @@ use super::motion_program::{
 };
 use super::*;
 use crate::program_isolation::CheckDeadline;
+use ketchup_program::expect::Comparison;
 use ketchup_program::motion::{CoveredMotion, MOTION_BLOCKED, MOTION_UNVERIFIED};
-use ketchup_program::{Issue, ProgramModel, Report, Severity};
+use ketchup_program::{Issue, Measured, ProgramModel, Report, Severity};
 
 /// Replaces the unverified motion conditions of `report` by what the solids
 /// say and lists every condition with its result; `None` when the program
@@ -137,10 +138,16 @@ fn blocked(covered: &CoveredMotion<'_>, result: &Value) -> Vec<Issue> {
             let depth = |hit: &Value| hit["distance_mm"].as_f64().unwrap_or(0.0);
             let hit = hits.iter().min_by(|a, b| depth(a).total_cmp(&depth(b)))?;
             let (moving, obstacle) = (shown_name(&pair["moving"]), shown_name(&pair["obstacle"]));
-            let measured = if hit["kind"] == "clearance" {
-                format!(
+            let required = pair["required_clearance_mm"].as_f64().unwrap_or(0.0);
+            let (found, measured) = if hit["kind"] == "clearance" {
+                let found = format!(
                     "{moving} comes within {} mm of {obstacle}",
                     round(depth(hit))
+                );
+                let measured = Measured::of(depth(hit), "mm");
+                (
+                    found,
+                    Some(measured.required(Comparison::AtLeast, required)),
                 )
             } else {
                 let let_in = match hit["common_volume_as_modelled_mm3"].as_f64() {
@@ -153,23 +160,26 @@ fn blocked(covered: &CoveredMotion<'_>, result: &Value) -> Vec<Issue> {
                     }
                     None => String::new(),
                 };
-                format!(
+                let shared = hit["common_volume_mm3"].as_f64();
+                let found = format!(
                     "{moving} runs into {obstacle}, sharing {} mm\u{b3}{let_in}{elsewhere},",
-                    round(hit["common_volume_mm3"].as_f64().unwrap_or(0.0))
-                )
+                    round(shared.unwrap_or(0.0))
+                );
+                (found, shared.map(|volume| Measured::of(volume, "mm\u{b3}")))
             };
             Some(Issue {
+                measured,
                 source_lines: Vec::new(),
                 subject: Some(covered.subject()),
                 severity: Severity::Error,
                 kind: MOTION_BLOCKED,
                 message: format!(
-                    "{}: {measured} at {} {} of motion {}; required: {}",
+                    "{}: {found} at {} {} of motion {}; required: {}",
                     covered.condition.name,
                     round(hit["position"].as_f64().unwrap_or(0.0)),
                     covered.unit(),
                     covered.motion.name,
-                    covered.requirement(pair["required_clearance_mm"].as_f64().unwrap_or(0.0))
+                    covered.requirement(required)
                 ),
                 parts: vec![name(&pair["moving"]), name(&pair["obstacle"])],
                 where_mm: serde_json::from_value(hit["where_mm"].clone()).ok(),

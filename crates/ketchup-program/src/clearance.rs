@@ -156,6 +156,7 @@ pub(crate) fn issues(model: &ProgramModel, issues: &mut Vec<Issue>) {
                 ),
             };
             issues.push(Issue {
+                measured: None,
                 source_lines: Vec::new(),
                 subject: Some(space.name.clone()),
                 severity,

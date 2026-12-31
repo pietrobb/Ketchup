@@ -498,6 +498,7 @@ pub(crate) fn issues<'a>(
             }
             let (min, max) = bounds[item];
             issues.push(Issue {
+                measured: None,
                 source_lines: Vec::new(),
                 subject: None,
                 severity: if unread.is_empty() && !perhaps[item] {

@@ -288,6 +288,7 @@ impl ThermalReport {
                 .collect::<Vec<_>>()
                 .join(", ");
                 Issue {
+                    measured: None,
                     source_lines: Vec::new(),
                     subject: Some(check.name.clone()),
                     severity: if failed {
