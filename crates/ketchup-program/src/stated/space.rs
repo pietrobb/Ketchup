@@ -1,10 +1,11 @@
 //! The free spaces a program keeps clear. A part that stands where it stood is
-//! not put right by an edit that only makes the space smaller (review run 2024).
+//! not put right by an edit that only makes the space smaller (review run 2024)
+//! or moves it alone (review run 2029).
 
 use super::{Looked, Settled, Why};
 use crate::clearance::{FreeSpace, fills_its_box, near_space};
 use crate::eval::number_text;
-use crate::frame::Obb;
+use crate::frame::{Mat3, Obb, apply};
 use crate::measured::Measured;
 use crate::model::{Part, ProgramModel};
 use crate::validate::Issue;
@@ -30,6 +31,12 @@ impl Kept {
             && same_solid(&self.zone, &was.zone)
     }
 
+    /// Whether it holds the space as it was, where it was.
+    fn covers(&self, was: &Self) -> bool {
+        self.stands_as(was)
+            || (fills_its_box(&self.zone) && holds(&self.zone.obb(), was.zone.obb().corners()))
+    }
+
     /// Whether both count the same parts.
     fn counts_as(&self, was: &Self) -> bool {
         (&self.space.only_tags, &self.space.ignore) == (&was.space.only_tags, &was.space.ignore)
@@ -52,17 +59,32 @@ pub(super) struct Spaces {
     parts: BTreeMap<String, Counted>,
 }
 
-/// A free space an edit made smaller, or gave another shape.
+/// A free space an edit made smaller, gave another shape or moved alone.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Smaller {
+pub(crate) struct Former {
     pub part: String,
     pub space: String,
     pub was_mm: [f64; 3],
     pub is_mm: [f64; 3],
+    /// From where to where it was and is, when it is as big elsewhere.
+    pub moved: Option<[([f64; 3], [f64; 3]); 2]>,
 }
 
-impl fmt::Display for Smaller {
+impl fmt::Display for Former {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(moved) = self.moved {
+            let point = |at_mm: [f64; 3]| {
+                let [x, y, z] = at_mm.map(|at| number_text(Measured::of(at, "mm").value));
+                format!("({x}, {y}, {z})")
+            };
+            let [was, is] =
+                moved.map(|(from, to)| format!("from {} to {} mm", point(from), point(to)));
+            return write!(
+                f,
+                "the free space {:?} as it was, {was}; it is {is} now and no part moved with it",
+                self.space
+            );
+        }
         let size = |size_mm: [f64; 3]| {
             let [x, y, z] = size_mm.map(|side| number_text(Measured::of(side, "mm").value));
             format!("{x} x {y} x {z} mm")
@@ -193,7 +215,7 @@ impl Spaces {
         (self.pairs(there, name).into_iter())
             .filter(|(was, _)| was.near.get(part) == told.where_mm.as_ref())
             .map(|(was, is)| match is {
-                Some(is) => self.kept_as(was, is, part, later),
+                Some(is) => self.kept_as(there, (was, is), part, later),
                 None => Looked::No(Why::ZoneNotStated {
                     space: name.to_owned(),
                     zone: was.space.zone.clone(),
@@ -204,7 +226,7 @@ impl Spaces {
     }
 
     /// Whether the space `was`, which is `is` here, is still kept free of `part`.
-    fn kept_as(&self, was: &Kept, is: &Kept, part: &str, later: bool) -> Looked {
+    fn kept_as(&self, there: &Self, (was, is): (&Kept, &Kept), part: &str, later: bool) -> Looked {
         let space = &is.space;
         if space.ignore.contains(part) {
             return Looked::No(Why::Ignored {
@@ -223,32 +245,180 @@ impl Spaces {
         }
         // An edit that asks for more brings what then fails.
         (stands.filter(|_| later))
-            .and_then(|stands| smaller(was, is, part, stands))
+            .and_then(|stands| self.left(there, (was, is), part, stands))
             .unwrap_or(Looked::Yes)
+    }
+
+    /// Whether `part`, as it `stands` now, is still in the space as it `was`,
+    /// which `is` smaller now or elsewhere. One as big that went with what it
+    /// serves asks for as much: that move puts it right.
+    fn left(
+        &self,
+        there: &Self,
+        (was, is): (&Kept, &Kept),
+        part: &str,
+        stands: &Counted,
+    ) -> Option<Looked> {
+        let as_big = as_big(&is.zone, &was.zone);
+        if as_big && (is.covers(was) || self.went_with(there, (was, is), part)) {
+            return None;
+        }
+        let out_mm = -was.zone.obb().separation(&stands.bounds);
+        let former = Former {
+            part: part.to_owned(),
+            space: is.space.name.clone(),
+            was_mm: size_mm(&was.zone),
+            is_mm: size_mm(&is.zone),
+            moved: as_big.then(|| [was, is].map(|kept| kept.zone.world_bounds())),
+        };
+        (out_mm > CONTACT_FIT_MM).then(|| {
+            if stands.exact && fills_its_box(&was.zone) {
+                Looked::Settled(Settled::Space { former, out_mm })
+            } else {
+                Looked::No(Why::FormerSpace(former))
+            }
+        })
+    }
+
+    /// Whether a part other than `part` went with the space: the side of it that
+    /// lies against the space, or all of one that stands apart. One only changed
+    /// beside it did not (review run 2030).
+    fn went_with(&self, there: &Self, (was, is): (&Kept, &Kept), part: &str) -> bool {
+        let (zone_was, zone_is) = (was.zone.obb(), is.zone.obb());
+        (self.parts.iter())
+            .filter(|(name, _)| *name != part)
+            .filter_map(|(name, now)| Some((&there.parts.get(name)?.bounds, &now.bounds)))
+            .filter(|(part_was, part_is)| {
+                (part_was.corners().into_iter().zip(part_is.corners()))
+                    .any(|(was, is)| !same_point(was, is))
+            })
+            .any(|(part_was, part_is)| {
+                carried(&zone_was, &zone_is, part_was, part_is)
+                    || turned(&zone_was, &zone_is, part_was, part_is)
+            })
     }
 }
 
-/// Whether `part`, as it `stands` now, is still in the space as it `was`, which
-/// `is` smaller now. One as big elsewhere asks for as much: it goes with what it
-/// serves, whose move puts it right.
-fn smaller(was: &Kept, is: &Kept, part: &str, stands: &Counted) -> Option<Looked> {
-    if as_big(&is.zone, &was.zone) {
-        return None;
-    }
-    let out_mm = -was.zone.obb().separation(&stands.bounds);
-    let smaller = Smaller {
-        part: part.to_owned(),
-        space: is.space.name.clone(),
-        was_mm: size_mm(&was.zone),
-        is_mm: size_mm(&is.zone),
+/// Whether all of a part moved as all of the space did, or the side of it against
+/// the space as a corner of one that holds its old size. Such a side may also have
+/// been made wider or narrower with the space: each corner of it then goes with
+/// one of the space in line with it.
+fn carried(zone_was: &Obb, zone_is: &Obb, part_was: &Obb, part_is: &Obb) -> bool {
+    let turn = turn_between(&zone_was.axes, &zone_is.axes);
+    let anchors = zone_was.corners().into_iter().zip(zone_is.corners());
+    let (was, is) = (part_was.corners(), part_is.corners());
+    let goes = |corner: usize, from: [f64; 3], to: [f64; 3]| {
+        same_point(put(was[corner], from, to, &turn), is[corner])
     };
-    (out_mm > CONTACT_FIT_MM).then(|| {
-        if stands.exact && fills_its_box(&was.zone) {
-            Looked::Settled(Settled::Space { smaller, out_mm })
-        } else {
-            Looked::No(Why::SmallerSpace(smaller))
-        }
+    // Corners that go with different ones of the space did not move as one
+    // (review run 2034).
+    let as_one = |corners: &[usize]| {
+        (anchors.clone()).any(|(from, to)| corners.iter().all(|corner| goes(*corner, from, to)))
+    };
+    let in_line = |corner: usize, from: [f64; 3]| {
+        let apart = |axis: &[f64; 3]| (0..3).map(|i| axis[i] * (was[corner][i] - from[i])).sum();
+        (zone_was.axes.iter())
+            .filter(|axis| f64::abs(apart(axis)) > CONTACT_FIT_MM)
+            .count()
+            <= 1
+    };
+    let resized = |corners: &[usize]| {
+        (corners.iter()).all(|&corner| {
+            (anchors.clone()).any(|(from, to)| in_line(corner, from) && goes(corner, from, to))
+        })
+    };
+    // One corner does not tell where a space went that did not move as one
+    // (review run 2037).
+    let space_as_one = (anchors.clone()).all(|(from, to)| {
+        (anchors.clone()).all(|(was, is)| same_point(put(was, from, to, &turn), is))
+    });
+    let as_wide =
+        (zone_is.half.iter().zip(zone_was.half)).all(|(is, was)| *is >= was - CONTACT_FIT_MM);
+    let side_went = |axis: usize, side: usize| {
+        let corners: Vec<_> = (0..8).filter(|corner| corner >> axis & 1 == side).collect();
+        (corners.iter()).any(|&corner| !same_point(was[corner], is[corner]))
+            && (if as_one(&corners) {
+                as_wide
+            } else {
+                resized(&corners)
+            })
+            && lies_against(part_was, axis, side, zone_was)
+            && lies_against(part_is, axis, side, zone_is)
+    };
+    (space_as_one && as_one(&[0, 1, 2, 3, 4, 5, 6, 7]))
+        || (0..3).any(|axis| (0..2).any(|side| side_went(axis, side)))
+}
+
+/// Whether all of a part made a quarter or a half turn with the space, written
+/// as boxes of other sizes and not as turned ones.
+fn turned(zone_was: &Obb, zone_is: &Obb, part_was: &Obb, part_is: &Obb) -> bool {
+    let [x, y, z] = zone_is.axes;
+    let back = |axis: [f64; 3]| axis.map(|along| -along);
+    [[y, back(x), z], [back(x), back(y), z], [back(y), x, z]]
+        .iter()
+        .any(|axes| {
+            let turn = turn_between(&zone_was.axes, axes);
+            let to = |corner| put(corner, zone_was.centre, zone_is.centre, &turn);
+            holds(zone_is, zone_was.corners().map(to))
+                && (part_was.corners().into_iter()).all(|corner| {
+                    part_is
+                        .corners()
+                        .iter()
+                        .any(|is| same_point(to(corner), *is))
+                })
+        })
+}
+
+/// Whether all of `points` are in the box.
+fn holds(zone: &Obb, points: [[f64; 3]; 8]) -> bool {
+    points.iter().all(|point| {
+        (zone.axes.iter().zip(zone.half)).all(|(axis, half)| {
+            let along: f64 = (0..3).map(|i| (point[i] - zone.centre[i]) * axis[i]).sum();
+            along.abs() <= half + CONTACT_FIT_MM
+        })
     })
+}
+
+/// Whether the side of a box, and not only an edge of it, touches the space.
+fn lies_against(part: &Obb, axis: usize, side: usize, zone: &Obb) -> bool {
+    let out = if side == 1 {
+        part.half[axis]
+    } else {
+        -part.half[axis]
+    };
+    let face = Obb {
+        centre: std::array::from_fn(|i| part.centre[i] + out * part.axes[axis][i]),
+        axes: part.axes,
+        half: std::array::from_fn(|i| {
+            if i == axis {
+                0.0
+            } else {
+                (part.half[i] - 2.0 * CONTACT_FIT_MM).max(0.0)
+            }
+        }),
+    };
+    zone.separation(&face).abs() <= CONTACT_FIT_MM
+}
+
+/// The rotation that takes the axes `was` to `is`.
+fn turn_between(was: &[[f64; 3]; 3], is: &[[f64; 3]; 3]) -> Mat3 {
+    std::array::from_fn(|row| {
+        std::array::from_fn(|column| (0..3).map(|i| is[i][row] * was[i][column]).sum())
+    })
+}
+
+/// Where `point` is when what was at `from` is at `to`, turned by `turn`.
+fn put(point: [f64; 3], from: [f64; 3], to: [f64; 3], turn: &Mat3) -> [f64; 3] {
+    let by = apply(turn, std::array::from_fn(|i| point[i] - from[i]));
+    std::array::from_fn(|i| to[i] + by[i])
+}
+
+fn same_point(a: [f64; 3], b: [f64; 3]) -> bool {
+    length(std::array::from_fn(|i| a[i] - b[i])) <= CONTACT_FIT_MM
+}
+
+fn length(by: [f64; 3]) -> f64 {
+    by.iter().map(|side| side * side).sum::<f64>().sqrt()
 }
 
 fn size_mm(zone: &Part) -> [f64; 3] {

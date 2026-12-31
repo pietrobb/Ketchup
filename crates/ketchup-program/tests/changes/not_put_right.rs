@@ -2715,16 +2715,6 @@ fn a_part_a_smaller_free_space_leaves_out_is_not_told_as_moved_out_of_it() {
         ),
         ("smaller, the post moved out of what was kept", &occupied, with(900, "", &narrow), None, None),
         ("post moved", &occupied, with(900, "", &whole), None, None),
-        // The space goes with what it serves.
-        ("space moved", &occupied, with(850, "", &landing("900, 900, 2000", -100)), None, None),
-        ("space moved and bigger", &occupied, with(850, "", &landing("1000, 900, 2000", -200)), None, None),
-        (
-            "space turned",
-            &with(850, "", &landing("900, 700, 2000", 0)),
-            with(850, "", &landing("700, 900, 2000", 0)),
-            None,
-            None,
-        ),
         (
             "smaller, of a drilled post",
             &with(850, hole, &whole),
@@ -2773,6 +2763,284 @@ fn a_part_a_smaller_free_space_leaves_out_is_not_told_as_moved_out_of_it() {
     }
 }
 
+/// Review run 2029: a free space only shifted off the part that stands in it read
+/// as one the part was moved out of.
+#[test]
+fn a_part_a_moved_free_space_leaves_is_not_told_as_moved_out_of_it() {
+    use ChangeKind::{NotComparable, Removed};
+    const KIND: &str = "free_space_occupied";
+    let program = |post: i32, stair: (&str, i32), landing: (&str, i32), more: &str| {
+        let ((stair, stair_x), (landing, x)) = (stair, landing);
+        format!(
+            "post = box('post', (100, 100, 800), at=({post}, 100, 0), grounded=True)\n\
+             stair = box('stair', ({stair}, 200), at=({stair_x}, 900, 0), grounded=True)\n\
+             free_space('landing', ({landing}, 2000), at=({x}, 0, 0))\n{more}"
+        )
+    };
+    let chair =
+        |x: i32| format!("box('chair', (400, 400, 400), at=({x}, 5000, 0), grounded=True)\n");
+    let floor = |x: i32, thick: i32| {
+        let wide = 4000 - x;
+        format!("box('floor', ({wide}, 5000, {thick}), at=({x}, -1000, -{thick}), grounded=True)\n")
+    };
+    // Its middle is that of a landing of 900 x 700 at (0, 0).
+    let mat = |at: &str| format!("box('mat', (2900, 2700, 100), at=({at}, -100), grounded=True)\n");
+    let (stair, whole) = (("900, 3000", 0), ("900, 900", 0));
+    let before = program(850, stair, whole, "");
+    let with_floor = program(850, stair, whole, &floor(-1000, 100));
+    let with_chair = program(850, stair, whole, &chair(0));
+    let left = |to: &str| {
+        Some(format!(
+            "post would have to move 50 mm to be out of the free space \"landing\" as it was, from (0, 0, 0) to (900, 900, 2000) mm; it is {to} mm now and no part moved with it"
+        ))
+    };
+    let shifted = left("from (-100, 0, 0) to (800, 900, 2000)");
+    let turned = Some("post would have to move 50 mm to be out of the free space \"landing\" as it was, from (0, 0, 0) to (900, 700, 2000) mm; it is from (0, 0, 0) to (700, 900, 2000) mm now and no part moved with it".to_owned());
+    let mut wrong = Vec::new();
+    for (what, before, after, says) in [
+        (
+            "only the space moved",
+            &before,
+            program(850, stair, ("900, 900", -100), ""),
+            shifted.clone(),
+        ),
+        (
+            "the space moved, a part elsewhere moved otherwise",
+            &with_chair,
+            program(850, stair, ("900, 900", -100), &chair(300)),
+            shifted.clone(),
+        ),
+        (
+            "only the space moved, and is bigger",
+            &before,
+            program(850, stair, ("1000, 900", -200), ""),
+            left("from (-200, 0, 0) to (800, 900, 2000)"),
+        ),
+        // Review run 2030: a part beside it that changed did not go with it by that.
+        (
+            "only the space moved, the stair is longer at its far end",
+            &before,
+            program(850, ("900, 3100", 0), ("900, 900", -100), ""),
+            shifted.clone(),
+        ),
+        (
+            "only the space moved, the floor under it is thicker downwards",
+            &with_floor,
+            program(850, stair, ("900, 900", -100), &floor(-1000, 120)),
+            shifted.clone(),
+        ),
+        (
+            "only the space moved, the floor under it is wider by as much",
+            &with_floor,
+            program(850, stair, ("900, 900", -100), &floor(-1100, 100)),
+            shifted.clone(),
+        ),
+        (
+            "only the space moved, the stair is narrower by as much",
+            &before,
+            program(850, ("800, 3000", 0), ("900, 900", -100), ""),
+            shifted.clone(),
+        ),
+        (
+            "only the space moved, a part elsewhere is narrower by as much",
+            &with_chair,
+            program(
+                850,
+                stair,
+                ("900, 900", -100),
+                &chair(0).replace("(400,", "(300,"),
+            ),
+            shifted.clone(),
+        ),
+        (
+            "the stair moved with it",
+            &before,
+            program(850, ("900, 3000", -100), ("900, 900", -100), ""),
+            None,
+        ),
+        (
+            "the stair moved with it, and it is bigger",
+            &before,
+            program(850, ("900, 3000", -100), ("1000, 900", -200), ""),
+            None,
+        ),
+        (
+            "what stands apart moved with it",
+            &with_chair,
+            program(850, stair, ("900, 900", -100), &chair(-100)),
+            None,
+        ),
+        (
+            "the stair moved with it, and both are wider",
+            &before,
+            program(850, ("1000, 3000", -200), ("1000, 900", -200), ""),
+            None,
+        ),
+        (
+            "the post moved",
+            &before,
+            program(900, stair, whole, ""),
+            None,
+        ),
+        (
+            "both moved apart",
+            &before,
+            program(900, stair, ("900, 900", -100), ""),
+            None,
+        ),
+        (
+            "only the space turned",
+            &program(850, stair, ("900, 700", 0), ""),
+            program(850, stair, ("700, 900", 0), ""),
+            turned.clone(),
+        ),
+        // Review run 2034: one corner of a space turned in place stays, another moves.
+        (
+            "only the space turned, a part elsewhere is narrower by as much",
+            &program(850, stair, ("900, 700", 0), &chair(0)),
+            program(
+                850,
+                stair,
+                ("700, 900", 0),
+                &chair(0).replace("(400,", "(200,"),
+            ),
+            turned.clone(),
+        ),
+        (
+            "only the space turned, the floor under it is narrower by as much",
+            &program(850, stair, ("900, 700", 0), &floor(-1000, 100)),
+            program(
+                850,
+                stair,
+                ("700, 900", 0),
+                &floor(-1000, 100).replace("(5000,", "(4800,"),
+            ),
+            turned.clone(),
+        ),
+        // Review run 2037: a part moved by as much as one corner of a space that
+        // did not move as one.
+        (
+            "only the space turned, a part elsewhere moved as one corner of it",
+            &program(850, stair, ("900, 700", 0), &chair(0)),
+            program(850, stair, ("700, 900", 0), &chair(-200)),
+            turned.clone(),
+        ),
+        (
+            "only the space turned, the floor under it moved as one corner of it",
+            &program(850, stair, ("900, 700", 0), &floor(-1000, 100)),
+            program(
+                850,
+                stair,
+                ("700, 900", 0),
+                &floor(-1000, 100).replace("at=(-1000,", "at=(-1200,"),
+            ),
+            turned.clone(),
+        ),
+        (
+            "only the space turned, the floor under it moved as the middle of it",
+            &program(850, stair, ("900, 700", 0), &mat("-1000, -1000")),
+            program(850, stair, ("700, 900", 0), &mat("-1100, -900")),
+            turned.clone(),
+        ),
+        (
+            "only the space turned, the stair moved back by as much",
+            &program(850, stair, ("900, 700", 0), "").replace("at=(0, 900, 0)", "at=(0, 700, 0)"),
+            program(850, stair, ("700, 900", 0), ""),
+            turned.clone(),
+        ),
+        (
+            "only the space moved, and is bigger, a part elsewhere moved as one corner of it",
+            &with_chair,
+            program(850, stair, ("1000, 900", -200), &chair(-200)),
+            left("from (-200, 0, 0) to (800, 900, 2000)"),
+        ),
+        (
+            "the stair moved back with it, and both are narrower",
+            &program(850, stair, ("900, 700", 0), "").replace("at=(0, 900, 0)", "at=(0, 700, 0)"),
+            program(850, ("700, 3000", 0), ("700, 900", 0), ""),
+            None,
+        ),
+        (
+            "the stair turned with a space that is not square",
+            &program(850, stair, ("900, 700", 0), "").replace("at=(0, 900, 0)", "at=(0, 700, 0)"),
+            program(850, ("3000, 900", -3000), ("700, 900", 0), "")
+                .replace("at=(-3000, 900, 0)", "at=(-3000, 0, 0)"),
+            None,
+        ),
+        (
+            "the stair turned with it",
+            &program(850, stair, ("900, 900", 0), ""),
+            program(850, ("3000, 900", -3900), ("900, 900", -900), "")
+                .replace("at=(-3900, 900, 0)", "at=(-3900, 0, 0)"),
+            None,
+        ),
+    ] {
+        let changes = between(before, &after);
+        let rows: Vec<_> = (changes.issues.iter())
+            .filter(|row| row.about == KIND)
+            .collect();
+        let change = if says.is_some() {
+            NotComparable
+        } else {
+            Removed
+        };
+        let mm = says.as_ref().map(|_| 50.0);
+        let told = says.map(|says| json!(says));
+        if !matches!(&rows[..], [row] if row.change == change && row.after == told
+            && row.measured_after.as_ref().map(|m| m.value) == mm)
+        {
+            wrong.push(format!("{what}: {rows:#?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The spaces the library keeps free go with the stove or the stair they serve.
+#[test]
+fn a_free_space_of_the_library_goes_with_what_it_serves() {
+    use ChangeKind::{NotComparable, Removed};
+    let stove = |deep: i32, x: i32, side: &str| {
+        format!(
+            "stove = box('stove', ({deep}, 500, 800), at=({x}, 0, 0), grounded=True)\n\
+             box('stool', (100, 100, 400), at=(1400, 200, 0), grounded=True)\n\
+             service_space(stove, '{side}', 1000)\n"
+        )
+    };
+    let stair = |x: i32, going: i32| {
+        format!(
+            "treads = [box('tread %d' % k, ({going}, 900, 40), at=({x} + k * {going}, 0, 160 + k * 200), grounded=True) for k in range(4)]\n\
+             box('post', (100, 100, 800), at=(-950, 100, 0), grounded=True)\n\
+             stair_space('stair', treads, 1000)\n"
+        )
+    };
+    let (stove_was, stair_was) = (stove(450, 0, "x+"), stair(0, 280));
+    let mut wrong = Vec::new();
+    for (what, before, after, change) in [
+        ("stove moved", &stove_was, stove(450, -100, "x+"), Removed),
+        ("stove less deep", &stove_was, stove(350, 0, "x+"), Removed),
+        (
+            "the other side of the stove",
+            &stove_was,
+            stove(450, 0, "x-"),
+            NotComparable,
+        ),
+        ("stair moved", &stair_was, stair(100, 280), Removed),
+        (
+            "stair moved and longer",
+            &stair_was,
+            stair(100, 300),
+            Removed,
+        ),
+    ] {
+        let changes = between(before, &after);
+        let rows = told(&changes, "free_space_occupied");
+        if !matches!(&rows[..], [row] if row.0 == change) {
+            wrong.push(format!("{what}: {rows:#?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// Review run 2026: another free space of the same name hid that the one the
 /// part stands in was deleted or made smaller.
 #[test]
@@ -2796,6 +3064,9 @@ fn a_free_space_does_not_stand_in_for_another_of_its_name() {
     let gone = "not checked: the free space \"landing\" of the tool body \"z1\" is not stated";
     let smaller = "post would have to move 50 mm to be out of the free space \"landing\" as it was, 900 x 900 x 2000 mm; it is 800 x 900 x 2000 mm now";
     let ignored = "not checked: post is in ignore= of the free space \"landing\"";
+    let alone = "post would have to move 50 mm to be out of the free space \"landing\" as it was, from (0, 0, 0) to (900, 900, 2000) mm; it is from (-100, 0, 0) to (800, 900, 2000) mm now and no part moved with it";
+    let stair =
+        |x: i32| format!("box('stair', (900, 3000, 200), at=({x}, 900, 0), grounded=True)\n");
     let mut wrong = Vec::new();
     for (what, before, after, says) in [
         (
@@ -2863,13 +3134,25 @@ fn a_free_space_does_not_stand_in_for_another_of_its_name() {
             None,
         ),
         (
-            "both spaces moved",
+            "both spaces moved alone",
             &before,
             format!(
                 "{}{}{}{both}",
                 post(850),
                 zone("z1", 900, -100),
                 zone("z2", 900, 4900)
+            ),
+            Some(alone),
+        ),
+        (
+            "both spaces moved with a stair",
+            &format!("{before}{}", stair(0)),
+            format!(
+                "{}{}{}{both}{}",
+                post(850),
+                zone("z1", 900, -100),
+                zone("z2", 900, 4900),
+                stair(-100)
             ),
             None,
         ),
