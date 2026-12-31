@@ -1,6 +1,7 @@
 //! What a report found and does not tell as an issue, as what the program states
 //! settles it.
 
+use super::space::Smaller;
 use crate::eval::{number_text, range_text};
 use crate::measured::Measured;
 use std::fmt;
@@ -52,6 +53,8 @@ pub(crate) enum Settled {
         unit: &'static str,
         range: [f64; 2],
     },
+    /// The shortest way the part has to move to be out of the space as it was.
+    Space { smaller: Smaller, out_mm: f64 },
     Param {
         name: String,
         value: Measured,
@@ -67,6 +70,7 @@ impl Settled {
         match self {
             Self::Gap { gap_mm, .. } => gap_mm.map(|gap| Measured::of(gap, "mm")),
             Self::Overlap { depth_mm, .. } => Some(Measured::of(*depth_mm, "mm")),
+            Self::Space { out_mm, .. } => Some(Measured::of(*out_mm, "mm")),
             Self::Position { position, unit, .. } => Some(Measured::of(*position, unit)),
             Self::Param { value, .. } => Some(value.clone()),
             Self::Held { .. } => None,
@@ -116,6 +120,12 @@ impl fmt::Display for Settled {
                 f,
                 "{a} and {b} overlap by {} mm; {by}",
                 number_text(*depth_mm)
+            ),
+            Self::Space { smaller, out_mm } => write!(
+                f,
+                "{} would have to move {} mm to be out of {smaller}",
+                smaller.part,
+                number_text(Measured::of(*out_mm, "mm").value)
             ),
             Self::Position {
                 joint,

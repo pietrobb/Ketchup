@@ -139,8 +139,13 @@ pub struct NearSpace<'a> {
 }
 
 impl NearSpace<'_> {
-    fn issue(&self, severity: Severity, kind: &'static str, message: String) -> Issue {
+    /// Where the part is in the space, as its issue tells it.
+    pub(crate) fn where_mm(&self) -> ([f64; 3], [f64; 3]) {
         let (min, max) = self.shared;
+        (min.map(round), max.map(round))
+    }
+
+    fn issue(&self, severity: Severity, kind: &'static str, message: String) -> Issue {
         Issue {
             measured: None,
             source_lines: Vec::new(),
@@ -149,7 +154,7 @@ impl NearSpace<'_> {
             kind,
             parts: vec![self.part.name.clone()],
             message,
-            where_mm: Some((min.map(round), max.map(round))),
+            where_mm: Some(self.where_mm()),
             hint: self.space.hint.clone(),
         }
     }
@@ -200,21 +205,31 @@ impl NearSpace<'_> {
 fn near_spaces(model: &ProgramModel) -> impl Iterator<Item = NearSpace<'_>> {
     (model.free_spaces.iter())
         .filter_map(|space| Some((space, model.tool(&space.zone)?)))
-        .flat_map(|(space, zone)| {
-            (model.parts.iter())
-                .filter(|part| {
-                    !space.ignore.contains(&part.name)
-                        && (space.only_tags.is_empty() || !part.tags.is_disjoint(&space.only_tags))
-                })
-                .filter_map(move |part| {
-                    let shared = overlap(zone, part)?;
-                    booleans_leave_overlap(part, zone).then_some(NearSpace {
-                        space,
-                        zone,
-                        part,
-                        shared,
-                    })
-                })
+        .flat_map(|(space, zone)| near_space(model, space, zone))
+}
+
+/// The parts whose boxes reach into the free space, which counts them.
+pub(crate) fn near_space<'a>(
+    model: &'a ProgramModel,
+    space: &'a FreeSpace,
+    zone: &'a Part,
+) -> impl Iterator<Item = NearSpace<'a>> {
+    (model.parts.iter())
+        .filter(|part| {
+            !space.ignore.contains(&part.name)
+                && (space.only_tags.is_empty() || !part.tags.is_disjoint(&space.only_tags))
+        })
+        .filter_map(move |part| {
+            let shared = overlap(zone, part)?;
+            // Either may have had what they share taken off it.
+            (booleans_leave_overlap(part, zone) && booleans_leave_overlap(zone, part)).then_some(
+                NearSpace {
+                    space,
+                    zone,
+                    part,
+                    shared,
+                },
+            )
         })
 }
 

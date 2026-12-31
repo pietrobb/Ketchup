@@ -10,10 +10,11 @@ mod held;
 mod load;
 mod overlaps;
 mod settled;
+mod space;
 
 use crate::Report;
 use crate::changes::unmeasured;
-use crate::clearance::{FREE_SPACE_OCCUPIED, FreeSpace};
+use crate::clearance::FREE_SPACE_OCCUPIED;
 use crate::connectivity::{DISCONNECTED_GROUP, grouped, join, root};
 use crate::cutting::CUTTING_UNPLACED;
 use crate::declared_checks::{DeclaredChecks, NotMade, SheetLayer, no_longer_laid, not_made};
@@ -98,9 +99,7 @@ pub(crate) struct Stated {
     /// The name of every motion condition, and whether the program has its motion.
     motion_conditions: Vec<(String, bool)>,
     expectations: Vec<Expectation>,
-    spaces: Vec<FreeSpace>,
-    /// The tags of every part, when a free space counts only some parts.
-    tags: BTreeMap<String, BTreeSet<String>>,
+    spaces: space::Spaces,
     /// The parts a `load_path()` holds to be carried.
     members: BTreeSet<String>,
     groups: Vec<Grouped>,
@@ -160,6 +159,13 @@ pub(crate) enum Why {
         space: String,
         tags: BTreeSet<String>,
     },
+    /// Of several free spaces of one name, the one of this tool body.
+    ZoneNotStated {
+        space: String,
+        zone: String,
+    },
+    /// Whether the part is in the space as it was.
+    SmallerSpace(space::Smaller),
     NoMember(String),
     /// The group of these parts that is no assembly, if there is one.
     NoAssembly(Option<String>),
@@ -227,6 +233,13 @@ impl fmt::Display for Why {
                     "the free space {space:?} counts only parts tagged {}",
                     tags.join(", ")
                 )
+            }
+            Self::ZoneNotStated { space, zone } => write!(
+                f,
+                "the free space {space:?} of the tool body {zone:?} is not stated"
+            ),
+            Self::SmallerSpace(smaller) => {
+                write!(f, "whether {} reaches into {smaller}", smaller.part)
             }
             Self::NoMember(part) => write!(f, "{part} is in no load_path()"),
             Self::NoAssembly(Some(group)) => write!(
@@ -300,7 +313,6 @@ impl Stated {
                 beyond: held(&beyond, &motion.name),
             })
             .collect();
-        let tagged = (model.free_spaces.iter()).any(|space| !space.only_tags.is_empty());
         Self {
             motions,
             motion_conditions: (model.motion_conditions.iter())
@@ -310,11 +322,7 @@ impl Stated {
                 })
                 .collect(),
             expectations: model.expectations.clone(),
-            spaces: model.free_spaces.clone(),
-            tags: (model.parts.iter())
-                .filter(|_| tagged)
-                .map(|part| (part.name.clone(), part.tags.clone()))
-                .collect(),
+            spaces: space::Spaces::of(model),
             members: (model.parts.iter())
                 .filter(|part| model.load_paths.iter().any(|path| path.member(part)))
                 .map(|part| part.name.clone())
@@ -344,6 +352,7 @@ impl Stated {
             *names = names.iter().map(|name| now(name)).collect();
         };
         let mut stated = self.clone();
+        stated.spaces = self.spaces.called(&now);
         stated.gaps = self.gaps.called(&now);
         stated.holds = self.holds.called(&now);
         stated.overlaps = self.overlaps.called(&now);
@@ -362,9 +371,6 @@ impl Stated {
         for (_, measure) in (stated.expectations.iter_mut()).flat_map(|stated| &mut stated.terms) {
             measure.call_parts(&now);
         }
-        for space in &mut stated.spaces {
-            names(&mut space.ignore);
-        }
         for group in &mut stated.groups {
             names(&mut group.parts);
         }
@@ -374,9 +380,6 @@ impl Stated {
         for layer in &mut stated.sheet_layers {
             layer.call_parts(&now);
         }
-        stated.tags = (stated.tags.into_iter())
-            .map(|(name, tags)| (now(&name), tags))
-            .collect();
         stated
     }
 
@@ -478,6 +481,16 @@ impl Stated {
     /// Whether one `diaphragm()` names both sheets.
     pub(crate) fn one_diaphragm(&self, a: &str, b: &str) -> bool {
         self.bracing.one_diaphragm(a, b)
+    }
+
+    /// The free spaces called `name` that `part` is near, in `there` and here.
+    pub(crate) fn free_spaces(
+        &self,
+        there: &Self,
+        name: &str,
+        part: &str,
+    ) -> [Vec<space::Numbered>; 2] {
+        self.spaces.numbered(&there.spaces, name, part)
     }
 
     /// Whether the condition `told` names no motion names one now, perhaps under
@@ -590,35 +603,6 @@ impl Stated {
             let logical = holding.iter().min_by_key(|group| group.parts.len());
             Looked::No(Why::NoAssembly(logical.map(|group| group.name.clone())))
         }
-    }
-
-    fn space(&self, told: &Issue, parts: &[&str]) -> Looked {
-        let Some(name) = &told.subject else {
-            return Looked::Yes;
-        };
-        let Some(space) = self.spaces.iter().find(|space| space.name == *name) else {
-            return Looked::No(Why::NotStated {
-                what: "the free space",
-                name: name.clone(),
-            });
-        };
-        if let Some(part) = parts.iter().find(|&&part| space.ignore.contains(part)) {
-            return Looked::No(Why::Ignored {
-                part: (*part).to_owned(),
-                space: name.clone(),
-            });
-        }
-        let counted = space.only_tags.is_empty()
-            || (parts.iter()).any(|&part| {
-                (self.tags.get(part)).is_some_and(|tags| !tags.is_disjoint(&space.only_tags))
-            });
-        if counted {
-            return Looked::Yes;
-        }
-        Looked::No(Why::NotCounted {
-            space: name.clone(),
-            tags: space.only_tags.clone(),
-        })
     }
 }
 
@@ -790,7 +774,7 @@ pub(crate) fn looked(
         EXPECTATION_UNMEASURABLE if later && !here.states_as_many(there, told, parts) => {
             not_stated("the condition")
         }
-        FREE_SPACE_OCCUPIED => here.space(told, parts),
+        FREE_SPACE_OCCUPIED => here.spaces.looked(&there.spaces, told, parts, later),
         DISCONNECTED_GROUP => here.group(parts),
         MEMBER_NOT_CARRIED => (parts.iter())
             .find(|&&part| !here.members.contains(part))

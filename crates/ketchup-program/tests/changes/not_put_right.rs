@@ -2680,3 +2680,303 @@ diaphragm(['deck b'], anchored_to=['nub'])
         assert!(left.iter().all(|row| row.0 == Removed), "{left:#?}");
     }
 }
+
+/// Review run 2024: an edit that only made a free space smaller read as one that
+/// moved the part out of it.
+#[test]
+fn a_part_a_smaller_free_space_leaves_out_is_not_told_as_moved_out_of_it() {
+    use ChangeKind::{Added, NotComparable, Removed};
+    const KIND: &str = "free_space_occupied";
+    let with = |x: i32, more: &str, space: &str| {
+        format!(
+            "post = box('post', (100, 100, 800), at=({x}, 100, 0), grounded=True)\n{more}{space}"
+        )
+    };
+    let landing = |size: &str, x: i32| format!("free_space('landing', ({size}), at=({x}, 0, 0))\n");
+    let whole = landing("900, 900, 2000", 0);
+    let narrow = landing("800, 900, 2000", 0);
+    let occupied = with(850, "", &whole);
+    let hole = "hole(post, 'z+', at=(50, 50), diameter=8, depth=20)\n";
+    let notched = "zone = box('landing', (900, 900, 2000), tool=True)\nsubtract(zone, box('corner', (200, 300, 2000), at=(800, 0, 0), tool=True))\nkeep_clear(zone)\n";
+    let now = "as it was, 900 x 900 x 2000 mm; it is 800 x 900 x 2000 mm now";
+    let settled = |mm: i32| {
+        format!("post would have to move {mm} mm to be out of the free space \"landing\" {now}")
+    };
+    let open = format!("not checked: whether post reaches into the free space \"landing\" {now}");
+    let mut wrong = Vec::new();
+    for (what, before, after, says, mm) in [
+        ("smaller", &occupied, with(850, "", &narrow), Some(settled(50)), Some(50.0)),
+        (
+            "smaller, the post moved, but not out of what was kept",
+            &occupied,
+            with(880, "", &narrow),
+            Some(settled(20)),
+            Some(20.0),
+        ),
+        ("smaller, the post moved out of what was kept", &occupied, with(900, "", &narrow), None, None),
+        ("post moved", &occupied, with(900, "", &whole), None, None),
+        // The space goes with what it serves.
+        ("space moved", &occupied, with(850, "", &landing("900, 900, 2000", -100)), None, None),
+        ("space moved and bigger", &occupied, with(850, "", &landing("1000, 900, 2000", -200)), None, None),
+        (
+            "space turned",
+            &with(850, "", &landing("900, 700, 2000", 0)),
+            with(850, "", &landing("700, 900, 2000", 0)),
+            None,
+            None,
+        ),
+        (
+            "smaller, of a drilled post",
+            &with(850, hole, &whole),
+            with(850, hole, &narrow),
+            Some(open.clone()),
+            None,
+        ),
+        (
+            "another shape",
+            &occupied,
+            with(850, "", notched),
+            Some("post would have to move 50 mm to be out of the free space \"landing\" as it was, 900 x 900 x 2000 mm; it has another shape now".to_owned()),
+            Some(50.0),
+        ),
+    ] {
+        for (from, to, side) in [(before, &after, 1), (&after, before, 0)] {
+            let changes = between(from, to);
+            let rows: Vec<_> = changes.issues.iter().filter(|row| row.about == KIND).collect();
+            let expected = match (&says, side) {
+                (Some(_), 1) => NotComparable,
+                (None, 1) => Removed,
+                (_, _) => Added,
+            };
+            let told = says.as_ref().filter(|_| side == 1).map(|says| json!(says));
+            let number = |row: &ketchup_program::changes::Change| row.measured_after.as_ref().map(|m| m.value);
+            let right = matches!(&rows[..], [row] if row.change == expected
+                && if side == 1 { row.after == told && number(row) == mm } else { row.before.is_none() });
+            if !right {
+                wrong.push(format!("{what}, {side}: {rows:#?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+
+    // The post is called otherwise after the edit.
+    let renames = Renames::from([("post".to_owned(), "column".to_owned())]);
+    let called = |source: &str| report(&source.replace("box('post'", "box('column'"));
+    for (after, change) in [
+        (with(850, "", &narrow), NotComparable),
+        (with(900, "", &narrow), Removed),
+    ] {
+        let changes = ReportChanges::between(&report(&occupied), &renames, &called(&after));
+        let rows = told(&changes, KIND);
+        assert_eq!(rows.len(), 1, "{changes:#?}");
+        assert_eq!(rows[0].0, change, "{rows:#?}");
+    }
+}
+
+/// Review run 2026: another free space of the same name hid that the one the
+/// part stands in was deleted or made smaller.
+#[test]
+fn a_free_space_does_not_stand_in_for_another_of_its_name() {
+    use ChangeKind::{NotComparable, Removed};
+    const KIND: &str = "free_space_occupied";
+    let zone = |name: &str, x_mm: i32, at: i32| {
+        format!("{name} = box('{name}', ({x_mm}, 900, 2000), at=({at}, 0, 0), tool=True)\n")
+    };
+    let post = |x: i32| {
+        format!(
+            "post = box('post', (100, 100, 800), at=({x}, 100, 0), grounded=True, tags=['post'])\n"
+        )
+    };
+    let keep = |name: &str, more: &str| format!("keep_clear({name}, name='landing'{more})\n");
+    let both = keep("z1", "") + &keep("z2", "");
+    let (z1, z2) = (zone("z1", 900, 0), zone("z2", 900, 5000));
+    let before = format!("{}{z1}{z2}{both}", post(850));
+    let tagged = keep("z1", ", only='post'") + &keep("z1", ", only='window'");
+    let two_tags = format!("{}{z1}{tagged}", post(850));
+    let gone = "not checked: the free space \"landing\" of the tool body \"z1\" is not stated";
+    let smaller = "post would have to move 50 mm to be out of the free space \"landing\" as it was, 900 x 900 x 2000 mm; it is 800 x 900 x 2000 mm now";
+    let ignored = "not checked: post is in ignore= of the free space \"landing\"";
+    let mut wrong = Vec::new();
+    for (what, before, after, says) in [
+        (
+            "deleted",
+            &before,
+            format!("{}{z1}{z2}{}", post(850), keep("z2", "")),
+            Some(gone),
+        ),
+        (
+            "deleted, the other called as it was",
+            &before,
+            format!("{}{}{}", post(850), zone("z1", 900, 5000), keep("z1", "")),
+            Some(gone),
+        ),
+        (
+            "smaller",
+            &before,
+            format!("{}{}{z2}{both}", post(850), zone("z1", 800, 0)),
+            Some(smaller),
+        ),
+        (
+            "smaller, called otherwise and stated last",
+            &before,
+            format!(
+                "{}{z2}{}{}{}",
+                post(850),
+                zone("z3", 800, 0),
+                keep("z2", ""),
+                keep("z3", "")
+            ),
+            Some(smaller),
+        ),
+        (
+            "ignored in the one it stands in",
+            &before,
+            format!(
+                "{}{z1}{z2}{}{}",
+                post(850),
+                keep("z2", ""),
+                keep("z1", ", ignore=[post]")
+            ),
+            Some(ignored),
+        ),
+        (
+            "ignored in the other",
+            &before,
+            format!(
+                "{}{z1}{z2}{}{}",
+                post(900),
+                keep("z2", ", ignore=[post]"),
+                keep("z1", "")
+            ),
+            None,
+        ),
+        (
+            "one of two on a tool body deleted",
+            &two_tags,
+            format!("{}{z1}{}", post(850), keep("z1", ", only='window'")),
+            Some(gone),
+        ),
+        (
+            "post moved",
+            &before,
+            format!("{}{z1}{z2}{both}", post(900)),
+            None,
+        ),
+        (
+            "both spaces moved",
+            &before,
+            format!(
+                "{}{}{}{both}",
+                post(850),
+                zone("z1", 900, -100),
+                zone("z2", 900, 4900)
+            ),
+            None,
+        ),
+    ] {
+        let changes = between(before, &after);
+        let rows: Vec<_> = changes
+            .issues
+            .iter()
+            .filter(|row| row.about == KIND)
+            .collect();
+        let change = if says.is_some() {
+            NotComparable
+        } else {
+            Removed
+        };
+        let told = says.map(|says| json!(says));
+        if !matches!(&rows[..], [row] if row.change == change && row.after == told) {
+            wrong.push(format!("{what}: {rows:#?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+
+    // The post is called otherwise after the edit.
+    let renames = Renames::from([("post".to_owned(), "column".to_owned())]);
+    let after = format!("{}{z1}{z2}{}", post(850), keep("z2", ""));
+    let after = report(&after.replace("box('post'", "box('column'"));
+    let rows = told(
+        &ReportChanges::between(&report(&before), &renames, &after),
+        KIND,
+    );
+    assert!(
+        matches!(&rows[..], [row] if row.0 == NotComparable),
+        "{rows:#?}"
+    );
+}
+
+/// Review run 2027: of a part in two free spaces of one name, what was found in
+/// the one was told as what became of the other.
+#[test]
+fn a_part_in_two_free_spaces_of_one_name_is_told_of_each() {
+    use ChangeKind::{Changed, NotComparable, Removed};
+    const KIND: &str = "free_space_occupied";
+    let program = |post: i32, z2: (i32, i32), keeps: &[&str]| {
+        let (long, at) = z2;
+        let keeps: String = (keeps.iter())
+            .map(|name| format!("keep_clear({name}, name='landing')\n"))
+            .collect();
+        format!(
+            "post = box('post', (100, 100, 800), at=({post}, 100, 0), grounded=True)\n\
+             z1 = box('z1', (900, 900, 2000), tool=True)\n\
+             z2 = box('z2', ({long}, 900, 2000), at=({at}, 0, 0), tool=True)\n{keeps}"
+        )
+    };
+    let gone = "not checked: the free space \"landing\" of the tool body \"z1\" is not stated";
+    let whole = (900, 940);
+    let mut wrong = Vec::new();
+    for keeps in [["z1", "z2"], ["z2", "z1"]] {
+        let before = report(&program(850, whole, &keeps));
+        let mut found: Vec<_> = (before.issues.iter())
+            .filter(|issue| issue.kind == KIND)
+            .filter_map(|issue| issue.measured.as_ref().map(|m| m.value))
+            .collect();
+        found.sort_by(f64::total_cmp);
+        assert_eq!(found, [10.0, 50.0], "{:#?}", before.issues);
+        let deleted = (NotComparable, Some(50.0), None, Some(gone));
+        for (what, after, expected) in [
+            (
+                "one deleted, the other deeper",
+                program(850, (910, 930), &["z2"]),
+                vec![(Changed, Some(10.0), Some(20.0), None), deleted],
+            ),
+            (
+                "one deleted, the other as deep as it was",
+                program(850, (940, 900), &["z2"]),
+                vec![(Changed, Some(10.0), Some(50.0), None), deleted],
+            ),
+            (
+                "one deleted, the other kept",
+                program(850, whole, &["z2"]),
+                vec![deleted],
+            ),
+            (
+                "post moved out of one, deeper into the other",
+                program(900, whole, &keeps),
+                vec![
+                    (Changed, Some(10.0), Some(60.0), None),
+                    (Removed, Some(50.0), None, None),
+                ],
+            ),
+        ] {
+            let changes = ReportChanges::between(&before, &Renames::new(), &report(&after));
+            let rows: Vec<_> = (changes.issues.iter())
+                .filter(|row| row.about == KIND)
+                .collect();
+            let number =
+                |m: &Option<ketchup_program::measured::Measured>| m.as_ref().map(|m| m.value);
+            let right = rows.len() == expected.len()
+                && (rows.iter().zip(&expected)).all(|(row, (change, was, is, says))| {
+                    row.change == *change
+                        && number(&row.measured_before) == *was
+                        && number(&row.measured_after) == *is
+                        && (row.change == Changed || row.after == says.map(|says| json!(says)))
+                });
+            if !right {
+                wrong.push(format!("{keeps:?}, {what}: {rows:#?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
