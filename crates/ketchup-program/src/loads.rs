@@ -16,11 +16,13 @@ mod brace;
 mod lost;
 pub(crate) mod own_weight;
 mod shared;
+mod small;
 mod uncalculated;
 
 use crate::contact::{ContactFaces, doubted_hold, doubted_rest};
 use crate::exact::ExactShapes;
 use crate::load_path::{doubted_floor, doubted_joint, joint_points, joint_reaches, on_floor};
+use crate::measured::Measured;
 use crate::model::{Joint, JointFastening, Part, ProgramModel, ProgramPartBody};
 use crate::near_pairs::near_pairs;
 use crate::validate::{Issue, Severity};
@@ -32,6 +34,8 @@ use ketchup_geometry::linalg::{self, cross, dot, length, sub};
 use ketchup_model::tolerance::CONTACT_FIT_MM;
 pub use own_weight::{MaterialWeight, OWN_WEIGHT_UNCOUNTED, OwnWeight, WeightLeftOut};
 use serde::{Deserialize, Serialize};
+pub use small::{ANCHORAGE_SMALL, SmallAnchorage};
+use small::{depth, less_than};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 pub use uncalculated::{LOAD_TAG_UNUSED, LOADS_UNVERIFIED, Uncalculated};
@@ -216,7 +220,7 @@ pub struct LoadReport {
     /// the member is smaller than the member is deep; their checks are not
     /// verified.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub small_anchorages: Vec<[String; 2]>,
+    pub small_anchorages: Vec<SmallAnchorage>,
     /// Joints of a kind the catalogue does not know ([`crate::joint_kind`]), each
     /// with the kind that fastens nothing it reads like, if one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -295,8 +299,6 @@ pub const LOAD_UNASSIGNED: &str = "load_unassigned";
 pub const FASTENER_OFF_CONTACT: &str = "fastener_off_contact";
 /// Issue kind of an area load on a part standing on edge, which takes none of it.
 pub const AREA_LOAD_EDGE_ON: &str = "area_load_edge_on";
-/// Issue kind of a member braced from a grounded part smaller than it is deep.
-pub const ANCHORAGE_SMALL: &str = "anchorage_small";
 /// Issue kind of a joint of a kind that reads like one that does not fasten.
 pub const JOINT_KIND_DOUBTFUL: &str = "joint_kind_doubtful";
 /// Issue kind of a joint of a kind the catalogue does not know.
@@ -361,7 +363,7 @@ impl LoadReport {
             .chain(self.uncalculated.iter().map(Uncalculated::issue))
             .chain(self.own_weight.uncounted.iter().map(|out| out.issue()))
             .chain(self.ignored_bracing.iter().map(|ignored| Issue {
-                measured: None,
+                measured: ignored.measured.clone(),
                 severity: Severity::Warning,
                 kind: DECLARED_BRACING_IGNORED,
                 parts: ignored.parts.clone(),
@@ -386,21 +388,7 @@ impl LoadReport {
                 source_lines: Vec::new(),
                 subject: None,
             }))
-            .chain(self.small_anchorages.iter().map(|[member, anchorage]| Issue {
-                measured: None,
-                severity: Severity::Warning,
-                kind: ANCHORAGE_SMALL,
-                parts: vec![member.clone(), anchorage.clone()],
-                message: format!(
-                    "{member} is braced sideways from {anchorage}, which measured across {member} is smaller than {member} is deep; the check of {member} is not verified."
-                ),
-                where_mm: None,
-                hint: format!(
-                    "Brace {member} from a wall, post or frame, or make sure {anchorage} is anchored to hold it."
-                ),
-                source_lines: Vec::new(),
-                subject: None,
-            }))
+            .chain(self.small_anchorages.iter().map(SmallAnchorage::issue))
             .chain(self.doubtful_joint_kinds.iter().map(|doubtful| {
                 let [a, b] = &doubtful.parts;
                 let kind = &doubtful.kind;
@@ -1442,14 +1430,12 @@ fn braces<'a>(
         .iter()
         .enumerate()
         .flat_map(|(member, list)| list.iter().map(move |brace| (member, brace.anchor)))
-        .filter(|(member, anchor)| {
-            let frame = &frames[*member];
-            depth(&parts[*anchor], frame) < depth(&parts[*member], frame)
-        })
         .collect();
     let small = small
         .into_iter()
-        .map(|(member, anchor)| [parts[member].name.clone(), parts[anchor].name.clone()])
+        .filter_map(|(member, anchor)| {
+            SmallAnchorage::of(&parts[anchor], &parts[member], &frames[member])
+        })
         .collect();
     Braces {
         braced,
@@ -1466,7 +1452,7 @@ fn braces<'a>(
 struct Braces {
     braced: Vec<Vec<Bracing>>,
     stray: Vec<StrayFastener>,
-    small: Vec<[String; 2]>,
+    small: Vec<SmallAnchorage>,
     ignored: Vec<IgnoredBracing>,
     chains: BTreeMap<usize, BTreeSet<usize>>,
 }
@@ -1586,7 +1572,8 @@ fn spread(spots: &[(usize, [f64; 3])]) -> f64 {
 }
 
 impl Diaphragms {
-    /// Why the diaphragm of `sheet` holds nothing of `held`, with what to do
+    /// Why the diaphragm of `sheet` holds nothing of `held`, with what to do and
+    /// the number that decides it, if one does
     /// (review 2026-11-10 R1110-PG-401): its anchorage passes the rules of a
     /// brace's, across the member beyond its side and not a pin it turns
     /// about, and a member never braces itself as a sheet of its own diaphragm.
@@ -1597,7 +1584,7 @@ impl Diaphragms {
         footing: &Footing,
         sheet: usize,
         held: usize,
-    ) -> Option<(String, String)> {
+    ) -> Option<(String, String, Option<Measured>)> {
         let target = &parts[held].name;
         if self
             .chains
@@ -1609,6 +1596,7 @@ impl Diaphragms {
                 format!(
                     "Leave {target} out of diaphragm(); name the sheets fastened to it and anchor them beside it."
                 ),
+                None,
             ));
         }
         let frame = &frames[held];
@@ -1624,20 +1612,21 @@ impl Diaphragms {
                 format!(
                     "Anchor the diaphragm to a grounded part beside {target}, across it and beyond its side."
                 ),
+                None,
             ));
         }
         let deep = depth(&parts[held], frame);
-        let spread_all = spread(spots);
-        if spread_all < deep {
+        if let Some(measured) = less_than(spread(spots), deep) {
             return Some((
                 format!(
                     "its anchors hold it within {} mm, less than {target} is deep ({} mm), so it turns about them",
-                    spread_all.round(),
-                    deep.round()
+                    measured.value,
+                    Measured::of(deep, "mm").value
                 ),
                 format!(
                     "Anchor the diaphragm at places farther apart than {target} is deep, or along a grounded part."
                 ),
+                Some(measured),
             ));
         }
         // Only anchors standing on something besides the member and the
@@ -1658,7 +1647,7 @@ impl Diaphragms {
         let holds = standing
             .iter()
             .any(|(_, spot)| beyond_side(frame, &parts[held], *spot))
-            && spread(&standing) >= deep;
+            && less_than(spread(&standing), deep).is_none();
         (!holds).then(|| {
             let resting: Vec<usize> = spots
                 .iter()
@@ -1673,6 +1662,7 @@ impl Diaphragms {
                 format!(
                     "Anchor the diaphragm to a grounded part standing on the floor or on a part beside {target}."
                 ),
+                None,
             )
         })
     }
@@ -1931,20 +1921,23 @@ fn declared_bracing<'a>(
     let mut refused: BTreeMap<(usize, String, Option<&BTreeSet<usize>>), usize> = BTreeMap::new();
     for (&sheet, &anchor) in sheet_anchor {
         for held in (0..parts.len()).filter(|held| member[*held] && fastened(sheet, *held)) {
-            if let Some((why, hint)) = refusal(sheet, held) {
+            if let Some((why, hint, measured)) = refusal(sheet, held) {
                 let problem = (held, why.clone(), anchored.chains.get(&sheet));
                 if let Some(&told) = refused.get(&problem) {
                     ignored[told].other_sheets.push(parts[sheet].name.clone());
                 } else {
                     refused.insert(problem, ignored.len());
-                    ignored.push(IgnoredBracing::new(
-                        vec![parts[sheet].name.clone(), parts[held].name.clone()],
-                        format!(
-                            "diaphragm(): {why}; it holds nothing of {}",
-                            parts[held].name
-                        ),
-                        hint,
-                    ));
+                    ignored.push(IgnoredBracing {
+                        measured,
+                        ..IgnoredBracing::new(
+                            vec![parts[sheet].name.clone(), parts[held].name.clone()],
+                            format!(
+                                "diaphragm(): {why}; it holds nothing of {}",
+                                parts[held].name
+                            ),
+                            hint,
+                        )
+                    });
                 }
                 continue;
             }
@@ -1960,18 +1953,18 @@ fn declared_bracing<'a>(
         let (members, unknown_members) = named_parts(model, &declared.members);
         let (bys, unknown_bys) = named_parts(model, &declared.by);
         let declared_top = declared.edge == "top";
-        let mut ignore = |names: Vec<String>, reason: String, hint: String| {
-            ignored.push(IgnoredBracing::new(
-                names,
-                format!("brace(): {reason}"),
-                hint,
-            ));
+        let mut ignore = |names: Vec<String>, reason: String, hint: String, measured| {
+            ignored.push(IgnoredBracing {
+                measured,
+                ..IgnoredBracing::new(names, format!("brace(): {reason}"), hint)
+            });
         };
         for name in unknown_members.iter().chain(&unknown_bys) {
             ignore(
                 vec![(*name).to_owned()],
                 format!("{name} names no part or tag; it holds nothing"),
                 format!("Name in brace() a part or a tag of the model instead of {name}."),
+                None,
             );
         }
         for &by in &bys {
@@ -1992,6 +1985,7 @@ fn declared_bracing<'a>(
                         names,
                         format!("{target} is not a load_path() member; it holds nothing"),
                         format!("Take {target} into load_path(), or leave it out of brace()."),
+                        None,
                     );
                     continue;
                 }
@@ -2005,6 +1999,7 @@ fn declared_bracing<'a>(
                             "{target} is a column, checked for buckling over its whole length; bracing a column is not used, so {brace} holds nothing"
                         ),
                         format!("Leave {target} out of brace()."),
+                        None,
                     );
                     continue;
                 }
@@ -2015,6 +2010,7 @@ fn declared_bracing<'a>(
                             "{brace} is not fastened to {target} by a joint() that fastens; it holds nothing"
                         ),
                         format!("Join {brace} to {target} with joint() of a kind that fastens."),
+                        None,
                     );
                     continue;
                 }
@@ -2085,6 +2081,7 @@ fn declared_bracing<'a>(
                         format!(
                             "Give the joint of {brace} and {target} its fasteners=[...] where they touch."
                         ),
+                        None,
                     );
                     continue;
                 }
@@ -2101,6 +2098,7 @@ fn declared_bracing<'a>(
                             edge_name(!declared_top),
                             declared.edge
                         ),
+                        None,
                     );
                 }
                 if mid_depth {
@@ -2114,10 +2112,13 @@ fn declared_bracing<'a>(
                             "Move {brace} up or down so it touches {target} nearer its {} edge than its middle, or lay it on that edge.",
                             declared.edge
                         ),
+                        None,
                     );
                 }
                 if anchored.is_empty() && !contradicted && !mid_depth {
-                    let (reason, hint) = if let Some((why, hint)) = sheet_refusal {
+                    let mut decided = None;
+                    let (reason, hint) = if let Some((why, hint, measured)) = sheet_refusal {
+                        decided = measured;
                         (
                             format!(
                                 "{brace} is a sheet of a diaphragm() that holds nothing of {target}: {why}"
@@ -2161,7 +2162,7 @@ fn declared_bracing<'a>(
                             ),
                         )
                     };
-                    ignore(names, reason, hint);
+                    ignore(names, reason, hint, decided);
                     continue;
                 }
                 for (anchor, point) in anchored {
@@ -2234,34 +2235,6 @@ fn unlooked_stray_fasteners<'a>(
         }
     }
     stray
-}
-
-/// The largest size of `part` across the axis of the member of `frame`, mm:
-/// its box measured along the two directions square to the axis, so a part
-/// turned to the member counts with all its sides (review 2026-11-07 P3: one
-/// at 45° was measured by its height alone). A side lying nearly along the
-/// axis is its length, not its depth, and is left out (r26 P3: a rod 5 900 mm
-/// long turned 4.2° was 432 mm across).
-fn depth(part: &Part, frame: &Frame) -> f64 {
-    const ALONG: f64 = 0.9;
-    let obb = part.obb();
-    let seed = if frame.axis[2].abs() < 0.9 {
-        [0.0, 0.0, 1.0]
-    } else {
-        [1.0, 0.0, 0.0]
-    };
-    let Some(across) = linalg::normalize(cross(frame.axis, seed)) else {
-        return 0.0;
-    };
-    [across, cross(frame.axis, across)]
-        .into_iter()
-        .map(|direction| {
-            (0..3)
-                .filter(|axis| dot(obb.axes[*axis], frame.axis).abs() <= ALONG)
-                .map(|axis| 2.0 * dot(obb.axes[axis], direction).abs() * obb.half[axis])
-                .sum::<f64>()
-        })
-        .fold(0.0, f64::max)
 }
 
 /// What each part of a model bears on, and what that read of it.
@@ -2898,7 +2871,10 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
     report.stray_fasteners = stray;
     report.edge_on = own.edge_on;
     report.unassigned.extend(own.unread);
-    for [member, anchorage] in &small_anchorages {
+    for SmallAnchorage {
+        member, anchorage, ..
+    } in &small_anchorages
+    {
         let reason =
             format!("it is braced sideways from {anchorage}, smaller across it than it is deep");
         if let Some(load) = report.members.iter_mut().find(|load| &load.part == member)

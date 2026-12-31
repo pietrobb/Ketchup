@@ -74,6 +74,11 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 - So it is for a bar longer than any stock length, such as 6500 mm where the longest is 6000 mm,
   and for a `param()` outside its range. The reason a bar is not in the cutting plan no longer
   says that the trim comes off the stock length: a bar as long as the stock fits.
+- So it is for a grounded part too small to brace a member, such as 100 mm where the beam is 400 mm
+  deep, for a `diaphragm()` held at places too close together, and for a hole that goes past the
+  edge of its face.
+- A hole drilled into a round part where its round face begins is no longer told as one that does
+  not fit on the face.
 
 ## 0.7.2 — 2026-12-29
 

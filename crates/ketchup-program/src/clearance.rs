@@ -108,11 +108,15 @@ fn round(value: f64) -> f64 {
     (value * 1000.0).round() / 1000.0 + 0.0
 }
 
+/// Whether the box of `part` is its solid, so what is read off it is exact.
+pub(crate) fn fills_its_box(part: &Part) -> bool {
+    is_box(part) && part.operations.is_empty()
+}
+
 /// The shortest way `part` has to move to be out of `zone`, which it has to be
 /// (review run 2016). Read off their boxes: solids that do not fill them may be
 /// out sooner.
 fn way_out(zone: &Part, part: &Part) -> Measured {
-    let fills_its_box = |part: &Part| is_box(part) && part.operations.is_empty();
     let exact = fills_its_box(zone) && fills_its_box(part);
     Measured::of(-zone.obb().separation(&part.obb()), "mm")
         .bounded((!exact).then_some(Bound::AtMost))

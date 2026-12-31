@@ -17,7 +17,7 @@ use crate::model::{
 use crate::near_pairs::near_pairs;
 use crate::workshop::{Exceptions, Miss};
 use ketchup_geometry::linalg::dot;
-use ketchup_model::tolerance::CONTACT_FIT_MM;
+use ketchup_model::tolerance::{APPROXIMATION, CONTACT_FIT_MM};
 use serde::{Deserialize, Serialize};
 use std::ops::ControlFlow;
 
@@ -776,13 +776,26 @@ pub(crate) fn part_holes(
                         [(radius / radius_mm).to_degrees(), radius]
                     }
                 };
-                let inside = (0..2).all(|i| {
-                    at[i] - reach[i] >= face.min[i] - CONTACT_FIT_MM
-                        && at[i] + reach[i] <= face.max[i] + CONTACT_FIT_MM
-                });
-                (inside, at, face)
+                // How far the rim goes past the end of the face it goes past most.
+                let past = |i: usize, at: f64| {
+                    (face.min[i] - at + reach[i]).max(at + reach[i] - face.max[i])
+                };
+                let around = match face.kind {
+                    FaceKind::Planar => past(0, at[0]),
+                    // All the way round it has no end.
+                    FaceKind::Cylindrical { .. }
+                        if face.max[0] - face.min[0] >= 360.0 - APPROXIMATION =>
+                    {
+                        f64::NEG_INFINITY
+                    }
+                    // An angle just before the first one is read as a whole turn later.
+                    FaceKind::Cylindrical { radius_mm } => {
+                        past(0, at[0]).min(past(0, at[0] - 360.0)).to_radians() * radius_mm
+                    }
+                };
+                (around.max(past(1, at[1])), at, face)
             });
-        let off_face = matches!(fit, Some((false, ..)));
+        let off_face = matches!(fit, Some((past, ..)) if past > CONTACT_FIT_MM);
         // The hole ends in the material on its axis and rim, which a cut,
         // pocket or boolean behind it can cut short (reviews PG-4, PG-11, run
         // 1754). Only up to a wall past a blind hole's end matters to the
@@ -813,16 +826,16 @@ pub(crate) fn part_holes(
         } else {
             finished.last_material(local_entry, local_inward, rim, depth, span)
         };
-        if let Some((false, at, face)) = fit {
+        if let Some((past, at, face)) = fit.filter(|_| off_face) {
             issues.push(Issue {
-                measured: None,
+                measured: Some(Measured::of(past, "mm").required(Comparison::AtMost, 0.0)),
                 source_lines: Vec::new(),
                 subject: Some(hole.id.clone()),
                 severity: Severity::Error,
                 kind: "hole_outside_face",
                 parts: vec![part.name.clone()],
                 message: format!(
-                    "hole {} (d{}) at ({}, {}) on face {} of {} does not fit on the face, which spans {} x {}",
+                    "hole {} (d{}) at ({}, {}) on face {} of {} does not fit on the face, which spans {} x {}: it goes {} mm past its edge",
                     hole.id,
                     hole.diameter_mm,
                     round(at[0]),
@@ -831,6 +844,7 @@ pub(crate) fn part_holes(
                     part.name,
                     round(face.max[0] - face.min[0]),
                     round(face.max[1] - face.min[1]),
+                    round(past),
                 ),
                 where_mm: Some((entry.map(round), entry.map(round))),
                 hint: "Move the hole inside the face or enlarge the part.".to_owned(),

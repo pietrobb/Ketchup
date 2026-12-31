@@ -190,8 +190,12 @@ Full report fields:
   required), `near_gap` (closed, the parts need not keep the 1 mm), `joint_without_contact`,
   `expectation_failed`, `motion_blocked`, a joint position out of its range,
   `free_space_occupied` (the shortest way the part has to move to be out of the space, at most 0
-  allowed), `cutting_unplaced` of a bar (its length, at most the longest stock length; also in
-  `unplaced` of the cutting plan) and `param_out_of_range` (the value and the end of the range it
+  allowed), `hole_outside_face` (how far the hole goes past the end of the face it goes past most,
+  at most 0 allowed), `cutting_unplaced` of a bar (its length, at most the longest stock length;
+  also in `unplaced` of the cutting plan), `anchorage_small` (the size of the anchorage across the
+  member, at least the depth of the member), `declared_bracing_ignored` of a diaphragm that turns
+  about its anchors (how far apart they hold it, at least the depth of the member; its other
+  reasons have no number) and `param_out_of_range` (the value and the end of the range it
   passes, not rounded; `unit` is empty for a `param(unit="")`). Solids that overlap
   have the volume they share in mm³ and nothing required. Without `measured` nothing was measured
   or no one number tells it: an open check never has one, how deep two boxes overlap is in
@@ -827,7 +831,7 @@ outside it.
 | Kind | Severity | Meaning |
 |---|---|---|
 | `collision` | error | two parts overlap, and the overlap is neither inside a pocket of one of them nor inside a declared joint volume |
-| `hole_outside_face` | error | a hole does not fit on its face |
+| `hole_outside_face` | error | a hole does not fit on its face; one that is round all the way has no end along its round |
 | `hole_breaks_through` | error | a blind hole is as deep as the finished part is thick there, on the drill's axis and rim, after its cuts, pockets, trims and other booleans; one may end in a recess of its own part, but not where that took off the whole end; `through=True` explicitly declares intentional penetration |
 | `through_hole_too_shallow` | error | the requested through depth ends before the last material of the finished part on the hole's line; numeric geometry is retained, never silently deepened |
 | `hole_wall_too_thin` | warning | a blind hole leaves less than 3 mm of the finished part behind it, or less than a larger `workshop(min_wall=…)` |
