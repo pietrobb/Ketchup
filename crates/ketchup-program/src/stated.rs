@@ -165,7 +165,7 @@ pub(crate) enum Why {
         zone: String,
     },
     /// Whether the part is in the space as it was.
-    SmallerSpace(space::Smaller),
+    FormerSpace(space::Former),
     NoMember(String),
     /// The group of these parts that is no assembly, if there is one.
     NoAssembly(Option<String>),
@@ -238,8 +238,8 @@ impl fmt::Display for Why {
                 f,
                 "the free space {space:?} of the tool body {zone:?} is not stated"
             ),
-            Self::SmallerSpace(smaller) => {
-                write!(f, "whether {} reaches into {smaller}", smaller.part)
+            Self::FormerSpace(former) => {
+                write!(f, "whether {} reaches into {former}", former.part)
             }
             Self::NoMember(part) => write!(f, "{part} is in no load_path()"),
             Self::NoAssembly(Some(group)) => write!(

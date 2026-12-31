@@ -133,6 +133,9 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   smaller. The answer gives how far the part would have to move to be out of the space as it was,
   and both sizes. Of several free spaces with one name, another one no longer hides that the space
   the part stands in was deleted or made smaller.
+- So it is with a free space that is only moved or turned off the part. The answer gives where the
+  space was and is, and that no part moved with it. Moved together with the stair or the stove it
+  serves, it still tells the part as put right.
 - A part that stands where a `subtract()` took a corner off a free space is no longer told as
   standing in it.
 - A report gives how much room a part has in its pocket, groove or cut, on each side in mm, and

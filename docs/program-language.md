@@ -99,7 +99,8 @@ free space, a `joint()` whose parts are too far apart, `load_path()`, `snap_fit(
 left by one of its parts), or that after the edit covers less of the travel, leaves the part out, asks for less or
 allows a larger `max_gap`: deleting or easing a failing condition puts nothing right. A free space made smaller
 is one of these while the part still stands in it as it was: `after` gives how far it would have to move and both
-sizes. One as big that was moved or turned, as with the stair it serves, asks for as much. Of several free
+sizes. So is one as big that was moved or turned alone: `after` gives where it was and is. Where a part beside it
+went with it, as the stair it serves, it asks for as much and the issue is `removed`. Of several free
 spaces of one name each is compared with its own, and `after` names the tool body of one that is gone. So it does a failed `check()` that is not
 made any more, also one made by a library helper: with `dowels()` or `arunda()` deleted,
 `after` says that it is not called for these parts. With `connector()` deleted, or `anchor=` or a layer's
