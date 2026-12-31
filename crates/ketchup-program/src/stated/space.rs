@@ -307,25 +307,41 @@ impl Spaces {
     }
 }
 
-/// Whether the side of a part against the space, or all of the part, moved as
-/// the corners of the space did.
+/// Whether all of a part, or the side of it against the space, moved as a corner
+/// of the space did. Such a side may also have been made wider or narrower with
+/// the space: each corner of it then goes with one of the space in line with it.
 fn carried(zone_was: &Obb, zone_is: &Obb, part_was: &Obb, part_is: &Obb) -> bool {
     let turn = turn_between(&zone_was.axes, &zone_is.axes);
-    let anchors = (zone_was.corners(), zone_is.corners());
+    let anchors = zone_was.corners().into_iter().zip(zone_is.corners());
     let (was, is) = (part_was.corners(), part_is.corners());
-    let went: [bool; 8] = std::array::from_fn(|corner| {
-        (anchors.0.iter().zip(anchors.1))
-            .any(|(from, to)| same_point(put(was[corner], *from, to, &turn), is[corner]))
-    });
-    let moved: [bool; 8] = std::array::from_fn(|corner| !same_point(was[corner], is[corner]));
+    let goes = |corner: usize, from: [f64; 3], to: [f64; 3]| {
+        same_point(put(was[corner], from, to, &turn), is[corner])
+    };
+    // Corners that go with different ones of the space did not move as one
+    // (review run 2034).
+    let as_one = |corners: &[usize]| {
+        (anchors.clone()).any(|(from, to)| corners.iter().all(|corner| goes(*corner, from, to)))
+    };
+    let in_line = |corner: usize, from: [f64; 3]| {
+        let apart = |axis: &[f64; 3]| (0..3).map(|i| axis[i] * (was[corner][i] - from[i])).sum();
+        (zone_was.axes.iter())
+            .filter(|axis| f64::abs(apart(axis)) > CONTACT_FIT_MM)
+            .count()
+            <= 1
+    };
+    let resized = |corners: &[usize]| {
+        (corners.iter()).all(|&corner| {
+            (anchors.clone()).any(|(from, to)| in_line(corner, from) && goes(corner, from, to))
+        })
+    };
     let side_went = |axis: usize, side: usize| {
-        let mut corners = (0..8).filter(|corner| corner >> axis & 1 == side);
-        corners.clone().all(|corner| went[corner])
-            && corners.any(|corner| moved[corner])
+        let corners: Vec<_> = (0..8).filter(|corner| corner >> axis & 1 == side).collect();
+        (corners.iter()).any(|&corner| !same_point(was[corner], is[corner]))
+            && (as_one(&corners) || resized(&corners))
             && lies_against(part_was, axis, side, zone_was)
             && lies_against(part_is, axis, side, zone_is)
     };
-    went.iter().all(|went| *went) || (0..3).any(|axis| (0..2).any(|side| side_went(axis, side)))
+    as_one(&[0, 1, 2, 3, 4, 5, 6, 7]) || (0..3).any(|axis| (0..2).any(|side| side_went(axis, side)))
 }
 
 /// Whether all of a part made a quarter or a half turn with the space, written
