@@ -362,7 +362,7 @@ def test_exact_motion_geometry_through_public_mcp(mcp, case):
 
 
 def test_native_face_measurement_and_validation_are_read_only_through_public_mcp(mcp, tmp_path):
-    source = "bottom=box('bottom',(100,100,18))\nhole(bottom,'z+',at=(50,50),diameter=8,depth=12)\nshelf=box('shelf',(100,100,18),at=(0,0,668))\nexpect_gap(bottom,shelf,650)\n"
+    source = "bottom=box('bottom',(100,100,18))\nhole(bottom,'z+',at=(50,50),diameter=8,depth=12)\nshelf=box('shelf',(100,100,18),at=(0,0,668),grounded=True)\nexpect_gap(bottom,shelf,650)\n"
     applied = mcp("program", action="apply", file_name="measurement.star", source=source)
     assert applied["result"]["undo_steps"] == 1
     assert applied["result"]["exact_collisions"]["measurements"][0]["distance_mm"] == pytest.approx(650)
