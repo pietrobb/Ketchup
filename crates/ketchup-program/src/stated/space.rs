@@ -289,8 +289,8 @@ impl Spaces {
     }
 
     /// Whether a part other than `part` went with the space: the side of it that
-    /// lies against the space, as that of a stair against its landing, or all of
-    /// one that stands apart. One only changed beside it did not (review run 2030).
+    /// lies against the space, or all of one that stands apart. One only changed
+    /// beside it did not (review run 2030).
     fn went_with(&self, there: &Self, (was, is): (&Kept, &Kept), part: &str) -> bool {
         let (zone_was, zone_is) = (was.zone.obb(), is.zone.obb());
         (self.parts.iter())
