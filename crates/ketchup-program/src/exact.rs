@@ -196,7 +196,7 @@ impl ExactShapes {
 /// solid's own, not the face where the parts' boxes overlap: a box holding
 /// the other part whole (an open box, a frame) makes that face large while a
 /// corner cuts deep into a wall (review status N-1).
-fn within_contact(pair: ExactPair) -> ExactPair {
+pub(crate) fn within_contact(pair: ExactPair) -> ExactPair {
     if pair.common_volume_mm3 <= 0.0 {
         return pair;
     }
@@ -307,11 +307,13 @@ pub fn exact_candidates(model: &ProgramModel) -> BTreeSet<String> {
     names
 }
 
-/// Whether the native solids have something to settle: a pair of parts or a
-/// stated motion condition.
+/// Whether the native solids have something to settle: a pair of parts, a
+/// stated motion condition or a part near a free space.
 #[must_use]
 pub fn needs_exact_check(model: &ProgramModel) -> bool {
-    !model.motion_conditions.is_empty() || !exact_candidates(model).is_empty()
+    !model.motion_conditions.is_empty()
+        || crate::clearance::undecided(model).next().is_some()
+        || !exact_candidates(model).is_empty()
 }
 
 /// The candidates a check has to measure again after the parts of `changed`

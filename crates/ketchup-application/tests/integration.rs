@@ -15,6 +15,7 @@ mod document_session;
 mod evaluation_deadline;
 mod explode;
 mod frame_member;
+mod free_spaces;
 mod group_connectivity;
 mod house_collision;
 mod house_panel_validation;

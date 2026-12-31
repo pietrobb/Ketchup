@@ -321,7 +321,7 @@ pub fn exact_motion_pair_with_worker(
 
 /// What the native worker measures of each of `candidates`, one per pose, in their order,
 /// or why it did not get through them.
-fn pose_answers(
+pub(super) fn pose_answers(
     tolerance_mm: f64,
     candidates: Option<Vec<ExactPairCandidate>>,
     graphs: &[ExactBRepGraph],

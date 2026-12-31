@@ -5,7 +5,8 @@
 
 use crate::certain_overlap::certain_overlap_mm3;
 use crate::contact::polygon::{area, boolean};
-use crate::expect::Comparison;
+use crate::exact::{ExactPair, within_contact};
+use crate::expect::{Comparison, MEASURE_THE_SOLIDS, READ_THE_FILE};
 use crate::measured::{Bound, Measured};
 use crate::model::{
     Part, ProgramBooleanKind, ProgramModel, ProgramPartBody, ProgramProfileSegment,
@@ -124,67 +125,122 @@ fn way_out(zone: &Part, part: &Part) -> Measured {
 }
 
 /// Issue kind of a part that reaches into a free space.
-pub(crate) const FREE_SPACE_OCCUPIED: &str = "free_space_occupied";
+pub const FREE_SPACE_OCCUPIED: &str = "free_space_occupied";
 /// Issue kind of a part of which only the box is known to.
-pub(crate) const FREE_SPACE_UNVERIFIED: &str = "free_space_unverified";
+pub const FREE_SPACE_UNVERIFIED: &str = "free_space_unverified";
 
-pub(crate) fn issues(model: &ProgramModel, issues: &mut Vec<Issue>) {
-    for space in &model.free_spaces {
-        let Some(zone) = model.tool(&space.zone) else {
-            continue;
-        };
-        for part in &model.parts {
-            if space.ignore.contains(&part.name)
-                || (!space.only_tags.is_empty() && part.tags.is_disjoint(&space.only_tags))
-            {
-                continue;
-            }
-            let Some((min, max)) = overlap(zone, part) else {
-                continue;
-            };
-            if !booleans_leave_overlap(part, zone) {
-                continue;
-            }
-            let size = format!(
-                "{} x {} x {} mm",
-                round(max[0] - min[0]),
-                round(max[1] - min[1]),
-                round(max[2] - min[2])
-            );
-            let (severity, kind, message, measured) = match reaches_in(zone, part) {
-                Some(false) => continue,
-                Some(true) => (
-                    Severity::Error,
-                    FREE_SPACE_OCCUPIED,
-                    format!(
-                        "{} reaches into the free space {} ({size})",
-                        part.name, space.name
-                    ),
-                    Some(way_out(zone, part)),
-                ),
-                None => (
-                    Severity::Warning,
-                    FREE_SPACE_UNVERIFIED,
-                    format!(
-                        "the bounding box of {} reaches into the free space {} ({size}); \
-                         whether its solid does was not decided, and no check measures it: \
-                         move the part, or name it in ignore= if it belongs there",
-                        part.name, space.name
-                    ),
-                    None,
-                ),
-            };
-            issues.push(Issue {
-                measured,
-                source_lines: Vec::new(),
-                subject: Some(space.name.clone()),
-                severity,
-                kind,
-                parts: vec![part.name.clone()],
-                message,
-                where_mm: Some((min.map(round), max.map(round))),
-                hint: space.hint.clone(),
-            });
+/// A part whose box reaches into a free space it has to stay out of.
+pub struct NearSpace<'a> {
+    space: &'a FreeSpace,
+    pub zone: &'a Part,
+    pub part: &'a Part,
+    /// The box their boxes share.
+    shared: ([f64; 3], [f64; 3]),
+}
+
+impl NearSpace<'_> {
+    fn issue(&self, severity: Severity, kind: &'static str, message: String) -> Issue {
+        let (min, max) = self.shared;
+        Issue {
+            measured: None,
+            source_lines: Vec::new(),
+            subject: Some(self.space.name.clone()),
+            severity,
+            kind,
+            parts: vec![self.part.name.clone()],
+            message,
+            where_mm: Some((min.map(round), max.map(round))),
+            hint: self.space.hint.clone(),
         }
     }
+
+    /// The part and the space with the size of the box they share.
+    fn reaches(&self) -> String {
+        let (min, max) = self.shared;
+        let [x, y, z] = std::array::from_fn(|axis| round(max[axis] - min[axis]));
+        format!(
+            "{} reaches into the free space {} ({x} x {y} x {z} mm)",
+            self.part.name, self.space.name
+        )
+    }
+
+    fn occupied(&self, message: String) -> Issue {
+        Issue {
+            measured: Some(way_out(self.zone, self.part)),
+            ..self.issue(Severity::Error, FREE_SPACE_OCCUPIED, message)
+        }
+    }
+
+    /// The warning that nothing decided it yet, `why`, and what to do.
+    #[must_use]
+    pub fn unverified(&self, why: &str, hint: String) -> Issue {
+        let message = format!("the bounding box of {}; {why}", self.reaches());
+        Issue {
+            hint,
+            ..self.issue(Severity::Warning, FREE_SPACE_UNVERIFIED, message)
+        }
+    }
+
+    /// What the exact solids of the zone and the part say; none when the part
+    /// stays out of the space, or only touches it.
+    #[must_use]
+    pub fn settled(&self, answer: ExactPair) -> Option<Issue> {
+        let answer = within_contact(answer);
+        answer.penetrating().then(|| {
+            self.occupied(format!(
+                "{}, with {} mm\u{b3} of its solid",
+                self.reaches(),
+                round(answer.common_volume_mm3)
+            ))
+        })
+    }
+}
+
+/// The parts whose boxes reach into a free space that counts them.
+fn near_spaces(model: &ProgramModel) -> impl Iterator<Item = NearSpace<'_>> {
+    (model.free_spaces.iter())
+        .filter_map(|space| Some((space, model.tool(&space.zone)?)))
+        .flat_map(|(space, zone)| {
+            (model.parts.iter())
+                .filter(|part| {
+                    !space.ignore.contains(&part.name)
+                        && (space.only_tags.is_empty() || !part.tags.is_disjoint(&space.only_tags))
+                })
+                .filter_map(move |part| {
+                    let shared = overlap(zone, part)?;
+                    booleans_leave_overlap(part, zone).then_some(NearSpace {
+                        space,
+                        zone,
+                        part,
+                        shared,
+                    })
+                })
+        })
+}
+
+/// The parts of which boxes and profiles cannot tell whether they stay out of a
+/// free space: only the exact solids do. One whose file was not read has none.
+pub fn undecided(model: &ProgramModel) -> impl Iterator<Item = NearSpace<'_>> {
+    near_spaces(model)
+        .filter(|near| near.part.unread_import().is_none())
+        .filter(|near| reaches_in(near.zone, near.part).is_none())
+}
+
+pub(crate) fn issues(model: &ProgramModel, issues: &mut Vec<Issue>) {
+    issues.extend(near_spaces(model).filter_map(|near| {
+        if near.part.unread_import().is_some() {
+            return Some(near.unverified(
+                "its STEP file was not read, so its shape is not known",
+                READ_THE_FILE.to_owned(),
+            ));
+        }
+        match reaches_in(near.zone, near.part) {
+            Some(false) => None,
+            Some(true) => Some(near.occupied(near.reaches())),
+            None => Some(near.unverified(
+                "whether its solid does was not measured",
+                MEASURE_THE_SOLIDS.to_owned(),
+            )),
+        }
+    }));
 }

@@ -1099,6 +1099,45 @@ fn a_stated_motion_condition_is_checked_by_apply_validate_and_dry_run_without_be
     assert_eq!(third["validation"]["declared_intent"]["state"], "failed");
 }
 
+/// Review run 2022: a post with rounded corners in a kept-free landing was a warning
+/// without a number, the same as beside a space that only its rounding leaves free.
+#[test]
+fn a_rounded_part_in_a_free_space_fails_the_validation_and_one_beside_it_passes() {
+    let post = |x: u32, space: &str| {
+        format!(
+            "post=extrude('post',profile=round_corners([[0,0],[200,0],[200,200],[0,200]],20),distance=2000,at=({x},0,0),grounded=True)\nfree_space('landing',{space})\n"
+        )
+    };
+    let mut wire = Wire::new();
+    let mut validated = |source: &str, replace: bool| {
+        wire.apply_settled(apply(source, replace));
+        let validate = Request::ValidateProgram {
+            expected: None,
+            validators: None,
+            motion: None,
+        };
+        let answer = wire.call_within(validate, Duration::from_secs(120));
+        answer.result.unwrap()
+    };
+    let landing = "(900,900,2000),at=(-350,-350,0)";
+    for (x, way_out) in [(0, 550.0), (300, 250.0)] {
+        let failed = validated(&post(x, landing), x == 0);
+        assert_eq!(failed["validation"]["state"], "failed", "{failed}");
+        let issues = failed["report"]["issues"].as_array().unwrap();
+        assert_eq!(issues.len(), 1, "{failed}");
+        assert_eq!(issues[0]["kind"], "free_space_occupied");
+        assert_eq!(
+            issues[0]["measured"],
+            json!({"value": way_out, "unit": "mm", "bound": "at_most",
+                "required": {"comparison": "<=", "value": 0.0}})
+        );
+    }
+    let passed = validated(&post(0, "(4,4,2000),at=(0,0,0)"), false);
+    assert_eq!(passed["report"]["issues"], json!([]), "{passed}");
+    assert_eq!(passed["validation"]["state"], "passed", "{passed}");
+    assert_eq!(passed["exact_collisions"]["free_spaces"]["state"], "passed");
+}
+
 /// Review run 1887: with the post in `ignore=` the validation passed and named nothing.
 #[test]
 fn a_part_that_may_touch_the_door_fails_the_validation_when_it_is_run_into() {
