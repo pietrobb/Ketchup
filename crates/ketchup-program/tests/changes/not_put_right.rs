@@ -2680,3 +2680,95 @@ diaphragm(['deck b'], anchored_to=['nub'])
         assert!(left.iter().all(|row| row.0 == Removed), "{left:#?}");
     }
 }
+
+/// Review run 2024: an edit that only made a free space smaller read as one that
+/// moved the part out of it.
+#[test]
+fn a_part_a_smaller_free_space_leaves_out_is_not_told_as_moved_out_of_it() {
+    use ChangeKind::{Added, NotComparable, Removed};
+    const KIND: &str = "free_space_occupied";
+    let with = |x: i32, more: &str, space: &str| {
+        format!(
+            "post = box('post', (100, 100, 800), at=({x}, 100, 0), grounded=True)\n{more}{space}"
+        )
+    };
+    let landing = |size: &str, x: i32| format!("free_space('landing', ({size}), at=({x}, 0, 0))\n");
+    let whole = landing("900, 900, 2000", 0);
+    let narrow = landing("800, 900, 2000", 0);
+    let occupied = with(850, "", &whole);
+    let hole = "hole(post, 'z+', at=(50, 50), diameter=8, depth=20)\n";
+    let notched = "zone = box('landing', (900, 900, 2000), tool=True)\nsubtract(zone, box('corner', (200, 300, 2000), at=(800, 0, 0), tool=True))\nkeep_clear(zone)\n";
+    let now = "as it was, 900 x 900 x 2000 mm; it is 800 x 900 x 2000 mm now";
+    let settled = |mm: i32| {
+        format!("post would have to move {mm} mm to be out of the free space \"landing\" {now}")
+    };
+    let open = format!("not checked: whether post reaches into the free space \"landing\" {now}");
+    let mut wrong = Vec::new();
+    for (what, before, after, says, mm) in [
+        ("smaller", &occupied, with(850, "", &narrow), Some(settled(50)), Some(50.0)),
+        (
+            "smaller, the post moved, but not out of what was kept",
+            &occupied,
+            with(880, "", &narrow),
+            Some(settled(20)),
+            Some(20.0),
+        ),
+        ("smaller, the post moved out of what was kept", &occupied, with(900, "", &narrow), None, None),
+        ("post moved", &occupied, with(900, "", &whole), None, None),
+        // The space goes with what it serves.
+        ("space moved", &occupied, with(850, "", &landing("900, 900, 2000", -100)), None, None),
+        ("space moved and bigger", &occupied, with(850, "", &landing("1000, 900, 2000", -200)), None, None),
+        (
+            "space turned",
+            &with(850, "", &landing("900, 700, 2000", 0)),
+            with(850, "", &landing("700, 900, 2000", 0)),
+            None,
+            None,
+        ),
+        (
+            "smaller, of a drilled post",
+            &with(850, hole, &whole),
+            with(850, hole, &narrow),
+            Some(open.clone()),
+            None,
+        ),
+        (
+            "another shape",
+            &occupied,
+            with(850, "", notched),
+            Some("post would have to move 50 mm to be out of the free space \"landing\" as it was, 900 x 900 x 2000 mm; it has another shape now".to_owned()),
+            Some(50.0),
+        ),
+    ] {
+        for (from, to, side) in [(before, &after, 1), (&after, before, 0)] {
+            let changes = between(from, to);
+            let rows: Vec<_> = changes.issues.iter().filter(|row| row.about == KIND).collect();
+            let expected = match (&says, side) {
+                (Some(_), 1) => NotComparable,
+                (None, 1) => Removed,
+                (_, _) => Added,
+            };
+            let told = says.as_ref().filter(|_| side == 1).map(|says| json!(says));
+            let number = |row: &ketchup_program::changes::Change| row.measured_after.as_ref().map(|m| m.value);
+            let right = matches!(&rows[..], [row] if row.change == expected
+                && if side == 1 { row.after == told && number(row) == mm } else { row.before.is_none() });
+            if !right {
+                wrong.push(format!("{what}, {side}: {rows:#?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+
+    // The post is called otherwise after the edit.
+    let renames = Renames::from([("post".to_owned(), "column".to_owned())]);
+    let called = |source: &str| report(&source.replace("box('post'", "box('column'"));
+    for (after, change) in [
+        (with(850, "", &narrow), NotComparable),
+        (with(900, "", &narrow), Removed),
+    ] {
+        let changes = ReportChanges::between(&report(&occupied), &renames, &called(&after));
+        let rows = told(&changes, KIND);
+        assert_eq!(rows.len(), 1, "{changes:#?}");
+        assert_eq!(rows[0].0, change, "{rows:#?}");
+    }
+}

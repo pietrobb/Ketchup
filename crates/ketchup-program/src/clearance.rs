@@ -208,12 +208,14 @@ fn near_spaces(model: &ProgramModel) -> impl Iterator<Item = NearSpace<'_>> {
                 })
                 .filter_map(move |part| {
                     let shared = overlap(zone, part)?;
-                    booleans_leave_overlap(part, zone).then_some(NearSpace {
-                        space,
-                        zone,
-                        part,
-                        shared,
-                    })
+                    // Either may have had what they share taken off it.
+                    (booleans_leave_overlap(part, zone) && booleans_leave_overlap(zone, part))
+                        .then_some(NearSpace {
+                            space,
+                            zone,
+                            part,
+                            shared,
+                        })
                 })
         })
 }

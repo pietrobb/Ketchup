@@ -44,6 +44,9 @@ fn a_drilled_part_in_a_free_space_is_an_error_and_an_undecided_one_no_pass() {
     let seat = "seat = revolve('seat', profile = [(0, 0), (150, 0), (150, 20), (0, 20)], \
                 axis = [(0, 0), (0, 1)], at = (0, 0, 20))\nrotate(seat, axis = (1, 0, 0), angle = 90)\n\
                 free_space('landing', (40, 40, 200), at = (115, 115, 0))\n";
+    // The corner the post stands in is taken off the space.
+    let notched = "zone = box('landing', (900, 900, 2000), tool = True)\n\
+                   subtract(zone, box('corner', (100, 100, 2000), tool = True))\nkeep_clear(zone)\n";
     let ignored =
         "free_space('landing', (900, 900, 2000), at = (-400, -400, 0), ignore = [post])\n";
     for (source, said, code) in [
@@ -67,6 +70,15 @@ fn a_drilled_part_in_a_free_space_is_an_error_and_an_undecided_one_no_pass() {
             1,
         ),
         (format!("{post}{trimmed}{above}"), &[], 0),
+        (format!("{post}{notched}"), &[], 0),
+        (
+            format!(
+                "{post}{}",
+                notched.replace("(100, 100, 2000)", "(100, 50, 2000)")
+            ),
+            &["free_space_occupied"],
+            1,
+        ),
     ] {
         let report = run("test.star", &source, &BTreeMap::new())
             .unwrap_or_else(|error| panic!("{error}"))
