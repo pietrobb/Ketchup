@@ -65,6 +65,7 @@ pub mod table;
 pub mod takeoff;
 pub mod thermal;
 mod unread_supports;
+mod unused_override;
 pub mod validate;
 mod wire_names;
 pub mod workshop;
@@ -119,6 +120,7 @@ pub use model::{
 pub use relations::{
     OverlapStatus, RELATIONS_TRUNCATED, Relation, RelationKind, relations, relations_with,
 };
+pub use unused_override::unused_override_message;
 pub use validate::{
     ALTERNATIVES_COUNTED, CHECKS_UNVERIFIED, COLLISION_UNVERIFIED, HOLE_UNVERIFIED, Issue,
     JOINT_UNVERIFIED, PRODUCTION_TAG_UNUSED, REPORT_TRUNCATED, Severity, production_issues,

@@ -70,6 +70,71 @@ fn source(drilled: bool) -> RuleProgramSource {
     }
 }
 
+/// Review run 2057: the whole way of a value no parameter takes, given by apply or
+/// left behind by a patch that renames its parameter: both apply, neither passes.
+#[test]
+fn a_value_no_parameter_takes_applies_and_does_not_pass() {
+    const SEAT: &str = "W = param('width', 300, min = 100, max = 600)\nbox('seat', (W, 100, 20), grounded = True)\n";
+    let (mut app, mut bridge) = setup();
+    app.new_document();
+    let apply = |given: &[(&str, f64)]| Request::ApplyProgram {
+        source_folder: None,
+        expected: None,
+        source: SEAT.into(),
+        overrides: Some(
+            (given.iter())
+                .map(|(name, value)| ((*name).to_owned(), *value))
+                .collect(),
+        ),
+        file_name: Some("seat.star".into()),
+        replace_document: true,
+    };
+    let validated = |bridge: &mut LiveBridge, app: &KetchupApp| {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let result = bridge
+            .validate_program(app, None, cancelled, None, None)
+            .unwrap();
+        assert_eq!(result["geometry_evaluated"], true, "{result}");
+        result["validation"].clone()
+    };
+    let named = |validation: &Value| {
+        let found = &validation["unused_overrides"]["values"][0]["found"];
+        found.as_str().unwrap_or_default().to_owned()
+    };
+
+    let applied = bridge
+        .execute(&mut app, apply(&[("widht", 500.)]), false)
+        .unwrap();
+    let said = "the program has no parameter widht; did you mean width?";
+    assert_eq!(named(&applied["validation"]), said, "{applied:#}");
+    let open = validated(&mut bridge, &app);
+    assert_eq!(open["state"], "incomplete", "{open:#}");
+    assert_eq!(named(&open), said);
+
+    bridge
+        .execute(&mut app, apply(&[("width", 500.)]), false)
+        .unwrap();
+    let passed = validated(&mut bridge, &app);
+    assert_eq!(passed["state"], "passed", "{passed:#}");
+    assert_eq!(passed["unused_overrides"], Value::Null);
+
+    // The patch keeps the stored 500, which nothing takes any more.
+    let renamed = Request::PatchProgram {
+        expected: app.live_bridge_stamp(),
+        edits: vec![program_access::SourceEdit {
+            old: "'width'".into(),
+            new: "'breadth'".into(),
+        }],
+    };
+    bridge.execute(&mut app, renamed, false).unwrap();
+    let open = validated(&mut bridge, &app);
+    assert_eq!(open["state"], "incomplete", "{open:#}");
+    assert_eq!(
+        named(&open),
+        "the program has no parameter width; it has breadth"
+    );
+}
+
 #[test]
 fn program_validation_is_read_only_and_keeps_exact_coverage_after_removing_holes() {
     let (mut app, mut bridge) = setup();

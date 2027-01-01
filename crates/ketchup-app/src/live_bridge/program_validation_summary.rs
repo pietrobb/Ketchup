@@ -434,6 +434,27 @@ fn overwritten_variables(report: &Report) -> Value {
     })
 }
 
+/// The values given under a name the program has no parameter of, by the request or
+/// kept from before a `param()` was renamed; null without one. The model was built
+/// without them, so it is not the one asked for.
+fn unused_overrides(report: &Report) -> Value {
+    let unused = &report.unused_overrides;
+    if unused.is_empty() {
+        return Value::Null;
+    }
+    let names = (report.params.iter())
+        .map(|param| param.name.as_str())
+        .collect::<Vec<_>>();
+    json!({
+        "state": "incomplete",
+        "count": unused.len(),
+        "values": unused.iter().take(8).map(|name| json!({
+            "name": name, "found": ketchup_program::unused_override_message(name, &names),
+        })).collect::<Vec<_>>(),
+        "hint": "The model was built without these values. Apply the program again with overrides that name only its parameters: they replace the stored ones, and {} clears them.",
+    })
+}
+
 /// Whether the stock the program declares holds every piece, the pieces it does
 /// not and those cut more than once for one thing; null when no made part is of a
 /// material with `stock()`. Taken from the plans, so a report that lists only part
@@ -483,6 +504,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
     let production = production(model);
     let program_warnings = program_warnings(model);
     let overwritten_variables = overwritten_variables(report);
+    let unused_overrides = unused_overrides(report);
     let cutting = cutting_summary(report);
     let distances = exact.map(|value| &value["distance_measurements_state"]);
     let distance_incomplete = distances.is_some_and(|value| value == "incomplete");
@@ -614,6 +636,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
         || production["state"] == "incomplete"
         || !program_warnings.is_null()
         || !overwritten_variables.is_null()
+        || !unused_overrides.is_null()
         || distance_incomplete
         || tools_open
         || cutting["state"] == "incomplete"
@@ -664,6 +687,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
         "production": production,
         "program_warnings": program_warnings,
         "overwritten_variables": overwritten_variables,
+        "unused_overrides": unused_overrides,
         "not_assessed": not_assessed
     });
     name_unchecked_travel(&mut summary, model, None);
@@ -1919,6 +1943,72 @@ box('rail', (200, 10, 5), at = (0, y - 30, 0))"
         let passed = summarized("led_y");
         assert_eq!(passed["overwritten_variables"], Value::Null);
         assert_eq!(passed["state"], "passed", "{passed:#}");
+    }
+
+    /// Review run 2057: a value given under a name the program has no parameter of
+    /// was not used, and the model built with the default passed.
+    #[test]
+    fn a_value_no_parameter_takes_is_no_pass_and_is_named() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let summarized = |source: &str, given: &[&str]| {
+            let overrides = (given.iter().map(|name| ((*name).to_owned(), 500.0))).collect();
+            let (evaluated, report) =
+                ketchup_program::run("seat.star", source, &overrides).unwrap();
+            let said = summary(&report, &evaluated.model, Some(&exact));
+            // A list cut short does not hide it.
+            let short = summary(&report.first(0, 0), &evaluated.model, Some(&exact));
+            assert_eq!(short["unused_overrides"], said["unused_overrides"]);
+            (said, report.exit_code())
+        };
+        let seat = "W = param('width', 300, min = 100, max = 600)
+box('seat', (W, 100, 20), grounded = True)";
+        let (open, code) = summarized(seat, &["widht"]);
+        assert_eq!(
+            (&open["state"], code),
+            (&json!("incomplete"), 2),
+            "{open:#}"
+        );
+        let unused = &open["unused_overrides"];
+        assert_eq!(unused["state"], "incomplete");
+        assert_eq!(unused["count"], 1);
+        assert_eq!(
+            unused["values"],
+            json!([{"name": "widht", "found": "the program has no parameter widht; did you mean width?"}])
+        );
+        assert!(
+            unused["hint"].as_str().unwrap().contains("overrides"),
+            "{unused:#}"
+        );
+
+        for given in [&["width"][..], &[]] {
+            let (passed, code) = summarized(seat, given);
+            assert_eq!(
+                (&passed["state"], code),
+                (&json!("passed"), 0),
+                "{passed:#}"
+            );
+            assert_eq!(passed["unused_overrides"], Value::Null);
+        }
+
+        // More than are listed: the first are named and all are counted.
+        let many = (0..12).map(|i| format!("q{i}")).collect::<Vec<_>>();
+        let many = many.iter().map(String::as_str).collect::<Vec<_>>();
+        let (many, _) = summarized("box('seat', (300, 100, 20), grounded = True)", &many);
+        assert_eq!(many["unused_overrides"]["count"], 12);
+        let listed = many["unused_overrides"]["values"].as_array().unwrap();
+        assert_eq!(listed.len(), 8);
+        assert_eq!(
+            listed[0]["found"],
+            "the program has no parameter q0; it has none"
+        );
+
+        // What fails all the same fails.
+        let (failed, _) = summarized(
+            &format!("{seat}\nbox('leg', (50, 50, 20), grounded = True)"),
+            &["widht"],
+        );
+        assert_eq!(failed["state"], "failed", "{failed:#}");
+        assert_eq!(failed["unused_overrides"]["count"], 1);
     }
 
     /// Review run 2053: a design problem `check()` or a library helper warned of was

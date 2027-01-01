@@ -49,6 +49,11 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   one could pass. Now `load_capacity` and the summary are `incomplete`, `ketchup-program check`
   exits 3, and `edge_on` names the part and the load. Until now it was only a warning in the list
   of issues. A part that is meant to take none needs a tag the load does not name. It blocks no edit.
+- A parameter value given under a name the program does not have, such as `snowsk` for `snow_sk`, or
+  left behind when a `param()` is renamed, no longer passes the validation: the model was built with
+  the default, and a beam could pass for a load nobody asked for. Now the summary is `incomplete`,
+  and `unused_overrides` names the value and the parameter it likely means. Until now it was only
+  listed in the report. It blocks no edit.
 - A part standing in a free space is no longer told as put right by an edit that only moves or turns
   the space off it. The answer gives where the space was and is, and that no part moved with it.
   Moved together with the stair or the stove it serves, it still tells the part as put right.

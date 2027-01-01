@@ -941,6 +941,10 @@ dovetail of `arunda()` no export cuts), until the condition holds: `validation.p
 counts them and gives the first with the parts and what to change or state.
 So does a `loop_overwrites_variable`, until the loop uses a name of its own or the variable is
 set again after it: `validation.overwritten_variables` counts them and gives the first.
+So does a value in `overrides` under a name the program has no `param()` of, misspelled or kept
+from before the `param()` was renamed, since the model is built without it:
+`validation.unused_overrides` counts them and gives the first with the parameter each likely means.
+Apply again with `overrides` that name only its parameters; they replace the stored ones.
 In a program with `stock()`, `validation.cutting` says `passed`, `failed` or `incomplete`
 and gives the first pieces that fit no declared stock (`unplaced`), each with the reason and,
 for a bar, the measured length and the longest stock. A plan that cuts one thing more than once
