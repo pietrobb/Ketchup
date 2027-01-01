@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// An immutable immediate-parent snapshot guarded by the exact tip it may replace.
 #[derive(Clone)]
@@ -338,6 +339,8 @@ pub enum AuthenticatedApprover {
 pub struct TrustedConfirmationSurface {
     pub(super) signing_key: SigningKey,
     pub(super) policy_epoch: u64,
+    /// How many approvals this surface issued.
+    issued: AtomicU64,
 }
 
 impl TrustedConfirmationSurface {
@@ -348,7 +351,15 @@ impl TrustedConfirmationSurface {
         Ok(Self {
             signing_key: SigningKey::from_bytes(&signing_key),
             policy_epoch,
+            issued: AtomicU64::new(0),
         })
+    }
+
+    /// The number of the next approval, signed with it. Without it, two approvals
+    /// of the same thing given in one millisecond had one signature, and the
+    /// second was refused as already consumed.
+    fn next_serial(&self) -> u64 {
+        self.issued.fetch_add(1, Ordering::Relaxed)
     }
 
     #[must_use]
@@ -402,6 +413,7 @@ impl TrustedConfirmationSurface {
             policy_epoch: self.policy_epoch,
             issued_at_ms,
             expires_at_ms,
+            serial: self.next_serial(),
             signature: [0; 64],
         };
         token.signature = self.signing_key.sign(&token.signing_payload()).to_bytes();
@@ -432,6 +444,7 @@ impl TrustedConfirmationSurface {
             policy_epoch: self.policy_epoch,
             issued_at_ms,
             expires_at_ms,
+            serial: self.next_serial(),
             signature: [0; 64],
         };
         token.signature = self.signing_key.sign(&token.signing_payload()).to_bytes();
@@ -453,6 +466,7 @@ pub struct HumanApprovalToken {
     pub(super) policy_epoch: u64,
     pub(super) issued_at_ms: u64,
     pub(super) expires_at_ms: u64,
+    serial: u64,
     pub(super) signature: [u8; 64],
 }
 
@@ -487,6 +501,7 @@ impl HumanApprovalToken {
         push_confirmation_u64(&mut bytes, self.policy_epoch);
         push_confirmation_u64(&mut bytes, self.issued_at_ms);
         push_confirmation_u64(&mut bytes, self.expires_at_ms);
+        push_confirmation_u64(&mut bytes, self.serial);
         bytes
     }
 }
@@ -504,6 +519,7 @@ pub struct SideEffectApprovalToken {
     pub(super) policy_epoch: u64,
     pub(super) issued_at_ms: u64,
     pub(super) expires_at_ms: u64,
+    serial: u64,
     pub(super) signature: [u8; 64],
 }
 
@@ -522,6 +538,7 @@ impl SideEffectApprovalToken {
         push_confirmation_u64(&mut bytes, self.policy_epoch);
         push_confirmation_u64(&mut bytes, self.issued_at_ms);
         push_confirmation_u64(&mut bytes, self.expires_at_ms);
+        push_confirmation_u64(&mut bytes, self.serial);
         bytes
     }
 }
