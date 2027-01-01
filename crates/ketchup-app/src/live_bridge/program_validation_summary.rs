@@ -2588,6 +2588,32 @@ box('post a', (100, 100, 20), at = (0, 0, 20), grounded = True)
             let (open, code, _) = summarized(&format!("{apart}{}", joint(kind, at)));
             assert_eq!((&open["state"], code), (&json!("incomplete"), 3), "{kind}");
         }
+        // So too for a pair the load path looks at (review run 2060), here under the
+        // beam 50 mm beside the post, also across a gap the joint allows.
+        for at in ["(50, 50, 2000)", "(150, 50, 2000)"] {
+            passes(&format!("{beam}{}", joint("bracket", at)));
+        }
+        for (kind, at) in [("screw", "(150, 50, 2000)"), ("bracket", "(150, -5000, 0)")] {
+            let (open, code, kinds) = summarized(&format!("{beam}{}", joint(kind, at)));
+            assert_eq!((&open["state"], code), (&json!("incomplete"), 3), "{kind}");
+            assert_eq!(kinds, [ketchup_program::loads::FASTENER_OFF_CONTACT]);
+            assert_eq!(open["stray_fasteners"]["count"], 1, "{kind}");
+            assert_eq!(open["load_capacity"]["state"], "passed", "{kind}");
+        }
+        let raised = beam
+            .replace("(0, 0, 2000)", "(0, 0, 2004)")
+            .replace("2200)", "2204)");
+        for (kind, at, strays) in [
+            ("bracket", "(150, 50, 2004)", json!(null)),
+            ("screw", "(50, 50, 2002)", json!(null)),
+            ("screw", "(150, 50, 2004)", json!(1)),
+        ] {
+            let (said, ..) = summarized(&format!(
+                "{raised}joint('beam', 'post a', kind = '{kind}', max_gap = 4, bearing = True, fasteners = [{at}])
+joint('beam', 'post b', kind = '{kind}', max_gap = 4, bearing = True)"
+            ));
+            assert_eq!(said["stray_fasteners"]["count"], strays, "{kind} {at}");
+        }
 
         // Across a gap its joint allows, and a joint that fastens nothing.
         let gap = "box('beam', (100, 100, 20), grounded = True)

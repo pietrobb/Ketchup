@@ -59,6 +59,8 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   the parts and the points, and `ketchup-program check` exits 3. Until now it was only a warning in
   the list of issues, and nothing at all without `load_path()`. The same holds for a `brace()` or
   `diaphragm()` that holds nothing (`ignored_bracing`). None of these blocks an edit.
+- An angle bracket, hanger or other hardware fixed beside where the parts touch is no longer told as
+  holding nothing under `load_path()`, nor is a fastener across a gap its joint allows (`max_gap`).
 - A screw or dowel in the hole drilled for it is no longer told as lying away from where the parts
   touch, and braces a member there.
 - A part standing in a free space is no longer told as put right by an edit that only moves or turns

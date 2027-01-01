@@ -1164,6 +1164,21 @@ hole(\"beam\", \"z+\", world = (600, 40, 2400), diameter = 4, depth = 60)
     let beside = drilled(600);
     assert_eq!(stray_fastener_parts(&beside), [["batten", "beam"]]);
     assert_eq!(braced_by(&beside), Vec::new());
+    // A bracket there is no mistake, and how it holds the beam is not known.
+    let bracket = report(
+        &one_batten(
+            ", fasteners = [(600, 40, 2400)]",
+            ", fasteners = [(525, 1050, 2400)]",
+        )
+        .replace(
+            "joint(\"batten\", \"beam\", kind = \"screw\"",
+            "joint(\"batten\", \"beam\", kind = \"bracket\"",
+        ),
+        &[],
+    );
+    assert_eq!(stray_fastener_parts(&bracket), Vec::<Vec<String>>::new());
+    assert_eq!(braced_by(&bracket), Vec::new());
+    assert!(ltb_not_verified(&bracket), "{:?}", member(&bracket, "beam"));
 }
 
 /// PG-180 (review 2026-11-06): a bearing joint's own fastener points became

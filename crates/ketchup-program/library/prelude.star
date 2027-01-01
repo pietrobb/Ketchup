@@ -1049,7 +1049,8 @@ def boss(part, face, profile, height, name = "boss", keep = [], title = None, no
 #
 #   joint(a, b, kind=, fasteners=, fastener=, volume=, max_gap=0, name=, links=[])
 #     fasteners=[(x, y, z), ...]: world points where a and b touch; one elsewhere holds
-#     nothing (fastener_off_contact) and the validation stays incomplete.
+#     nothing (fastener_off_contact) and the validation stays incomplete. Those of
+#     hardware (bracket, hanger, hinge) may lie beside it, in either part.
 #     links=[joint_link([hole_result, ...], hardware=[physical_part, ...])]
 #     explicitly owns operations by (part, id); no ownership is inferred from position.
 #     For named pockets/booleans use struct(part=part, id=operation_name).
@@ -3855,8 +3856,8 @@ def _opening_in(name, o, origin, along, up, out, depth, length, top_v):
 #   not a free stud) beside it, across the member, and fastened to both by a joint();
 #   kinds "none", "contact", "friction", "unfastened", "loose", "free" and "rests"
 #   fasten nothing, and a fixed tag ties nothing.
-#   It holds the member at the joint's fasteners where the two touch (others are
-#   reported, fastener_off_contact), or at the middle of each place they touch when the
+#   It holds the member at the joint's fasteners where the two touch (others hold
+#   nothing: fastener_off_contact, but for hardware in either part), or at the middle of each place they touch when the
 #   joint lists none, so name the fasteners of a lath along a beam. A plank screwed only
 #   to free beams, lying loose, or anchored only in line with the beam holds nothing;
 #   a deck screwed to the beams but to nothing grounded leaves them not_verified.

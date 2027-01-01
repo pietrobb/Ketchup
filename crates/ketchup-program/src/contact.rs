@@ -71,7 +71,7 @@ fn contact_with_faces(
     local_faces_a: &[FaceFrame],
     local_faces_b: &[FaceFrame],
 ) -> Option<Contact> {
-    contacts_with_faces(a, b, local_faces_a, local_faces_b)
+    contacts_with_faces(a, b, local_faces_a, local_faces_b, CONTACT_FIT_MM)
         .into_iter()
         .fold(
             None,
@@ -83,13 +83,14 @@ fn contact_with_faces(
         .map(|(_, found)| found)
 }
 
-/// Every opposing planar face pair of `a` and `b` sharing positive area, with
-/// that area.
+/// Every opposing planar face pair of `a` and `b` no more than `apart` from each
+/// other and sharing positive area, with that area.
 fn contacts_with_faces(
     a: &Part,
     b: &Part,
     local_faces_a: &[FaceFrame],
     local_faces_b: &[FaceFrame],
+    apart: f64,
 ) -> Vec<(f64, Contact)> {
     let faces_b: Vec<_> = local_faces_b
         .iter()
@@ -106,7 +107,7 @@ fn contacts_with_faces(
                     face_a.normal,
                 )
                 .abs()
-                    > CONTACT_FIT_MM
+                    > apart
             {
                 continue;
             }
@@ -174,6 +175,15 @@ fn contacts_with_faces(
     found
 }
 
+/// Where `a` and `b` face each other across no more than `apart`, on `a`.
+pub(crate) fn contacts_across(a: &Part, b: &Part, apart: f64) -> Vec<Contact> {
+    contacts_with_faces(a, b, &planar_faces(a), &planar_faces(b), apart)
+        .into_iter()
+        .map(|(_, found)| found)
+        .filter(|contact| !contact.doubtful)
+        .collect()
+}
+
 /// Face frames by part and the contacts of each pair asked for, so the load
 /// path and the loads measure every pair once.
 #[derive(Default)]
@@ -232,6 +242,7 @@ impl<'a> ContactFaces<'a> {
                 b,
                 &self.faces[a.name.as_str()],
                 &self.faces[b.name.as_str()],
+                CONTACT_FIT_MM,
             )
             .into_iter()
             .map(|(_, found)| found)
