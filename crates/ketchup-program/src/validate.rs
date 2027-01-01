@@ -61,7 +61,9 @@ pub enum Severity {
 /// Issue kind of a failed `check()`: the only issue a program model carries.
 pub const PROGRAM_CONDITION_FAILED: &str = "program_condition_failed";
 /// Issue kind of `alternatives()` of which more than one is made.
-pub(crate) const ALTERNATIVES_COUNTED: &str = "production_counts_alternatives";
+pub const ALTERNATIVES_COUNTED: &str = "production_counts_alternatives";
+/// Issue kind of a tag of `production()` that no part carries.
+pub const PRODUCTION_TAG_UNUSED: &str = "production_tag_unused";
 
 /// An issue as a program worker sends it: only a program's own issue kind is accepted.
 #[derive(Deserialize)]
@@ -1233,6 +1235,9 @@ fn support<'a>(
     issues: &mut Vec<Issue>,
     faces: &mut ContactFaces<'a>,
 ) {
+    if !model.looks_for_floating_parts() {
+        return;
+    }
     let count = model.parts.len();
     let floor = model.floor_z_mm.unwrap_or(0.0);
     let grounded = model.grounded_parts();
@@ -1248,9 +1253,6 @@ fn support<'a>(
             }
         })
         .collect();
-    if model.floor_z_mm.is_none() && supported.iter().all(|stands| *stands == Some(false)) {
-        return;
-    }
     // Which parts touch or are joined, through each other, as groups; a part
     // is supported where its group holds one that stands. A pair already in
     // one group is not measured (review 2026-11-22 R1122ac-PG-1102: 1 000
@@ -1425,7 +1427,7 @@ fn production(model: &ProgramModel, issues: &mut Vec<Issue>) {
             } else {
                 Severity::Error
             },
-            kind: "production_tag_unused",
+            kind: PRODUCTION_TAG_UNUSED,
             parts: Vec::new(),
             message: if made_any {
                 format!("production(tags=…): no part carries {unused}")
@@ -1474,29 +1476,46 @@ fn production(model: &ProgramModel, issues: &mut Vec<Issue>) {
     });
 }
 
+/// The parts of `parts` that show one thing more than once by the tags `set` of
+/// `alternatives()`: each shares none of them with another that carries one. A
+/// part of several representations is not made twice beside either of them.
+pub(crate) fn shown_twice<'a>(
+    set: &'a std::collections::BTreeSet<String>,
+    parts: impl Iterator<Item = &'a Part>,
+) -> Vec<&'a Part> {
+    use std::collections::BTreeSet;
+    let parts = parts
+        .map(|part| {
+            let of = part.tags.intersection(set).map(String::as_str);
+            (part, of.collect::<BTreeSet<_>>())
+        })
+        .filter(|(_, of)| !of.is_empty())
+        .collect::<Vec<_>>();
+    let shown = parts.iter().map(|(_, of)| of).collect::<BTreeSet<_>>();
+    (parts.iter())
+        .filter(|(_, of)| shown.iter().any(|other| other.is_disjoint(of)))
+        .map(|(part, _)| *part)
+        .collect()
+}
+
 /// Parts of more than one representation of a set of `alternatives()` that
 /// are made: the cut list, cutting plan, hardware and quote count the same
 /// thing more than once (review 2026-10-31 PG-85).
 fn alternatives_counted(model: &ProgramModel, issues: &mut Vec<Issue>) {
     use std::collections::BTreeSet;
     for set in &model.alternative_tags {
-        let made = model
-            .parts
-            .iter()
-            .filter(|part| model.in_production(part) && !part.tags.is_disjoint(set))
-            .collect::<Vec<_>>();
+        let made = shown_twice(
+            set,
+            (model.parts.iter()).filter(|part| model.in_production(part)),
+        );
         let counted = made
             .iter()
             .flat_map(|part| part.tags.intersection(set).map(String::as_str))
             .collect::<BTreeSet<_>>();
-        if counted.len() < 2 {
+        let Some(chosen) = counted.first() else {
             continue;
-        }
-        let quoted = counted
-            .iter()
-            .map(|tag| format!("{tag:?}"))
-            .collect::<Vec<_>>()
-            .join(", ");
+        };
+        let quoted = quoted(&mut counted.iter().copied());
         issues.push(Issue {
             measured: None,
             severity: Severity::Warning,
@@ -1507,7 +1526,7 @@ fn alternatives_counted(model: &ProgramModel, issues: &mut Vec<Issue>) {
                  cutting plan, hardware and quote count the same parts more than once"
             ),
             where_mm: None,
-            hint: alternatives_hint(model, set, counted.first().copied().unwrap_or_default()),
+            hint: alternatives_hint(model, set, chosen),
             source_lines: Vec::new(),
             subject: None,
         });
@@ -1516,23 +1535,35 @@ fn alternatives_counted(model: &ProgramModel, issues: &mut Vec<Issue>) {
 
 /// How to make one representation, `chosen`, of the alternatives `set` and keep every other
 /// part made: production(tags=[…]) with the tags of the other parts too, and the parts
-/// that carry no tag, which production() leaves out (review 2026-11-01 PG-104).
+/// that carry no tag, which production() leaves out (review 2026-11-01 PG-104), or only
+/// one that another representation carries too, which it would bring back.
 fn alternatives_hint(
     model: &ProgramModel,
     set: &std::collections::BTreeSet<String>,
     chosen: &str,
 ) -> String {
+    use std::collections::BTreeSet;
+    let left_out = (model.parts.iter())
+        .filter(|part| !part.tags.is_disjoint(set) && !part.tags.contains(chosen))
+        .flat_map(|part| part.tags.iter().map(String::as_str))
+        .collect::<BTreeSet<_>>();
     let others = model
         .parts
         .iter()
         .filter(|part| model.in_production(part) && part.tags.is_disjoint(set));
-    let mut tags = std::collections::BTreeSet::new();
+    let mut tags = BTreeSet::new();
     let mut untagged = Vec::new();
+    let mut shared = Vec::new();
     for part in others {
+        let own = (part.tags.iter().map(String::as_str))
+            .filter(|tag| !left_out.contains(tag))
+            .collect::<Vec<_>>();
         if part.tags.is_empty() {
             untagged.push(part.name.as_str());
+        } else if own.is_empty() {
+            shared.push(part.name.as_str());
         } else {
-            tags.extend(part.tags.iter().map(String::as_str));
+            tags.extend(own);
         }
     }
     let named = std::iter::once(chosen)
@@ -1544,25 +1575,37 @@ fn alternatives_hint(
         "Name the representation that is made with the tags of the other parts made: \
          production(tags = [{named}])."
     );
+    let first = |names: &[&str]| {
+        let shown = names[..names.len().min(5)].join(", ");
+        match names.len().saturating_sub(5) {
+            0 => shown,
+            more => format!("{shown} and {more} more"),
+        }
+    };
     if !untagged.is_empty() {
-        let shown = untagged
-            .iter()
-            .take(5)
-            .copied()
-            .collect::<Vec<_>>()
-            .join(", ");
-        let more = untagged.len().saturating_sub(5);
-        let more = if more > 0 {
-            format!(" and {more} more")
-        } else {
-            String::new()
-        };
         hint.push_str(&format!(
-            " production() leaves out the parts that carry no tag, so tag these first: \
-             {shown}{more}."
+            " production() leaves out the parts that carry no tag, so tag these first: {}.",
+            first(&untagged)
+        ));
+    }
+    if !shared.is_empty() {
+        hint.push_str(&format!(
+            " Every tag of these parts is also on another representation, which it would \
+             bring back, so give them one of their own first: {}.",
+            first(&shared)
         ));
     }
     hint
+}
+
+/// What the program itself says of its production: parts of `alternatives()` made
+/// more than once, tags of `production()` no part carries and ordered parts it
+/// leaves out. As [`validate`] reports it, also when a report lists only part of it.
+#[must_use]
+pub fn production_issues(model: &ProgramModel) -> Vec<Issue> {
+    let mut issues = Vec::new();
+    production(model, &mut issues);
+    issues
 }
 
 /// All generic checks on boxes. Errors first, then warnings; stable order.
@@ -1597,7 +1640,6 @@ pub(crate) fn validate_with_faces<'a>(
     unread_imports(model, &mut issues);
     params(model, &mut issues);
     production(model, &mut issues);
-    crate::loads::unused_tags(model, &mut issues);
     crate::motion::issues(model, &mut issues);
     collisions(model, exact, &mut issues);
     crate::near_gap::issues(model, exact, &mut issues);

@@ -209,6 +209,44 @@ impl StatedGaps {
         }
         found
     }
+
+    /// The pairs of `parts`, by index, whose gap is stated and not found unmet in
+    /// the report with these `issues`; as [`Self::by`] finds them, without asking
+    /// every pair.
+    pub(crate) fn met_among(&self, parts: &[&str], issues: &[Issue]) -> Vec<(usize, usize)> {
+        if self.by.is_empty() {
+            return Vec::new();
+        }
+        // Each part under its own name and those of the members it is a copy of,
+        // with the instances passed on the way.
+        let mut called: BTreeMap<&str, BTreeMap<Vec<usize>, usize>> = BTreeMap::new();
+        for (index, part) in parts.iter().enumerate() {
+            let (mut name, mut path) = (*part, Vec::new());
+            loop {
+                let copies = called.entry(name).or_default();
+                copies.insert(path.clone(), index);
+                let Some((instance, member)) = self.members.get(name) else {
+                    break;
+                };
+                path.push(*instance);
+                name = member;
+            }
+        }
+        let mut pairs = Vec::new();
+        for ([a, b], statements) in &self.by {
+            if statements.iter().all(|statement| statement.failed(issues)) {
+                continue;
+            }
+            let Some((of_a, of_b)) = called.get(a.as_str()).zip(called.get(b.as_str())) else {
+                continue;
+            };
+            pairs.extend(
+                of_a.iter()
+                    .filter_map(|(path, &a)| Some((a, *of_b.get(path)?))),
+            );
+        }
+        pairs
+    }
 }
 
 /// How far apart the two parts of `relation` are while that is, or may be, a

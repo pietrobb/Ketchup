@@ -506,6 +506,37 @@ fn the_hint_for_alternatives_keeps_the_other_parts_made() {
         counted.hint
     );
     assert!(counted.hint.contains("post"), "{}", counted.hint);
+
+    // A tag the other representation carries too would bring it back.
+    let shared = source.replace("[\"simple\"])\n", "[\"simple\", \"frame\"])\n");
+    let (_, report) = run("t.star", &shared, &BTreeMap::new()).unwrap();
+    let hint = &(report.issues.iter())
+        .find(|issue| issue.kind == "production_counts_alternatives")
+        .unwrap_or_else(|| panic!("{:#?}", report.issues))
+        .hint;
+    assert!(hint.contains("production(tags = [\"detailed\"])"), "{hint}");
+    assert!(
+        hint.ends_with("give them one of their own first: plate."),
+        "{hint}"
+    );
+}
+
+/// A part of both representations is made once beside either of them.
+#[test]
+fn a_part_of_both_alternatives_is_not_counted_twice() {
+    let source = |first: &str| {
+        format!(
+            "box('door', (900, 40, 2000), material = 'MDF', tags = [{first}])
+box('wall', (900, 100, 2000), at = (0, 500, 0), material = 'KVH', tags = ['detailed'])
+alternatives(['simple', 'detailed'])"
+        )
+    };
+    let told = |first: &str| {
+        let (_, report) = run("t.star", &source(first), &BTreeMap::new()).unwrap();
+        (report.issues.iter()).any(|issue| issue.kind == "production_counts_alternatives")
+    };
+    assert!(!told("'simple', 'detailed'"));
+    assert!(told("'simple'"));
 }
 
 #[test]

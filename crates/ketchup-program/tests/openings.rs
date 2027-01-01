@@ -238,6 +238,24 @@ buildup(\"wall\", (0, 200, 0), (1, 0, 0), (0, 0, 1), 3800, LAYERS, height = 2600
     assert_eq!(warnings(&sized), []);
 }
 
+/// Boards with tongue and groove hold each other at their horizontal joints, so a
+/// wall frame gets no noggins behind them.
+#[test]
+fn a_wall_backs_the_joints_of_its_boards_unless_they_have_tongue_and_groove() {
+    let noggins = |rest: &str| {
+        let (model, issues) = evaluate(&format!(
+            "buildup(\"wall\", (0, 0, 0), (1, 0, 0), (0, 0, 1), 2500, [
+    {{\"name\": \"frame\", \"thickness\": 140, \"material\": \"C24\", \"spacing\": 625}},
+    {{\"name\": \"osb\", \"thickness\": 15, \"material\": \"OSB\", \"sheet\": (1250, 2000){rest}}},
+], height = 2600)"
+        ));
+        assert_eq!(issues, []);
+        pieces(&model, "wall/frame/joint noggin").len()
+    };
+    assert_eq!(noggins(""), 4);
+    assert_eq!(noggins(", \"tongue_and_groove\": True"), 0);
+}
+
 #[test]
 fn no_window_over_finds_a_window_without_naming_its_tag() {
     let source = format!(

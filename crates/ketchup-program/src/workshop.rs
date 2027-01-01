@@ -20,7 +20,7 @@ use crate::model::{
     Hole, Part, ProgramModel, ProgramOperation, ProgramPartBody, ProgramProfileSegment,
     smallest_enclosing_rectangle,
 };
-use crate::validate::{Issue, Severity, THIN_WALL_MM};
+use crate::validate::{HOLE_WALL_TOO_THIN, Issue, Severity, THIN_WALL_MM};
 use ketchup_geometry::linalg::{add, cross, dot, length, scale, sub};
 use ketchup_model::tolerance::{CONTACT_FIT_MM, ROUNDING};
 use serde::{Deserialize, Serialize};
@@ -372,6 +372,26 @@ pub fn limits(model: &ProgramModel) -> (BTreeMap<String, Vec<String>>, Vec<Limit
         parts.extend(issue.parts);
     }
     (missed, exceptions.found())
+}
+
+/// The walls at holes that `report` tells as too thin in parts no `min_wall` is
+/// declared for: whether one so thin is meant was not said. Against a declared
+/// one `limits` tells what is missed.
+#[must_use]
+pub fn undeclared_thin_walls<'a>(
+    report: &'a crate::Report,
+    model: &ProgramModel,
+) -> Vec<&'a Issue> {
+    let declared: BTreeSet<&str> = (model.parts.iter())
+        .filter(|part| wall_declared(model, part).is_some())
+        .map(|part| part.name.as_str())
+        .collect();
+    (report.issues.iter())
+        .filter(|issue| {
+            [HOLE_WALL_TOO_THIN, crate::opposing_holes::WALL_TOO_THIN].contains(&issue.kind)
+        })
+        .filter(|issue| !(issue.parts.iter()).any(|part| declared.contains(part.as_str())))
+        .collect()
 }
 
 /// One issue for the like findings of a part, at the worst of them. Of the thin

@@ -5,6 +5,64 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 
 ## Unreleased
 
+- A program with a part that fits none of the stock it declares, such as a 6500 mm bar on
+  `bar_stock("KVH", [6000])`, no longer passes the validation: the summary is `failed` and names the
+  part, its length and the longest stock, and `ketchup-program check` exits 1. Until now it was only
+  a warning in the list of issues. It still blocks no edit.
+- A program with a part that hangs in the air no longer passes the validation: the summary is
+  `incomplete` and names the part, its place and the nearest held part within 20 mm. Until now a
+  shelf 0.5 mm off its post was named there and one 5 mm off passed. A part held by something
+  outside the program is stated with `grounded=True`. It still blocks no edit. Where no part is
+  grounded or stands on z = 0 and there is no `floor()`, nothing looks for such parts, and the
+  summary now says so under `not_assessed`.
+- A program with a `group()` or `component()` in pieces that do not touch no longer passes the
+  validation: the summary is `incomplete` and names the separate sets of parts and their place.
+  Until now it was so only while the contact was not measured, and passed once the parts were known
+  to be apart. A gap that is meant is stated with a `joint()` across it, `expect_gap()` or, for parts
+  grouped only to be found together, `kind="logical"`. It still blocks no edit.
+- A program without `workshop(min_wall=…)` where a hole leaves less than 3 mm behind it, or two
+  holes from opposite sides leave less between them, no longer passes the validation: the summary
+  is `incomplete` and names the part, the wall that is left and its place. Until now it was only a
+  warning in the list of issues. A wall that is meant is stated with `accept_limit()`, or with the
+  `min_wall` the workshop keeps. It still blocks no edit.
+- A program that makes the same thing in two representations of `alternatives()` no longer passes
+  the validation: the summary is `incomplete`, names the parts and gives the `production()` to
+  write. Where a cutting plan lays out both, `cutting` is `incomplete` too and `ketchup-program
+  check` exits 3. Until now it was only a warning in the list of issues. A part that belongs to
+  both representations is no longer told as counted twice.
+- A tag of `production()` that no part carries, and a loop that overwrites a variable a later line
+  uses, leave the summary `incomplete` too, named there. None of these blocks an edit.
+- What a program or a library helper warns of with `check(..., severity="warning")`, such as a
+  header over a window that nothing sized or floor boards whose joints have nothing under them, no
+  longer passes the validation: the summary is `incomplete`, and `program_warnings` names the
+  problem, the parts and what to do. Until now it was only in the list of issues. Two of these
+  could not be answered in the program and now can: a `buildup()` layer with
+  `"tongue_and_groove": True` needs nothing under its joints, and `arunda(routed_by_hand=True)`
+  states that the workshop routes the dovetail. It still blocks no edit.
+- A misspelled tag among several of `area_load()`, `self_weight()` or `load_path(only=…)` no longer
+  passes the load check. The load was then on fewer parts, or a beam was not checked at all, and an
+  overloaded one could pass; the slip in `load_path()` was told nowhere. Now `load_capacity` and the
+  summary are `incomplete`, `ketchup-program check` exits 3, and `tags_unused` names the call and the
+  tag. What fails all the same still fails. It blocks no edit.
+- An `area_load()` on several parts of which one stands on edge, and so takes none of it, no longer
+  passes the load check: the beam under that part was checked without the load, and an overloaded
+  one could pass. Now `load_capacity` and the summary are `incomplete`, `ketchup-program check`
+  exits 3, and `edge_on` names the part and the load. Until now it was only a warning in the list
+  of issues. A part that is meant to take none needs a tag the load does not name. It blocks no edit.
+- A parameter value given under a name the program does not have, such as `snowsk` for `snow_sk`, or
+  left behind when a `param()` is renamed, no longer passes the validation: the model was built with
+  the default, and a beam could pass for a load nobody asked for. Now the summary is `incomplete`,
+  and `unused_overrides` names the value and the parameter it likely means. Until now it was only
+  listed in the report. It blocks no edit.
+- A screw, dowel or other fastener that a `joint()` names where its two parts do not touch no longer
+  passes the validation: it holds nothing, so the summary is `incomplete`, `stray_fasteners` names
+  the parts and the points, and `ketchup-program check` exits 3. Until now it was only a warning in
+  the list of issues, and nothing at all without `load_path()`. The same holds for a `brace()` or
+  `diaphragm()` that holds nothing (`ignored_bracing`). None of these blocks an edit.
+- An angle bracket, hanger or other hardware fixed beside where the parts touch is no longer told as
+  holding nothing under `load_path()`, nor is a fastener across a gap its joint allows (`max_gap`).
+- A screw or dowel in the hole drilled for it is no longer told as lying away from where the parts
+  touch, and braces a member there.
 - A part standing in a free space is no longer told as put right by an edit that only moves or turns
   the space off it. The answer gives where the space was and is, and that no part moved with it.
   Moved together with the stair or the stove it serves, it still tells the part as put right.

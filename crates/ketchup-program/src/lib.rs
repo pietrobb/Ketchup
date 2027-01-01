@@ -65,12 +65,15 @@ pub mod table;
 pub mod takeoff;
 pub mod thermal;
 mod unread_supports;
+mod unused_override;
 pub mod validate;
 mod wire_names;
 pub mod workshop;
 
 pub use bom::{Bom, bom};
 pub use changes::ReportChanges;
+pub use connectivity::{UnstatedSeparation, unstated_separations};
+pub use cutting::StockVerdict;
 pub use eval::{
     CallFrame, CancelToken, ERROR_CODES, ErrorLocation, Evaluated, MetricThread, NumberedLine,
     PRELUDE, Position, ProgramError, SourceLines, evaluate, evaluate_cancellable,
@@ -117,9 +120,11 @@ pub use model::{
 pub use relations::{
     OverlapStatus, RELATIONS_TRUNCATED, Relation, RelationKind, relations, relations_with,
 };
+pub use unused_override::unused_override_message;
 pub use validate::{
-    CHECKS_UNVERIFIED, COLLISION_UNVERIFIED, HOLE_UNVERIFIED, Issue, JOINT_UNVERIFIED,
-    REPORT_TRUNCATED, Severity, validate, validate_with,
+    ALTERNATIVES_COUNTED, CHECKS_UNVERIFIED, COLLISION_UNVERIFIED, HOLE_UNVERIFIED, Issue,
+    JOINT_UNVERIFIED, PRODUCTION_TAG_UNUSED, REPORT_TRUNCATED, Severity, production_issues,
+    validate, validate_with,
 };
 
 use serde::{Deserialize, Serialize};
@@ -213,7 +218,9 @@ pub enum Statics {
     /// Some member or joint fails.
     Failed,
     /// None fails, but some member or joint is not verified, some load
-    /// reaches no member, or no member is checked with what is declared.
+    /// reaches no member, no member is checked with what is declared, no
+    /// part carries a tag of a load or of `load_path()`, or a declared brace
+    /// or diaphragm holds nothing.
     NotVerified,
 }
 
@@ -269,7 +276,12 @@ impl Report {
                 _ => verdict = Statics::NotVerified,
             }
         }
-        if !self.loads.unassigned.is_empty() || !self.loads.uncalculated.is_empty() {
+        if !self.loads.unassigned.is_empty()
+            || !self.loads.uncalculated.is_empty()
+            || !self.loads.tags_unused.is_empty()
+            || !self.loads.edge_on.is_empty()
+            || !self.loads.ignored_bracing.is_empty()
+        {
             verdict = Statics::NotVerified;
         }
         verdict
@@ -279,28 +291,41 @@ impl Report {
     /// named no parameter of the program (review 2026-11-09 PG-245: it was
     /// evaluated otherwise than asked, so its verdict is not one), 1 when an
     /// error stands or a member or joint fails, 3 when something is not
-    /// verified or a load reaches no member, else 0. A build-up whose thermal
+    /// verified, a load reaches no member or a part it is on takes none of it
+    /// (review run 2055), else 0. A build-up whose thermal
     /// check is not verified (e.g. Glaser finds condensation, review
     /// 2026-11-20 ac TH-900) exits 3 like statics; a failed one is an error.
     /// So does a condition the program states that nothing settled (review run
     /// 1816: a motion straight into another part exited 0 without the solids),
     /// the `max_gap` of a joint (review run 1851) and a free space (review run
-    /// 1855) among them, and a `snap_fit()` tongue that is not evaluated. What
+    /// 1855) among them, a fastener a joint names where it holds nothing (review
+    /// run 2059), and a `snap_fit()` tongue that is not evaluated. What
     /// the program does not state but every program is checked for (collisions,
     /// near gaps, holes) stays a warning.
     /// Machining that misses a limit of `workshop()` exits 1, machining not
-    /// checked against it 3.
+    /// checked against it 3; so do a piece no declared `stock()` holds and one
+    /// not tried on it (review run 2040) or cut more than once for one thing
+    /// (`alternatives()`, review run 2049).
     #[must_use]
     pub fn exit_code(&self) -> u8 {
-        match (self.exit_code_without_workshop(), self.workshop()) {
-            (0 | 3, WorkshopVerdict::Fail) => 1,
-            (0, WorkshopVerdict::NotVerified) => 3,
-            (code, _) => code,
+        let (workshop, stock) = (self.workshop(), self.stock());
+        match self.exit_code_without_production() {
+            0 | 3 if workshop == WorkshopVerdict::Fail || stock == StockVerdict::Fail => 1,
+            0 if workshop == WorkshopVerdict::NotVerified || stock == StockVerdict::NotVerified => {
+                3
+            }
+            code => code,
         }
     }
 
-    /// [`Self::exit_code`] of everything but the machining checks.
-    pub(crate) fn exit_code_without_workshop(&self) -> u8 {
+    /// The verdict of the cutting plans `stock()` asks for.
+    #[must_use]
+    pub fn stock(&self) -> StockVerdict {
+        cutting::verdict(&self.bom.cutting, &self.bom.cutting_counted_twice)
+    }
+
+    /// [`Self::exit_code`] of everything but the machining and stock checks.
+    pub(crate) fn exit_code_without_production(&self) -> u8 {
         let thermal_unverified = self
             .thermal
             .buildups
@@ -320,7 +345,13 @@ impl Report {
             _ if !self.unused_overrides.is_empty() => 2,
             (false, _) | (_, Statics::Failed) => 1,
             (true, Statics::NotVerified) => 3,
-            _ if thermal_unverified || self.snap_fit.unverified() || open => 3,
+            _ if thermal_unverified
+                || self.snap_fit.unverified()
+                || !self.loads.stray_fasteners.is_empty()
+                || open =>
+            {
+                3
+            }
             _ => 0,
         }
     }
@@ -423,6 +454,7 @@ impl Report {
                         CHECKS_UNVERIFIED,
                         loads::LOAD_UNASSIGNED,
                         loads::LOADS_UNVERIFIED,
+                        loads::LOAD_TAG_UNUSED,
                         loads::OWN_WEIGHT_UNCOUNTED,
                         loads::DECLARED_BRACING_IGNORED,
                         loads::FASTENER_OFF_CONTACT,

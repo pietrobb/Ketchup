@@ -1,10 +1,12 @@
 //! Group connectivity is independent of grounding and declared joints.
 use crate::exact::{ExactShapes, box_is_solid};
 use crate::model::{Part, ProgramGroup, ProgramModel};
+use crate::near_gap::StatedGaps;
 use crate::near_pairs::near_pairs;
-use crate::validate::{Issue, Severity};
+use crate::relations::{OverlapStatus, Relation, RelationKind};
+use crate::validate::{Issue, JOINT_WITHOUT_CONTACT, Severity};
 use ketchup_model::tolerance::CONTACT_FIT_MM;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 
 /// Issue kind of a group whose parts do not all touch.
@@ -145,4 +147,92 @@ pub(crate) fn issues(model: &ProgramModel, exact: &ExactShapes, issues: &mut Vec
             }.to_owned(),
         });
     }
+}
+
+/// A group whose parts do not all touch, where the program does not say that
+/// they are meant to be apart.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UnstatedSeparation<'a> {
+    pub issue: &'a Issue,
+    /// The solid parts, in sets that touch or are stated to belong together.
+    pub sets: Vec<Vec<&'a str>>,
+}
+
+fn touches(relation: &Relation) -> bool {
+    match relation.kind {
+        RelationKind::Contact | RelationKind::Touch => true,
+        RelationKind::Overlap => !matches!(
+            relation.status,
+            Some(OverlapStatus::BoxesOnly | OverlapStatus::Unverified | OverlapStatus::Unchecked)
+        ),
+        RelationKind::Gap => relation.gap_mm.is_some_and(|gap| gap <= CONTACT_FIT_MM),
+    }
+}
+
+/// The groups `report` tells as disconnected whose sets nothing in the program
+/// holds or states apart: neither a `joint()` across the gap that allows
+/// for it, nor a condition such as `expect_gap()`. Lines of a drawing do not
+/// touch and are no parts of an assembly.
+#[must_use]
+pub fn unstated_separations<'a>(
+    report: &'a crate::Report,
+    model: &ProgramModel,
+) -> Vec<UnstatedSeparation<'a>> {
+    let told: Vec<&Issue> = (report.issues.iter())
+        .filter(|issue| issue.kind == DISCONNECTED_GROUP)
+        .collect();
+    if told.is_empty() {
+        return Vec::new();
+    }
+    let solid: BTreeSet<&str> = (model.parts.iter())
+        .filter(|part| part.is_solid())
+        .map(|part| part.name.as_str())
+        .collect();
+    let broken: BTreeSet<&str> = (report.issues.iter())
+        .filter(|issue| issue.kind == JOINT_WITHOUT_CONTACT)
+        .filter_map(|issue| issue.subject.as_deref())
+        .collect();
+    let joined = (model.joints.iter())
+        .filter(|joint| !broken.contains(joint.name.as_str()))
+        .map(|joint| &joint.parts);
+    let touching = (report.relations.iter())
+        .filter(|relation| touches(relation))
+        .map(|relation| &relation.parts);
+    let mut held: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for [a, b] in touching.chain(joined) {
+        held.entry(a).or_default().push(b);
+    }
+    let stated = StatedGaps::of(model);
+    told.into_iter()
+        .filter_map(|issue| {
+            let parts: Vec<&str> = (issue.parts.iter())
+                .map(String::as_str)
+                .filter(|part| solid.contains(part))
+                .collect();
+            let index: BTreeMap<&str, usize> = parts
+                .iter()
+                .enumerate()
+                .map(|(i, part)| (*part, i))
+                .collect();
+            let mut parents: Vec<usize> = (0..parts.len()).collect();
+            for (left, part) in parts.iter().enumerate() {
+                for right in held.get(part).into_iter().flatten() {
+                    if let Some(&right) = index.get(right) {
+                        join(&mut parents, left, right);
+                    }
+                }
+            }
+            for (left, right) in stated.met_among(&parts, &report.issues) {
+                join(&mut parents, left, right);
+            }
+            let mut sets = BTreeMap::<usize, Vec<&str>>::new();
+            for (item, part) in parts.iter().enumerate() {
+                sets.entry(root(&parents, item)).or_default().push(part);
+            }
+            (sets.len() > 1).then(|| UnstatedSeparation {
+                issue,
+                sets: sets.into_values().collect(),
+            })
+        })
+        .collect()
 }

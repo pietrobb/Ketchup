@@ -867,6 +867,13 @@ fn a_board_no_longer_looked_at_is_not_told_as_put_right() {
             Removed,
         ),
         (
+            "boards with tongue and groove",
+            laid(", 'sheet': (1250, 2500)"),
+            laid(", 'sheet': (1250, 2500), 'tongue_and_groove': True"),
+            JOINTS,
+            Removed,
+        ),
+        (
             "nothing on the joists",
             laid(", 'sheet': (1250, 2500)"),
             floor(&[framed("625")]),
@@ -1918,6 +1925,7 @@ fn a_load_check_no_longer_asked_for_is_not_told_as_put_right() {
     let other = "box('x', (10, 10, 10), at=(0, 900, 0), grounded=True)\n";
     let deck = "box('deck', (1000, 200, 20), at=(0, 0, 100), material='OSB', tags=['deck'])\n";
     let path = "load_path(only=['frame'], carriers=['deck'])\n";
+    let partly_path = "load_path(only=['frame', 'jiost'], carriers=['deck'])\n";
     let weight = "self_weight(['frame'])\n";
     let design = "timber_design({'C24': 'C24'})\n";
     let snow =
@@ -1978,6 +1986,20 @@ fn a_load_check_no_longer_asked_for_is_not_told_as_put_right() {
             &model(&[path, weight, &partly]),
             model(&[path, weight]),
             Some("not checked: area_load(\"snow\") is not declared"),
+        ),
+        (
+            "load path with a tag no part carries deleted",
+            TAG,
+            &model(&[partly_path, weight]),
+            model(&[weight]),
+            Some("not checked: load_path() is not declared"),
+        ),
+        (
+            "tag of the load path put right",
+            TAG,
+            &model(&[partly_path, weight]),
+            model(&[path, weight]),
+            None,
         ),
         ("path added", OPEN, &weighed, model(&[path, weight]), None),
         (
@@ -2103,6 +2125,15 @@ fn an_open_thermal_check_or_alternatives_no_longer_stated_are_not_told_as_put_ri
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+
+    // A part of both is made once beside the one that is left.
+    let shared = beam("shared").replace("['shared']", "['simple', 'detailed']");
+    let rows = told(
+        &between(&(stated.clone() + &shared), &(beam("detailed") + &shared)),
+        KIND,
+    );
+    assert_eq!(rows.len(), 1, "{rows:#?}");
+    assert_eq!(rows[0].0, Removed, "{rows:#?}");
 
     let renames = Renames::from([("simple".to_owned(), "plain".to_owned())]);
     let called = |source: &str| report(&source.replace("box('simple'", "box('plain'"));

@@ -31,17 +31,15 @@ use beam::{LastBearing, support_shares};
 use brace::fasteners_between;
 pub use brace::{Brace, BraceAnchorage, DeclaredBrace, Diaphragm, IgnoredBracing};
 use ketchup_geometry::linalg::{self, cross, dot, length, sub};
-use ketchup_model::tolerance::CONTACT_FIT_MM;
+use ketchup_model::tolerance::{CONTACT_FIT_MM, ROUNDING};
 pub use own_weight::{MaterialWeight, OWN_WEIGHT_UNCOUNTED, OwnWeight, WeightLeftOut};
 use serde::{Deserialize, Serialize};
 pub use small::{ANCHORAGE_SMALL, SmallAnchorage};
 use small::{depth, less_than};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
-pub use uncalculated::{LOAD_TAG_UNUSED, LOADS_UNVERIFIED, Uncalculated};
-pub(crate) use uncalculated::{
-    NO_LOAD_PATH, SELF_WEIGHT, STRENGTH_CLASSES, area_load, unused_tags,
-};
+pub use uncalculated::{LOAD_TAG_UNUSED, LOADS_UNVERIFIED, Uncalculated, UnusedTags};
+pub(crate) use uncalculated::{NO_LOAD_PATH, SELF_WEIGHT, STRENGTH_CLASSES, area_load, load_path};
 
 pub(crate) const MAINTENANCE_LOAD: &str = "roof";
 pub const LOAD_KINDS: [&str; 4] = ["permanent", "imposed", MAINTENANCE_LOAD, "snow"];
@@ -213,7 +211,8 @@ pub struct LoadReport {
     /// Fasteners joints name away from where their parts touch, which brace nothing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stray_fasteners: Vec<StrayFastener>,
-    /// The area loads each part takes none of, standing on edge with no broad face up.
+    /// The area loads each part takes none of, standing on edge with no broad face up:
+    /// what it rests on is checked without them. A load of zero is none of them.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub edge_on: BTreeMap<String, Vec<String>>,
     /// Members, each with the grounded part bracing it that measured across
@@ -247,6 +246,9 @@ pub struct LoadReport {
     /// Declared loads and strength classes no member is checked with.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub uncalculated: Vec<Uncalculated>,
+    /// Calls that name a tag no part carries beside one that is carried.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags_unused: Vec<UnusedTags>,
     #[serde(default, skip_serializing_if = "OwnWeight::is_empty")]
     pub own_weight: OwnWeight,
 }
@@ -299,6 +301,8 @@ pub const LOAD_UNASSIGNED: &str = "load_unassigned";
 pub const FASTENER_OFF_CONTACT: &str = "fastener_off_contact";
 /// Issue kind of an area load on a part standing on edge, which takes none of it.
 pub const AREA_LOAD_EDGE_ON: &str = "area_load_edge_on";
+/// What to do about it.
+pub const AREA_LOAD_EDGE_ON_HINT: &str = "Lay it flat if it carries the load, put the load on the part that does, or, if it is meant to take none, leave its tag out of on=[...] or give it another tag.";
 /// Issue kind of a joint of a kind that reads like one that does not fasten.
 pub const JOINT_KIND_DOUBTFUL: &str = "joint_kind_doubtful";
 /// Issue kind of a joint of a kind the catalogue does not know.
@@ -309,7 +313,7 @@ pub const DECLARED_BRACING_IGNORED: &str = "declared_bracing_ignored";
 impl LoadReport {
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.members.is_empty() && self.uncalculated.is_empty()
+        *self == Self::default()
     }
 
     /// A warning for every unassigned part, naming it and what it touches,
@@ -361,6 +365,7 @@ impl LoadReport {
             })
             .chain(stray)
             .chain(self.uncalculated.iter().map(Uncalculated::issue))
+            .chain(self.tags_unused.iter().map(UnusedTags::issue))
             .chain(self.own_weight.uncounted.iter().map(|out| out.issue()))
             .chain(self.ignored_bracing.iter().map(|ignored| Issue {
                 measured: ignored.measured.clone(),
@@ -383,8 +388,7 @@ impl LoadReport {
                     loads.join(", ")
                 ),
                 where_mm: None,
-                hint: "Lay it flat if it carries the load, or put the load on the part it carries."
-                    .to_owned(),
+                hint: AREA_LOAD_EDGE_ON_HINT.to_owned(),
                 source_lines: Vec::new(),
                 subject: None,
             }))
@@ -1000,10 +1004,12 @@ fn own_loads(model: &ProgramModel, frames: &[Frame]) -> OwnLoads {
             }
             let area = upward_area_m2(part, load.projected);
             if area <= 0.0 {
-                edge_on
-                    .entry(part.name.clone())
-                    .or_default()
-                    .push(load.name.clone());
+                if load.kn_m2 != Some(0.0) {
+                    edge_on
+                        .entry(part.name.clone())
+                        .or_default()
+                        .push(load.name.clone());
+                }
                 continue;
             }
             match load.kn_m2 {
@@ -1152,7 +1158,7 @@ struct Bracing {
 /// its fasteners only, so the stretch between two is free (PG-142); a joint
 /// naming none holds it at the middle of each place they touch. A fastener
 /// holds only where the two parts it joins touch (review 2026-11-04 r19
-/// PG-160); one elsewhere holds nothing and is listed in `stray`. Only a part
+/// PG-160); one elsewhere holds nothing ([`stray_fasteners`]). Only a part
 /// declared grounded anchors (PG-163: a free stud standing on the floor holds
 /// nothing sideways), only a joint that fastens counts (PG-162), and the
 /// anchorage must lie across the member beyond its side (PG-161). One resting
@@ -1165,16 +1171,14 @@ fn braced_stretches(
     frames: &[Frame],
     fastening: impl Fn(usize, usize) -> Option<Vec<[f64; 3]>>,
     footing: &Footing,
-    stray: &mut Vec<StrayFastener>,
 ) -> Vec<Vec<Bracing>> {
     let parts = footing.parts;
     let mut braced: Vec<Vec<Bracing>> = frames.iter().map(|_| Vec::new()).collect();
-    let mut reported = BTreeSet::new();
     // Where `item` is held to `other`: at the fasteners in any of their
     // contacts, each decided once for the pair over all of them (review
     // 2026-11-06 PG-181), else at the middle of each contact; None unfastened.
-    let mut held_at = |item: usize, other: usize, list: &[Support]| {
-        let fasteners = fastening(item, other)?;
+    let held_at = |item: usize, other: usize, list: &[Support]| {
+        let mut fasteners = fastening(item, other)?;
         let pieces: Vec<&Vec<[f64; 3]>> = list
             .iter()
             .filter(|support| support.supporter == other)
@@ -1183,23 +1187,13 @@ fn braced_stretches(
         if fasteners.is_empty() {
             return Some(pieces.into_iter().filter_map(|p| middle(p)).collect());
         }
-        let thinner = |normal: [f64; 3]| reach_across([&parts[item], &parts[other]], normal);
-        let (inside, outside): (Vec<[f64; 3]>, Vec<[f64; 3]>) =
-            fasteners.into_iter().partition(|point| {
-                [item, other]
-                    .iter()
-                    .any(|part| parts[*part].obb().contains(*point, CONTACT_FIT_MM))
-                    && pieces
-                        .iter()
-                        .any(|piece| over_contact(*point, piece, &thinner))
-            });
-        if !outside.is_empty() && reported.insert((item, other)) {
-            stray.push(StrayFastener {
-                parts: [parts[item].name.clone(), parts[other].name.clone()],
-                at_mm: outside,
-            });
-        }
-        Some(inside)
+        let pair = [&parts[item], &parts[other]];
+        fasteners.retain(|point| {
+            pair.iter()
+                .any(|part| part.obb().contains(*point, CONTACT_FIT_MM))
+                && pieces.iter().any(|piece| over_contact(*point, piece, pair))
+        });
+        Some(fasteners)
     };
     for (item, list) in supports.iter().enumerate() {
         let anchorages: BTreeSet<usize> = list
@@ -1215,8 +1209,6 @@ fn braced_stretches(
             })
             .flatten()
             .collect();
-        // Without an anchorage nothing is braced, but the fasteners into the
-        // members are still looked at and reported (review 2026-11-06 P3).
         for support in list.iter().filter(|support| member[support.supporter]) {
             let frame = &frames[support.supporter];
             let Some(held_points) = held_at(item, support.supporter, list) else {
@@ -1293,10 +1285,12 @@ fn reach_across(pair: [&Part; 2], normal: [f64; 3]) -> f64 {
 }
 
 /// Whether `point`, seen along the contact's normal, falls on the contact
-/// polygon (even-odd, so the doubled connectors between its rings cancel) or
-/// within the fit of its rim, no farther from its plane than `depth` of its normal.
-fn over_contact(point: [f64; 3], polygon: &[[f64; 3]], depth: &dyn Fn([f64; 3]) -> f64) -> bool {
-    let near_rim = |to_plane: &dyn Fn([f64; 3]) -> [f64; 3]| {
+/// polygon of `pair` (even-odd, so the doubled connectors between its rings cancel)
+/// or within the fit of its rim, no farther from its plane than [`reach_across`].
+/// The hole drilled for the fastener is no part of the polygon, yet the fastener
+/// fills it (review run 2059: a dowel in its bore held nothing).
+fn over_contact(point: [f64; 3], polygon: &[[f64; 3]], pair: [&Part; 2]) -> bool {
+    let near_rim = |to_plane: &dyn Fn([f64; 3]) -> [f64; 3], reach: f64| {
         (0..polygon.len()).any(|index| {
             let (a, b) = (
                 to_plane(polygon[index]),
@@ -1305,7 +1299,7 @@ fn over_contact(point: [f64; 3], polygon: &[[f64; 3]], depth: &dyn Fn([f64; 3]) 
             let p = to_plane(point);
             let ab = sub(b, a);
             let t = (dot(sub(p, a), ab) / dot(ab, ab).max(f64::MIN_POSITIVE)).clamp(0.0, 1.0);
-            length(sub(p, linalg::add(a, linalg::scale(ab, t)))) <= CONTACT_FIT_MM
+            length(sub(p, linalg::add(a, linalg::scale(ab, t)))) <= reach + CONTACT_FIT_MM
         })
     };
     let normal = polygon
@@ -1316,9 +1310,9 @@ fn over_contact(point: [f64; 3], polygon: &[[f64; 3]], depth: &dyn Fn([f64; 3]) 
         });
     let Some(normal) = linalg::normalize(normal) else {
         // A contact along a line or at a point.
-        return near_rim(&|p| p);
+        return near_rim(&|p| p, 0.0);
     };
-    if dot(sub(point, polygon[0]), normal).abs() > depth(normal) + CONTACT_FIT_MM {
+    if dot(sub(point, polygon[0]), normal).abs() > reach_across(pair, normal) + CONTACT_FIT_MM {
         return false;
     }
     let flat = |p: [f64; 3]| sub(p, linalg::scale(normal, dot(p, normal)));
@@ -1340,7 +1334,27 @@ fn over_contact(point: [f64; 3], polygon: &[[f64; 3]], depth: &dyn Fn([f64; 3]) 
             inside = !inside;
         }
     }
-    inside || near_rim(&flat)
+    inside || near_rim(&flat, 0.0) || near_rim(&flat, bore_radius(point, normal, pair))
+}
+
+/// The radius of the widest hole of `pair` drilled along `normal` whose axis goes
+/// through `point`; 0 without one.
+fn bore_radius(point: [f64; 3], normal: [f64; 3], pair: [&Part; 2]) -> f64 {
+    (pair.iter())
+        .flat_map(|part| {
+            part.finished_holes()
+                .filter_map(move |(hole, (entry, inward))| {
+                    let (from, to) = (
+                        part.to_world(entry),
+                        part.to_world(linalg::add(entry, inward)),
+                    );
+                    let axis = linalg::normalize(sub(to, from))?;
+                    let off = length(cross(sub(point, from), axis));
+                    (off <= CONTACT_FIT_MM && dot(axis, normal).abs() >= 1.0 - ROUNDING)
+                        .then_some(hole.diameter_mm / 2.0)
+                })
+        })
+        .fold(0.0, f64::max)
 }
 
 /// Fasteners a joint between `parts` names away from where they touch
@@ -1400,26 +1414,22 @@ fn braces<'a>(
         .iter()
         .map(|part| grounded.contains(&part.name))
         .collect();
-    let mut stray = Vec::new();
     let spanning = anchorage::spanning(parts, supports, |item| member[item] || anchorage[item]);
     let footing = Footing::of(model, member, frames, spanning);
-    let looked = std::cell::RefCell::new(BTreeSet::new());
     let mut braced = braced_stretches(
         supports,
         member,
         &anchorage,
         frames,
         |item, held| {
-            looked.borrow_mut().insert((item.min(held), item.max(held)));
             let (a, b) = (parts[item].name.as_str(), parts[held].name.as_str());
             joined
                 .contains(&(a, b))
                 .then(|| fasteners_between(model, a, b))
         },
         &footing,
-        &mut stray,
     );
-    stray.extend(unlooked_stray_fasteners(model, &looked.into_inner(), faces));
+    let stray = stray_fasteners(model, faces);
     let (ignored, chains) =
         declared_bracing(model, member, frames, joined, faces, &footing, &mut braced);
     // An anchorage smaller across the member than the member is deep (a 50 mm
@@ -1498,7 +1508,7 @@ fn contact_holds<'a>(
     let parts = &model.parts;
     let frame = &frames[held];
     let fasteners = fasteners_between(model, &parts[by].name, &parts[held].name);
-    let thinner = |normal: [f64; 3]| reach_across([&parts[by], &parts[held]], normal);
+    let pair = [&parts[by], &parts[held]];
     faces
         .contacts(&parts[by], &parts[held])
         .into_iter()
@@ -1526,7 +1536,7 @@ fn contact_holds<'a>(
                 fasteners
                     .iter()
                     .copied()
-                    .filter(|point| over_contact(*point, points, &thinner))
+                    .filter(|point| over_contact(*point, points, pair))
                     .collect()
             };
             (at, contact.points_mm)
@@ -1702,7 +1712,6 @@ fn anchored_diaphragms<'a>(
         }
         let pair = [&parts[a], &parts[b]];
         let fasteners = fasteners_between(model, &pair[0].name, &pair[1].name);
-        let across = |normal: [f64; 3]| reach_across(pair, normal);
         let thinnest = pair
             .iter()
             .flat_map(|part| part.obb().half)
@@ -1720,7 +1729,7 @@ fn anchored_diaphragms<'a>(
             contacts.iter().any(|contact| {
                 fasteners
                     .iter()
-                    .any(|point| over_contact(*point, &contact.points_mm, &across))
+                    .any(|point| over_contact(*point, &contact.points_mm, pair))
             })
         }
     };
@@ -2174,33 +2183,46 @@ fn declared_bracing<'a>(
     (ignored, anchored.chains)
 }
 
-/// The fasteners of joints between parts no bearing looked at, as a batten
-/// butting a wall end on, that do not reach from one part into the other:
-/// they were not looked at at all (review 2026-11-06 r23 P3: one 1 950 mm
-/// into the wall), or reach it beside where they touch (review 2026-11-07
-/// P3: one 40 mm beside a batten's end in the wall it butts).
-fn unlooked_stray_fasteners<'a>(
+/// The fasteners of joints that do not reach from one part into the other, also
+/// where no bearing looks at the two, as a batten butting a wall end on (review
+/// 2026-11-06 r23 P3: one 1 950 mm into the wall), or reach it beside where they
+/// touch (review 2026-11-07 P3: one 40 mm beside a batten's end in the wall it
+/// butts). Hardware is fixed beside the contact, how far is not known: its
+/// fasteners are told only where they lie in neither part, whatever they brace
+/// (review run 2060: a bracket under a beam was told beside its post). Parts
+/// further apart than their joint allows are `joint_without_contact`, and a file
+/// not read yet has no place to be off.
+fn stray_fasteners<'a>(
     model: &'a ProgramModel,
-    looked: &BTreeSet<(usize, usize)>,
     faces: &mut ContactFaces<'a>,
 ) -> Vec<StrayFastener> {
     let index = |name: &str| model.parts.iter().position(|part| part.name == name);
     let mut stray: Vec<StrayFastener> = Vec::new();
-    for joint in model.joints.iter().filter(|joint| joint.fastens()) {
+    let named = |joint: &&Joint| !joint.fasteners_mm.is_empty() && joint.fastens();
+    for joint in model.joints.iter().filter(named) {
         let (Some(a), Some(b)) = (index(&joint.parts[0]), index(&joint.parts[1])) else {
             continue;
         };
-        if a == b || looked.contains(&(a.min(b), a.max(b))) {
+        if a == b {
             continue;
         }
         // In one part and over where the parts touch, no farther from it than
         // the thinner part is thick, as a sill anchor halfway up the plate
-        // above the slab: as `braced_stretches` judges a looked-at pair's.
+        // above the slab.
         let pair = [&model.parts[a], &model.parts[b]];
         let boxes = pair.map(Part::obb);
-        let contacts = faces.contacts(pair[0], pair[1]);
-        let thinner = |normal: [f64; 3]| reach_across(pair, normal);
-        // Parts touching on no flat face (round ones) keep their boxes.
+        let apart = joint.max_gap_mm + CONTACT_FIT_MM;
+        if pair.iter().any(|part| part.unread_import().is_some())
+            || boxes[0].separation(&boxes[1]) > apart
+        {
+            continue;
+        }
+        let beside = crate::joint_kind::holds_beside_contact(&joint.kind);
+        let mut contacts = faces.contacts(pair[0], pair[1]);
+        if contacts.is_empty() && joint.max_gap_mm > 0.0 {
+            contacts = crate::contact::contacts_across(pair[0], pair[1], apart);
+        }
+        // Parts meeting on no flat face (round ones) keep their boxes.
         let reach = boxes
             .iter()
             .flat_map(|obb| obb.half.iter().map(|half| 2.0 * half))
@@ -2210,23 +2232,23 @@ fn unlooked_stray_fasteners<'a>(
             .iter()
             .copied()
             .filter(|point| {
-                !(boxes.iter().any(|obb| obb.contains(*point, CONTACT_FIT_MM))
-                    && if contacts.is_empty() {
-                        boxes
-                            .iter()
-                            .all(|obb| obb.contains(*point, reach + CONTACT_FIT_MM))
-                    } else {
-                        contacts
-                            .iter()
-                            .any(|contact| over_contact(*point, &contact.points_mm, &thinner))
-                    })
+                !(boxes.iter().any(|obb| obb.contains(*point, apart))
+                    && (beside
+                        || if contacts.is_empty() {
+                            boxes.iter().all(|obb| obb.contains(*point, reach + apart))
+                        } else {
+                            contacts
+                                .iter()
+                                .any(|contact| over_contact(*point, &contact.points_mm, pair))
+                        }))
             })
             .collect();
         if outside.is_empty() {
             continue;
         }
         let parts = [joint.parts[0].clone(), joint.parts[1].clone()];
-        match stray.iter_mut().find(|known| known.parts == parts) {
+        let same = |known: &&mut StrayFastener| parts.iter().all(|part| known.parts.contains(part));
+        match stray.iter_mut().find(same) {
             Some(known) => known.at_mm.extend(outside),
             None => stray.push(StrayFastener {
                 parts,
@@ -2525,6 +2547,9 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
     if model.load_paths.is_empty() || (unloaded && model.strength_classes.is_empty()) {
         return LoadReport {
             uncalculated: Uncalculated::of(model, &BTreeMap::new()),
+            tags_unused: UnusedTags::of(model),
+            // A screw that joins nothing does so without a load too (review run 2059).
+            stray_fasteners: stray_fasteners(model, faces),
             ..LoadReport::default()
         };
     }
@@ -2867,6 +2892,7 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
     }
     report.open_loads = open_loads;
     report.uncalculated = Uncalculated::of(model, &own.edge_on);
+    report.tags_unused = UnusedTags::of(model);
     report.own_weight = own_weight;
     report.stray_fasteners = stray;
     report.edge_on = own.edge_on;

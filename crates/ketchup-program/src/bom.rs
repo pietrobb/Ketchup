@@ -112,6 +112,9 @@ pub struct Bom {
     /// The cut list's parts on the stock declared for their material (`stock()`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cutting: Vec<crate::cutting::CuttingPlan>,
+    /// The parts in `cutting` that show one thing more than once (`alternatives()`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cutting_counted_twice: Vec<String>,
     /// All of the above at the program's unit prices (`price()`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quote: Option<crate::quote::Quote>,
@@ -317,6 +320,7 @@ pub fn bom(model: &ProgramModel) -> Bom {
     let (limits_missed, limits_accepted) = crate::workshop::limits(model);
     let mut bom = Bom {
         cut_list,
+        cutting_counted_twice: crate::cutting::counted_twice(model, &cutting),
         cutting,
         hardware: hardware.into_values().collect(),
         bar_schedule,

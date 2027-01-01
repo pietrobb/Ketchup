@@ -11,7 +11,7 @@ use crate::measured::Measured;
 use crate::model::{Part, ProgramModel};
 use crate::table::{Cell, Table};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Pieces of one stock group beyond this are listed as not planned.
 pub const MAX_PIECES: usize = 5000;
@@ -46,6 +46,62 @@ pub fn issues(plans: &[CuttingPlan]) -> Vec<crate::Issue> {
             })
         })
         .collect()
+}
+
+/// Whether the declared stock holds every piece of the made parts, apart from
+/// `ok`: a piece it does not hold is a warning (review run 2040: a bar longer
+/// than every stock length left the summary passed and the exit code 0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StockVerdict {
+    /// No made part is of a material with `stock()`.
+    None,
+    Pass,
+    /// Some piece fits no declared stock.
+    Fail,
+    /// None is known not to fit, but some were past [`MAX_PIECES`] or are
+    /// counted more than once ([`counted_twice`]).
+    NotVerified,
+}
+
+/// The parts `plans` lay out more than one representation of (`alternatives()`),
+/// so that more is cut than the program makes (review run 2049).
+#[must_use]
+pub fn counted_twice(model: &ProgramModel, plans: &[CuttingPlan]) -> Vec<String> {
+    let planned: BTreeSet<&str> = (plans.iter())
+        .flat_map(|plan| {
+            let placed = plan.layouts.iter().flat_map(|layout| &layout.pieces);
+            (placed.map(|piece| piece.part.as_str()))
+                .chain(plan.unplaced.iter().map(|piece| piece.part.as_str()))
+        })
+        .collect();
+    let twice: BTreeSet<&str> = (model.alternative_tags.iter())
+        .flat_map(|set| {
+            let parts = model.parts.iter();
+            crate::validate::shown_twice(
+                set,
+                parts.filter(|part| planned.contains(part.name.as_str())),
+            )
+        })
+        .map(|part| part.name.as_str())
+        .collect();
+    twice.into_iter().map(str::to_owned).collect()
+}
+
+/// The verdict of the cutting plans `stock()` asks for, of which `twice` are
+/// counted more than once.
+#[must_use]
+pub fn verdict(plans: &[CuttingPlan], twice: &[String]) -> StockVerdict {
+    let mut unplaced = plans.iter().flat_map(|plan| &plan.unplaced).peekable();
+    if plans.is_empty() {
+        StockVerdict::None
+    } else if unplaced.peek().is_none() && twice.is_empty() {
+        StockVerdict::Pass
+    } else if unplaced.all(|piece| piece.past_limit) {
+        StockVerdict::NotVerified
+    } else {
+        StockVerdict::Fail
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -115,6 +171,9 @@ pub struct Unplaced {
     /// no one number decides: a sheet has two sizes, a direction or the count none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub measured: Option<Measured>,
+    /// Left out for the number of pieces alone: whether it fits is not known.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub past_limit: bool,
 }
 
 /// The parts of one material and cross-section (lengths) or thickness
@@ -367,6 +426,7 @@ pub fn plans<'a>(
                             "its {attribute} runs through its thickness, not along the sheet"
                         ),
                         measured: None,
+                        past_limit: false,
                     });
                     continue;
                 }
@@ -395,6 +455,7 @@ pub fn plans<'a>(
                     part: extra.part,
                     reason: format!("more than {MAX_PIECES} pieces of one stock are not planned"),
                     measured: None,
+                    past_limit: true,
                 });
             }
             let layouts = match stock.kind {
@@ -467,6 +528,7 @@ fn cut_lengths(stock: &Stock, pieces: Vec<Piece>, unplaced: &mut Vec<Unplaced>) 
                 reason: format!("{length} mm is longer than the longest stock length {longest} mm"),
                 // Whole: a piece up to it keeps the bar's factory ends.
                 measured: Some(Measured::of(length, "mm").required(Comparison::AtMost, longest)),
+                past_limit: false,
             });
         } else {
             left.push(piece);
@@ -881,6 +943,7 @@ fn cut_sheets(stock: &Stock, pieces: Vec<Piece>, unplaced: &mut Vec<Unplaced>) -
                     }
                 ),
                 measured: None,
+                past_limit: false,
             });
             continue;
         };

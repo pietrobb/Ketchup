@@ -452,8 +452,8 @@ grounded rod, a nub, a second beam on its
 posts or a part resting on the member is no ground, and a grounded part
 standing on nothing modelled holds nothing, saying so. A brace holds the beam at its
 joint's `fasteners` that lie where the two parts touch, in any of their contacts
-and no deeper from it than the thinner part is thick (others are reported as
-`fastener_off_contact` and hold nothing), or at the middle of each place they
+and no deeper from it than the thinner part is thick (others hold nothing and are
+reported as `fastener_off_contact`, those of hardware only in neither part), or at the middle of each place they
 touch when the joint names none; a `bearing=True` joint holds nothing sideways
 where its parts do not touch, and carries nothing where their finished solids are
 further apart than its `max_gap` (`not_verified` where a cut or shape there is not
@@ -479,7 +479,8 @@ from a list of layer dicts with `"name"`, `"thickness"`, `"material"`,
 `"infill"`, `"noggins"` and in a floor or roof `"hanger"`. A sheet layer is cut
 around the openings, and its `"sheet": (u, v)` (the board size, e.g. `(1250,
 2500)` for upright OSB) also cuts it into boards: joints running along v on
-stud centres of the nearest framed layer, and along u every board height. Its `"grain":
+stud centres of the nearest framed layer, and along u every board height (`"tongue_and_groove": True`
+says that the boards need nothing behind those). Its `"grain":
 "u"` or `"v"` gives every piece the `grain` attribute that `sheet_stock(grain=True)`
 keeps along the sheet. `"role"` and `"infill_role"` change the fabrication
 roles below. Topic `buildup` lists every key.
@@ -839,7 +840,7 @@ outside it.
 | `hole_outside_face` | error | a hole does not fit on its face; one that is round all the way has no end along its round |
 | `hole_breaks_through` | error | a blind hole is as deep as the finished part is thick there, on the drill's axis and rim, after its cuts, pockets, trims and other booleans; one may end in a recess of its own part, but not where that took off the whole end; `through=True` explicitly declares intentional penetration |
 | `through_hole_too_shallow` | error | the requested through depth ends before the last material of the finished part on the hole's line; numeric geometry is retained, never silently deepened |
-| `hole_wall_too_thin` | warning | a blind hole leaves less than 3 mm of the finished part behind it, or less than a larger `workshop(min_wall=…)` |
+| `hole_wall_too_thin` | warning | a blind hole leaves less than 3 mm of the finished part behind it, or less than a larger `workshop(min_wall=…)`; the summary is then no pass, unless the `min_wall` declared for the part is kept |
 | `hole_unverified` | warning | how thick the part is at the named holes is not known, so none of the three checks above could judge them: a `shell()`, a `push_pull()` of a curved or already cut face, or a swept, lofted, partly revolved or imported body or tool is on their line; never a pass, and no reason to move a hole |
 | `drill_missing` | warning | `workshop()` has no drill of the hole's diameter and no cutter narrow enough to mill it |
 | `tool_too_short` | warning | the declared tools that fit a hole, pocket or cut do not reach its depth; the message gives both |
@@ -852,10 +853,11 @@ outside it.
 | `free_space_occupied` | error | a part reaches into a space of `keep_clear()`, `free_space()` or a helper built on them; the message gives the overlap of their boxes, `measured` the shortest way out, `at_most` for a part that does not fill its box. Holes, pockets and cuts too small to empty that overlap do not excuse the part. A round or shaped part is measured on its exact solid; the message then gives the volume it has in the space |
 | `free_space_unverified` | warning | the box of a part reaches into such a space, but its shape, holes or cuts may leave the space free; never a pass (exit code 3), and no reason to move the part: apply or validate in the window and `program_check` measure its solid, which makes it `free_space_occupied` or no issue. It stays open where that check did not finish (the hint says why) or the part's STEP file is not read |
 | `param_out_of_range` | error | a parameter's default is outside its `min`/`max`, or an override is, or has a fraction for a `whole=True` count: that override is not used, the default is |
-| `cutting_unplaced` | warning | a made part fits none of the `bar_stock()` or `sheet_stock()` of its material, its grain runs through its thickness, or it is past the first 5000 pieces of one stock: no cutting plan lays it out |
-| `program_condition_failed` | error | `check(condition, message, parts=[...], hint=...)` found a library design problem; evaluation continues and the condition is returned |
+| `cutting_unplaced` | warning | a made part fits none of the `bar_stock()` or `sheet_stock()` of its material, its grain runs through its thickness, or it is past the first 5000 pieces of one stock: no cutting plan lays it out; the summary is then `failed` (exit code 1), or `incomplete` (exit code 3) for pieces past the first 5000 alone |
+| `program_condition_failed` | error / warning | `check(condition, message, parts=[...], hint=...)` in the program or a library helper found a design problem; a warning with `severity="warning"`, which leaves the validation summary `incomplete`; evaluation continues and the condition is returned |
 | `loop_overwrites_variable` | warning | a `for` outside the functions gives a variable set before it another value, and a later line, or a function called there, uses what the loop left in it; the message names the variable and the lines. A sum or another value the loop carries on, a variable nothing used before that it sets only in some passes or in a loop left by `break` (a search), and one that starts as `None` are meant and not told; nor is one set again before it is used |
 | `floating_part` | warning | a part touches nothing that rests on z = 0; a foot that was cut away does not rest there, and the message says so where that is not known |
+| `production_counts_alternatives` | warning | parts of more than one representation of `alternatives()` are made, so the cut list, cutting plan, hardware and quote count the same thing more than once; make one of them with `production(tags=…)`. A part that carries the tags of both is made once |
 | `production_tag_unused` | error / warning | no part carries a tag of `production(tags=…)`; an error when therefore nothing is made, a warning when another tag still makes parts |
 | `production_leaves_out_ordered_parts` | warning | bought parts (`designation`) or bars (`cut_length_mm`) carry none of the `production()` tags, so they reach no hardware list or bar schedule; `tag()` them to order them |
 | `expectation_failed` | error | a stated condition (`expect*`) does not hold; the message gives the measured and the required value, for shaped solids that overlap the volume they share |
@@ -866,11 +868,16 @@ outside it.
 | `motion_blocked` | error | a motion stated by `expect_motion()` hits another part or comes nearer to it than its clearance; the message gives both parts, `(hidden)` after one that is not shown, the position, the measured and the required value. Every part found in the way has its own row |
 | `motion_unverified` | warning | the exact solids did not settle a stated motion, with the reason; never a pass (exit code 3). Beside `motion_blocked` it says that more may be in the way than those rows name. A bought part whose STEP file is not read yet leaves every motion open that does not list it in `unchecked=`, as nobody knows whether it is in the way. So does a part fastened by a joint to the moving ones that neither moves with them nor is held by the standing side |
 | `motion_condition_invalid` | error | `expect_motion()` names no motion of the program, or a travel outside the limits of the motion |
+| `disconnected_group` | warning | the parts of a `group()` or `component()` form sets that do not touch each other; the message lists them. A joint or `grounded=True` is no contact, so it stays an issue where one of them holds the sets, but the validation summary then does not ask about it |
+| `group_contact_unverified` | warning | whether the parts of a group touch is known only from their exact solids, which were not measured |
 | `near_gap` | warning | two parts lie closer than 1 mm without touching, usually a slip of a sum; the message gives the gap, `where_mm` its place. A gap that is meant is stated with `expect_gap()`, which then checks it, or by a `joint()` of the two whose `max_gap` is at most 1 mm; a wider `max_gap` (a door across its reveal, `hinge()`) only bounds the gap from above and does not say that so small a one is meant. Stated of two members of a `component()`, it is meant in every `instance()` of it too, not between an instance and the parts around it. A part standing between two opposite walls of the other with at most about 2 mm of play in all (a pin in its bore, a panel in its groove) is a fit and not asked, whichever operation made the walls; a part near one wall only (in the corner of an angle, at one side of a large cut-out) is. What stands in the hollow of a swept, lofted, partly revolved or imported part, or in one `shell()` left in a part shaped before it, is asked too, also where it fits, as the program does not know those walls; in a hole or cut-out made in such a part it is a fit as in any other; past the first 100 pairs one issue says more were left out |
 | `near_gap_unverified` | warning | the boxes of two parts lie that close or meet, but a part is not its box and the exact solids gave no distance; while the exact check is open, boxes that meet are left to its state and `collision_unverified` |
-| `loads_unverified` | warning | `area_load()`, `self_weight()` or `timber_design()` is declared, but no member is checked with it: the program has no `load_path()`, no part is a member of it, no part carries a tag of the load, or every part it is on stands on edge; never a pass (exit code 3) |
+| `loads_unverified` | warning | `area_load()`, `self_weight()` or `timber_design()` is declared, but no member is checked with it: the program has no `load_path()`, no part is a member of it, no part carries a tag of the load, or every part it is on stands on edge; or no part carries a tag of `load_path(only=…)`; never a pass (exit code 3) |
 | `own_weight_uncounted` | warning | the own weight of `load_path()` members, or of parts whose weight comes down on one or that rest on nothing and touch, nearly meet or hang from one, also through other parts, is in no `self_weight()`: what they load is `not_verified`, never a pass (exit code 3), though a member that fails without it still fails. Name their tags in `self_weight()`, or say with `weight_left_out()` why it is not counted |
-| `load_tag_unused` | warning | no part carries one tag of an `area_load()` or `self_weight()`, while another tag still loads parts |
+| `load_tag_unused` | warning | no part carries one tag of an `area_load()`, `self_weight()` or `load_path(only=…)`, while another tag of it is carried: the load is on fewer parts, or fewer members are checked, than the program says; never a pass (exit code 3), though a member that fails all the same still fails. Correct the tag, or leave it out of the call. A load of zero is not asked |
+| `area_load_edge_on` | warning | a part an `area_load()` is on stands on edge, or slopes more than 60 degrees, so it takes none of the load and what it rests on is checked without it; never a pass (exit code 3), though a member that fails all the same still fails. Lay the part flat, put the load on the part that carries it, or, if it is meant to take none, leave its tag out of `on` or give it another tag. A load of zero is not asked |
+| `fastener_off_contact` | warning | a point of `fasteners=` of a `joint()` that fastens lies away from where its two parts touch, so that fastener holds nothing; never a pass (exit code 3). Give the points where the parts touch, or move the parts there; a point in the hole drilled for the fastener is where they touch. The fasteners of hardware (a hinge, an angle bracket, a hanger) and of a kind the catalogue does not know may lie beside the contact: they are told only where they lie in neither part, and brace no `load_path()` member from there |
+| `declared_bracing_ignored` | warning | a `brace()` or `diaphragm()` holds nothing of a member, or not the edge it declares; the message says why. Never a pass (exit code 3), though a member that fails all the same still fails. Put it right as the hint says, or leave the declaration out |
 | `snap_fit_failed` | error | a `snap_fit()` tongue is strained more than its plastic allows, or past its elongation at break, when it is snapped in or opened; the message gives both values. An estimate, not a test |
 | `snap_fit_not_evaluated` | warning | a `snap_fit()` tongue was not judged: its plastic is unknown, `layers=` is missing or lies aslant to the tongue, or its section cannot be read from the part; never a pass (exit code 3) |
 | `import_unread` | warning | a bought part's STEP file is not read yet, so the part is a point: what it touches, where it collides and what it weighs are not checked; check or apply the program from its file |
@@ -912,6 +919,41 @@ and the ranges of it that were checked.
 A measured `near_gap` leaves the summary `incomplete` until the gap is closed or
 stated as meant; `validation.near_gaps` counts them and gives the first pairs
 with the gap, the limit and the place. The issue stays a warning and blocks no edit.
+So does a `floating_part`, until the part touches or is joined to one that is held, or
+`grounded=True` states that it is: `validation.floating_parts` counts them and gives the
+first with the place and, where one is within 20 mm, the nearest held part and the gap to it.
+Without `floor()` and with no part grounded or standing on z = 0 nothing looks for floating
+parts: `not_assessed` then lists `floating_parts`, which says what turns the check on.
+So does a `disconnected_group`, until its parts touch, a `joint()` whose `max_gap` covers the gap
+or a condition such as `expect_gap()` states that they are apart, or the group is
+`kind="logical"`: `validation.disconnected_groups` counts them and gives the first with the
+separate sets of parts and the place. Lines of a drawing in a group are not asked.
+So does a wall under 3 mm at a hole (`hole_wall_too_thin`, `opposing_holes_wall_too_thin`) of a
+part no `workshop(min_wall=…)` is declared for, until it is thicker, a `min_wall` it keeps is
+declared, or `accept_limit()` states it as meant: `validation.thin_walls` counts them and gives
+the first with the measured value, the limit and the place.
+So do parts of `alternatives()` made more than once (`production_counts_alternatives`), until
+`production(tags=…)` names the one that is made, and a tag of `production()` no part carries
+(`production_tag_unused`): `validation.production` gives them as `counted_twice` and
+`unused_tags`, with the parts and what to write. Bought parts and bars `production()` leaves out
+may be meant, so its `not_ordered` names them and they leave the summary as it is.
+So does a warning of `check(..., severity="warning")`, in the program itself or in a library
+helper (a header `buildup()` was given no depth for, sheet joints with nothing under them, a
+dovetail of `arunda()` no export cuts), until the condition holds: `validation.program_warnings`
+counts them and gives the first with the parts and what to change or state.
+So does a `loop_overwrites_variable`, until the loop uses a name of its own or the variable is
+set again after it: `validation.overwritten_variables` counts them and gives the first.
+So does a value in `overrides` under a name the program has no `param()` of, misspelled or kept
+from before the `param()` was renamed, since the model is built without it:
+`validation.unused_overrides` counts them and gives the first with the parameter each likely means.
+Apply again with `overrides` that name only its parameters; they replace the stored ones.
+So does a fastener a `joint()` names where its two parts do not touch (`fastener_off_contact`),
+with or without `load_path()`: `validation.stray_fasteners` counts them and gives the first joints
+with the parts and the points, and `joints_and_holes` is `incomplete`.
+In a program with `stock()`, `validation.cutting` says `passed`, `failed` or `incomplete`
+and gives the first pieces that fit no declared stock (`unplaced`), each with the reason and,
+for a bar, the measured length and the longest stock. A plan that cuts one thing more than once
+is `incomplete` (exit code 3), and `counted_twice` names the parts.
 In a program with `snap_fit()`, `validation.snap_fit` says `passed`, `failed` or
 `incomplete`, names the tongues that fail with the plastics they would hold in,
 and those not evaluated with what each misses; report section `snap_fit` has the
@@ -925,7 +967,13 @@ computed, the summary is `incomplete`, and `validation.load_capacity` names in
 `joints_open` the joints left `not_verified` with what each misses. So do
 `area_load()`, `self_weight()` and `timber_design()` without a `load_path()` member:
 `uncalculated` there names the calls, what is missing and a hint. A load on no part
-(a misspelled tag) is listed there too, also when the members pass without it.
+(a misspelled tag) is listed there too, also when the members pass without it, and a
+`load_path()` none of whose `only` tags is carried. `tags_unused` there names each call with one
+tag of several that no part carries, that tag, the others and a hint (`load_tag_unused`).
+`edge_on` there counts the parts standing on edge that take none of an area load on them and gives
+the first with the loads, and a hint (`area_load_edge_on`).
+`ignored_bracing` there counts the `brace()` and `diaphragm()` declarations that hold nothing and
+gives the first with the parts, why and a hint (`declared_bracing_ignored`).
 `own_weight_uncounted` there counts and names the members and the parts resting on them, or resting on
 nothing and touching, nearly meeting or hanging from them, also through other parts, whose own
 weight is in no `self_weight()`, which leaves it `incomplete` (what only shows a member in other

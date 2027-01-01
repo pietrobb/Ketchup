@@ -35,6 +35,18 @@ impl ProgramModel {
         }
         grounded
     }
+
+    /// Whether the checks look for parts that float: with no `floor()` and no
+    /// part that is grounded or may stand on z = 0 there is nothing to look from.
+    #[must_use]
+    pub fn looks_for_floating_parts(&self) -> bool {
+        let grounded = self.grounded_parts();
+        self.floor_z_mm.is_some()
+            || self.parts.iter().any(|part| {
+                grounded.contains(&part.name)
+                    || crate::load_path::on_floor(part, 0.0) != Some(false)
+            })
+    }
 }
 
 #[starlark_module]

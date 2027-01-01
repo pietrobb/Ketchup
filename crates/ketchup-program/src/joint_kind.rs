@@ -221,6 +221,56 @@ pub const SLIDING_JOINT_KINDS: &[&str] = &[
     "schubladenauszug",
 ];
 
+/// Kinds of [`FASTENING_JOINT_KINDS`] whose hardware lies on the parts and is fixed
+/// beside where they touch (a hinge cup, the legs of an angle bracket), not through it.
+const HARDWARE_JOINT_KINDS: &[&str] = &[
+    // English
+    "hanger",
+    "joist hanger",
+    "connector",
+    "bracket",
+    "angle",
+    "angle bracket",
+    "plate",
+    "nail plate",
+    "strap",
+    "tie",
+    "rafter tie",
+    "anchor",
+    "hold down",
+    "holddown",
+    "cam",
+    "cam lock",
+    "hinge",
+    "rod holder",
+    "rod support",
+    // Slovak
+    "spojka",
+    "krokvová spojka",
+    "trámová botka",
+    "botka",
+    "uholník",
+    "kotva",
+    "styčníková doska",
+    "pánt",
+    "držiak tyče",
+    // Czech
+    "úhelník",
+    "styčníková deska",
+    "pant",
+    "držák tyče",
+    // German
+    "verbinder",
+    "balkenschuh",
+    "sparrenpfettenanker",
+    "winkel",
+    "winkelverbinder",
+    "lochblech",
+    "anker",
+    "scharnier",
+    "stangenhalter",
+];
+
 /// `kind` as the catalogues write it: in lower case, its words apart by one
 /// space, `_` and `-` read as spaces ("Hold_Down" is "hold down").
 #[must_use]
@@ -342,6 +392,18 @@ pub fn fastening(kind: &str) -> JointFastening {
     }
 }
 
+/// Whether the fasteners of a joint of `kind` may lie beside where its parts touch:
+/// those of hardware, and of a kind the catalogue does not know.
+#[must_use]
+pub(crate) fn holds_beside_contact(kind: &str) -> bool {
+    let normalized = normalized(kind);
+    fastening(kind) == JointFastening::Unknown
+        || HARDWARE_JOINT_KINDS.iter().any(|entry| {
+            (normalized.strip_prefix(entry))
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -360,6 +422,20 @@ mod tests {
                     assert!(!other.contains(kind), "{kind}");
                 }
             }
+        }
+    }
+
+    /// Review run 2059: a hinge cup lies beside the contact, a screw in it.
+    #[test]
+    fn only_hardware_and_unknown_kinds_hold_beside_the_contact() {
+        for kind in HARDWARE_JOINT_KINDS {
+            assert!(FASTENING_JOINT_KINDS.contains(kind), "{kind}");
+        }
+        for kind in ["hinge", "Angle_Bracket left", "pánt", "Winkel 90", "mount"] {
+            assert!(holds_beside_contact(kind), "{kind}");
+        }
+        for kind in ["screw", "vrut 6x120", "dowel 8", "shelf pins", "tenon"] {
+            assert!(!holds_beside_contact(kind), "{kind}");
         }
     }
 

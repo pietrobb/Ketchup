@@ -86,6 +86,12 @@ fn an_arunda_dovetail_that_no_export_cuts_is_a_warning() {
     assert_eq!(not_cut.severity, ketchup_program::Severity::Warning);
     assert!(not_cut.message.contains("BTLx"), "{}", not_cut.message);
     assert_eq!(not_cut.parts, ["joist", "header"]);
+    // Stated as routed in the workshop, it is the same rated joint without the warning.
+    let routed = self::report(&format!(
+        "{FRAME}arunda(joist, header, \"50 B\", routed_by_hand = True)\n"
+    ));
+    assert_eq!(routed.issues, []);
+    assert_eq!(routed.joints, report.joints);
     assert!(
         rejected(&format!(
             "{FRAME}check(False, \"x\", parts = [joist], hint = \"y\", severity = \"note\")\n"
