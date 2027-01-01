@@ -876,6 +876,8 @@ outside it.
 | `own_weight_uncounted` | warning | the own weight of `load_path()` members, or of parts whose weight comes down on one or that rest on nothing and touch, nearly meet or hang from one, also through other parts, is in no `self_weight()`: what they load is `not_verified`, never a pass (exit code 3), though a member that fails without it still fails. Name their tags in `self_weight()`, or say with `weight_left_out()` why it is not counted |
 | `load_tag_unused` | warning | no part carries one tag of an `area_load()`, `self_weight()` or `load_path(only=…)`, while another tag of it is carried: the load is on fewer parts, or fewer members are checked, than the program says; never a pass (exit code 3), though a member that fails all the same still fails. Correct the tag, or leave it out of the call. A load of zero is not asked |
 | `area_load_edge_on` | warning | a part an `area_load()` is on stands on edge, or slopes more than 60 degrees, so it takes none of the load and what it rests on is checked without it; never a pass (exit code 3), though a member that fails all the same still fails. Lay the part flat, put the load on the part that carries it, or, if it is meant to take none, leave its tag out of `on` or give it another tag. A load of zero is not asked |
+| `fastener_off_contact` | warning | a point of `fasteners=` of a `joint()` that fastens lies away from where its two parts touch, so that fastener holds nothing; never a pass (exit code 3). Give the points where the parts touch, or move the parts there; a point in the hole drilled for the fastener is where they touch. The fasteners of hardware (a hinge, an angle bracket, a hanger) and of a kind the catalogue does not know may lie beside the contact: without a member they brace they are told only where they lie in neither part |
+| `declared_bracing_ignored` | warning | a `brace()` or `diaphragm()` holds nothing of a member, or not the edge it declares; the message says why. Never a pass (exit code 3), though a member that fails all the same still fails. Put it right as the hint says, or leave the declaration out |
 | `snap_fit_failed` | error | a `snap_fit()` tongue is strained more than its plastic allows, or past its elongation at break, when it is snapped in or opened; the message gives both values. An estimate, not a test |
 | `snap_fit_not_evaluated` | warning | a `snap_fit()` tongue was not judged: its plastic is unknown, `layers=` is missing or lies aslant to the tongue, or its section cannot be read from the part; never a pass (exit code 3) |
 | `import_unread` | warning | a bought part's STEP file is not read yet, so the part is a point: what it touches, where it collides and what it weighs are not checked; check or apply the program from its file |
@@ -945,6 +947,9 @@ So does a value in `overrides` under a name the program has no `param()` of, mis
 from before the `param()` was renamed, since the model is built without it:
 `validation.unused_overrides` counts them and gives the first with the parameter each likely means.
 Apply again with `overrides` that name only its parameters; they replace the stored ones.
+So does a fastener a `joint()` names where its two parts do not touch (`fastener_off_contact`),
+with or without `load_path()`: `validation.stray_fasteners` counts them and gives the first joints
+with the parts and the points, and `joints_and_holes` is `incomplete`.
 In a program with `stock()`, `validation.cutting` says `passed`, `failed` or `incomplete`
 and gives the first pieces that fit no declared stock (`unplaced`), each with the reason and,
 for a bar, the measured length and the longest stock. A plan that cuts one thing more than once
@@ -967,6 +972,8 @@ computed, the summary is `incomplete`, and `validation.load_capacity` names in
 tag of several that no part carries, that tag, the others and a hint (`load_tag_unused`).
 `edge_on` there counts the parts standing on edge that take none of an area load on them and gives
 the first with the loads, and a hint (`area_load_edge_on`).
+`ignored_bracing` there counts the `brace()` and `diaphragm()` declarations that hold nothing and
+gives the first with the parts, why and a hint (`declared_bracing_ignored`).
 `own_weight_uncounted` there counts and names the members and the parts resting on them, or resting on
 nothing and touching, nearly meeting or hanging from them, also through other parts, whose own
 weight is in no `self_weight()`, which leaves it `incomplete` (what only shows a member in other

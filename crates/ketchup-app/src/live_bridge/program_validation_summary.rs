@@ -51,6 +51,40 @@ fn edge_on(report: &Report) -> Value {
     })
 }
 
+/// The declared braces and diaphragms that hold nothing of a member, each with why;
+/// null without one. A member may pass without them, yet not as the program says.
+fn ignored_bracing(report: &Report) -> Value {
+    let ignored = &report.loads.ignored_bracing;
+    if ignored.is_empty() {
+        return Value::Null;
+    }
+    json!({
+        "count": ignored.len(),
+        "declarations": ignored.iter().take(8).map(|one| json!({
+            "parts": one.parts.iter().take(8).collect::<Vec<_>>(),
+            "found": one.reason, "hint": one.hint,
+        })).collect::<Vec<_>>(),
+    })
+}
+
+/// The fasteners joints name where their parts do not touch, which hold nothing;
+/// null without one.
+fn stray_fasteners(report: &Report) -> Value {
+    let stray = &report.loads.stray_fasteners;
+    if stray.is_empty() {
+        return Value::Null;
+    }
+    json!({
+        "state": "incomplete",
+        "count": stray.iter().map(|joint| joint.at_mm.len()).sum::<usize>(),
+        "joints": stray.iter().take(8).map(|joint| json!({
+            "parts": joint.parts, "count": joint.at_mm.len(),
+            "at_mm": joint.at_mm.iter().take(8).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
+        "hint": "These fasteners hold nothing. Give fasteners=[...] of the joint at points where its two parts touch, or move the parts so that they touch there.",
+    })
+}
+
 /// Whether the tools of `workshop()` were checked against every made part, and
 /// under `walls` the parts whose walls no `min_wall` was given for and the edge
 /// finishes the walls were not measured to. A check that did not run, or has
@@ -505,6 +539,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
     let program_warnings = program_warnings(model);
     let overwritten_variables = overwritten_variables(report);
     let unused_overrides = unused_overrides(report);
+    let stray_fasteners = stray_fasteners(report);
     let cutting = cutting_summary(report);
     let distances = exact.map(|value| &value["distance_measurements_state"]);
     let distance_incomplete = distances.is_some_and(|value| value == "incomplete");
@@ -558,14 +593,17 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
     let (uncalculated, tags_unused) = (&report.loads.uncalculated, &report.loads.tags_unused);
     // As in Report::statics(): a bearing joint or a declared load asks for the
     // check without members, and a load on no part, on fewer than it names, or
-    // on one that takes none of it, leaves it open with them.
+    // on one that takes none of it, and bracing that holds nothing leave it open
+    // with them.
     let edge_on = edge_on(report);
+    let ignored_bracing = ignored_bracing(report);
     let load_capacity = if report.design.is_empty()
         && report.joints.is_empty()
         && report.loads.unassigned.is_empty()
         && uncalculated.is_empty()
         && tags_unused.is_empty()
         && edge_on.is_null()
+        && ignored_bracing.is_null()
     {
         not_assessed.insert(0, "load_capacity");
         Value::Null
@@ -592,6 +630,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
             || !uncalculated.is_empty()
             || !tags_unused.is_empty()
             || !edge_on.is_null()
+            || !ignored_bracing.is_null()
         {
             "incomplete"
         } else {
@@ -612,6 +651,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
             "uncalculated": uncalculated,
             "tags_unused": tags_unused,
             "edge_on": edge_on,
+            "ignored_bracing": ignored_bracing,
             "own_weight_uncounted": &report.loads.own_weight.uncounted,
             "own_weight_left_out": &report.loads.own_weight.left_out
         })
@@ -637,6 +677,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
         || !program_warnings.is_null()
         || !overwritten_variables.is_null()
         || !unused_overrides.is_null()
+        || !stray_fasteners.is_null()
         || distance_incomplete
         || tools_open
         || cutting["state"] == "incomplete"
@@ -670,7 +711,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
             "scope": "program_parts_and_requested_exact_pairs"
         },
         "joints_and_holes": {
-            "state": if report.checks_pending() { "pending" } else if has(ketchup_program::HOLE_UNVERIFIED) || has(ketchup_program::JOINT_UNVERIFIED) { "incomplete" } else { "checked" },
+            "state": if report.checks_pending() { "pending" } else if has(ketchup_program::HOLE_UNVERIFIED) || has(ketchup_program::JOINT_UNVERIFIED) || !stray_fasteners.is_null() { "incomplete" } else { "checked" },
             "method": "declared_geometry_rules",
             "joints": model.joints.len(), "holes": holes,
             "scope": "declared_joints_and_machining_only",
@@ -688,6 +729,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
         "program_warnings": program_warnings,
         "overwritten_variables": overwritten_variables,
         "unused_overrides": unused_overrides,
+        "stray_fasteners": stray_fasteners,
         "not_assessed": not_assessed
     });
     name_unchecked_travel(&mut summary, model, None);
@@ -2453,6 +2495,193 @@ box('pad b', (300, 60, {high}), at = (1850, 3000, 2100), material = 'C24', tags 
         // What fails without the lost load fails.
         let (failed, code, _) = summarized(2000.0, both, 80);
         assert_eq!((&failed["state"], code), (&json!("failed"), 1));
+    }
+
+    /// Review run 2059: a screw where its two parts do not touch holds nothing, as
+    /// the list of issues said where there was a load path, and the program passed.
+    #[test]
+    fn a_fastener_that_holds_nothing_is_no_pass_and_is_named() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let summarized = |source: &str| {
+            let (evaluated, mut report) =
+                ketchup_program::run("screws.star", source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{source} {:?}", report.issues);
+            let said = summary(&report, &evaluated.model, Some(&exact));
+            // A list cut short does not hide it, nor does the program worker's reply,
+            // the report before the exact check or that check.
+            let short = summary(&report.first(0, 0), &evaluated.model, Some(&exact));
+            assert_eq!(short["stray_fasteners"], said["stray_fasteners"]);
+            assert_eq!(short["load_capacity"], said["load_capacity"]);
+            let sent = serde_json::to_string(&report).unwrap();
+            let sent: Report = serde_json::from_str(&sent).unwrap();
+            assert_eq!(sent.loads.stray_fasteners, report.loads.stray_fasteners);
+            let before = ketchup_program::report_before_exact(&evaluated);
+            assert_eq!(before.loads, report.loads);
+            let issues = report.issues.clone();
+            report.apply_refined(ketchup_program::refine(
+                &evaluated.model,
+                &ketchup_program::ExactShapes::default(),
+            ));
+            assert_eq!(report.issues, issues);
+            let kinds = issues.iter().map(|issue| issue.kind).collect::<Vec<_>>();
+            (said, report.exit_code(), kinds)
+        };
+        let passes = |source: &str| {
+            let (said, code, kinds) = summarized(source);
+            assert_eq!(kinds, Vec::<&str>::new(), "{source}");
+            assert_eq!(
+                (&said["state"], code),
+                (&json!("passed"), 0),
+                "{source} {said:#}"
+            );
+            assert_eq!(said["stray_fasteners"], Value::Null);
+            assert_eq!(said["joints_and_holes"]["state"], "checked");
+        };
+        let beam = "load_path(only = ['frame'], carriers = ['deck'])
+area_load('live', kind = 'imposed', kn_m2 = 3.0, on = ['deck'], source = 'test')
+timber_design({'C24': 'C24'})
+self_weight(['frame', 'deck'])
+box('post a', (100, 100, 2000), material = 'C24', grounded = True)
+box('post b', (100, 100, 2000), at = (3900, 0, 0), material = 'C24', grounded = True)
+box('beam', (4000, 100, 200), at = (0, 0, 2000), material = 'C24', tags = ['frame'])
+box('deck', (4000, 600, 20), at = (0, -250, 2200), material = 'OSB 3', tags = ['deck'])
+";
+        let boxes = "box('beam', (100, 100, 20), grounded = True)
+box('post a', (100, 100, 20), at = (0, 0, 20), grounded = True)
+";
+        let joint = |kind: &str, points: &str| {
+            format!("joint('beam', 'post a', kind = '{kind}', fasteners = [{points}])")
+        };
+        for (program, good) in [(beam, "(50, 50, 2000)"), (boxes, "(50, 50, 20)")] {
+            passes(&format!("{program}{}", joint("screw", good)));
+            let strays = joint("screw", &format!("{good}, (50, -5000, 0), (50, -6000, 0)"));
+            let (open, code, kinds) = summarized(&format!("{program}{strays}"));
+            assert_eq!(
+                (&open["state"], code),
+                (&json!("incomplete"), 3),
+                "{open:#}"
+            );
+            assert_eq!(kinds, [ketchup_program::loads::FASTENER_OFF_CONTACT]);
+            assert_eq!(open["joints_and_holes"]["state"], "incomplete");
+            let stray = &open["stray_fasteners"];
+            assert_eq!(
+                (&stray["count"], &stray["joints"]),
+                (
+                    &json!(2),
+                    &json!([{"parts": ["beam", "post a"], "count": 2,
+                        "at_mm": [[50.0, -5000.0, 0.0], [50.0, -6000.0, 0.0]]}])
+                )
+            );
+            assert!(stray["hint"].as_str().unwrap().contains("fasteners=[...]"));
+        }
+        // The member passes without it, which is told apart.
+        let (open, ..) = summarized(&format!("{beam}{}", joint("screw", "(50, -5000, 0)")));
+        assert_eq!(open["load_capacity"]["state"], "passed");
+
+        // Beside the contact a screw misses the other part; an angle bracket does not,
+        // and only in neither part does it hold nothing.
+        let apart = "box('beam', (400, 100, 20), grounded = True)
+box('post a', (100, 100, 20), at = (0, 0, 20), grounded = True)
+";
+        passes(&format!("{apart}{}", joint("bracket", "(150, 50, 20)")));
+        for (kind, at) in [("screw", "(150, 50, 20)"), ("bracket", "(150, 50, 300)")] {
+            let (open, code, _) = summarized(&format!("{apart}{}", joint(kind, at)));
+            assert_eq!((&open["state"], code), (&json!("incomplete"), 3), "{kind}");
+        }
+
+        // Across a gap its joint allows, and a joint that fastens nothing.
+        let gap = "box('beam', (100, 100, 20), grounded = True)
+box('post a', (100, 100, 20), at = (0, 0, 24), grounded = True)
+joint('beam', 'post a', kind = 'dowel', max_gap = 4, fasteners = [(50, 50, 22)])";
+        passes(gap);
+        passes(&format!("{boxes}{}", joint("contact", "(50, -5000, 0)")));
+
+        // A dowel in the bores drilled for it.
+        let (said, _, kinds) = summarized(
+            "a = box('a', (18, 400, 600), grounded = True)
+b = box('b', (500, 400, 18), at = (18, 0, 300), grounded = True)
+dowels(a, b)",
+        );
+        assert!(
+            !kinds.contains(&ketchup_program::loads::FASTENER_OFF_CONTACT),
+            "{said:#}"
+        );
+        assert_eq!(said["stray_fasteners"], Value::Null);
+
+        // Every hinge the library hangs, inset across a reveal and laid on the edge.
+        for (x, y, width) in [(20, 0, 400), (2, -18, 400), (0, -18, 400)] {
+            let hung = format!(
+                "side = box('side', (18, 500, 700), grounded = True)
+door = box('door', ({width}, 18, 696), at = ({x}, {y}, 2))
+hinge(door, side)"
+            );
+            let (said, _, kinds) = summarized(&hung);
+            assert!(
+                !kinds.contains(&ketchup_program::loads::FASTENER_OFF_CONTACT),
+                "{hung} {said:#}"
+            );
+            assert_eq!(said["stray_fasteners"], Value::Null);
+        }
+    }
+
+    /// Review run 2059: bracing the program declares and that holds nothing was told
+    /// only in the list of issues, and a beam that passes without it passed.
+    #[test]
+    fn declared_bracing_that_holds_nothing_is_no_pass_and_is_named() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let summarized = |kn_m2: f64, declared: &str| {
+            let source = format!(
+                "load_path(only = ['frame'], carriers = ['deck'])
+area_load('live', kind = 'imposed', kn_m2 = {kn_m2:?}, on = ['deck'], source = 'test')
+timber_design({{'C24': 'C24'}})
+self_weight(['frame', 'deck'])
+box('post a', (100, 100, 2000), material = 'C24', grounded = True)
+box('post b', (100, 100, 2000), at = (3900, 0, 0), material = 'C24', grounded = True)
+box('beam', (4000, 100, 200), at = (0, 0, 2000), material = 'C24', tags = ['frame'])
+box('deck', (4000, 600, 20), at = (0, -250, 2200), material = 'OSB 3', tags = ['deck'])
+{declared}"
+            );
+            let (evaluated, report) =
+                ketchup_program::run("braced.star", &source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.issues);
+            let said = summary(&report, &evaluated.model, Some(&exact));
+            let short = summary(&report.first(0, 0), &evaluated.model, Some(&exact));
+            assert_eq!(short["load_capacity"], said["load_capacity"]);
+            (said, report.exit_code())
+        };
+        for declared in [
+            "brace(['beam'], by = ['post a'], edge = 'top')",
+            "diaphragm(['deck'], anchored_to = ['post a'])",
+        ] {
+            let (open, code) = summarized(3.0, declared);
+            assert_eq!(
+                (&open["state"], code),
+                (&json!("incomplete"), 3),
+                "{declared} {open:#}"
+            );
+            let loads = &open["load_capacity"];
+            assert_eq!(
+                (&loads["state"], &loads["fail"], &loads["not_verified"]),
+                (&json!("incomplete"), &json!(0), &json!(0))
+            );
+            let ignored = &loads["ignored_bracing"];
+            assert_eq!(ignored["count"], 1, "{ignored:#}");
+            let told = &ignored["declarations"][0];
+            for said in ["found", "hint"] {
+                assert!(!told[said].as_str().unwrap().is_empty(), "{told:#}");
+            }
+            assert!(!told["parts"].as_array().unwrap().is_empty());
+            // What fails all the same fails.
+            let (failed, code) = summarized(30.0, declared);
+            assert_eq!((&failed["state"], code), (&json!("failed"), 1));
+        }
+        let (passed, code) = summarized(3.0, "");
+        assert_eq!(
+            (&passed["state"], code),
+            (&json!("passed"), 0),
+            "{passed:#}"
+        );
+        assert_eq!(passed["load_capacity"]["ignored_bracing"], Value::Null);
     }
 
     /// Review run 1790: a beam that its own weight takes over the limit passed

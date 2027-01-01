@@ -1048,6 +1048,8 @@ def boss(part, face, profile, height, name = "boss", keep = [], title = None, no
 #@topic joinery: Joints, dowels and hardware
 #
 #   joint(a, b, kind=, fasteners=, fastener=, volume=, max_gap=0, name=, links=[])
+#     fasteners=[(x, y, z), ...]: world points where a and b touch; one elsewhere holds
+#     nothing (fastener_off_contact) and the validation stays incomplete.
 #     links=[joint_link([hole_result, ...], hardware=[physical_part, ...])]
 #     explicitly owns operations by (part, id); no ownership is inferred from position.
 #     For named pockets/booleans use struct(part=part, id=operation_name).

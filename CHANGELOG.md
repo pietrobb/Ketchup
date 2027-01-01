@@ -54,6 +54,13 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   the default, and a beam could pass for a load nobody asked for. Now the summary is `incomplete`,
   and `unused_overrides` names the value and the parameter it likely means. Until now it was only
   listed in the report. It blocks no edit.
+- A screw, dowel or other fastener that a `joint()` names where its two parts do not touch no longer
+  passes the validation: it holds nothing, so the summary is `incomplete`, `stray_fasteners` names
+  the parts and the points, and `ketchup-program check` exits 3. Until now it was only a warning in
+  the list of issues, and nothing at all without `load_path()`. The same holds for a `brace()` or
+  `diaphragm()` that holds nothing (`ignored_bracing`). None of these blocks an edit.
+- A screw or dowel in the hole drilled for it is no longer told as lying away from where the parts
+  touch, and braces a member there.
 - A part standing in a free space is no longer told as put right by an edit that only moves or turns
   the space off it. The answer gives where the space was and is, and that no part moved with it.
   Moved together with the stair or the stove it serves, it still tells the part as put right.

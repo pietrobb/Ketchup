@@ -1138,6 +1138,34 @@ fn fasteners_away_from_where_the_parts_touch_hold_nothing_and_are_reported() {
     }
 }
 
+/// Review run 2059: the hole drilled for a screw is cut out of where the parts
+/// touch, so the screw in it was told as away from there and braced nothing.
+#[test]
+fn a_screw_in_the_hole_drilled_for_it_holds_and_one_beside_the_contact_does_not() {
+    let drilled = |x: i32| {
+        let source = one_batten(
+            &format!(", fasteners = [({x}, 40, 2400)]"),
+            ", fasteners = [(525, 1050, 2400)]",
+        );
+        report(
+            &format!(
+                "{source}hole(\"batten\", \"z-\", world = (525, 40, 2400), diameter = 6, depth = 40)
+hole(\"beam\", \"z+\", world = (525, 40, 2400), diameter = 4, depth = 60)
+hole(\"beam\", \"z+\", world = (600, 40, 2400), diameter = 4, depth = 60)
+"
+            ),
+            &[],
+        )
+    };
+    let held = drilled(525);
+    assert_eq!(stray_fastener_parts(&held), Vec::<Vec<String>>::new());
+    assert_eq!(braced_by(&held), [("batten".to_owned(), 525.0, 525.0)]);
+    // A hole of its own brings no screw over the contact.
+    let beside = drilled(600);
+    assert_eq!(stray_fastener_parts(&beside), [["batten", "beam"]]);
+    assert_eq!(braced_by(&beside), Vec::new());
+}
+
 /// PG-180 (review 2026-11-06): a bearing joint's own fastener points became
 /// the contact they were checked against. The batten at x = 500 joined to the
 /// beam and the wall by bearing joints naming screws every 300 mm along both

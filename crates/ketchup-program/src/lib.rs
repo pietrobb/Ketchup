@@ -218,8 +218,9 @@ pub enum Statics {
     /// Some member or joint fails.
     Failed,
     /// None fails, but some member or joint is not verified, some load
-    /// reaches no member, no member is checked with what is declared, or no
-    /// part carries a tag of a load or of `load_path()`.
+    /// reaches no member, no member is checked with what is declared, no
+    /// part carries a tag of a load or of `load_path()`, or a declared brace
+    /// or diaphragm holds nothing.
     NotVerified,
 }
 
@@ -279,6 +280,7 @@ impl Report {
             || !self.loads.uncalculated.is_empty()
             || !self.loads.tags_unused.is_empty()
             || !self.loads.edge_on.is_empty()
+            || !self.loads.ignored_bracing.is_empty()
         {
             verdict = Statics::NotVerified;
         }
@@ -296,7 +298,8 @@ impl Report {
     /// So does a condition the program states that nothing settled (review run
     /// 1816: a motion straight into another part exited 0 without the solids),
     /// the `max_gap` of a joint (review run 1851) and a free space (review run
-    /// 1855) among them, and a `snap_fit()` tongue that is not evaluated. What
+    /// 1855) among them, a fastener a joint names where it holds nothing (review
+    /// run 2059), and a `snap_fit()` tongue that is not evaluated. What
     /// the program does not state but every program is checked for (collisions,
     /// near gaps, holes) stays a warning.
     /// Machining that misses a limit of `workshop()` exits 1, machining not
@@ -342,7 +345,13 @@ impl Report {
             _ if !self.unused_overrides.is_empty() => 2,
             (false, _) | (_, Statics::Failed) => 1,
             (true, Statics::NotVerified) => 3,
-            _ if thermal_unverified || self.snap_fit.unverified() || open => 3,
+            _ if thermal_unverified
+                || self.snap_fit.unverified()
+                || !self.loads.stray_fasteners.is_empty()
+                || open =>
+            {
+                3
+            }
             _ => 0,
         }
     }
