@@ -6,7 +6,7 @@ use super::{Looked, Why};
 use crate::Report;
 use crate::loads::{
     ANCHORAGE_SMALL, AREA_LOAD_EDGE_ON, LOAD_UNASSIGNED, OWN_WEIGHT_UNCOUNTED, SELF_WEIGHT,
-    STRENGTH_CLASSES, area_load,
+    STRENGTH_CLASSES, area_load, load_path,
 };
 use crate::model::{Part, ProgramModel};
 use crate::validate::Issue;
@@ -42,10 +42,10 @@ impl fmt::Display for NotLoaded {
     }
 }
 
-/// A call that declares a load or strength classes.
+/// A call that declares a load, its members or strength classes.
 #[derive(Clone, Debug, PartialEq)]
 struct Call {
-    /// Of an area load.
+    /// Of an area load or a load path, which may be called otherwise.
     kind: Option<String>,
     /// The parts it is about.
     on: BTreeSet<String>,
@@ -79,6 +79,13 @@ fn calls(model: &ProgramModel) -> BTreeMap<String, Call> {
             (area_load(&load.name), call)
         })
         .collect();
+    for path in &model.load_paths {
+        let call = calls.entry(load_path(path)).or_insert_with(|| Call {
+            kind: Some("load_path".to_owned()),
+            on: BTreeSet::new(),
+        });
+        call.on.extend(on(&|part| path.member(part)));
+    }
     if !model.weight_scope.is_empty() {
         let on = on(&|part| !part.tags.is_disjoint(&model.weight_scope));
         calls.insert(SELF_WEIGHT.to_owned(), Call { kind: None, on });

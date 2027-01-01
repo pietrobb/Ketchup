@@ -3806,6 +3806,8 @@ def _opening_in(name, o, origin, along, up, out, depth, length, top_v):
 #   snow_load(sk, pitch, exposure=1.0, thermal=1.0) -> mu1 * Ce * Ct * sk in kN/m², or None
 #     when sk is None or 0 (the site's characteristic snow load on the ground, from the
 #     national annex map, is not given).
+#   A tag of self_weight(), area_load() or load_path(only=) that no part carries (a
+#     misspelling) leaves the check not_verified (load_tag_unused, loads_unverified).
 #   site(country, municipality=None, altitude=None, snow_zone=None, sk=None, source=None)
 #     -> struct(country, sk, source, altitude): the one building site, "SK" or "CZ".
 #     CZ: snow_zone "I"-"VII" (or 1-7) gives sk from the ČSN EN 1991-1-3 national annex

@@ -151,7 +151,8 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
             .transpose()?
             .unwrap_or_default();
         let path = crate::load_path::LoadPath {
-            name: text(name, "load_path name")?.unwrap_or_else(|| "load path".to_owned()),
+            name: text(name, "load_path name")?
+                .unwrap_or_else(|| crate::load_path::DEFAULT_NAME.to_owned()),
             only_tags: given(only)
                 .map(|value| tag_names(value, heap))
                 .transpose()?

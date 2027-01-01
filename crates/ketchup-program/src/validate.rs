@@ -1640,7 +1640,6 @@ pub(crate) fn validate_with_faces<'a>(
     unread_imports(model, &mut issues);
     params(model, &mut issues);
     production(model, &mut issues);
-    crate::loads::unused_tags(model, &mut issues);
     crate::motion::issues(model, &mut issues);
     collisions(model, exact, &mut issues);
     crate::near_gap::issues(model, exact, &mut issues);

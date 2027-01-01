@@ -1918,6 +1918,7 @@ fn a_load_check_no_longer_asked_for_is_not_told_as_put_right() {
     let other = "box('x', (10, 10, 10), at=(0, 900, 0), grounded=True)\n";
     let deck = "box('deck', (1000, 200, 20), at=(0, 0, 100), material='OSB', tags=['deck'])\n";
     let path = "load_path(only=['frame'], carriers=['deck'])\n";
+    let partly_path = "load_path(only=['frame', 'jiost'], carriers=['deck'])\n";
     let weight = "self_weight(['frame'])\n";
     let design = "timber_design({'C24': 'C24'})\n";
     let snow =
@@ -1978,6 +1979,20 @@ fn a_load_check_no_longer_asked_for_is_not_told_as_put_right() {
             &model(&[path, weight, &partly]),
             model(&[path, weight]),
             Some("not checked: area_load(\"snow\") is not declared"),
+        ),
+        (
+            "load path with a tag no part carries deleted",
+            TAG,
+            &model(&[partly_path, weight]),
+            model(&[weight]),
+            Some("not checked: load_path() is not declared"),
+        ),
+        (
+            "tag of the load path put right",
+            TAG,
+            &model(&[partly_path, weight]),
+            model(&[path, weight]),
+            None,
         ),
         ("path added", OPEN, &weighed, model(&[path, weight]), None),
         (

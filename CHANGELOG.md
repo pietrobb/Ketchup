@@ -32,6 +32,11 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   both representations is no longer told as counted twice.
 - A tag of `production()` that no part carries, and a loop that overwrites a variable a later line
   uses, leave the summary `incomplete` too, named there. None of these blocks an edit.
+- A misspelled tag among several of `area_load()`, `self_weight()` or `load_path(only=…)` no longer
+  passes the load check. The load was then on fewer parts, or a beam was not checked at all, and an
+  overloaded one could pass; the slip in `load_path()` was told nowhere. Now `load_capacity` and the
+  summary are `incomplete`, `ketchup-program check` exits 3, and `tags_unused` names the call and the
+  tag. What fails all the same still fails. It blocks no edit.
 - A part standing in a free space is no longer told as put right by an edit that only moves or turns
   the space off it. The answer gives where the space was and is, and that no part moved with it.
   Moved together with the stair or the stove it serves, it still tells the part as put right.

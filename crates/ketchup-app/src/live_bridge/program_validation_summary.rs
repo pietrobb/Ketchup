@@ -8,8 +8,12 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Member check counts and bearing joints by status; null for a program without
 /// them and without declared loads.
 pub(super) fn statics_summary(report: &Report) -> Value {
-    let uncalculated = &report.loads.uncalculated;
-    if report.design.is_empty() && report.joints.is_empty() && uncalculated.is_empty() {
+    let (uncalculated, tags_unused) = (&report.loads.uncalculated, &report.loads.tags_unused);
+    if report.design.is_empty()
+        && report.joints.is_empty()
+        && uncalculated.is_empty()
+        && tags_unused.is_empty()
+    {
         return Value::Null;
     }
     let joints_not_verified = report
@@ -23,6 +27,7 @@ pub(super) fn statics_summary(report: &Report) -> Value {
         "bearing_joints_not_verified": joints_not_verified,
         "unassigned_loads": &report.loads.unassigned,
         "uncalculated": uncalculated,
+        "tags_unused": tags_unused,
         "loads_considered": "gravity_only",
         "not_checked": ketchup_program::member_check::NOT_CHECKED,
     })
@@ -488,13 +493,15 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
     };
     let tools_open = !tools.is_null() && (tools["state"] != "checked" || !tools["walls"].is_null());
     let mut load_state = None;
-    let uncalculated = &report.loads.uncalculated;
+    let (uncalculated, tags_unused) = (&report.loads.uncalculated, &report.loads.tags_unused);
     // As in Report::statics(): a bearing joint or a declared load asks for the
-    // check without members, and a load on no part leaves it open with them.
+    // check without members, and a load on no part, or on fewer than it names,
+    // leaves it open with them.
     let load_capacity = if report.design.is_empty()
         && report.joints.is_empty()
         && report.loads.unassigned.is_empty()
         && uncalculated.is_empty()
+        && tags_unused.is_empty()
     {
         not_assessed.insert(0, "load_capacity");
         Value::Null
@@ -519,6 +526,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
             || joints_open > 0
             || unassigned > 0
             || !uncalculated.is_empty()
+            || !tags_unused.is_empty()
         {
             "incomplete"
         } else {
@@ -537,6 +545,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
             "bearing_joints_failed": joints_failed,
             "unassigned_loads": unassigned,
             "uncalculated": uncalculated,
+            "tags_unused": tags_unused,
             "own_weight_uncounted": &report.loads.own_weight.uncounted,
             "own_weight_left_out": &report.loads.own_weight.left_out
         })
@@ -1991,11 +2000,132 @@ box('deck', (4000, 600, 20), at = (0, -270, 2100), material = 'OSB', tags = ['de
         let none = live.replace("2.0", "0.0").replace("'deck'", "'dekc'");
         let (passed, code, _) = summarized(&format!("{path}{own}{none}{classes}"));
         assert_eq!((&passed["state"], code), (&json!("passed"), 0));
-        // One tag of two that no part carries is told and leaves the check made.
+        // A load path of no part asks for a check by itself, also beside another.
+        let other = "load_path(only = ['fraem'])\n";
+        for declared in [
+            other.to_owned(),
+            format!("{path}{other}{own}{light}{classes}"),
+        ] {
+            let (open, code, _) = summarized(&declared);
+            let loads = &open["load_capacity"];
+            assert_eq!(
+                (&open["state"], code),
+                (&json!("incomplete"), 3),
+                "{open:#}"
+            );
+            assert_eq!(loads["uncalculated"][0]["declared"], json!(["load_path()"]));
+        }
+        // One tag of two that no part carries leaves the check made, but open.
         let one = light.replace("'deck'", "'deck', 'dekc'");
-        let (passed, code, kinds) = summarized(&format!("{path}{own}{one}{classes}"));
-        assert_eq!((&passed["state"], code), (&json!("passed"), 0));
+        let (open, code, kinds) = summarized(&format!("{path}{own}{one}{classes}"));
+        assert_eq!((&open["state"], code), (&json!("incomplete"), 3));
+        assert_eq!(open["load_capacity"]["fail"], 0);
         assert_eq!(kinds, [ketchup_program::loads::LOAD_TAG_UNUSED]);
+    }
+
+    /// Review run 2051: with one of two tags misspelled, the beam under the second
+    /// deck was checked without its load, or not at all, and passed overloaded.
+    #[test]
+    fn a_tag_no_part_carries_among_others_is_no_pass() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let right = "load_path(only = ['frame', 'joist'], carriers = ['deck', 'terrace'])
+self_weight(['frame', 'joist', 'deck', 'terrace'])
+area_load('live', kind = 'imposed', kn_m2 = 2.0, on = ['deck', 'terrace'], source = 'test')
+";
+        let summarized = |declared: &str| {
+            let source = format!(
+                "{declared}timber_design({{'C24': 'C24'}})
+box('a1', (100, 100, 2000), material = 'C24', grounded = True)
+box('a2', (100, 100, 2000), at = (3900, 0, 0), material = 'C24', grounded = True)
+box('beam a', (4000, 100, 200), at = (0, 0, 2000), material = 'C24', tags = ['frame'])
+box('deck a', (4000, 600, 20), at = (0, -250, 2200), material = 'OSB 3', tags = ['deck'])
+box('b1', (100, 60, 2000), at = (0, 3000, 0), material = 'C24', grounded = True)
+box('b2', (100, 60, 2000), at = (3900, 3000, 0), material = 'C24', grounded = True)
+box('beam b', (4000, 60, 100), at = (0, 3000, 2000), material = 'C24', tags = ['joist'])
+box('deck b', (4000, 600, 20), at = (0, 2730, 2100), material = 'OSB 3', tags = ['terrace'])"
+            );
+            let (evaluated, mut report) =
+                ketchup_program::run("bays.star", &source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.issues);
+            let said = summary(&report, &evaluated.model, Some(&exact));
+            // A list cut short does not hide it, nor does the exact check.
+            let short = summary(&report.first(0, 0), &evaluated.model, Some(&exact));
+            assert_eq!(short["load_capacity"], said["load_capacity"]);
+            let issues = report.issues.clone();
+            report.apply_refined(ketchup_program::refine(
+                &evaluated.model,
+                &ketchup_program::ExactShapes::default(),
+            ));
+            assert_eq!(report.issues, issues);
+            (said, report.exit_code())
+        };
+        let (failed, code) = summarized(right);
+        assert_eq!((&failed["state"], code), (&json!("failed"), 1));
+        assert_eq!(failed["load_capacity"]["fail"], 1);
+        assert_eq!(failed["load_capacity"]["tags_unused"], json!([]));
+
+        let on = |tags: &str| right.replace("on = ['deck', 'terrace']", tags);
+        // Nothing but the call says that beam b is a member.
+        let alone = on("on = ['deck']").replace(
+            "self_weight(['frame', 'joist', 'deck', 'terrace'])",
+            "self_weight(['frame', 'deck'])",
+        );
+        for (declared, call, unused) in [
+            (
+                on("on = ['deck', 'terrase']"),
+                "area_load(\"live\")",
+                "terrase",
+            ),
+            (
+                alone.replace("only = ['frame', 'joist']", "only = ['frame', 'jiost']"),
+                "load_path()",
+                "jiost",
+            ),
+            (
+                alone.replace(
+                    "only = ['frame', 'joist']",
+                    "name = 'bays', only = ['frame', 'jiost']",
+                ),
+                "load_path(name=\"bays\")",
+                "jiost",
+            ),
+        ] {
+            let (open, code) = summarized(&declared);
+            assert_eq!(
+                (&open["state"], code),
+                (&json!("incomplete"), 3),
+                "{declared}{open:#}"
+            );
+            let loads = &open["load_capacity"];
+            assert_eq!(loads["state"], "incomplete");
+            // Nothing else says so.
+            assert_eq!(
+                (&loads["fail"], &loads["not_verified"]),
+                (&json!(0), &json!(0))
+            );
+            assert_eq!(loads["uncalculated"], json!([]));
+            let [lost] = loads["tags_unused"].as_array().unwrap().as_slice() else {
+                panic!("{declared}{loads:#}");
+            };
+            assert_eq!(
+                (&lost["call"], &lost["unused"]),
+                (&json!(call), &json!([unused]))
+            );
+            assert!(
+                lost["hint"].as_str().unwrap().contains("\"terrace\""),
+                "{lost:#}"
+            );
+        }
+        // What fails without the lost load fails; a load of zero is lost to nothing.
+        let (failed, code) = summarized(&on("on = ['terrace', 'dekc']"));
+        assert_eq!((&failed["state"], code), (&json!("failed"), 1));
+        let none = on("on = ['deck', 'terrase']").replace("2.0", "0.0");
+        let (passed, code) = summarized(&none);
+        assert_eq!(
+            (&passed["state"], code),
+            (&json!("passed"), 0),
+            "{passed:#}"
+        );
     }
 
     /// Review run 1790: a beam that its own weight takes over the limit passed

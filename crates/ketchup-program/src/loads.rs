@@ -38,10 +38,8 @@ pub use small::{ANCHORAGE_SMALL, SmallAnchorage};
 use small::{depth, less_than};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
-pub use uncalculated::{LOAD_TAG_UNUSED, LOADS_UNVERIFIED, Uncalculated};
-pub(crate) use uncalculated::{
-    NO_LOAD_PATH, SELF_WEIGHT, STRENGTH_CLASSES, area_load, unused_tags,
-};
+pub use uncalculated::{LOAD_TAG_UNUSED, LOADS_UNVERIFIED, Uncalculated, UnusedTags};
+pub(crate) use uncalculated::{NO_LOAD_PATH, SELF_WEIGHT, STRENGTH_CLASSES, area_load, load_path};
 
 pub(crate) const MAINTENANCE_LOAD: &str = "roof";
 pub const LOAD_KINDS: [&str; 4] = ["permanent", "imposed", MAINTENANCE_LOAD, "snow"];
@@ -247,6 +245,9 @@ pub struct LoadReport {
     /// Declared loads and strength classes no member is checked with.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub uncalculated: Vec<Uncalculated>,
+    /// Calls that name a tag no part carries beside one that is carried.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags_unused: Vec<UnusedTags>,
     #[serde(default, skip_serializing_if = "OwnWeight::is_empty")]
     pub own_weight: OwnWeight,
 }
@@ -309,7 +310,7 @@ pub const DECLARED_BRACING_IGNORED: &str = "declared_bracing_ignored";
 impl LoadReport {
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.members.is_empty() && self.uncalculated.is_empty()
+        self.members.is_empty() && self.uncalculated.is_empty() && self.tags_unused.is_empty()
     }
 
     /// A warning for every unassigned part, naming it and what it touches,
@@ -361,6 +362,7 @@ impl LoadReport {
             })
             .chain(stray)
             .chain(self.uncalculated.iter().map(Uncalculated::issue))
+            .chain(self.tags_unused.iter().map(UnusedTags::issue))
             .chain(self.own_weight.uncounted.iter().map(|out| out.issue()))
             .chain(self.ignored_bracing.iter().map(|ignored| Issue {
                 measured: ignored.measured.clone(),
@@ -2525,6 +2527,7 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
     if model.load_paths.is_empty() || (unloaded && model.strength_classes.is_empty()) {
         return LoadReport {
             uncalculated: Uncalculated::of(model, &BTreeMap::new()),
+            tags_unused: UnusedTags::of(model),
             ..LoadReport::default()
         };
     }
@@ -2867,6 +2870,7 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
     }
     report.open_loads = open_loads;
     report.uncalculated = Uncalculated::of(model, &own.edge_on);
+    report.tags_unused = UnusedTags::of(model);
     report.own_weight = own_weight;
     report.stray_fasteners = stray;
     report.edge_on = own.edge_on;

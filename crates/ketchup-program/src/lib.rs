@@ -216,7 +216,8 @@ pub enum Statics {
     /// Some member or joint fails.
     Failed,
     /// None fails, but some member or joint is not verified, some load
-    /// reaches no member, or no member is checked with what is declared.
+    /// reaches no member, no member is checked with what is declared, or no
+    /// part carries a tag of a load or of `load_path()`.
     NotVerified,
 }
 
@@ -272,7 +273,10 @@ impl Report {
                 _ => verdict = Statics::NotVerified,
             }
         }
-        if !self.loads.unassigned.is_empty() || !self.loads.uncalculated.is_empty() {
+        if !self.loads.unassigned.is_empty()
+            || !self.loads.uncalculated.is_empty()
+            || !self.loads.tags_unused.is_empty()
+        {
             verdict = Statics::NotVerified;
         }
         verdict
@@ -437,6 +441,7 @@ impl Report {
                         CHECKS_UNVERIFIED,
                         loads::LOAD_UNASSIGNED,
                         loads::LOADS_UNVERIFIED,
+                        loads::LOAD_TAG_UNUSED,
                         loads::OWN_WEIGHT_UNCOUNTED,
                         loads::DECLARED_BRACING_IGNORED,
                         loads::FASTENER_OFF_CONTACT,

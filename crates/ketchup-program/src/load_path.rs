@@ -19,6 +19,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::ops::ControlFlow;
 
+/// The name of a `load_path()` that gives none.
+pub(crate) const DEFAULT_NAME: &str = "load path";
+
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct LoadPath {
     pub name: String,
