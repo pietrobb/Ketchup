@@ -1102,11 +1102,12 @@ def boss(part, face, profile, height, name = "boss", keep = [], title = None, no
 #     with no rating. pick=True: fastener is the start of a name, e.g. "SAE", and the
 #     first catalogued model in name order that fits a and b is used (fails naming why
 #     none fits). connector_rating_of(name, ratings=None) gives the rating or None.
-#   arunda(a, b, template="80 B", name=None) -> None
+#   arunda(a, b, template="80 B", name=None, routed_by_hand=False) -> None
 #     an Arunda routed dovetail (wood to wood, no hardware): carried a hangs on b, rated
 #     from the maker's load table; checks a's width and height against the template.
 #     The dovetail is not cut (its geometry is not in the library): a warning says the
-#     cut list, BTLx and CNC exports do not contain it.
+#     cut list, BTLx and CNC exports do not contain it, and the validation stays
+#     incomplete until routed_by_hand=True states that the workshop routes it from the template.
 #     Templates "50 B", "80 B", "120 B", "160 B" (square), "50 N", "80 N", "120 N" (tilting
 #     up to 50 degrees, rafters).
 #
@@ -1370,10 +1371,11 @@ def connector(a, b, fastener, ratings = None, fasteners = None, name = None, pic
           hardware = getattr(rating, "hardware", None))
     return fastener
 
-def arunda(a, b, template = "80 B", name = None):
+def arunda(a, b, template = "80 B", name = None, routed_by_hand = False):
     """Carried part a hangs on b through an Arunda routed dovetail (wood to wood),
     rated from the maker's load table. Reports an issue when a's width or height
-    does not suit the template."""
+    does not suit the template, and that no export cuts the dovetail unless
+    routed_by_hand=True states that the workshop routes it."""
     kind = "Arunda " + template
     if kind not in CONNECTOR_RATINGS:
         fail("arunda(): unknown template %r; use one of %s" % (template, sorted([k[7:] for k in CONNECTOR_RATINGS.keys() if k.startswith("Arunda ")])))
@@ -1385,9 +1387,9 @@ def arunda(a, b, template = "80 B", name = None):
           parts = [a, b], hint = "Choose the template for the width of the carried timber.")
     joint(a, b, kind = kind, bearing = True, rating = CONNECTOR_RATINGS[kind], name = name)
     # The template's dovetail geometry is not published in the library, so it is not cut.
-    check(False, "arunda(%s, %s): the %s dovetail is not cut into either part; the cut list, BTLx and CNC exports do not contain it" %
+    check(routed_by_hand, "arunda(%s, %s): the %s dovetail is not cut into either part; the cut list, BTLx and CNC exports do not contain it" %
           (part_info(a).name, part_info(b).name, template),
-          parts = [a, b], hint = "Rout the dovetail with the maker's template; the exports carry the parts uncut at this joint.",
+          parts = [a, b], hint = "The exports carry the parts uncut at this joint: have the workshop rout the dovetail with the maker's template, and state that with routed_by_hand=True.",
           severity = "warning")
 
 def fmt_mm(value, decimals = 1):
@@ -2669,6 +2671,7 @@ def slot_profile(name, designation, length, section = None, section_source = Non
 #   check(condition, message, parts=[...], hint=, severity="error") returns the boolean condition.
 #     A false condition records a program_condition_failed error (severity="warning": a
 #     warning, for what the model cannot do yet, e.g. a joint no export contains) without aborting.
+#     The validation summary is then failed (a warning: incomplete) until the condition holds.
 #     It evaluates now (for library design rules); use expect_* for final geometry.
 #     Make it always, not only when it fails: an edit after which it is not made puts nothing right.
 #     Parts remain editable. No missing geometry or hardware is silently generated.
@@ -2961,7 +2964,8 @@ def no_window_over(part, tag = "window", margin = 300, height = 1500):
 #     end or beside an opening, and the joints along u onto or away from an opening's top
 #     and bottom so no board over or under it is lower (a warning naming the boards where
 #     no joint allows it). In a wall that framed layer gets a "joint noggin" behind every
-#     horizontal joint; in a floor or roof a warning names them. Its "grain": "u" or "v" gives every piece the grain attribute
+#     horizontal joint; in a floor or roof a warning names them. "tongue_and_groove": True
+#     says that the boards hold each other there: no noggins and no warning. Its "grain": "u" or "v" gives every piece the grain attribute
 #     sheet_stock(grain = True) keeps (topic cutting). A framed layer adds "spacing" (stud
 #     centres from u = 0 in mm; a stud at each end), "stud" (stud width, default 60), "header" (depth of the headers
 #     over openings in a wall, default the stud width, which a warning then names as sized
@@ -3484,8 +3488,10 @@ def buildup(name, origin, along, up, length, layers, height = None, top = None, 
         notches = [([], []) for _ in studs]
         # The horizontal joints of the sheet layers laid on this one (review 2026-10-29
         # PG-60): in a wall a noggin centred on each, in every bay it crosses.
-        backed = sorted({v: 0 for k in range(len(layers)) if _nearest_framed(layers, k) == here
-                         for v in sheet_joints[k][1]}.keys())
+        # Boards with tongue and groove hold each other there.
+        laid_on = [k for k in range(len(layers)) if sheet_joints[k][1] and _nearest_framed(layers, k) == here
+                   and not layers[k].get("tongue_and_groove", False)]
+        backed = sorted({v: 0 for k in laid_on for v in sheet_joints[k][1]}.keys())
         joint_rows = [[] for _ in studs]
         if upright:
             for k in range(len(studs) - 1):
@@ -3556,8 +3562,8 @@ def buildup(name, origin, along, up, length, layers, height = None, top = None, 
             _found("buildup(%s): layer %s has nothing under the joints of the sheets laid on it at v = %s" %
                    (name, label, ", ".join([fmt_mm(v) for v in backed])),
                    parts = members,
-                   hint = "Use tongue-and-groove boards, or a sheet as long as the panel is wide.",
-                   of = [found[k] for k in range(len(layers)) if sheet_joints[k][1] and _nearest_framed(layers, k) == here])
+                   hint = "Use tongue-and-groove boards and give their layer \"tongue_and_groove\": True, or a \"sheet\" as long as the panel is wide.",
+                   of = [found[k] for k in laid_on])
         beams, headers, widest = [], [], 0.0
         for k in range(len(holes)):
             ou, ov, ow, oh = holes[k]

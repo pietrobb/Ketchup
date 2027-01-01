@@ -32,6 +32,13 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   both representations is no longer told as counted twice.
 - A tag of `production()` that no part carries, and a loop that overwrites a variable a later line
   uses, leave the summary `incomplete` too, named there. None of these blocks an edit.
+- What a program or a library helper warns of with `check(..., severity="warning")`, such as a
+  header over a window that nothing sized or floor boards whose joints have nothing under them, no
+  longer passes the validation: the summary is `incomplete`, and `program_warnings` names the
+  problem, the parts and what to do. Until now it was only in the list of issues. Two of these
+  could not be answered in the program and now can: a `buildup()` layer with
+  `"tongue_and_groove": True` needs nothing under its joints, and `arunda(routed_by_hand=True)`
+  states that the workshop routes the dovetail. It still blocks no edit.
 - A misspelled tag among several of `area_load()`, `self_weight()` or `load_path(only=…)` no longer
   passes the load check. The load was then on fewer parts, or a beam was not checked at all, and an
   overloaded one could pass; the slip in `load_path()` was told nowhere. Now `load_capacity` and the

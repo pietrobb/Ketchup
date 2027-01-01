@@ -378,6 +378,27 @@ fn production(model: &ProgramModel) -> Value {
     })
 }
 
+/// What the program, or a library helper it calls, warns of with `check()`; null
+/// without one. Each is open until it is put right or stated as meant.
+/// Taken from the model, so a report that lists only part of its issues hides none.
+fn program_warnings(model: &ProgramModel) -> Value {
+    let warned = (model.declared_issues.iter())
+        .filter(|issue| issue.severity == Severity::Warning)
+        .collect::<Vec<_>>();
+    if warned.is_empty() {
+        return Value::Null;
+    }
+    json!({
+        "state": "incomplete",
+        "count": warned.len(),
+        "warnings": warned.iter().take(8).map(|issue| json!({
+            "found": issue.message, "part_count": issue.parts.len(),
+            "parts": issue.parts.iter().take(8).collect::<Vec<_>>(), "hint": issue.hint,
+        })).collect::<Vec<_>>(),
+        "details": "program action=report section=issues: every program_condition_failed",
+    })
+}
+
 /// The variables a loop gives another value than the program set, which a later
 /// line then uses; null without one. Whether that is meant is open.
 fn overwritten_variables(report: &Report) -> Value {
@@ -442,6 +463,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
     let disconnected_groups = disconnected_groups(report, model);
     let thin_walls = thin_walls(report, model);
     let production = production(model);
+    let program_warnings = program_warnings(model);
     let overwritten_variables = overwritten_variables(report);
     let cutting = cutting_summary(report);
     let distances = exact.map(|value| &value["distance_measurements_state"]);
@@ -568,6 +590,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
         || !disconnected_groups.is_null()
         || !thin_walls.is_null()
         || production["state"] == "incomplete"
+        || !program_warnings.is_null()
         || !overwritten_variables.is_null()
         || distance_incomplete
         || tools_open
@@ -617,6 +640,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
         "disconnected_groups": disconnected_groups,
         "thin_walls": thin_walls,
         "production": production,
+        "program_warnings": program_warnings,
         "overwritten_variables": overwritten_variables,
         "not_assessed": not_assessed
     });
@@ -1873,6 +1897,111 @@ box('rail', (200, 10, 5), at = (0, y - 30, 0))"
         let passed = summarized("led_y");
         assert_eq!(passed["overwritten_variables"], Value::Null);
         assert_eq!(passed["state"], "passed", "{passed:#}");
+    }
+
+    /// Review run 2053: a design problem `check()` or a library helper warned of was
+    /// in the list of issues, and the summary passed without a word of it.
+    #[test]
+    fn a_warning_the_program_gives_is_no_pass_until_it_is_put_right() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let summarized = |source: &str| {
+            let (evaluated, report) =
+                ketchup_program::run("warned.star", source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{source}{:?}", report.issues);
+            let said = summary(&report, &evaluated.model, Some(&exact));
+            // A list cut short does not hide it.
+            let short = summary(&report.first(0, 0), &evaluated.model, Some(&exact));
+            assert_eq!(short["program_warnings"], said["program_warnings"]);
+            said
+        };
+        let stated = |holds: &str| {
+            format!(
+                "p = box('plate', (200, 100, 18), grounded = True)
+check({holds}, 'joint has nothing under it', parts = [p], hint = 'add a noggin', severity = 'warning')"
+            )
+        };
+        let wall = |header: &str| {
+            format!(
+                "buildup('wall', (0, 200, 0), (1, 0, 0), (0, 0, 1), 3800, [
+    {{'name': 'frame', 'thickness': 140, 'material': 'C24', 'spacing': 625{header}}},
+], height = 2600, openings = [(1000, 900, 1500, 1250)])"
+            )
+        };
+        let floor = |boards: &str| {
+            format!(
+                "buildup('floor', (0, 0, 0), (1, 0, 0), (0, 1, 0), 2500, [
+    {{'name': 'frame', 'thickness': 200, 'material': 'C24', 'spacing': 625}},
+    {{'name': 'osb', 'thickness': 18, 'material': 'OSB 3', 'sheet': {boards}}},
+], height = 3000)"
+            )
+        };
+        let hung = |rest: &str| {
+            format!(
+                "header = box('header', (120, 2000, 240), grounded = True)
+joist = box('joist', (3000, 60, 200), at = (120, 500, 40))
+arunda(joist, header, '50 B'{rest})"
+            )
+        };
+        for (source, found, part, hint) in [
+            (
+                stated("False"),
+                "joint has nothing under it",
+                "plate",
+                "add a noggin",
+            ),
+            (
+                wall(""),
+                "gives no header depth",
+                "wall/frame/header 1",
+                "\"header\"",
+            ),
+            (
+                floor("(1250, 2500)"),
+                "nothing under the joints of the sheets",
+                "floor/frame/stud 1",
+                "\"tongue_and_groove\"",
+            ),
+            (
+                hung(""),
+                "dovetail is not cut",
+                "joist",
+                "routed_by_hand=True",
+            ),
+        ] {
+            let open = summarized(&source);
+            assert_eq!(open["state"], "incomplete", "{source}{open:#}");
+            let warned = &open["program_warnings"];
+            assert_eq!(warned["state"], "incomplete", "{source}{open:#}");
+            assert_eq!(warned["count"], 1, "{source}{open:#}");
+            let told = &warned["warnings"][0];
+            assert!(told["found"].as_str().unwrap().contains(found), "{told:#}");
+            assert_eq!(told["parts"][0], part, "{told:#}");
+            assert!(told["hint"].as_str().unwrap().contains(hint), "{told:#}");
+        }
+        for source in [
+            stated("True"),
+            wall(", 'header': 200"),
+            floor("(1250, 3000)"),
+            floor("(1250, 2500), 'tongue_and_groove': True"),
+        ] {
+            let passed = summarized(&source);
+            assert_eq!(passed["program_warnings"], Value::Null, "{source}");
+            assert_eq!(passed["state"], "passed", "{source}{passed:#}");
+        }
+        // Routed by hand, only the load of the joint is still open.
+        let routed = summarized(&hung(", routed_by_hand = True"));
+        assert_eq!(routed["program_warnings"], Value::Null, "{routed:#}");
+        assert_eq!(routed["load_capacity"]["state"], "incomplete");
+
+        // More than are listed: the first are named and all are counted.
+        let many = summarized(
+            "for i in range(12):
+    p = box('p%d' % i, (10, 10, 10), at = (i * 100, 0, 0), grounded = True)
+    check(False, 'slip %d' % i, parts = [p], hint = 'mend it', severity = 'warning')",
+        );
+        assert_eq!(many["program_warnings"]["count"], 12);
+        let listed = many["program_warnings"]["warnings"].as_array().unwrap();
+        assert_eq!(listed.len(), 8);
     }
 
     #[test]

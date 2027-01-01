@@ -479,7 +479,8 @@ from a list of layer dicts with `"name"`, `"thickness"`, `"material"`,
 `"infill"`, `"noggins"` and in a floor or roof `"hanger"`. A sheet layer is cut
 around the openings, and its `"sheet": (u, v)` (the board size, e.g. `(1250,
 2500)` for upright OSB) also cuts it into boards: joints running along v on
-stud centres of the nearest framed layer, and along u every board height. Its `"grain":
+stud centres of the nearest framed layer, and along u every board height (`"tongue_and_groove": True`
+says that the boards need nothing behind those). Its `"grain":
 "u"` or `"v"` gives every piece the `grain` attribute that `sheet_stock(grain=True)`
 keeps along the sheet. `"role"` and `"infill_role"` change the fabrication
 roles below. Topic `buildup` lists every key.
@@ -853,7 +854,7 @@ outside it.
 | `free_space_unverified` | warning | the box of a part reaches into such a space, but its shape, holes or cuts may leave the space free; never a pass (exit code 3), and no reason to move the part: apply or validate in the window and `program_check` measure its solid, which makes it `free_space_occupied` or no issue. It stays open where that check did not finish (the hint says why) or the part's STEP file is not read |
 | `param_out_of_range` | error | a parameter's default is outside its `min`/`max`, or an override is, or has a fraction for a `whole=True` count: that override is not used, the default is |
 | `cutting_unplaced` | warning | a made part fits none of the `bar_stock()` or `sheet_stock()` of its material, its grain runs through its thickness, or it is past the first 5000 pieces of one stock: no cutting plan lays it out; the summary is then `failed` (exit code 1), or `incomplete` (exit code 3) for pieces past the first 5000 alone |
-| `program_condition_failed` | error | `check(condition, message, parts=[...], hint=...)` found a library design problem; evaluation continues and the condition is returned |
+| `program_condition_failed` | error / warning | `check(condition, message, parts=[...], hint=...)` in the program or a library helper found a design problem; a warning with `severity="warning"`, which leaves the validation summary `incomplete`; evaluation continues and the condition is returned |
 | `loop_overwrites_variable` | warning | a `for` outside the functions gives a variable set before it another value, and a later line, or a function called there, uses what the loop left in it; the message names the variable and the lines. A sum or another value the loop carries on, a variable nothing used before that it sets only in some passes or in a loop left by `break` (a search), and one that starts as `None` are meant and not told; nor is one set again before it is used |
 | `floating_part` | warning | a part touches nothing that rests on z = 0; a foot that was cut away does not rest there, and the message says so where that is not known |
 | `production_counts_alternatives` | warning | parts of more than one representation of `alternatives()` are made, so the cut list, cutting plan, hardware and quote count the same thing more than once; make one of them with `production(tags=…)`. A part that carries the tags of both is made once |
@@ -933,6 +934,10 @@ So do parts of `alternatives()` made more than once (`production_counts_alternat
 (`production_tag_unused`): `validation.production` gives them as `counted_twice` and
 `unused_tags`, with the parts and what to write. Bought parts and bars `production()` leaves out
 may be meant, so its `not_ordered` names them and they leave the summary as it is.
+So does a warning of `check(..., severity="warning")`, in the program itself or in a library
+helper (a header `buildup()` was given no depth for, sheet joints with nothing under them, a
+dovetail of `arunda()` no export cuts), until the condition holds: `validation.program_warnings`
+counts them and gives the first with the parts and what to change or state.
 So does a `loop_overwrites_variable`, until the loop uses a name of its own or the variable is
 set again after it: `validation.overwritten_variables` counts them and gives the first.
 In a program with `stock()`, `validation.cutting` says `passed`, `failed` or `incomplete`

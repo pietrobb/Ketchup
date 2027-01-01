@@ -867,6 +867,13 @@ fn a_board_no_longer_looked_at_is_not_told_as_put_right() {
             Removed,
         ),
         (
+            "boards with tongue and groove",
+            laid(", 'sheet': (1250, 2500)"),
+            laid(", 'sheet': (1250, 2500), 'tongue_and_groove': True"),
+            JOINTS,
+            Removed,
+        ),
+        (
             "nothing on the joists",
             laid(", 'sheet': (1250, 2500)"),
             floor(&[framed("625")]),
