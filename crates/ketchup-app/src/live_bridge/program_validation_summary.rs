@@ -9,10 +9,12 @@ use std::collections::{BTreeMap, BTreeSet};
 /// them and without declared loads.
 pub(super) fn statics_summary(report: &Report) -> Value {
     let (uncalculated, tags_unused) = (&report.loads.uncalculated, &report.loads.tags_unused);
+    let edge_on = edge_on(report);
     if report.design.is_empty()
         && report.joints.is_empty()
         && uncalculated.is_empty()
         && tags_unused.is_empty()
+        && edge_on.is_null()
     {
         return Value::Null;
     }
@@ -28,8 +30,24 @@ pub(super) fn statics_summary(report: &Report) -> Value {
         "unassigned_loads": &report.loads.unassigned,
         "uncalculated": uncalculated,
         "tags_unused": tags_unused,
+        "edge_on": edge_on,
         "loads_considered": "gravity_only",
         "not_checked": ketchup_program::member_check::NOT_CHECKED,
+    })
+}
+
+/// The parts standing on edge that take none of an area load on them, so that what
+/// they rest on is checked without it; null without one.
+fn edge_on(report: &Report) -> Value {
+    let found = &report.loads.edge_on;
+    if found.is_empty() {
+        return Value::Null;
+    }
+    json!({
+        "count": found.len(),
+        "parts": found.iter().take(8)
+            .map(|(part, loads)| json!({"part": part, "area_loads": loads})).collect::<Vec<_>>(),
+        "hint": ketchup_program::loads::AREA_LOAD_EDGE_ON_HINT,
     })
 }
 
@@ -517,13 +535,15 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
     let mut load_state = None;
     let (uncalculated, tags_unused) = (&report.loads.uncalculated, &report.loads.tags_unused);
     // As in Report::statics(): a bearing joint or a declared load asks for the
-    // check without members, and a load on no part, or on fewer than it names,
-    // leaves it open with them.
+    // check without members, and a load on no part, on fewer than it names, or
+    // on one that takes none of it, leaves it open with them.
+    let edge_on = edge_on(report);
     let load_capacity = if report.design.is_empty()
         && report.joints.is_empty()
         && report.loads.unassigned.is_empty()
         && uncalculated.is_empty()
         && tags_unused.is_empty()
+        && edge_on.is_null()
     {
         not_assessed.insert(0, "load_capacity");
         Value::Null
@@ -549,6 +569,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
             || unassigned > 0
             || !uncalculated.is_empty()
             || !tags_unused.is_empty()
+            || !edge_on.is_null()
         {
             "incomplete"
         } else {
@@ -568,6 +589,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
             "unassigned_loads": unassigned,
             "uncalculated": uncalculated,
             "tags_unused": tags_unused,
+            "edge_on": edge_on,
             "own_weight_uncounted": &report.loads.own_weight.uncounted,
             "own_weight_left_out": &report.loads.own_weight.left_out
         })
@@ -2255,6 +2277,92 @@ box('deck b', (4000, 600, 20), at = (0, 2730, 2100), material = 'OSB 3', tags = 
             (&json!("passed"), 0),
             "{passed:#}"
         );
+    }
+
+    /// Review run 2055: an area load on two pads, one of them standing on edge, was
+    /// lost on that one, and the overloaded beam under it passed without it.
+    #[test]
+    fn an_area_load_a_part_on_edge_takes_none_of_is_no_pass() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let summarized = |kn_m2: f64, on: &str, high: u32| {
+            let source = format!(
+                "load_path(only = ['frame'], carriers = ['pad', 'block'])
+self_weight(['frame', 'pad', 'block'])
+area_load('point', kind = 'imposed', kn_m2 = {kn_m2:?}, on = [{on}], source = 'test')
+timber_design({{'C24': 'C24'}})
+box('a1', (100, 100, 2000), material = 'C24', grounded = True)
+box('a2', (100, 100, 2000), at = (3900, 0, 0), material = 'C24', grounded = True)
+box('beam a', (4000, 100, 200), at = (0, 0, 2000), material = 'C24', tags = ['frame'])
+box('pad a', (300, 100, 20), at = (1850, 0, 2200), material = 'C24', tags = ['pad'])
+box('b1', (100, 60, 2000), at = (0, 3000, 0), material = 'C24', grounded = True)
+box('b2', (100, 60, 2000), at = (3900, 3000, 0), material = 'C24', grounded = True)
+box('beam b', (4000, 60, 100), at = (0, 3000, 2000), material = 'C24', tags = ['frame'])
+box('pad b', (300, 60, {high}), at = (1850, 3000, 2100), material = 'C24', tags = ['block'])"
+            );
+            let (evaluated, mut report) =
+                ketchup_program::run("pads.star", &source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.issues);
+            let said = summary(&report, &evaluated.model, Some(&exact));
+            // A list cut short does not hide it, nor does the exact check.
+            let short = summary(&report.first(0, 0), &evaluated.model, Some(&exact));
+            assert_eq!(short["load_capacity"], said["load_capacity"]);
+            let issues = report.issues.clone();
+            report.apply_refined(ketchup_program::refine(
+                &evaluated.model,
+                &ketchup_program::ExactShapes::default(),
+            ));
+            assert_eq!(report.issues, issues);
+            let kinds = issues.iter().map(|issue| issue.kind).collect::<Vec<_>>();
+            (said, report.exit_code(), kinds)
+        };
+        let both = "'pad', 'block'";
+        // Lying flat, the pad passes its load on and the beam fails.
+        let (failed, code, _) = summarized(200.0, both, 50);
+        assert_eq!(
+            (&failed["state"], code),
+            (&json!("failed"), 1),
+            "{failed:#}"
+        );
+        assert_eq!(failed["load_capacity"]["fail"], 1);
+        assert_eq!(failed["load_capacity"]["edge_on"], Value::Null);
+
+        let (open, code, kinds) = summarized(200.0, both, 80);
+        assert_eq!(
+            (&open["state"], code),
+            (&json!("incomplete"), 3),
+            "{open:#}"
+        );
+        let loads = &open["load_capacity"];
+        assert_eq!(loads["state"], "incomplete");
+        // Nothing else says so.
+        assert_eq!(
+            (&loads["fail"], &loads["not_verified"]),
+            (&json!(0), &json!(0))
+        );
+        assert_eq!(kinds, [ketchup_program::loads::AREA_LOAD_EDGE_ON]);
+        let lost = &loads["edge_on"];
+        assert_eq!(
+            (&lost["count"], &lost["parts"]),
+            (
+                &json!(1),
+                &json!([{"part": "pad b", "area_loads": ["point"]}])
+            )
+        );
+        assert!(lost["hint"].as_str().unwrap().contains("on=[...]"));
+
+        // A load that is not on it is not lost, nor is one of zero.
+        for (kn_m2, on) in [(200.0, "'pad'"), (0.0, both)] {
+            let (passed, code, kinds) = summarized(kn_m2, on, 80);
+            assert_eq!(
+                (&passed["state"], code),
+                (&json!("passed"), 0),
+                "{on} {kn_m2} {passed:#}"
+            );
+            assert_eq!(kinds, Vec::<&str>::new());
+        }
+        // What fails without the lost load fails.
+        let (failed, code, _) = summarized(2000.0, both, 80);
+        assert_eq!((&failed["state"], code), (&json!("failed"), 1));
     }
 
     /// Review run 1790: a beam that its own weight takes over the limit passed

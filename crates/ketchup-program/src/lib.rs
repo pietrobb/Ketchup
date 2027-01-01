@@ -276,6 +276,7 @@ impl Report {
         if !self.loads.unassigned.is_empty()
             || !self.loads.uncalculated.is_empty()
             || !self.loads.tags_unused.is_empty()
+            || !self.loads.edge_on.is_empty()
         {
             verdict = Statics::NotVerified;
         }
@@ -286,7 +287,8 @@ impl Report {
     /// named no parameter of the program (review 2026-11-09 PG-245: it was
     /// evaluated otherwise than asked, so its verdict is not one), 1 when an
     /// error stands or a member or joint fails, 3 when something is not
-    /// verified or a load reaches no member, else 0. A build-up whose thermal
+    /// verified, a load reaches no member or a part it is on takes none of it
+    /// (review run 2055), else 0. A build-up whose thermal
     /// check is not verified (e.g. Glaser finds condensation, review
     /// 2026-11-20 ac TH-900) exits 3 like statics; a failed one is an error.
     /// So does a condition the program states that nothing settled (review run

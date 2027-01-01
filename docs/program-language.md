@@ -875,6 +875,7 @@ outside it.
 | `loads_unverified` | warning | `area_load()`, `self_weight()` or `timber_design()` is declared, but no member is checked with it: the program has no `load_path()`, no part is a member of it, no part carries a tag of the load, or every part it is on stands on edge; or no part carries a tag of `load_path(only=…)`; never a pass (exit code 3) |
 | `own_weight_uncounted` | warning | the own weight of `load_path()` members, or of parts whose weight comes down on one or that rest on nothing and touch, nearly meet or hang from one, also through other parts, is in no `self_weight()`: what they load is `not_verified`, never a pass (exit code 3), though a member that fails without it still fails. Name their tags in `self_weight()`, or say with `weight_left_out()` why it is not counted |
 | `load_tag_unused` | warning | no part carries one tag of an `area_load()`, `self_weight()` or `load_path(only=…)`, while another tag of it is carried: the load is on fewer parts, or fewer members are checked, than the program says; never a pass (exit code 3), though a member that fails all the same still fails. Correct the tag, or leave it out of the call. A load of zero is not asked |
+| `area_load_edge_on` | warning | a part an `area_load()` is on stands on edge, or slopes more than 60 degrees, so it takes none of the load and what it rests on is checked without it; never a pass (exit code 3), though a member that fails all the same still fails. Lay the part flat, put the load on the part that carries it, or, if it is meant to take none, leave its tag out of `on` or give it another tag. A load of zero is not asked |
 | `snap_fit_failed` | error | a `snap_fit()` tongue is strained more than its plastic allows, or past its elongation at break, when it is snapped in or opened; the message gives both values. An estimate, not a test |
 | `snap_fit_not_evaluated` | warning | a `snap_fit()` tongue was not judged: its plastic is unknown, `layers=` is missing or lies aslant to the tongue, or its section cannot be read from the part; never a pass (exit code 3) |
 | `import_unread` | warning | a bought part's STEP file is not read yet, so the part is a point: what it touches, where it collides and what it weighs are not checked; check or apply the program from its file |
@@ -960,6 +961,8 @@ computed, the summary is `incomplete`, and `validation.load_capacity` names in
 (a misspelled tag) is listed there too, also when the members pass without it, and a
 `load_path()` none of whose `only` tags is carried. `tags_unused` there names each call with one
 tag of several that no part carries, that tag, the others and a hint (`load_tag_unused`).
+`edge_on` there counts the parts standing on edge that take none of an area load on them and gives
+the first with the loads, and a hint (`area_load_edge_on`).
 `own_weight_uncounted` there counts and names the members and the parts resting on them, or resting on
 nothing and touching, nearly meeting or hanging from them, also through other parts, whose own
 weight is in no `self_weight()`, which leaves it `incomplete` (what only shows a member in other

@@ -44,6 +44,11 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
   overloaded one could pass; the slip in `load_path()` was told nowhere. Now `load_capacity` and the
   summary are `incomplete`, `ketchup-program check` exits 3, and `tags_unused` names the call and the
   tag. What fails all the same still fails. It blocks no edit.
+- An `area_load()` on several parts of which one stands on edge, and so takes none of it, no longer
+  passes the load check: the beam under that part was checked without the load, and an overloaded
+  one could pass. Now `load_capacity` and the summary are `incomplete`, `ketchup-program check`
+  exits 3, and `edge_on` names the part and the load. Until now it was only a warning in the list
+  of issues. A part that is meant to take none needs a tag the load does not name. It blocks no edit.
 - A part standing in a free space is no longer told as put right by an edit that only moves or turns
   the space off it. The answer gives where the space was and is, and that no part moved with it.
   Moved together with the stair or the stove it serves, it still tells the part as put right.

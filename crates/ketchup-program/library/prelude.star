@@ -3808,6 +3808,8 @@ def _opening_in(name, o, origin, along, up, out, depth, length, top_v):
 #     kN/m² on the broad face of every flat or sloped (<= 60 degrees) slab tagged `on`,
 #     per plan area when projected. kind: "permanent", "imposed", "roof" (maintenance)
 #     or "snow". kn_m2=None: a load whose value is not known (members stay incomplete).
+#     A tagged part on edge or steeper than that takes none of it, which leaves the check
+#     not_verified (area_load_edge_on): name only tags of the parts that carry the load.
 #   IMPOSED_LOADS[category] -> (kN/m², source): "A" floors of dwellings, "H" roofs.
 #   snow_load(sk, pitch, exposure=1.0, thermal=1.0) -> mu1 * Ce * Ct * sk in kN/m², or None
 #     when sk is None or 0 (the site's characteristic snow load on the ground, from the

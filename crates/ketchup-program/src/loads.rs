@@ -211,7 +211,8 @@ pub struct LoadReport {
     /// Fasteners joints name away from where their parts touch, which brace nothing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stray_fasteners: Vec<StrayFastener>,
-    /// The area loads each part takes none of, standing on edge with no broad face up.
+    /// The area loads each part takes none of, standing on edge with no broad face up:
+    /// what it rests on is checked without them. A load of zero is none of them.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub edge_on: BTreeMap<String, Vec<String>>,
     /// Members, each with the grounded part bracing it that measured across
@@ -300,6 +301,8 @@ pub const LOAD_UNASSIGNED: &str = "load_unassigned";
 pub const FASTENER_OFF_CONTACT: &str = "fastener_off_contact";
 /// Issue kind of an area load on a part standing on edge, which takes none of it.
 pub const AREA_LOAD_EDGE_ON: &str = "area_load_edge_on";
+/// What to do about it.
+pub const AREA_LOAD_EDGE_ON_HINT: &str = "Lay it flat if it carries the load, put the load on the part that does, or, if it is meant to take none, leave its tag out of on=[...] or give it another tag.";
 /// Issue kind of a joint of a kind that reads like one that does not fasten.
 pub const JOINT_KIND_DOUBTFUL: &str = "joint_kind_doubtful";
 /// Issue kind of a joint of a kind the catalogue does not know.
@@ -385,8 +388,7 @@ impl LoadReport {
                     loads.join(", ")
                 ),
                 where_mm: None,
-                hint: "Lay it flat if it carries the load, or put the load on the part it carries."
-                    .to_owned(),
+                hint: AREA_LOAD_EDGE_ON_HINT.to_owned(),
                 source_lines: Vec::new(),
                 subject: None,
             }))
@@ -1002,10 +1004,12 @@ fn own_loads(model: &ProgramModel, frames: &[Frame]) -> OwnLoads {
             }
             let area = upward_area_m2(part, load.projected);
             if area <= 0.0 {
-                edge_on
-                    .entry(part.name.clone())
-                    .or_default()
-                    .push(load.name.clone());
+                if load.kn_m2 != Some(0.0) {
+                    edge_on
+                        .entry(part.name.clone())
+                        .or_default()
+                        .push(load.name.clone());
+                }
                 continue;
             }
             match load.kn_m2 {
